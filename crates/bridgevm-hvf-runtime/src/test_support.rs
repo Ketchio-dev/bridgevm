@@ -1,4 +1,4 @@
-//! Harmless local subprocess fixtures; never run the HVF probe or real swtpm.
+//! A disk, UEFI variables and helper scripts in a folder of their own.
 
 use crate::{HelperLaunch, LaunchManifest};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};

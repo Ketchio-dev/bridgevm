@@ -109,7 +109,7 @@ final class HvfLinuxGuestTests: XCTestCase {
         config.linuxGuest = true
         let session = HvfEngineSession(config: config, repoRoot: f.base.root) { _ in false }
         f.bind(session)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         session.beginOwnedInputBoot()
         return session
     }

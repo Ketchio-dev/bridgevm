@@ -6,13 +6,6 @@ extension NativeRuntimeStopObservation {
         phase = value.phase
         acceptedUptime = value.acceptedUptime
         deadlineUptime = value.deadlineUptime
-        supervisorComplete = value.supervisorComplete.map { receipt in
-            NativeRuntimeCleanupObservation(operationID: receipt.operationID.flatMap(UUID.init(uuidString:))?.uuidString,
-                helperSpawnedCount: receipt.helper.spawnedCount, helperReapedCount: receipt.helper.reapedCount,
-                swtpmSpawnedCount: receipt.swtpm.spawnedCount, swtpmReapedCount: receipt.swtpm.reapedCount,
-                mediaLeaseDisposition: receipt.mediaLeaseDisposition,
-                runtimeDirectoryDisposition: receipt.runtimeDirectoryDisposition, failureCode: receipt.failureCode)
-        }
         runnerExit = value.runnerExit.map { exit in
             let reason: String
             switch exit.reason {

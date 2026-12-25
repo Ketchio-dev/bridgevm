@@ -9,7 +9,6 @@ final class HvfOwnedRunnerFixture {
     let nonce = UUID().uuidString
     private(set) var session: HvfEngineSession!
     private(set) var witnesses: [String: HvfOwnedRunnerExitWitness] = [:]
-    private var childIDs: [String: Int32] = [:]
 
     init() throws {
         guard let path = ProcessInfo.processInfo.environment["BRIDGEVM_TEST_OWNED_RUNNER"],
@@ -81,7 +80,6 @@ final class HvfOwnedRunnerFixture {
             }
             XCTAssertEqual(row["keyBytesRead"] as? Int, role == "swtpm" ? 32 : 0)
             witnesses[role] = try HvfOwnedRunnerExitWitness(pid: pid)
-            childIDs[role] = pid
         }
     }
 
@@ -94,17 +92,8 @@ final class HvfOwnedRunnerFixture {
         }
         let result = operation.observation
         XCTAssertTrue(result.isComplete, "Observed stop: \(result.phase), \(String(describing: result.failure))")
-        let complete = try XCTUnwrap(result.supervisorComplete)
-        let exit = try XCTUnwrap(result.runnerExit)
-        XCTAssertEqual(exit.identity, operation.target)
-        XCTAssertEqual(complete.helper.spawnedCount, 1)
-        XCTAssertEqual(complete.helper.reapedCount, 1)
-        XCTAssertEqual(complete.helper.last?.pid, childIDs["helper"])
-        XCTAssertEqual(complete.swtpm.spawnedCount, 1)
-        XCTAssertEqual(complete.swtpm.reapedCount, 1)
-        XCTAssertEqual(complete.swtpm.last?.pid, childIDs["swtpm"])
-        XCTAssertEqual(complete.mediaLeaseDisposition, "releasedAfterReap")
-        XCTAssertEqual(complete.runtimeDirectoryDisposition, "removed")
+        XCTAssertEqual(result.runnerExit?.identity, operation.target)
+        XCTAssertTrue(witnesses.values.allSatisfy { $0.observe() })
         XCTAssertFalse(base.child?.isRunning == true)
         XCTAssertFalse(session.mayHaveOwnedWork)
         XCTAssertEqual(session.connectionState, .stopped)

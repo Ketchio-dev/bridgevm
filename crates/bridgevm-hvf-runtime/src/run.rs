@@ -1,7 +1,7 @@
-//! Prepared media remains borrowed through every helper's observed teardown.
+//! Runs a prepared VM: one helper process per guest boot.
 
 use crate::owned_child::OwnedChild;
-use crate::{spawn_helper, ChildRole, HelperLaunch, PreparedVm, RuntimeControl, RuntimeError};
+use crate::{spawn_helper, HelperLaunch, PreparedVm, RuntimeError};
 use bridgevm_hvf::snapshot_pair::managed::LockedPair;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -11,45 +11,48 @@ use std::path::Path;
 /// The other side of this contract is the probe's `RESET_EXIT_CODE`.
 const RESET_EXIT_CODE: i32 = 42;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunTermination {
-    Completed,
-    Cancelled,
+pub enum HelperEvent {
+    Started { pid: u32, generation: u64 },
+    Reaped,
 }
 
-/// Runs the VM until its guest turns off, a new helper for every guest restart.
+/// Runs the VM until its guest turns off or `cancelled` is true, with a new helper for every guest
+/// restart. No helper is left when it returns.
 pub fn run_prepared_vm(
     prepared: &PreparedVm,
     launch: &HelperLaunch,
-    control: &RuntimeControl<'_>,
-) -> Result<RunTermination, RuntimeError> {
+    cancelled: &dyn Fn() -> bool,
+    observe: &dyn Fn(HelperEvent),
+) -> Result<(), RuntimeError> {
     let io = |context| move |source| RuntimeError::Io { context, source };
     let mut generation = 0;
-    while !control.is_cancelled() {
+    while !cancelled() {
         let child =
             spawn_helper(prepared.manifest(), launch, generation).map_err(io("spawn VM helper"))?;
-        // No fallible work may separate spawn from ownership transfer.
-        let mut child = OwnedChild::adopt(child, ChildRole::Helper, Some(generation), control);
-        let exit = child.wait(control).map_err(io("wait for VM helper"))?;
-        let reset_requested = exit.status.code() == Some(RESET_EXIT_CODE);
-        if exit.cancelled || !(reset_requested || exit.status.success()) {
+        let mut child = OwnedChild::helper(child);
+        let pid = child.child.id();
+        observe(HelperEvent::Started { pid, generation });
+        let (status, stopped) = child.wait(cancelled).map_err(io("wait for VM helper"))?;
+        observe(HelperEvent::Reaped);
+        let reset = status.code() == Some(RESET_EXIT_CODE);
+        if stopped || !(reset || status.success()) {
             sync_after_unclean_exit(prepared, launch);
         }
-        if exit.cancelled || control.is_cancelled() {
+        if stopped {
             break;
         }
-        if !reset_requested {
-            if exit.status.success() {
-                return Ok(RunTermination::Completed);
+        if !reset {
+            if status.success() {
+                break;
             }
-            let status = std::io::Error::other(format!("exit status {}", exit.status));
+            let status = std::io::Error::other(status.to_string());
             return Err(io("VM helper failed")(status));
         }
         // The next helper must read what this one wrote, even after a power loss.
         sync_media(prepared).map_err(io("flush storage before reset"))?;
         generation += 1;
     }
-    Ok(RunTermination::Cancelled)
+    Ok(())
 }
 
 /// A helper that did not end by itself through its own stop save (it was
@@ -111,5 +114,5 @@ fn report_final_save_failed(launch: &HelperLaunch) {
 }
 
 #[cfg(test)]
-#[path = "controlled_run_tests.rs"]
+#[path = "run_tests.rs"]
 mod tests;

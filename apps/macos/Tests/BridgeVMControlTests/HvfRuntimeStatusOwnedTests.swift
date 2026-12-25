@@ -113,8 +113,8 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         let f = try HvfRuntimeStatusOwnedFixture()
         defer { f.clean() }
         let identity = f.start()
-        f.run.controller.receive(.message(try f.run.event("ready", sequence: 1)))
-        f.run.controller.receive(.message(try f.run.event("helper-started", sequence: 2)))
+        f.run.controller.receive(.ready)
+        f.run.controller.receive(.helperStarted(pid: 1235, generation: 0))
         let app = UUID().uuidString, token = identity.token.uuidString, pid = identity.processID
         let input = f.session.config.runLogURL.deletingLastPathComponent().appendingPathComponent("input.ctl")
         let initial = try? Data(contentsOf: input)
@@ -290,9 +290,9 @@ private final class HvfRuntimeStatusOwnedFixture {
     /// The runner, its cleanup `confirmed`, exits; the session has not polled yet. Synchronous, so its timer can't.
     func exitChild(confirmed: Bool = true) throws {
         if confirmed {
-            run.controller.receive(.message(try run.event("ready", sequence: 1)))
-            run.controller.receive(.message(try run.event("complete-not-admitted", sequence: 2, success: true)))
-            run.controller.receive(.eof)
+            run.controller.receive(.ready)
+            run.controller.receive(.complete(failure: nil))
+            run.controller.outputDidEnd()
         }
         try run.gate.fileHandleForWriting.close()
         run.process.waitUntilExit()

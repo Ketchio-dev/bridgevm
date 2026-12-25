@@ -174,9 +174,7 @@ final class HvfExperimental3DSettingTests: XCTestCase {
         let session = f.base.session()
         session.config.virtioGpu3d = true
         session.process = f.process
-        session.ownedController = HvfOwnedRunController(identity: .init(token: UUID(), processID: f.process.processIdentifier),
-            config: config, process: f.process, manifestSHA256: String(repeating: "a", count: 64), channel: f.channel,
-            guestShutdown: HvfOwnedGuestShutdown(path: config.ctlFilePath, queue: DispatchQueue(label: "3d-fallback")), now: { 100 })
+        session.ownedController = HvfOwnedRunController(f.spawn(config), now: { 100 })
         let runLog = HvfSessionRunLog()
         func log(_ lines: String...) {
             for event in runLog.events(in: lines) { session.handle(event) }

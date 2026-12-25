@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import XCTest
 @testable import BridgeVMControl
@@ -39,8 +38,6 @@ final class HvfOwnedStartCLITests: XCTestCase {
             try await runner.awaitChildren()
             XCTAssertEqual(target["processID"] as? Int32, runner.effects.snapshot.child?.processIdentifier)
             XCTAssertEqual(proof["helperPID"] as? Int32, runner.childIDs["helper"])
-            let manifest = try Data(contentsOf: URL(fileURLWithPath: runner.mapped.evidenceDir).appendingPathComponent("launch-manifest.json"))
-            XCTAssertEqual(proof["manifestSHA256"] as? String, SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined())
             XCTAssertEqual(runner.effects.snapshot.launches, 1)
             XCTAssertEqual(runner.effects.snapshot.keyIDs, [runner.config.slug])
             XCTAssertEqual(runner.witnesses.count, 2)
@@ -62,10 +59,6 @@ final class HvfOwnedStartCLITests: XCTestCase {
             XCTAssertNil(stopTarget["acceptedConfigurationDigest"], "CLI stop addresses the run, not a config digest")
             let stopObservation = try XCTUnwrap(stopped["observation"] as? [String: Any])
             XCTAssertEqual(stopObservation["phase"] as? String, "completed"); XCTAssertNotNil(stopObservation["runnerExit"])
-            let cleanup = try XCTUnwrap(stopObservation["supervisorComplete"] as? [String: Any])
-            XCTAssertEqual(cleanup["helperReapedCount"] as? Int, 1); XCTAssertEqual(cleanup["swtpmReapedCount"] as? Int, 1)
-            XCTAssertEqual(cleanup["mediaLeaseDisposition"] as? String, "releasedAfterReap")
-            XCTAssertEqual(cleanup["runtimeDirectoryDisposition"] as? String, "removed")
             XCTAssertTrue(runner.witnesses.values.allSatisfy { $0.observe() })
             XCTAssertFalse(runner.effects.snapshot.child?.isRunning == true)
             XCTAssertFalse(runner.session?.mayHaveOwnedWork == true)

@@ -2,8 +2,7 @@ import Darwin
 import Foundation
 
 enum HvfRuntimePreparation {
-    @discardableResult
-    static func prepare(config: HvfEngineConfig) throws -> Data {
+    static func prepare(config: HvfEngineConfig) throws {
         let fileManager = FileManager.default
         let evidenceDirectory = URL(fileURLWithPath: config.evidenceDir, isDirectory: true)
         try fileManager.createDirectory(
@@ -28,9 +27,7 @@ enum HvfRuntimePreparation {
             }
         }
         try Data().write(to: evidenceDirectory.appendingPathComponent("input.ctl"))
-        // Hash the same bytes sent to the runner, not a later regeneration of mutable config.
-        let manifest = try config.launchManifestJSON()
-        try manifest.write(to: evidenceDirectory.appendingPathComponent("launch-manifest.json"))
+        try config.launchManifestJSON().write(to: evidenceDirectory.appendingPathComponent("launch-manifest.json"))
 
         let controlURL = URL(fileURLWithPath: config.ctlFilePath)
         try fileManager.createDirectory(
@@ -53,7 +50,6 @@ enum HvfRuntimePreparation {
         } else {
             try Data().write(to: controlURL)
         }
-        return manifest
     }
 
     /// Empties the file in place, without following a link that replaced it after the check.

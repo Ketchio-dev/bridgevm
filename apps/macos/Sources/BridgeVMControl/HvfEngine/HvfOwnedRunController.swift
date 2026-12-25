@@ -1,3 +1,4 @@
+import BridgeVMRuntimeIO
 import Darwin
 import Foundation
 
@@ -14,12 +15,16 @@ final class HvfOwnedRunController {
     let identity: HvfOwnedRuntimeIdentity
     let config: HvfEngineConfig
     let process: Process
-    private(set) var ledger: HvfOwnedRuntimeLedger
+    /// The runner has leased the media.
+    private(set) var ready = false
+    private(set) var firstHelperPID: Int32?
+    /// The guest boot whose helper runs now.
+    private(set) var liveHelperGeneration: UInt64?
+    private(set) var completion: HvfOwnedRunCompletion?
     private(set) var runnerExit: HvfOwnedRuntimeExit?
     private(set) var failure: NativeRuntimeStopFailure?
     private(set) var operation: HvfOwnedStopOperation?
     private let channel: HvfOwnedRuntimeChannel
-    private let guestShutdown: HvfOwnedGuestShutdown
     private let now: () -> TimeInterval
     private var eventTask: Task<Void, Never>?
     private var graceDeadline: TimeInterval?
@@ -27,43 +32,36 @@ final class HvfOwnedRunController {
     private(set) var graceExpired = false
     private var forceDeadline: TimeInterval?
     private var forceRequested = false
-    let supervisionForceOperationID = UUID()
     private var cancelled = false
     private var serviceReady = false
     /// Windows got a microphone this run (HvfOwnedRuntimeSpawn.microphone).
-    var microphone = false
+    let microphone: Bool
     /// This run's input files as launched, emptied once it has ended.
     let typedInput: HvfTypedInputFiles
     private var guestRequestSent = false
-    private var guestBootGeneration = 0
     private var powerButtonPressed = false
     private var agentSilent = false
     private var pressedForSilence = false
     /// A waiting Stop's Windows restarted: when that new boot began, until Guest Tools starts in it.
     private var restartedBootAt: TimeInterval?
-    private var guestEffectsPending = 0
     private var outputEnded = false
-    private var channelValid = true
-    private var teardownConfirmedAt: TimeInterval?
     var onChange: (() -> Void)?
     var onDiagnostic: ((String) -> Void)?
-    var teardownConfirmed: Bool { channelValid && outputEnded && guestEffectsPending == 0 && ledger.complete != nil && runnerExit != nil }
+    var teardownConfirmed: Bool { completion != nil && runnerExit != nil }
 
-    init(identity: HvfOwnedRuntimeIdentity, config: HvfEngineConfig, process: Process,
-         manifestSHA256: String, channel: HvfOwnedRuntimeChannel,
-         guestShutdown: HvfOwnedGuestShutdown,
-         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
-        self.identity = identity; self.config = config; self.process = process
-        ledger = .init(manifestSHA256: manifestSHA256)
-        self.channel = channel; self.guestShutdown = guestShutdown; self.now = now
+    init(_ spawn: HvfOwnedRuntimeSpawn, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        identity = spawn.identity; config = spawn.config; process = spawn.process; channel = spawn.channel
+        microphone = spawn.microphone; self.now = now
         typedInput = HvfTypedInputFiles(config: config)
     }
 
-    func activate(helloFrame: Data) {
-        let events = channel.events
-        eventTask = Task { [weak self] in for await event in events { self?.receive(event) } }
+    func activate(key: Data?) {
+        let events = channel.start(key: key)
+        eventTask = Task { [weak self] in
+            for await event in events { self?.receive(event) }
+            self?.outputDidEnd()
+        }
         process.terminationHandler = { [weak self] _ in Task { @MainActor in self?.tick() } }
-        channel.start(helloFrame: helloFrame)
     }
 
     func requestStop(target: HvfOwnedRuntimeIdentity, operationID: UUID, allowGuestGrace: Bool = true,
@@ -72,14 +70,13 @@ final class HvfOwnedRunController {
         guard target == identity else { return .refused(.targetMismatch) }
         if let operation { return .existing(operation) }
         let time = now()
-        let useGrace = allowGuestGrace && ledger.ready && ledger.complete == nil && failure == nil && runnerExit == nil
-        let phase: NativeRuntimeStopObservation.Phase = useGrace ? .guestGrace : .cancelling
+        let useGrace = allowGuestGrace && ready && completion == nil && runnerExit == nil
         let ticket = HvfOwnedStopOperation(operationID: operationID, target: identity, now: time,
-            deadline: time + (useGrace ? Self.guestGrace : 0) + Self.completionObservation, phase: phase)
+            deadline: time + (useGrace ? Self.guestGrace : 0) + Self.completionObservation,
+            phase: useGrace ? .guestGrace : .cancelling)
         operation = ticket // Publish admission before invoking any effect or callback.
         holdsAfterGrace = useGrace && afterGrace == .offerForceStop
-        if ledger.complete != nil { refresh() }
-        else if useGrace {
+        if useGrace {
             graceDeadline = time + Self.guestGrace
             requestGuestIfReady()
             if !serviceReady, let pressPowerButton { pressGuestPowerButton(pressPowerButton) }
@@ -93,27 +90,17 @@ final class HvfOwnedRunController {
     /// runner is cancelled at once (the helper still persists vars and disk on TERM).
     func requestForceStop(_ target: HvfForceStopTarget) -> HvfForceStopResult {
         guard target.identity == identity else { return .refused(.targetChanged) }
-        guard target.operationID == (operation?.operationID ?? supervisionForceOperationID) else {
-            return .refused(.operationChanged)
-        }
-        if canForceAfterSupervisionLoss {
-            if operation == nil {
-                _ = requestStop(target: identity, operationID: target.operationID)
-            }
-            cancelRunnerAfterSupervisionLoss()
-            tick()
-            return .requested
-        }
+        guard target.operationID == operation?.operationID else { return .refused(.operationChanged) }
         guard let operation, waitsForGuestShutdown else { return .refused(.notWaiting) }
         graceDeadline = nil; forceRequested = true
         if serviceReady {
-            let time = now(), limit = time + Self.forcedGuestWindow
+            let limit = now() + Self.forcedGuestWindow
             let deadline = holdsAfterGrace ? limit
                 : min(limit, operation.observation.deadlineUptime - Self.completionObservation)
             forceDeadline = deadline
             if holdsAfterGrace { // the held Stop had no deadline; the escalation has one
                 operation.update(phase: .cancelling, deadline: deadline + Self.completionObservation,
-                                 complete: ledger.complete, exit: runnerExit, failure: failure)
+                                 exit: runnerExit, failure: failure)
             }
             sendGuest(.forceShutdown)
         } else { cancelRunner() }
@@ -128,7 +115,6 @@ final class HvfOwnedRunController {
         graceExpired = false
         graceDeadline = now() + Self.guestGrace
         if serviceReady {
-            guestShutdown.allowAgain(.shutdown) // on the same queue, so it comes before the request
             guestRequestSent = false
             requestGuestIfReady()
         }
@@ -162,7 +148,7 @@ final class HvfOwnedRunController {
     /// Stop may still be escalated. A held Stop stays so after its grace; Force Stop or cancellation ends it.
     var waitsForGuestShutdown: Bool {
         guard let operation, operation.observation.phase == .guestGrace, let deadline = graceDeadline,
-              holdsAfterGrace || now() < deadline, !cancelled, failure == nil, ledger.complete == nil,
+              holdsAfterGrace || now() < deadline, !cancelled, failure == nil, completion == nil,
               runnerExit == nil, process.isRunning else { return false }
         return true
     }
@@ -172,8 +158,6 @@ final class HvfOwnedRunController {
     func guestServiceReady() { serviceReady = true; restartedBootAt = nil; requestGuestIfReady() }
     func guestServiceLost() {
         serviceReady = false; guestRequestSent = false
-        guestBootGeneration += 1
-        guestShutdown.beginGuestBoot()
         // A waiting Stop's request or press went to the boot that ended.
         if waitsForGuestShutdown { restartedBootAt = now(); powerButtonPressed = false; pressedForSilence = false }
     }
@@ -181,49 +165,39 @@ final class HvfOwnedRunController {
     func tick() {
         if runnerExit == nil, !process.isRunning {
             runnerExit = HvfOwnedRuntimeExit(identity: identity, process: process)
-            guestShutdown.close()
         }
-        if let deadline = graceDeadline, now() >= deadline, ledger.complete == nil {
+        let time = now()
+        if let deadline = graceDeadline, time >= deadline {
             if holdsAfterGrace { graceExpired = true } else { cancelRunner() }
         }
-        if let deadline = forceDeadline, now() >= deadline, ledger.complete == nil { cancelRunner() }
-        let observedAt = now()
-        if teardownConfirmed, teardownConfirmedAt == nil { teardownConfirmedAt = observedAt }
-        if let ticket = operation, !awaitsUserDecision,
-           (teardownConfirmedAt ?? observedAt) >= ticket.observation.deadlineUptime {
+        if let deadline = forceDeadline, time >= deadline { cancelRunner() }
+        if let operation, !awaitsUserDecision, !teardownConfirmed, time >= operation.observation.deadlineUptime {
             recordFailure(.deadlineExceeded)
         }
-        if outputEnded, ledger.complete == nil, runnerExit != nil { recordFailure(.runnerExitedWithoutComplete) }
+        if outputEnded, completion == nil, runnerExit != nil { recordFailure(.runnerExitedWithoutComplete) }
         refresh()
         onChange?()
     }
 
-    func receive(_ event: HvfOwnedRuntimeChannelEvent) {
+    func receive(_ event: HvfOwnedRunEvent) {
         switch event {
-        case let .message(message):
-            ledger.accept(message)
-            if message.kind == "cleanupUnconfirmed" { recordFailure(.cleanupUnconfirmed) }
-            if ledger.complete != nil { graceDeadline = nil; forceDeadline = nil; guestShutdown.close() }
-        case .eof:
-            outputEnded = true
-        case let .failed(error):
-            outputEnded = true; channelValid = false; recordFailure(.channelFailed)
-            onDiagnostic?("Owned runtime channel failed (\(error)); cleanup remains unconfirmed")
+        case .ready: ready = true
+        case let .helperStarted(pid, generation):
+            liveHelperGeneration = generation
+            if firstHelperPID == nil { firstHelperPID = pid }
+        case .helperReaped: liveHelperGeneration = nil
+        case let .complete(failure):
+            completion = .init(failure: failure)
+            graceDeadline = nil; forceDeadline = nil
         }
         tick()
     }
 
-    /// A live helper confirmed by this runner's event stream, not just a retained PID.
-    var activeHelperGeneration: UInt64? {
-        guard !outputEnded, failure == nil, operation == nil, runnerExit == nil,
-              process.isRunning, process.processIdentifier == identity.processID else { return nil }
-        return ledger.liveHelperGeneration
-    }
+    func outputDidEnd() { outputEnded = true; tick() }
 
-    var supervisionLost: Bool { failure == .channelFailed }
-    var canForceAfterSupervisionLoss: Bool {
-        supervisionLost && !forceRequested && runnerExit == nil && process.isRunning
-            && process.processIdentifier == identity.processID
+    /// A live helper confirmed by this runner's events, not just a retained PID.
+    var activeHelperGeneration: UInt64? {
+        operation == nil && process.isRunning ? liveHelperGeneration : nil
     }
 
     /// A held Stop has no deadline until the user escalates; Windows may be waiting on an app.
@@ -239,113 +213,67 @@ final class HvfOwnedRunController {
     }
 
     private func requestGuestIfReady() {
-        guard operation != nil, graceDeadline != nil, serviceReady, !guestRequestSent,
-              runnerExit == nil, ledger.complete == nil else { return }
+        guard graceDeadline != nil, serviceReady, !guestRequestSent, runnerExit == nil else { return }
         guestRequestSent = true
         sendGuest(.shutdown)
     }
 
     private func sendGuest(_ command: HvfGuestStopCommand) {
-        guestEffectsPending += 1
-        let token = identity.token, generation = guestBootGeneration
-        guestShutdown.request(command) { [weak self] delivered in
-            Task { @MainActor [weak self] in
-                guard let self, self.identity.token == token else { return }
-                self.guestEffectsPending -= 1
-                guard generation == self.guestBootGeneration else { self.tick(); return }
-                let waiting = command == .shutdown ? self.graceDeadline != nil : self.forceDeadline != nil
-                guard waiting, !self.cancelled, self.runnerExit == nil, self.ledger.complete == nil else {
-                    self.tick(); return
-                }
-                if delivered { self.onDiagnostic?("Guest \(command.line) delivered; waiting for supervised cleanup") }
-                else {
-                    self.onDiagnostic?("Guest control ownership unavailable; requesting owned runtime cancellation")
-                    self.cancelRunner()
-                }
-                self.tick()
-            }
+        do {
+            try HvfControlFileAppend.appendLine(command.line, to: config.ctlFilePath)
+            onDiagnostic?("Guest \(command.line) sent; waiting for Windows to turn off")
+        } catch {
+            onDiagnostic?("Guest control file unavailable; stopping the VM process")
+            cancelRunner()
         }
     }
 
     private func cancelRunner() {
-        guard !cancelled, ledger.complete == nil, let operation else { return }
+        guard !cancelled, completion == nil, let operation else { return }
         let limit = now() + Self.completionObservation
         // A held Stop has had no deadline, so its cancellation gets one; a Force Stop already set its own.
         let deadline = holdsAfterGrace && forceDeadline == nil ? limit
             : min(operation.observation.deadlineUptime, limit)
-        if supervisionLost {
-            // EOF (or the runner's failed event write) presses the guest power button and waits
-            // up to 60 s. Only an explicit Force Stop may interrupt that grace with SIGTERM.
-            graceDeadline = nil; forceDeadline = nil; guestShutdown.close(); channel.close()
-            return
-        }
-        cancelled = true; graceDeadline = nil; forceDeadline = nil; guestShutdown.close()
-        operation.update(phase: .cancelling, deadline: deadline, complete: ledger.complete,
-                         exit: runnerExit, failure: failure)
-        do {
-            try channel.sendStop(.init(runToken: identity.token.uuidString.lowercased(),
-                operationID: operation.operationID.uuidString.lowercased()))
-        } catch HvfOwnedRuntimeProtocolError.channelClosed {
-            // The worker may already have queued a valid COMPLETE and EOF. Drain before deciding.
-        } catch { recordFailure(.channelFailed); channel.close() }
-    }
-
-    private func cancelRunnerAfterSupervisionLoss() {
-        forceRequested = true; cancelled = true
-        graceDeadline = nil; forceDeadline = nil; guestShutdown.close(); channel.close()
-        // Only this retained Process, never a PID lookup or an attached VM.
-        if process.isRunning, process.processIdentifier == identity.processID { process.terminate() }
+        cancelled = true; graceDeadline = nil; forceDeadline = nil
+        operation.update(phase: .cancelling, deadline: deadline, exit: runnerExit, failure: failure)
+        channel.sendStop()
     }
 
     private func recordFailure(_ value: NativeRuntimeStopFailure) {
-        // A later cleanup receipt cannot rewrite an earlier missed deadline or invalid transport.
+        // A later clean end cannot rewrite an earlier missed deadline.
         if failure == nil { failure = value }
     }
 
     private func refresh() {
         guard let operation else { return }
-        if ledger.complete?.failed == true { recordFailure(.cleanupFailed) }
+        if completion?.failure != nil { recordFailure(.cleanupFailed) }
         let phase: NativeRuntimeStopObservation.Phase
         if failure != nil { phase = .unconfirmed }
         else if teardownConfirmed { phase = .completed }
-        else if ledger.complete != nil { phase = .awaitingRunnerExit }
+        else if completion != nil { phase = .awaitingRunnerExit }
         else if graceDeadline != nil { phase = .guestGrace }
         else { phase = .cancelling }
-        operation.update(phase: phase, complete: ledger.complete, exit: runnerExit, failure: failure)
-        if teardownConfirmed { channel.close(); guestShutdown.close() }
+        operation.update(phase: phase, exit: runnerExit, failure: failure)
     }
 
-    func closeOwnerChannel() { channel.close(); guestShutdown.close() }
-    deinit { eventTask?.cancel(); channel.close(); guestShutdown.close() }
+    func closeOwnerChannel() { channel.close() }
+    deinit { eventTask?.cancel(); channel.close() }
+}
+
+struct HvfOwnedRunCompletion: Equatable, Sendable {
+    let failure: String?
 }
 
 /// The files a run's typing went through: `input.ctl` (the VMM keyboard, which takes a Windows password at the
 /// sign-in screen as `KEY text-hex:`) and the guest control file (Guest Tools typing as base64 `TEXTINPUT`).
-/// Taken as they were at launch; once the run has ended they are emptied, and only those same files: a path the
-/// settings point at since, or a file that replaced one, is someone else's.
+/// As they were at launch; the settings may point elsewhere since.
 struct HvfTypedInputFiles {
-    private let files: [(path: String, device: dev_t, inode: ino_t)]
+    private let paths: [String]
 
     init(config: HvfEngineConfig) {
-        let input = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("input.ctl").path
-        files = [input, config.ctlFilePath].compactMap { path in
-            var value = stat()
-            guard lstat(path, &value) == 0, value.st_mode & S_IFMT == S_IFREG else { return nil }
-            return (path, value.st_dev, value.st_ino)
-        }
+        paths = [config.evidenceDir + "/input.ctl", config.ctlFilePath]
     }
 
-    /// After the runner and its helper are gone; emptied in place.
-    func forget() {
-        for file in files {
-            let descriptor = open(file.path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-            guard descriptor >= 0 else { continue }
-            defer { close(descriptor) }
-            var actual = stat()
-            guard fstat(descriptor, &actual) == 0, actual.st_dev == file.device, actual.st_ino == file.inode,
-                  actual.st_mode & S_IFMT == S_IFREG, actual.st_uid == geteuid(), actual.st_nlink == 1,
-                  actual.st_size > 0 else { continue }
-            _ = ftruncate(descriptor, 0)
-        }
-    }
+    /// Empties them, once the runner and its helper are gone.
+    func forget() { for path in paths { truncate(path, 0) } }
 }

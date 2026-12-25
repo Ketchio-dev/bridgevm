@@ -39,7 +39,7 @@ final class NativeRuntimeGPUDeviceTests: XCTestCase {
         session.process = f.process
         session.ownedProcessIdentity = f.controller.identity
         session.ownedController = f.controller
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         let file = session.config.runLogURL
         try Data().write(to: file)
         let writer = try FileHandle(forWritingTo: file); defer { try? writer.close() }
@@ -59,7 +59,7 @@ final class NativeRuntimeGPUDeviceTests: XCTestCase {
         try poll("BVAGENT CMD fixture exit=0", shape)
         try poll(disabled, "BVAGENT END fixture", "| " + shape, "| " + gpu, "guest " + disabled)
         try check(nil)
-        f.controller.receive(.message(try f.event("helper-started", sequence: 2)))
+        f.controller.receive(.helperStarted(pid: 1235, generation: 0))
         try check(nil)
         try poll(shape, "  virtio-net-pci: disabled")
         try check(nil)
@@ -68,10 +68,9 @@ final class NativeRuntimeGPUDeviceTests: XCTestCase {
         try check(false)
         try poll("PSCI SYSTEM_RESET: reboot 1/3")
         try check(false)
-        f.controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
+        f.controller.receive(.helperReaped)
         try check(nil)
-        f.controller.receive(.message(try f.decoded("childStarted", sequence: 4,
-            "\"child\":{\"generation\":1,\"pid\":1236,\"role\":\"helper\"}")))
+        f.controller.receive(.helperStarted(pid: 1236, generation: 1))
         try check(nil) // Runner ahead of the log.
         try poll(HvfGuestResetRecord.processRecreation)
         try check(nil)
@@ -86,10 +85,8 @@ final class NativeRuntimeGPUDeviceTests: XCTestCase {
         session.ownedProcessIdentity = f.controller.identity
         try poll(HvfGuestResetRecord.processRecreation, shape, disabled)
         try check(nil) // Log ahead of the runner.
-        f.controller.receive(.message(try f.decoded("childReaped", sequence: 5,
-            "\"child\":{\"generation\":1,\"pid\":1236,\"role\":\"helper\",\"reason\":\"exit\",\"status\":42}")))
-        f.controller.receive(.message(try f.decoded("childStarted", sequence: 6,
-            "\"child\":{\"generation\":2,\"pid\":1236,\"role\":\"helper\"}")))
+        f.controller.receive(.helperReaped)
+        f.controller.receive(.helperStarted(pid: 1236, generation: 2))
         try check(false)
     }
 }

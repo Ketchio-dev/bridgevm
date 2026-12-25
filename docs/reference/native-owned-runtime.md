@@ -12,24 +12,18 @@ or a release gate result. Product claims remain in
 | Boundary | Transport | Schema and operations |
 | --- | --- | --- |
 | CLI → running app | Private Unix socket, one request per connection | Read-only status v1; separate control v4 `stop` / `stopStatus`; start v2 `start` / `startStatus` |
-| App → retained runner | Dedicated stdin/stdout pipes | `schemaVersion: 1`; `hello`, `stop`, and sequenced runner events |
+| App → retained runner | The runner's stdin and stdout | The vTPM key and a stop in; one JSON event per line out |
 
 The existing status request `bridgevm.app-runtime-request.v1` and response
 `bridgevm.app-runtime.v1` retain their `app-observation` scope and APIs.
 Control uses `bridgevm.app-runtime-control-request.v4` and
 `bridgevm.app-runtime-control.v4`, with scope `app-owned-runtime-control`, on the
 same endpoint. The command result `bridgevm.app-stop.v2` is a separate CLI envelope.
-The runner mode is `--owned-runtime-stdio`; protocol stdout carries framed events.
 
-Both transports prefix each JSON payload with its four-byte big-endian length.
+App messages prefix each JSON payload with its four-byte big-endian length.
 Both ends are BridgeVM binaries, so decoders ignore unknown fields, key order
 and spacing; the size limits still apply. The app routes a request by its
-`schema` field. Runner payloads use ASCII and lowercase UUIDs; outer app messages
-use canonical uppercase UUIDs. Neither protocol is newline-delimited JSON. Inner
-events permit exactly one payload matching `kind`, and unknown kinds fail
-validation. Run token, runner PID, sequence and the lifecycle are checked
-exactly; a failure code, cause or reason the app does not know is reported as a
-cleanup failure, not a protocol error.
+`schema` field.
 
 ## App admission and durable operations
 
@@ -76,74 +70,39 @@ reservation has no extra effect. The start and stop ledgers keep the newest 256
 finished operations for status queries and drop older finished ones; operations
 still in progress are always kept, and history never refuses a new request.
 
-## Runner identity and cleanup evidence
+## The app and its runner
 
-`hello` has sequence zero and binds a fresh run token to the exact launch-manifest
-SHA-256. The runner checks that digest before media admission or child creation.
-For encrypted TPM state, the key is carried only in this initial pipe message;
-it is not an argument, environment value, outer response or diagnostic field.
-The committed golden key fixture is synthetic test data, not operational state.
+The app ships its own `hvf-runner`, starts it with a launch manifest and keeps both pipes.
 
-`ready` repeats the digest; its cancellation timing is informational. Runner events
-carry the run token, runner PID and contiguous sequence numbers starting at one.
-The app rejects a wrong identity, sequence gap, duplicate terminal event or event
-after `complete`. Helper child identities include their reset generation;
-each generation must be reaped before another begins. The TPM has one generation.
-The ledgers match `childStarted` and `childReaped` identities and totals, rather
-than inferring descendant exit from the runner's exit.
+- **stdin:** first the 32-byte vTPM key, only when the VM has encrypted TPM state. The key is never an argument,
+  an environment value, a response or a log line. Any byte after it means stop. End of file means the app is gone:
+  the runner presses the guest's power button, waits up to 60 seconds for it to turn off, then cancels.
+- **stdout:** one JSON event per line. `ready` (the media is leased), `helperStarted` with `pid` and `generation`
+  (one per guest boot), `helperReaped`, and last `complete` with `failure`: null, `mediaAdmissionFailed`,
+  `startupFailed` or `helperFailed`. The runner writes `complete` only when its children are gone and the
+  media is free. The app ignores lines it does not know.
+- **SIGTERM or SIGINT** cancels at once.
 
-One `stop` operation uses command sequence one. Admission records its ID before
-publishing `stopAck` and exposing cancellation to the runtime. Repeated identical
-commands are idempotent within the input limit; a different admitted ID invalidates
-the channel. A natural terminal event can race stop admission: a matching run's
-`complete` without an operation ID remains valid when no stop was acknowledged.
-The app drains buffered completion when STOP races a closed input pipe.
+## Stopping
 
-`complete` reports child totals, last reaped identities, outcome, failure code,
-media lease disposition and runtime-directory disposition. `releasedAfterReap`
-is accepted only for an admitted run; `notAdmitted` requires no child starts.
-The final summaries must match the full observed lifecycle. Cleanup failure,
-including directory removal failure, cannot become a successful stop response.
-
-## Completion, cancellation and retained ownership
-
-A successful app stop requires a validated cleanup `complete` **and** exit of
-the exact retained runner process. The output stream must also reach clean EOF,
-and any queued guest shutdown append must have returned. Until then,
-`awaitingRunnerExit` may legitimately contain both cleanup and runner-exit records.
-EOF prevents a buffered duplicate or malformed terminal frame from escaping checks.
-Runner exit alone, presentation state `stopped`, and `stopAck` prove no cleanup.
+A stop is complete when the runner has written `complete` without a failure **and** has exited. The presentation
+state `stopped` proves neither.
 
 If ready, the app allows a guest shutdown grace interval. Once the guest service
-is observed, it attempts one `shutdown.exe /s /t 0` append through the descriptor
-whose regular-file identity was captured at launch. If the service is not observed
+is observed, it appends one `shutdown.exe /s /t 0` to the guest control file. If the service is not observed
 when the stop is admitted, the app first presses the guest's ACPI power button once
-(`POWERBUTTON` in `input.ctl`); the grace, the Force Stop offer and the later agent
-request are unchanged. A confirmed Force Stop may add
+(`POWERBUTTON` in `input.ctl`). A confirmed Force Stop may add
 one `shutdown.exe /p /f` and cancels the runner 30 seconds later. The CLI's stop
-requests runner cancellation when the grace ends; the app's Shut Down and quit keep
-waiting and offer Force Stop instead. The worker rechecks both the
-path and descriptor; replacement, symlink, hard link or failed delivery leads to
-owned runner cancellation. It never recreates or reopens a replacement control file.
-A pre-READY stop skips guest grace. Guest command delivery is not guest shutdown proof.
+cancels the runner when the grace ends; the app's Shut Down and quit keep
+waiting and offer Force Stop instead. A stop before `ready` skips the guest grace.
 
-Runner cancellation can follow STOP, owner input EOF, a signal or protocol failure.
-Each retained child receives TERM, then KILL if needed, with actual reap observation.
-The HVF helper treats TERM as a stop: it ends the run through its final report,
-which saves the UEFI vars and NVMe media (write-back ends with `F_FULLFSYNC`).
-Wait uncertainty suppresses further PID signalling; it does not abandon the child
-or media leases. Expired reap observation reports `cleanupUnconfirmed` and continues
-retaining ownership. Missing cleanup evidence blocks replacement and destructive
-library operations even after the wrapper exits. Terminal state publication also
-guards against a synchronous observer starting a replacement during that transition.
+To cancel, the runner sends each child TERM, then KILL if needed, and reaps it.
+The HVF helper treats TERM as a stop: it saves the UEFI vars and NVMe media (write-back ends with
+`F_FULLFSYNC`). If it ends any other way, the runner syncs the media itself before it lets go of the leases.
 
 Stop phases are `guestGrace`, `cancelling`, `awaitingRunnerExit`, `completed` and
-`unconfirmed`. The first failure remains sticky. The controller records when all
-final conditions were first observed, so a delayed callback cannot turn a missed
-deadline into success. Later valid cleanup can release the ownership fence while
-the original operation remains failed. Protocol corruption keeps proof invalid.
-The runner itself returns nonzero for cancellation; the app CLI can return zero
-for that cancellation only when its complete cleanup proof satisfies every condition.
+`unconfirmed`. The first failure stays: a clean end after a missed deadline frees the VM for a new start,
+but the stop is still reported as failed.
 
 ## Fixed bounds
 
@@ -154,10 +113,7 @@ for that cancellation only when its complete cleanup proof satisfies every condi
 | App ledger | Newest 256 finished operations per app instance; in-progress ones are always kept |
 | Guest grace / final observation | Up to 180 + 12 monotonic seconds; cancellation can shorten, never extend, the deadline |
 | CLI wait | One 210-second monotonic deadline including initial status; individual exchanges keep their 2-second bound |
-| Runner payload / event buffers | 8,192 bytes; Rust queue plus in-flight frame at most 32; Swift event buffer 32 |
-| Runner control input | At most 16 STOP frames, including duplicates |
-| Pipe I/O | 2-second HELLO, partial-frame, write and final-drain bounds; overflow or invalid framing fails closed |
-| Child cancellation | TERM grace (8 seconds for the HVF helper, which saves its media; 2 for swtpm) plus 2-second KILL/reap observation; uncertainty retains ownership afterward |
+| Child cancellation | TERM grace (8 seconds for the HVF helper, which saves its media; 2 for swtpm), then KILL |
 
 CLI transport retries preserve the target and admitted operation. A lost submit
 reply is queried before retrying the same unconfirmed admission ID. The wait never
@@ -167,10 +123,9 @@ falls back to an attached runtime or starts an owner. A late reply is not succes
 
 - Outer schemas: [control DTOs](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeControlProtocol.swift); request checks and routing: [router](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeRequestRouter.swift).
 - Admission and waiting: [start ledger](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeStartLedger.swift), [app router](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeAppControlRouter.swift), [operation ledger](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeStopLedger.swift), [CLI waiter](../../apps/macos/Sources/BridgeVMControl/NativeCLI/NativeCLIStopWaiter.swift).
-- Inner protocol: [golden payload index and hashes](../../tests/fixtures/owned-runtime-v1/index.json), [Rust codec](../../runners/hvf-runner/src/owned_protocol_codec.rs), [Swift codec](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedRuntimeCodec.swift), [lifecycle ledger](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedRuntimeLedger.swift).
-- Ownership implementation: [controller](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedRunController.swift), [guest append worker](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedGuestShutdown.swift), [retained child wait](../../crates/bridgevm-hvf-runtime/src/owned_child_wait.rs).
+- The app and its runner: [runner](../../runners/hvf-runner/src/launch_spec.rs), [its stdin](../../runners/hvf-runner/src/owner.rs), [channel](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedRuntimeChannel.swift), [controller](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedRunController.swift), [children](../../crates/bridgevm-hvf-runtime/src/owned_child.rs).
 - Boundary checks: [socket contracts](../../tests/integration/native-runtime-transport-contract.py), [start admission](../../apps/macos/Tests/BridgeVMControlTests/LibraryModelOwnedRuntimeStartTests.swift), [CLI waiting](../../apps/macos/Tests/BridgeVMControlTests/NativeCLIStopTests.swift).
-- Lifecycle checks: [controller faults and deadlines](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRuntimeControllerTests.swift), [retention](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRuntimeRetentionTests.swift), [actual runner pipe contracts](../../runners/hvf-runner/tests/owned_protocol.rs), [paired Rust/native CLI route](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRunnerCLITests.swift).
+- Lifecycle checks: [controller faults and deadlines](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRuntimeControllerTests.swift), [retention](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRuntimeRetentionTests.swift), [the runner through its pipes](../../runners/hvf-runner/tests/owned_run.rs), [paired Rust/native CLI route](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRunnerCLITests.swift).
 
 These tests use synthetic media and harmless child fixtures, including an actual
 runner/CLI route without App.main or a live VM. Source and passing deterministic

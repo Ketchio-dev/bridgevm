@@ -97,11 +97,11 @@ final class NativeRuntimeStartLedger {
         guard let controller = session?.ownedController, controller.identity == identity else {
             return make(.failed, failure: "Windows stopped before BridgeVM could confirm startup. Try starting it again.")
         }
-        if controller.ledger.ready, let child = controller.ledger.initialHelper, let target {
-            record.proof = .init(target: target, manifestSHA256: controller.ledger.manifestSHA256, helperPID: child.pid)
+        if controller.ready, let helper = controller.firstHelperPID, let target {
+            record.proof = .init(target: target, helperPID: helper)
             return make(.started)
         }
-        if controller.failure != nil || controller.runnerExit != nil || controller.ledger.complete != nil {
+        if controller.failure != nil || controller.runnerExit != nil || controller.completion != nil {
             return make(.failed, failure: session?.guiStartFailureText
                 ?? "Windows stopped before BridgeVM could confirm startup. Try starting it again.")
         }

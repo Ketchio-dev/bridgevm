@@ -27,13 +27,13 @@ final class NativeCLIStopTests: XCTestCase {
                 return Fixture.response(request, observation: Fixture.observation(request, id: canonical), disposition: .existing)
             }
             if requests.count == 2 {
-                return Fixture.response(request, observation: Fixture.observation(request, phase: .awaitingRunnerExit, proof: true))
+                return Fixture.response(request, observation: Fixture.observation(request, phase: .awaitingRunnerExit))
             }
             if requests.count == 3 {
                 return Fixture.response(request, observation: Fixture.observation(request,
-                    phase: .awaitingRunnerExit, proof: true, exit: true))
+                    phase: .awaitingRunnerExit, exit: true))
             }
-            return Fixture.response(request, observation: Fixture.observation(request, phase: .completed, proof: true, exit: true))
+            return Fixture.response(request, observation: Fixture.observation(request, phase: .completed, exit: true))
         }
         XCTAssertTrue(result.complete)
         XCTAssertEqual(requests.map(\.operation), [.stop, .stopStatus, .stopStatus, .stopStatus])
@@ -49,7 +49,7 @@ final class NativeCLIStopTests: XCTestCase {
             requests.append(request)
             if requests.count == 1 { throw NativeRuntimeError.transportFailure }
             if requests.count == 2 { return Fixture.response(request, refusal: .operationUnknown) }
-            return Fixture.response(request, observation: Fixture.observation(request, phase: .completed, proof: true, exit: true))
+            return Fixture.response(request, observation: Fixture.observation(request, phase: .completed, exit: true))
         }
         XCTAssertTrue(result.complete)
         XCTAssertEqual(requests.map(\.operation), [.stop, .stopStatus, .stop])
@@ -64,7 +64,7 @@ final class NativeCLIStopTests: XCTestCase {
                 if variant == "late" { time = 211 }
                 let phase: NativeRuntimeStopObservation.Phase = variant == "unconfirmed" ? .unconfirmed : variant == "late" ? .completed : .guestGrace
                 return Fixture.response(request, observation: Fixture.observation(request, phase: phase,
-                    proof: variant == "late", exit: variant == "late"))
+                    exit: variant == "late"))
             }
             XCTAssertFalse(result.complete, variant)
             XCTAssertNotNil(result.failure, variant)
@@ -77,7 +77,7 @@ final class NativeCLIStopTests: XCTestCase {
         let request = Fixture.request()
         func stop(_ phase: NativeRuntimeStopObservation.Phase, _ reason: String?) -> NativeCLIRuntimeStop {
             NativeCLIRuntimeStop(vmID: "vm", libraryPath: "/l", target: Fixture.target, operationID: request.operationID,
-                complete: reason == nil, observation: Fixture.observation(request, phase: phase, proof: true, exit: true),
+                complete: reason == nil, observation: Fixture.observation(request, phase: phase, exit: true),
                 unavailableReason: reason)
         }
         let stopped = stop(.completed, nil)
@@ -86,7 +86,7 @@ final class NativeCLIStopTests: XCTestCase {
         for value in [Fixture.token, request.operationID, NativeRuntimeControlCodec.scope, "\"processID\":123"] {
             XCTAssertTrue(json.contains(value), value)
         }
-        for failure in ["cleanupUnconfirmed", "channelFailed", "runnerExitedWithoutComplete", "deadlineExceeded"] {
+        for failure in ["cleanupFailed", "runnerExitedWithoutComplete", "deadlineExceeded"] {
             XCTAssertEqual(stop(.unconfirmed, failure).text, """
             Couldn’t confirm that vm stopped.
             Check the VM in BridgeVM, and choose Force Stop if it’s still running.

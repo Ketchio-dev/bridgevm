@@ -52,6 +52,5 @@ struct NativeRuntimeStartObservation: Codable, Equatable, Sendable {
 
 struct NativeRuntimeStartProof: Codable, Equatable, Sendable {
     let target: NativeRuntimeProcessObservation
-    let manifestSHA256: String
     let helperPID: Int32
 }

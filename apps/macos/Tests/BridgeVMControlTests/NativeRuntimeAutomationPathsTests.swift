@@ -38,9 +38,7 @@ final class NativeRuntimeAutomationPathsTests: XCTestCase {
             if expected == nil { XCTAssertNil(entry["standardAutomationPaths"], line: line) }
         }
         func retainController(_ config: HvfEngineConfig) {
-            session.ownedController = HvfOwnedRunController(identity: f.controller.identity, config: config,
-                process: f.process, manifestSHA256: String(repeating: "a", count: 64), channel: f.channel,
-                guestShutdown: HvfOwnedGuestShutdown(path: config.ctlFilePath))
+            session.ownedController = HvfOwnedRunController(f.spawn(config))
         }
         session.connectionState = .booting
         session.process = f.process
@@ -63,10 +61,10 @@ final class NativeRuntimeAutomationPathsTests: XCTestCase {
             try await check(false)
         }
         let controller = try XCTUnwrap(session.ownedController)
-        controller.receive(.message(try f.event("ready", sequence: 1)))
-        controller.receive(.message(try f.event("helper-started", sequence: 2)))
+        controller.receive(.ready)
+        controller.receive(.helperStarted(pid: 1235, generation: 0))
         try await check(false)
-        controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
+        controller.receive(.helperReaped)
         XCTAssertNil(controller.failure)
         try await check(false) // replacement helper not started yet
         session.connectionState = .stopping

@@ -45,7 +45,7 @@ enum NativeRuntimeControlContracts {
                 try Data().write(to: control.appendingPathComponent("admitted-" + request.operationID), options: .withoutOverwriting)
             }
             let observation = NativeRuntimeStopObservation(operationID: request.operationID, phase: .guestGrace,
-                acceptedUptime: 10, deadlineUptime: 202, supervisorComplete: nil, runnerExit: nil, failure: nil)
+                acceptedUptime: 10, deadlineUptime: 202, runnerExit: nil, failure: nil)
             return reply(request.operation == .stopStatus ? .status : known == nil ? .accepted : .existing,
                          observation: observation)
         }

@@ -26,9 +26,7 @@ final class NativeRuntimeGraphicsStatusTests: XCTestCase {
         let library = f.work.library(), session = try f.work.runtime(config, in: library)
         let identity = child.controller.identity
         session.ownedProcessIdentity = identity
-        session.ownedController = HvfOwnedRunController(identity: identity, config: session.config, process: child.process,
-            manifestSHA256: String(repeating: "a", count: 64), channel: child.channel,
-            guestShutdown: HvfOwnedGuestShutdown(path: session.config.ctlFilePath, queue: DispatchQueue(label: "3d-status")), now: { 100 })
+        session.ownedController = HvfOwnedRunController(child.spawn(session.config), now: { 100 })
         func status() throws -> NativeRuntimeSessionObservation {
             let value = try XCTUnwrap(library.runtimeObservations(slug: config.slug, requestedConfigurationIdentity: nil).first)
             return try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self,

@@ -43,9 +43,9 @@ final class HvfGuestPauseTests: XCTestCase {
             runToken: identity.token.uuidString, processID: identity.processID)
         let router = NativeRuntimeAppControlRouter(appInstanceID: target.appInstanceID, library: library,
             validateOwner: {}, retainedModel: { model })
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
-        f.controller.receive(.message(try f.event("helper-started", sequence: 2)))
-        f.controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
+        f.controller.receive(.ready)
+        f.controller.receive(.helperStarted(pid: 1235, generation: 0))
+        f.controller.receive(.helperReaped)
         XCTAssertTrue(f.process.isRunning)
         let request = NativeRuntimeControlTestSupport.request(.pause, target: target, vmID: config.slug)
         XCTAssertEqual(try router.handle(request, context: .init(deadline: NativeRuntimeTransport.now + 1)).refusal, .refused)
@@ -256,7 +256,7 @@ final class HvfGuestPauseTests: XCTestCase {
     func testStopWhilePausedResumesTheGuestFirst() throws {
         let f = try Owned(); defer { f.clean() }
         let session = bind(f)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         session.beginOwnedInputBoot()
         session.connectionState = .booting
         XCTAssertEqual(session.requestPause(), .requested)

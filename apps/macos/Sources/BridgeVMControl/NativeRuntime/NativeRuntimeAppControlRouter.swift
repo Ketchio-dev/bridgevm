@@ -49,7 +49,7 @@ final class NativeRuntimeAppControlRouter {
             return reply(NativeRuntimeStopRefused.notOwned.reason)
         }
         guard session.pauseAvailable, session.ownedController?.operation == nil,
-              session.ownedController?.ledger.helperRunning != false else {
+              session.ownedController.map({ $0.liveHelperGeneration != nil }) != false else {
             return reply("Wait until the VM is running in BridgeVM, then try again.")
         }
         // Check after the main actor hop and again at the write, under the channel lock.

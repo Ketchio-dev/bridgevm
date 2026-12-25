@@ -63,8 +63,7 @@ struct NativeRuntimeStopRefused: Error, Equatable, Sendable {
 
 /// The one stop-failure type, shared by the run controller and the wire.
 enum NativeRuntimeStopFailure: String, Codable, Sendable {
-    case protocolInvalid, channelFailed, cleanupUnconfirmed, deadlineExceeded
-    case runnerExitedWithoutComplete, cleanupFailed
+    case deadlineExceeded, runnerExitedWithoutComplete, cleanupFailed
 }
 
 struct NativeRuntimeStopObservation: Codable, Equatable, Sendable {
@@ -73,18 +72,6 @@ struct NativeRuntimeStopObservation: Codable, Equatable, Sendable {
     let phase: Phase
     let acceptedUptime: Double
     let deadlineUptime: Double
-    let supervisorComplete: NativeRuntimeCleanupObservation?
     let runnerExit: NativeRuntimeExitObservation?
     let failure: NativeRuntimeStopFailure?
-}
-
-struct NativeRuntimeCleanupObservation: Codable, Equatable, Sendable {
-    let operationID: String?
-    let helperSpawnedCount: UInt64
-    let helperReapedCount: UInt64
-    let swtpmSpawnedCount: UInt64
-    let swtpmReapedCount: UInt64
-    let mediaLeaseDisposition: String
-    let runtimeDirectoryDisposition: String
-    let failureCode: String?
 }

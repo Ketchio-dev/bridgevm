@@ -23,7 +23,7 @@ enum NativeRuntimeStartTestSupport {
         .init(operationID: request.operationID, phase: phase, target: target, proof: proof, failure: failure)
     }
     static func proof(target: NativeRuntimeProcessObservation = target) -> NativeRuntimeStartProof {
-        .init(target: target, manifestSHA256: String(repeating: "a", count: 64), helperPID: 456)
+        .init(target: target, helperPID: 456)
     }
     static func response(_ request: NativeRuntimeStartRequest, observation: NativeRuntimeStartObservation? = nil,
                          refusal: NativeRuntimeStartRefusal? = nil, reason: String? = nil,

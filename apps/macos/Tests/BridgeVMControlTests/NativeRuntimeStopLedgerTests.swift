@@ -31,12 +31,12 @@ final class NativeRuntimeStopLedgerTests: XCTestCase {
         let ledger = NativeRuntimeStopLedger(appInstanceID: Fixture.app, library: Fixture.library)
         let request = Fixture.request(), operation = ticket(request)
         _ = try ledger.process(request) { .accepted(operation) }
-        operation.update(phase: .unconfirmed, complete: nil, exit: nil, failure: .cleanupUnconfirmed)
+        operation.update(phase: .unconfirmed, exit: nil, failure: .cleanupFailed)
         let status = Fixture.request(.stopStatus, id: request.operationID)
         let retained = try ledger.process(status) { XCTFail("queried removed model"); return .refused(.notOwned) }
         XCTAssertEqual(retained.disposition, .status)
         XCTAssertEqual(retained.observation?.phase, .unconfirmed)
-        XCTAssertEqual(retained.observation?.failure, .cleanupUnconfirmed)
+        XCTAssertEqual(retained.observation?.failure, .cleanupFailed)
     }
 
     /// Every run has its own target, so a full ledger must not refuse stops after 256 runs.
@@ -50,7 +50,7 @@ final class NativeRuntimeStopLedgerTests: XCTestCase {
                 processID: 123))
             let operation = ticket(request)
             XCTAssertEqual(try ledger.process(request) { .accepted(operation) }.disposition, .accepted)
-            operation.update(phase: .completed, complete: nil, exit: nil, failure: nil)
+            operation.update(phase: .completed, exit: nil, failure: nil)
             requests.append(request)
         }
         let status = { (request: NativeRuntimeControlRequest) in

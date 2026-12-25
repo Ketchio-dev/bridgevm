@@ -14,8 +14,7 @@ extension HvfEngineSession {
         case let .owned(spawn):
             // Even a stale result owns a real process. Adopt it before publishing any failure.
             guiStartCleanupOnly = !admitted
-            let launched = HvfOwnedRuntimeLaunch.adopt(spawn)
-            let controller = launched.controller
+            let controller = HvfOwnedRunController(spawn)
             ownedController = controller; process = controller.process
             ownedProcessIdentity = controller.identity
             lastOwnedExit = nil; attachedToExistingProcess = false
@@ -26,7 +25,7 @@ extension HvfEngineSession {
                 self?.append(.unknown(message))
             }
             prepareGUIRuntimeObservation()
-            controller.activate(helloFrame: launched.helloFrame)
+            controller.activate(key: spawn.key)
             if beginGUIRuntimeObservation(ticket) {
                 outcome = .ownedLaunchAccepted(controller.identity)
             } else {
