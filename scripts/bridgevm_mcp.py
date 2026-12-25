@@ -98,8 +98,8 @@ TOOLS = {
                "has its default), readiness (what blocks a start), snapshots, installation.", {},
                {"about": {"type": "string", "enum": list(ABOUT)}}),
     "wait_guest": ((), "Wait until Guest Tools (Windows) or qemu-guest-agent (Linux) answers. Safe to call again.", {}, {}),
-    "windows": (("windows",), "See Windows without a screenshot: its windows, front first, and the controls of the front one (or of "
-                "window), with their type, name, value and at [x, y, width, height]. Passwords are never shown. complete:false: "
+    "windows": (("windows",), "See Windows without a screenshot: its windows, front first, and the controls of controlsWindow: the "
+                "front one, or window, with their type, name, value and at [x, y, width, height]. Passwords are never shown. complete:false: "
                 "some controls are missing. No useful controls: use bridgevm_screenshot.", {}, {
                     "window": WINDOW,
                     "waitForTitle": text(256, minLength=1, description="First wait until a window title contains this"),
@@ -123,8 +123,8 @@ TOOLS = {
                 {"frameId": FRAME, "action": {"type": "string", "enum": [
                     "click", "doubleclick", "rightclick", "middleclick", "move", "drag", "scroll"]}, "x": COORDINATE, "y": COORDINATE},
                 {"toX": COORDINATE, "toY": COORDINATE, "ticks": {"type": "integer", "minimum": -128, "maximum": 127}}),
-    "text": (("input",), "Type text into the focused field, even a single 7. Not for shortcuts.", {"text": text(65536, minLength=1)}, {}),
-    "key": (("input",), "Tap one key or shortcut: enter, tab, left, f5, ctrl+shift+left, win+r.",
+    "text": (("input",), "Type text into the focused field of the window in front, even a single 7. Not for shortcuts.", {"text": text(65536, minLength=1)}, {}),
+    "key": (("input",), "Tap one key or shortcut in the window in front: enter, tab, left, f5, ctrl+shift+left, win+r.",
             {"key": text(32, pattern=r"^[a-z0-9]+(\+[a-z0-9]+)*$")}, {}),
     "resize": (("input",), "Change the VM's display size now, in pixels.", {"width": SIZE, "height": SIZE}, {}),
     "exec": (("exec",), "Run a short script: PowerShell in Windows (about 2,990 characters), /bin/sh as root in Linux. It is logged.",
@@ -381,6 +381,8 @@ async def copy_file(options, command, args):
             return failure("The transfer folder has no such file. Ask the user to put it there.")
         return result(await vmctl(options, command, args, "--", source))
     name = re.split(r"[/\\]", args["guestPath"])[-1]
+    if os.path.lexists(Path(options.files, name)):
+        return failure("The transfer folder already has a file with this name. Ask the user to move it.")
     data = await vmctl(options, command, args, "--", args["guestPath"], Path(options.files, name))
     if data["ok"]:
         data["output"] = "Saved in the transfer folder."
@@ -545,7 +547,8 @@ async def serve(options):
         problem = best_match(Validator(tool.input_schema).iter_errors(args))
         if problem:
             where = ".".join(map(str, problem.path))
-            return failure(f"Nothing was sent. {where + ': ' if where else ''}{problem.message[:300]}")
+            message = problem.message if problem.validator != "pattern" else f"{problem.instance!r} is not in the form described for this tool."
+            return failure(f"Nothing was sent. {where + ': ' if where else ''}{message[:300]}")
         if name != "list":
             args.setdefault("vm", options.vm[0] if options.vm else None)
         if name in ("list", "status", "wait_guest") or (name == "screenshot" and "window" not in args):

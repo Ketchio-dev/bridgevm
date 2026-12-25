@@ -164,8 +164,8 @@ class Guest:
             raise ControlError("This VM doesn't use BridgeVM's own engine. Choose another ID from list.")
         self.linux = record.get("guestOS") == "linux"
         if self.linux and options.command not in LINUX_COMMANDS:
-            raise ControlError(f"{options.command} needs Guest Tools, which Linux VMs don't have. "
-                               "Use exec, put-file, get-file, screenshot, key, text, pointer or resize.")
+            raise ControlError(f"{options.command} is only for Windows: it needs Guest Tools. In Linux take a screenshot, "
+                               "then use the pointer, text or a key, or run a script with exec.")
         self.bundle = Path(record["bundlePath"])
         self.evidence = self.bundle / "logs/hvf"
         self.check()
@@ -454,18 +454,27 @@ def window_lines(rows):
     return lines
 
 
-def screen_state(guest, rows=None):
-    """The windows and the controls of the front one. The action before it stands even if this fails."""
+def screen_state(guest, rows=None, title=None):
+    """The windows, and the controls of controlsWindow: the front one, or the one with this title. The action before it stands even if this fails."""
     state = {}
     try:
         if rows is None:
             time.sleep(0.3)  # Many apps open a dialog just after they answer.
             rows = windows(guest)
         state["windows"] = rows
-        front = [f"{row['hwnd']}:{row['pid']}" for row in rows if row["foreground"] and not row["taskbar"]]
-        if len(front) != 1:
-            raise ControlError("No app window is in front, so no controls were read.")
-        state["controls"], state["complete"] = read_controls(guest, front[0])
+        shown = [row for row in rows if not row["taskbar"] and not row["minimized"]]
+        # Windows can open an app behind the others, or leave nothing active: then the topmost window counts.
+        front = (title and [row for row in shown if title.casefold() in row["title"].casefold()]
+                 or [row for row in shown if row["foreground"]] or [row for row in shown if row["title"]])
+        if not front:
+            raise ControlError("No app window is open, so no controls were read.")
+        # An app can put an invisible helper window in front of its real one.
+        real = [row for row in shown if row["pid"] == front[0]["pid"] and not row["popup"]] if front[0]["popup"] else []
+        for row in front[:1] + real[:1]:
+            state["controlsWindow"] = f"{row['hwnd']}:{row['pid']}"
+            state["controls"], state["complete"] = read_controls(guest, state["controlsWindow"])
+            if state["controls"]:
+                break
     except OPERATION_ERRORS as error:
         state["stateError"] = str(error) if isinstance(error, ControlError) else "Could not read the windows and controls."
     return state
@@ -474,7 +483,7 @@ def screen_state(guest, rows=None):
 def state_lines(state):
     lines = window_lines(state["windows"]) if "windows" in state else []
     if "controls" in state:
-        lines += control_lines(state["controls"], state["complete"])
+        lines += control_lines(state["controls"], state["complete"], state["controlsWindow"])
     return lines + ([state["stateError"]] if "stateError" in state else [])
 
 
@@ -498,9 +507,9 @@ def list_windows(guest, options):
             found, complete = read_controls(guest, options.target)
         except ControlError as error:
             return report(options, 1, error=str(error), windows=rows)
-        state = dict(windows=rows, controls=found, complete=complete)
+        state = dict(windows=rows, controlsWindow=options.target, controls=found, complete=complete)
     else:
-        state = screen_state(guest, rows)
+        state = screen_state(guest, rows, title)
     lines = state_lines(state)
     return report(options, 0, output=lines[0] if options.json else "\n".join(lines), **state)
 
@@ -519,7 +528,7 @@ def focus(guest, options):
         guest.send(command, action=True)
         while (line := guest.next_line().decode("utf-8", "replace").rstrip("\r")) != f"BVAGENT {command} -> OK WINRESTORE":
             if line.startswith((f"BVAGENT {command} -> ERR", f"BVAGENT CMD {command} exit=")):
-                return report(options, 1, error="Windows refused focus. Check the window and update Guest Tools.")
+                return report(options, 1, error="Windows kept another window in front. Click this one in a full screenshot, or answer its dialog first.")
         sent = True
         # SW_RESTORE is asynchronous. Only repeat the read, never the focus request.
         guest.deadline = min(guest.deadline, time.monotonic() + 3)
@@ -541,7 +550,7 @@ CONTROL_ERRORS = {
     "window": "The window is closed, minimized or belongs to another process. List the windows again.",
     "desktop": "Windows is locked or shows an administrator prompt. It needs the user.",
     "elevated": "Windows runs its desktop as administrator, so controls can't be read. Use screenshots.",
-    "timeout": "The app isn't responding. Wait, or check its window for a dialog.",
+    "timeout": "Windows or the app was too slow to answer. Wait a few seconds and try again, or use a screenshot.",
 }
 
 
@@ -572,8 +581,8 @@ def read_controls(guest, target):
         raise ControlError("Invalid control list. Check the window and update Guest Tools.") from None
 
 
-def control_lines(found, complete):
-    lines = [f"Windows controls: {len(found)}" + ("" if complete else " (partial: the app was slow or has more)")]
+def control_lines(found, complete, window):
+    lines = [f"Controls of {window}: {len(found)}" + ("" if complete else " (partial: the app was slow or has more)")]
     for c in found:
         shown = "password" if c.get("password") else repr(c["value"]) if "value" in c else ""
         lines.append(f"{c['type']}\t{c['name']!r}\t{c.get('automationId', '')!r}\t{'' if c['enabled'] else 'disabled'}\t"
@@ -703,6 +712,8 @@ def screenshot(guest, options):
         run, size, crop, window, digest = read_ref(options.after_change)
         guest.resume(run)
     elif options.window:
+        if guest.linux:
+            raise ControlError("Linux doesn't report its windows. Take a full screenshot or a crop.")
         crop = window_bounds(guest, window)
     elif options.crop:
         if not re.fullmatch(r"[0-9]{1,5}(?:,[0-9]{1,5}){3}", options.crop):
@@ -926,6 +937,11 @@ def key(guest, options):
         linux_send(guest, "KEY " + options.value)
         return report(options, 0, output=LINUX_SENT)
     code, output, _ = insert(guest, "KEYINPUT", options.value)
+    if "unsupported-key-input" in output:
+        return report(options, code, error="Windows can't be sent this key. Nothing was sent. Use lowercase names, for example enter, "
+                      "f5, ctrl+s or ctrl+shift+left, and text for characters.")
+    if code:
+        return report(options, code, error="The key isn't confirmed and wasn't repeated. Check Windows, and update Guest Tools.")
     return report(options, code, output=output)
 
 
