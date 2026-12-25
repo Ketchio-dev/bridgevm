@@ -30,6 +30,22 @@ final class HvfSavedDisplayRestoreTests: XCTestCase {
         }
     }
 
+    /// Until its first RESIZE, Windows keeps the firmware's display next to the virtio one, and Guest Tools refuses a
+    /// click on a screenshot. `bridgevm app start` opens no window that would send one.
+    func testAnAutomaticResolutionIsSentToAWindowlessVMWithTheDisplayDriver() throws {
+        for (driver, sent) in [(true, "RESIZE 1280x800\n"), (false, "")] {
+            let fixture = try HvfRuntimeKeyboardDraftFixture()
+            defer { fixture.remove() }
+            try fixture.withSession { session in
+                session.config.virtioGpu2d = driver
+                session.beginOwnedInputBoot()
+                try append("BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n", fixture)
+                session.poll()
+                XCTAssertEqual(String(decoding: (try? fixture.bytes(fixture.input)) ?? Data(), as: UTF8.self), sent)
+            }
+        }
+    }
+
     func testALaidOutRetinaWindowOverridesTheSavedBootResolution() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }

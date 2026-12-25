@@ -38,11 +38,13 @@ extension HvfEngineSession {
         if appendDisplayResize(size) { displayResize.didSend(size) } else { displayResize.sendFailed() }
     }
 
-    /// With no laid-out window, restore the saved pixel mode after each service start.
+    /// With no laid-out window, restore the saved pixel mode, or the VMM's own for Automatic, after each service start:
+    /// until its first RESIZE, Windows keeps the firmware's display as a second one next to the virtio display.
     /// Keep Windows' DPI until a window supplies its actual backing scale.
     private var savedDisplaySize: HvfDisplayResizeRequest.Size? {
         guard serviceStarted, !attachedToExistingProcess,
-              let mode = HvfGuestResolutionPicker.firmwareMode(config.guestResolution) else { return nil }
+              let mode = HvfGuestResolutionPicker.firmwareMode(config.guestResolution)
+                ?? (config.virtioGpu2d || config.virtioGpu3d ? "1280x800" : nil) else { return nil }
         let parts = mode.split(separator: "x")
         guard let width = Int(parts[0]), let height = Int(parts[1]) else { return nil }
         return .init(width: width, height: height)
