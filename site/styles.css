@@ -206,8 +206,6 @@ button { color: inherit; font: inherit; cursor: pointer; }
   text-decoration: none;
 }
 #download-details { font-size: 0.9rem; margin: 16px 0 0; }
-#download-details a { text-decoration-color: transparent; }
-#download-details a:hover { text-decoration-color: currentColor; }
 .send { display: none; }
 @media (hover: none) and (pointer: coarse) {
   .send { display: inline-flex; }
