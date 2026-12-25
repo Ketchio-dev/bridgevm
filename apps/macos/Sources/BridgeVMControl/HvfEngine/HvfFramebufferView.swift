@@ -570,6 +570,11 @@ final class FBLayerView: HvfFramebufferTextInput {
     private var holdsPhysicalKeys: Bool { crop == nil && session?.holdsPhysicalKeys == true }
 
     override func keyDown(with event: NSEvent) {
+        // 한/영 or かな, and 한자 or 英数: Linux composes text with its own input method, which these switch.
+        if session?.isLinuxGuest == true, let key = [0x68: "lang1", 0x66: "lang2"][event.keyCode] {
+            if !event.isARepeat { _ = session?.sendDisplayInput(.key(key)) }
+            return
+        }
         guard holdsPhysicalKeys, !event.modifierFlags.contains(.command),
               let action = HvfModifierChord.physicalName(keyCode: event.keyCode) else { return super.keyDown(with: event) }
         session?.holdPhysicalKey(action, keyCode: event.keyCode)
