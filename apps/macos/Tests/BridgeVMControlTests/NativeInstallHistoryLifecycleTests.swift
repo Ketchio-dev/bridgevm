@@ -13,11 +13,10 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
         let queue = HvfWindowsInstallPipelineQueue()
         defer { queue.discard() }
         let validator = HvfWindowsInstallValidationProbe(error: "Synthetic first-attempt failure")
-        let process = HvfWindowsInstallCancellationProcess(gate: .init(), holdProcess: false)
+        let process = HvfWindowsInstallCancellationProcess(gate: .init(), heldRequest: 0)
         let library = LibraryModel(rootURL: fixture.root, migrateLegacy: false, installSessionFactory: { plan in
             HvfWindowsInstallSession(plan: plan, validate: { validator.validate($0) }, schedule: queue.enqueue,
-                execution: HvfWindowsInstallExecution(process: process, verifySource: { _ in true },
-                    prepareMedia: { plan in
+                execution: HvfWindowsInstallExecution(process: process, prepareMedia: { plan in
                         try FileManager.default.createDirectory(atPath: plan.stagingDirectory,
                             withIntermediateDirectories: true)
                         try Data(repeating: 0x41, count: 4096).write(to: URL(fileURLWithPath: plan.stagingTargetPath))
@@ -64,7 +63,7 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
         XCTAssertEqual(running.operationID, failed.operationID)
         guard queue.jobs.count == 1 else { return XCTFail("Expected one synthetic pipeline job") }
         await queue.runNext()
-        XCTAssertEqual(process.requests, 1)
+        XCTAssertEqual(process.requests, 2)
         XCTAssertEqual(publishedStages.last, .done)
         XCTAssertEqual(session.stage, .done)
         XCTAssertFalse(session.isRunning)

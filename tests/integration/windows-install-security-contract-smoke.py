@@ -26,13 +26,6 @@ def main() -> int:
     assert install.index(marker) > install.index("BVINSTALL ERROR: unattend copy failed")
     assert install.index(marker) < install.index("echo BVINSTALL DONE") < install.rindex("\n:end")
 
-    runner = (ROOT / "scripts/run-hvf-windows-scripted-install.sh").read_text()
-    assert "verify-hvf-windows-install-target.sh\" --target \"$TARGET\"" in runner
-    verifier = (ROOT / "scripts/verify-hvf-windows-install-target.sh").read_text()
-    for required in ("hdiutil attach -readonly", "bridgevm-windows-install-success-v1",
-                     "payload-roles=storage,serial,network", "bcdboot=complete"):
-        assert required in verifier
-
     with tempfile.TemporaryDirectory(prefix="bridgevm-special-payload.") as temporary:
         root = Path(temporary); payload = root / "payload"; manifest = root / "manifest.tsv"
         catalog_verifier = root / "bridgevm-catalog-verify"

@@ -14,7 +14,10 @@ struct NewVMDraft {
     }
     var name = "Windows 11"
     var isoPath = ""
-    var drivers = CreateVMDriverSelection()
+    /// The user's own Windows drivers. Left empty, Create downloads them.
+    var driverFolder = ""
+    var driverManifest = ""
+    var showsOwnDrivers = false
     /// The disk to import; for Linux also an installer ISO, which gets a new, empty disk.
     var diskPath = "" { didSet { isInstallerISO = VMLibrary.isInstallerISO(diskPath) } }
     private(set) var isInstallerISO = false
@@ -47,11 +50,12 @@ struct NewVMDraft {
     /// Choices that write a new disk the user can size.
     var createsDisk: Bool { kind == .installWindows || kind == .linux && isInstallerISO }
 
-    /// What the form still needs, in the order it asks; nil when Create can run or the drivers are on their way.
+    /// What the form still needs, in the order it asks; nil when Create can run.
     var hint: String? {
         switch kind {
         case .installWindows where isoPath.isEmpty: return "Choose a Windows 11 Arm ISO to continue."
-        case .installWindows where !drivers.ready: return drivers.missingInputHint
+        case .installWindows where driverFolder.isEmpty != driverManifest.isEmpty:
+            return driverFolder.isEmpty ? "Choose the driver folder to continue." : "Choose the SHA-256 manifest to continue."
         case .importDisk where diskPath.isEmpty: return "Choose the Windows disk to continue."
         case .linux where diskPath.isEmpty: return "Choose a Linux installer ISO or disk to continue."
         default: break
@@ -65,7 +69,7 @@ struct NewVMDraft {
     }
 
     var ready: Bool {
-        hint == nil && VMLibrary.normalizedVMName(name) != nil && (kind != .installWindows || drivers.ready)
+        hint == nil && VMLibrary.normalizedVMName(name) != nil
     }
 
     /// Nil for a Windows installation, which has its own ISO check.

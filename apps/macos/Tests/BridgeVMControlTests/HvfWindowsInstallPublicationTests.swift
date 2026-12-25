@@ -19,7 +19,7 @@ final class HvfWindowsInstallPublicationTests: XCTestCase {
         try isoBytes.write(to: sourceISO)
         let outcome = VMLibrary.createWindowsHVFInstall(
             name: "Published Install", isoPath: sourceISO.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil,
+            drivers: .synthetic,
             storageDir: fixture.storage, libraryRoot: fixture.library, persist: true,
             publish: fixture.publishWithSyncFailure)
 
@@ -35,7 +35,6 @@ final class HvfWindowsInstallPublicationTests: XCTestCase {
         XCTAssertEqual(request.isoPath, managedISO.path)
         XCTAssertNotEqual(request.isoPath, sourceISO.path)
         XCTAssertEqual(request.diskGiB, 64)
-        XCTAssertEqual(request.isoSHA256, HvfWindowsInstallCacheIdentity.sha256File(sourceISO.path))
         XCTAssertEqual(try Data(contentsOf: managedISO), isoBytes)
         XCTAssertEqual(try Data(contentsOf: bundle.appendingPathComponent(HvfWindowsInstallRequest.fileName)), savedRequest)
         XCTAssertEqual(HvfWindowsInstallRequest.load(bundlePath: config.bundlePath), request)
@@ -51,7 +50,7 @@ final class HvfWindowsInstallPublicationTests: XCTestCase {
             try bytes.write(to: sourceISO)
             let outcome = VMLibrary.createWindowsHVFInstall(
                 name: "Refused Install", isoPath: sourceISO.path, diskGiB: 64,
-                injectViogpu3d: false, driverPackageDir: nil,
+                drivers: .synthetic,
                 storageDir: fixture.storage, libraryRoot: fixture.library,
                 publish: fixture.publishWithRenameRefusal)
             guard case .refused(let message)? = outcome else { return XCTFail("expected a refusal") }
@@ -69,7 +68,7 @@ final class HvfWindowsInstallPublicationTests: XCTestCase {
         try bytes.write(to: iso)
         guard case .created(let config)? = VMLibrary.createWindowsHVFInstall(
             name: "Committed Install", isoPath: iso.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil,
+            drivers: .synthetic,
             storageDir: fixture.storage, libraryRoot: fixture.library) else {
             return XCTFail("expected committed creation")
         }
@@ -88,7 +87,7 @@ final class HvfWindowsInstallPublicationTests: XCTestCase {
         try bytes.write(to: iso)
         guard case .created(let config)? = VMLibrary.createWindowsHVFInstall(
             name: "Prepared Install", isoPath: iso.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil,
+            drivers: .synthetic,
             libraryRoot: fixture.library, persist: false, publish: { _, _ in
                 XCTFail("persist false must not publish")
                 return .notPublished(CocoaError(.fileWriteUnknown))

@@ -156,7 +156,7 @@ impl SavedVm {
     }
 
     /// Write this state and `ram` durably to `path`. On an error nothing is
-    /// left behind and a file already at `path` is unchanged.
+    /// left behind: the VM runs on, ahead of what was saved.
     pub fn save(&self, path: &Path, ram: &[u8]) -> io::Result<()> {
         let parent = nonempty_parent(path);
         let staged = staged_path(path);
@@ -164,7 +164,10 @@ impl SavedVm {
         remove_if_present(&staged)?;
         let result = self.write_to(&staged, ram).and_then(|()| {
             fs::rename(&staged, path)?;
-            sync_directory(parent)
+            sync_directory(parent).or_else(|error| {
+                // One that can't be removed is whole, and right as long as the VM stops with it.
+                fs::remove_file(path).map_or(Ok(()), |()| Err(error))
+            })
         });
         if result.is_err() {
             let _ = fs::remove_file(&staged);

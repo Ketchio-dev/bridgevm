@@ -21,11 +21,10 @@ Its contract is:
 - the app does not enable Windows TESTSIGNING or weaken Secure Boot policy;
 - users bring their own licensed Windows 11 Arm ISO;
 - ISO installation also needs signed ARM64 storage, serial and network
-  drivers: **Download Drivers** fetches the pinned, Microsoft-signed Red Hat
-  virtio-win archive and refuses it unless its length and SHA-256 match, or
-  the user chooses a payload folder with an external SHA-256 manifest; either
-  way the payload is sealed into the VM bundle and is not redistributed in the
-  app;
+  drivers: the app fetches the pinned, Microsoft-signed Red Hat virtio-win
+  archive and refuses it unless its length and SHA-256 match, or the user
+  chooses a payload folder with an external SHA-256 manifest; the drivers are
+  not redistributed in the app;
 - after setup, the app installs the Microsoft-signed virtio-win display
   driver, which Windows downloads itself;
 - the Mac app is ad-hoc signed, not Developer ID signed or notarized;

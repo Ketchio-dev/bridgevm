@@ -85,7 +85,7 @@ enum HvfWindowsDriverPayloadFetch {
                 + [relative[2...].joined(separator: ",")]).joined(separator: "\t"))
         }
         for path in paths.sorted() {
-            guard let digest = HvfWindowsInstallCacheIdentity.sha256File(stagedPayload.appendingPathComponent(path).path) else {
+            guard let digest = FileSHA256.hex(stagedPayload.appendingPathComponent(path).path) else {
                 throw Failure(message: "Couldn’t read the extracted driver file at \(path).")
             }
             lines.append("file\t\(path)\t\(digest)")
@@ -118,7 +118,7 @@ enum HvfWindowsDriverPayloadFetch {
 
     private static func matchesPins(_ archive: URL, _ source: Source) -> Bool {
         let size = (try? archive.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-        return size == source.bytes && HvfWindowsInstallCacheIdentity.sha256File(archive.path) == source.sha256
+        return size == source.bytes && FileSHA256.hex(archive.path) == source.sha256
     }
 
     /// fedorapeople.org answers browser-like agents with an HTML bot check, hence the `BridgeVM`

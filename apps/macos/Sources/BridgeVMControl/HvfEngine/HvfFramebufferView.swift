@@ -96,6 +96,10 @@ final class FBLayerView: HvfFramebufferTextInput {
     // A drag out of Windows (HvfDragOut.swift): asked once per press, with the press's latest event.
     var dragOutTried = false
     var dragOutEvent: NSEvent?
+    /// Changes when the left button goes down or up: a late answer belongs to the press that asked.
+    var dragOutPress = 0
+    /// Tests replace it so that no drag starts on the Mac.
+    lazy var beginMacDrag: ([NSDraggingItem], NSEvent) -> Void = { [unowned self] in beginDraggingSession(with: $0, event: $1, source: self) }
     /// Whose display a drag is over (HvfSecondDisplay.otherDisplay).
     private weak var dragView: FBLayerView?
     /// Where a drag from an app window is while Windows has two displays (HvfAppWindowsController.pointer).
@@ -381,6 +385,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         window?.makeFirstResponder(self)
         pointerMoves.reset()
         dragOutTried = false
+        dragOutPress += 1
 
         guard let session, hasGuestSize else {
             return notePress(session == nil ? "no-session" : "no-guest-size")
@@ -414,6 +419,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func mouseUp(with event: NSEvent) {
+        dragOutPress += 1
         releasePointer(with: event, button: 0)
     }
 

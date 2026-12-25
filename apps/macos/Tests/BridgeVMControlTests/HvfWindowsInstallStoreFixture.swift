@@ -20,8 +20,7 @@ final class HvfWindowsInstallStoreFixture {
     }
 
     func save(_ config: VMConfig, diskGiB: Int = 64) throws {
-        let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path,
-            isoSHA256: String(repeating: "a", count: 64), diskGiB: diskGiB, injectViogpu3d: false)
+        let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path, diskGiB: diskGiB)
         XCTAssertTrue(request.save(bundlePath: config.bundlePath))
         XCTAssertTrue(VMLibrary.save(config, rootURL: root))
     }

@@ -1,8 +1,9 @@
 use super::*;
 use crate::media::WritableMedia;
-use crate::snapshot_pair::managed::{private_directory, stable_root};
+use crate::snapshot_pair::managed::stable_root;
 use crate::snapshot_pair::tests::Scratch;
 use crate::snapshot_pair::{create_snapshot, restore_snapshot};
+use std::os::unix::fs::DirBuilderExt;
 use std::process::Command;
 
 fn fixture(tag: &str) -> (Scratch, VirtBootMediaConfig, PathBuf) {
@@ -76,7 +77,10 @@ fn incomplete_store_initialization_fails_closed() {
     let (_s, mut media, _) = fixture("managed-runtime-incomplete");
     let disk = fs::canonicalize(&media.nvme_disk.as_ref().unwrap().path).unwrap();
     let vars = fs::canonicalize(&media.flash_vars.path).unwrap();
-    private_directory(&stable_root(&disk, &vars), true).unwrap();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(stable_root(&disk, &vars))
+        .unwrap();
     assert!(acquire(&mut media).is_err());
 }
 

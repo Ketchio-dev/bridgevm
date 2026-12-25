@@ -698,9 +698,7 @@
         "docs/windows-arm/evidence/a5-a6-a7-live-20260817.md",
         "docs/windows-arm/evidence/post-1.0-hardening-audit-20260820.md",
         "crates/bridgevm-hvf/examples/hvf_gic_boot_probe/hda_coreaudio.rs",
-        "crates/bridgevm-hvf/examples/hvf_gic_boot_probe/hda_coreaudio_stats.rs",
-        "scripts/audio-teardown-result.py",
-        "scripts/verify-audio-teardown-receipt.py"
+        "crates/bridgevm-hvf/examples/hvf_gic_boot_probe/hda_coreaudio_stats.rs"
       ]
     },
     {

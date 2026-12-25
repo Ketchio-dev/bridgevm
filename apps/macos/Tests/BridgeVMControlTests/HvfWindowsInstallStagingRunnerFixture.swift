@@ -43,12 +43,9 @@ enum HvfWindowsInstallStagingRunnerFixture {
               printf '%s=%s\\n' "$name" "${!name}"
             done
             [[ -f "$BRIDGEVM_NVME_DISK2" && ! -L "$BRIDGEVM_NVME_DISK2" && -f "$BRIDGEVM_AARCH64_UEFI_VARS" ]]
-            printf W | dd of="$BRIDGEVM_NVME_DISK2" bs=1 count=1 conv=notrunc 2>/dev/null
+            printf 'W\\0bridgevm-windows-install-success-v1\\r\\npayload-roles=storage,serial,network\\r\\nbcdboot=complete\\r\\n' |
+              dd of="$BRIDGEVM_NVME_DISK2" conv=notrunc 2>/dev/null
             printf P3 > "$BRIDGEVM_RAMFB_DUMP_DIR/frame 1.ppm"
-            """)
-        try executable(scripts.appendingPathComponent("verify-hvf-windows-install-target.sh"), """
-            [[ $# == 2 && "$1" == --target && -f "$2" && ! -L "$2" ]] || exit 1
-            printf 'verified %s\\n' "$2"
             """)
         try executable(tools.appendingPathComponent("codesign"), "echo '<key>com.apple.security.hypervisor</key>'")
         try executable(tools.appendingPathComponent("pgrep"), "exit 1")

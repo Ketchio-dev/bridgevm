@@ -89,6 +89,18 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
         XCTAssertEqual(rig.session.events.count, feed, "no picture in the activity feed")
     }
 
+    func testAnIconThatNeverComesIsAskedForThreeTimes() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        for _ in 1...5 {
+            try rig.log("BVAGENT WINCHANGED\n")
+            try rig.answer([("43", 0, 0, 640, 480, "Mail")], tokens: ["43": "min=1"])
+            try rig.log("BVAGENT CMD WINICON 43 exit=1\n| none\nBVAGENT END WINICON 43\n")
+        }
+        XCTAssertEqual(rig.agent.filter { $0 == "WINICON 43" }.count, 3)
+    }
+
     /// Windows, busy, could not list its windows once: the Mac windows stay and the next list is followed.
     func testOneFailedListKeepsTheMode() throws {
         let rig = try Rig(); defer { rig.clean() }

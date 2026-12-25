@@ -232,7 +232,7 @@ final class HvfDisplayResizeRequestTests: XCTestCase {
             XCTAssertEqual(try fixture.bytes(fixture.input), Data("RESIZE 1517x931\n".utf8))
 
             // Synthetic guest reboot: the recreated helper reads input.ctl from its end.
-            try appendLog(HvfGuestResetRecord.processRecreation + "\nBVAGENT READY host=draft-fixture t=3\n", fixture)
+            try appendLog(HvfGuestResetRecord.processRecreation + "\nBVINPUT open\nBVAGENT READY host=draft-fixture t=3\n", fixture)
             session.poll()
             XCTAssertEqual(try fixture.bytes(fixture.input), Data("RESIZE 1517x931\n".utf8))
             try appendLog("BVAGENT SERVICE start t=4\n", fixture)

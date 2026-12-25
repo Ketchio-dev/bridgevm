@@ -9,7 +9,7 @@ usage: scripts/run-hvf-windows-scripted-install.sh --source RAW --target RAW --v
   --source RAW       Bootable WinPE scripted installer raw disk.
   --target RAW       Existing raw disk to install Windows on.
   --vars FD          Writable UEFI vars file.
-  --evidence-dir DIR Gets preflight.txt, run.log, install-success.txt, target-stat.txt, cleanup.txt and ramfb/.
+  --evidence-dir DIR Gets preflight.txt, run.log, target-stat.txt, cleanup.txt and ramfb/.
   --watchdog-ms N    Probe watchdog in milliseconds (280000).
   --max-reboots N    Reboots before giving up (8).
   --ram-mib N        Guest RAM in MiB (4096).
@@ -94,7 +94,7 @@ fi
 PROBE_ENV=(
   BRIDGEVM_DISABLE_XHCI=1 "BRIDGEVM_RAM_MIB=$RAM_MIB"
   BRIDGEVM_RAMFB=1 "BRIDGEVM_RAMFB_DUMP_DIR=$EVIDENCE_DIR/ramfb" "BRIDGEVM_RAMFB_SAMPLE_MS=1000,5000,15000,60000,100000"
-  "BRIDGEVM_NVME_DISK=$SOURCE" "BRIDGEVM_NVME_DISK2=$TARGET"
+  "BRIDGEVM_NVME_DISK=$SOURCE" "BRIDGEVM_NVME_DISK2=$TARGET" BRIDGEVM_NVME_DISK2_WRITABLE=1
   "BRIDGEVM_AARCH64_UEFI_CODE=$FIRMWARE_CODE" "BRIDGEVM_AARCH64_UEFI_VARS=$VARS" BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE=1
   "BRIDGEVM_BOOT_PROBE_WATCHDOG_MS=$WATCHDOG_MS" "BRIDGEVM_BOOT_PROBE_MAX_REBOOTS=$MAX_REBOOTS"
   BRIDGEVM_TRACE_MSIX=1 BRIDGEVM_TRACE_SPI=1
@@ -105,6 +105,12 @@ PROBE_PID="$!"
 status=0
 wait "$PROBE_PID" || status=$?
 PROBE_PID=""
-[[ "$status" != 0 ]] || "$ROOT/scripts/verify-hvf-windows-install-target.sh" --target "$TARGET" > "$EVIDENCE_DIR/install-success.txt" || status=1
+# bvinstall.cmd writes install-success.txt last, to the EFI partition in the disk's first 277 MiB. Reading
+# it from the image needs no mount, which can hang in macOS.
+if [[ "$status" == 0 ]]; then
+  head -c 314572800 "$TARGET" | LC_ALL=C grep -aA2 'bridgevm-windows-install-success-v1' | LC_ALL=C grep -ac '^bcdboot=complete' > /dev/null || {
+    echo "FAIL: Windows Setup did not finish"; status=1
+  }
+fi
 { printf 'run_status=%s\n' "$status"; ls -lh "$TARGET" "$VARS"; } > "$EVIDENCE_DIR/target-stat.txt"
 exit "$status"

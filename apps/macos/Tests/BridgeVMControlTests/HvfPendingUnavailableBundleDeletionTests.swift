@@ -152,7 +152,7 @@ final class HvfPendingUnavailableBundleDeletionTests: XCTestCase {
     func testStaleManagedPendingSiblingStillRefuses() throws {
         let f = try HvfPendingDeletionFixture()
         _ = try XCTUnwrap(VMLibrary.createWindowsHVFInstall(name: "Sibling", isoPath: f.iso.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil, libraryRoot: f.library))
+            drivers: .synthetic, libraryRoot: f.library))
         var sibling = try NativeLibraryReader.readConfig(rootURL: f.library, id: "sibling")
         sibling.bundlePath = f.root.appendingPathComponent("old-home/sibling/bundle.vmbridge").path
         try JSONEncoder().encode(sibling).write(to: f.library.appendingPathComponent("sibling/vm.json"))
@@ -163,7 +163,7 @@ final class HvfPendingUnavailableBundleDeletionTests: XCTestCase {
 
     private func createExternalSibling(in f: HvfPendingDeletionFixture) throws -> VMConfig {
         _ = try XCTUnwrap(VMLibrary.createWindowsHVFInstall(name: "Sibling", isoPath: f.iso.path,
-            diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil,
+            diskGiB: 64, drivers: .synthetic,
             storageDir: f.root.appendingPathComponent("sibling-external"), libraryRoot: f.library))
         return try NativeLibraryReader.readConfig(rootURL: f.library, id: "sibling")
     }

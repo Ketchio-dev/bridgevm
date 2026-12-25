@@ -50,7 +50,7 @@ extension HvfEngineSession {
     func insertDisc(_ url: URL) -> String? {
         guard !url.path.contains(where: \.isNewline) else { return "Rename the disc image so its path has no line break, then try again." }
         guard discAvailable, appendVMMControl("DISC insert \(url.path)") else { return "Start Windows before you insert a disc image." }
-        chosenDisc = url.path
+        askedDiscs.insert(url.path)
         return nil
     }
 
@@ -64,12 +64,14 @@ extension HvfEngineSession {
     func discReported(_ line: String) {
         if line.hasPrefix("BVDISC inserted: ") {
             disc = String(line.dropFirst("BVDISC inserted: ".count))
+            if askedDiscs.contains(disc ?? "") { chosenDisc = disc }
             mountDisc()
         } else if line.hasPrefix("BVDISC failed: ") {
             if disc == nil { chosenDisc = nil }
             discNotice = "BridgeVM couldn’t read that disc image. Check that the file is an ISO and its drive is connected."
         } else if line.hasPrefix("BVDISC ejected") {
             disc = nil
+            chosenDisc = nil
             discNotice = nil
         }
     }
@@ -89,11 +91,10 @@ extension HvfEngineSession {
         }
     }
 
-    /// At a Guest Tools start. A Windows restart starts a new VM process with an empty drive, so the disc the
-    /// user chose here goes back in; a path is never taken from the log for that.
+    /// A Windows restart starts a new VM process with an empty drive. Once it reads input.ctl, the disc the user chose
+    /// here goes back in; a path is never taken from the log for that.
     func restoreDisc() {
-        if disc != nil { mountDisc() }
-        else if let chosenDisc { _ = appendVMMControl("DISC insert \(chosenDisc)") }
+        if disc == nil, let chosenDisc { _ = appendVMMControl("DISC insert \(chosenDisc)") }
     }
 }
 

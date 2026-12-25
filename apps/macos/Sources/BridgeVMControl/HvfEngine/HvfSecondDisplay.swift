@@ -18,6 +18,7 @@ enum HvfGuestDisplay: CaseIterable {
 @MainActor
 final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     static let readyMarker = "display2"
+    private static let windowSize = CGSize(width: 1280, height: 800)
     static func advertised(_ ready: String) -> Bool { ready.split(separator: " ").contains { $0 == readyMarker } }
 
     private unowned let session: HvfEngineSession
@@ -81,9 +82,11 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         flushResize()
     }
 
-    /// The device reports the size, then the agent has Windows take it, and its scale.
+    /// The device reports the size, then the agent has Windows take it, and its scale. Windows can have the display off its
+    /// desktop, and only the agent puts it back, when a size comes: at its start one goes out without a window too.
     func flushResize() {
-        guard available, let size = resize.take(at: ProcessInfo.processInfo.systemUptime) else { return }
+        let first = HvfDisplayResizeRequest.size(for: .init(points: Self.windowSize, scale: 1), retina: session.config.retinaResizeSetting)
+        guard available, let size = resize.take(at: ProcessInfo.processInfo.systemUptime, fallback: first) else { return }
         let sent = session.appendVMMControl("RESIZE2 \(size.width)x\(size.height)")
             && session.sendCtl("DISPLAY2 \(size.width) \(size.height)" + (size.scale.map { " \($0)" } ?? ""))
         if sent { resize.didSend(size) } else { resize.sendFailed() }
@@ -92,7 +95,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     private var frameName: String { HvfDisplayWindowPlacement(config: session.config).secondFrameName }
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.windowSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = session.displayTitle + " – Display 2"
         window.isReleasedWhenClosed = false

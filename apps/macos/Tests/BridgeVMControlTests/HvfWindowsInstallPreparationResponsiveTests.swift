@@ -21,10 +21,9 @@ final class HvfWindowsInstallPreparationResponsiveTests: XCTestCase {
         let plan = HvfWindowsInstallTestSupport.plan()
         defer { try? FileManager.default.removeItem(at: plan.repoRoot) }
         try FileManager.default.createDirectory(atPath: plan.bundlePath + "/metadata", withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: URL(fileURLWithPath: plan.sourceImagePath).deletingLastPathComponent(), withIntermediateDirectories: true)
-        let process = HvfWindowsInstallCancellationProcess(gate: HvfWindowsInstallCancellationGate(), holdProcess: false)
-        let execution = HvfWindowsInstallExecution(process: process, verifySource: { _ in true },
-            prepareMedia: { plan in
+        try FileManager.default.createDirectory(at: plan.files.setupDisk.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let process = HvfWindowsInstallCancellationProcess(gate: HvfWindowsInstallCancellationGate(), heldRequest: 0)
+        let execution = HvfWindowsInstallExecution(process: process, prepareMedia: { plan in
                 try FileManager.default.createDirectory(atPath: plan.stagingDirectory, withIntermediateDirectories: true)
                 try Data("prepared".utf8).write(to: URL(fileURLWithPath: plan.stagingVarsPath))
             }, finalize: { _ in XCTFail("refused preparation must not finalize") })
@@ -33,7 +32,7 @@ final class HvfWindowsInstallPreparationResponsiveTests: XCTestCase {
         session.continuationAdmission = { "VM 등록 정보가 변경되었습니다." }
         await session.run()
         XCTAssertEqual(session.stage, .failed("VM 등록 정보가 변경되었습니다."))
-        XCTAssertEqual(process.requests, 0)
+        XCTAssertEqual(process.requests, 1, "the setup disk, not the install")
         XCTAssertFalse(FileManager.default.fileExists(atPath: plan.stagingVarsPath))
     }
 
@@ -41,12 +40,11 @@ final class HvfWindowsInstallPreparationResponsiveTests: XCTestCase {
         let plan = HvfWindowsInstallTestSupport.plan()
         defer { try? FileManager.default.removeItem(at: plan.repoRoot) }
         try FileManager.default.createDirectory(atPath: plan.bundlePath + "/metadata", withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: URL(fileURLWithPath: plan.sourceImagePath).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: plan.files.setupDisk.deletingLastPathComponent(), withIntermediateDirectories: true)
         let gate = Gate()
         let processGate = HvfWindowsInstallCancellationGate()
-        let process = HvfWindowsInstallCancellationProcess(gate: processGate, holdProcess: false)
-        let execution = HvfWindowsInstallExecution(process: process, verifySource: { _ in true },
-            prepareMedia: { plan in try await Task.detached { try gate.prepare(plan) }.value }, finalize: { _ in XCTFail("cancelled preparation must not finalize") })
+        let process = HvfWindowsInstallCancellationProcess(gate: processGate, heldRequest: 0)
+        let execution = HvfWindowsInstallExecution(process: process, prepareMedia: { plan in try await Task.detached { try gate.prepare(plan) }.value }, finalize: { _ in XCTFail("cancelled preparation must not finalize") })
         let session = HvfWindowsInstallSession(plan: plan, execution: execution)
         session.attemptActive = true
         let work = Task { await session.run() }

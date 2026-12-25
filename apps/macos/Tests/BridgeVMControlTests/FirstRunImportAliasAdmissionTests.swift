@@ -53,7 +53,7 @@ final class FirstRunImportAliasAdmissionTests: XCTestCase {
 
         init(_ url: URL) throws {
             identity = try Identity(url)
-            hash = try XCTUnwrap(HvfWindowsInstallCacheIdentity.sha256File(url.path))
+            hash = try XCTUnwrap(FileSHA256.hex(url.path))
         }
     }
 

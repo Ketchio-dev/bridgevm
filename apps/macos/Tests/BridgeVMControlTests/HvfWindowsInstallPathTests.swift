@@ -12,14 +12,13 @@ final class HvfWindowsInstallPathTests: XCTestCase {
         let library = temp.appendingPathComponent("Application Support/BridgeVM/vms")
         let plan = HvfWindowsInstallPlan(
             repoRoot: URL(fileURLWithPath: "/repo"), libraryRoot: library,
-            bundlePath: temp.appendingPathComponent("bundle").path, slug: "plain",
+            bundlePath: library.appendingPathComponent("plain/bundle.vmbridge").path, slug: "plain",
             request: HvfWindowsInstallRequest(
-                isoPath: iso.path, diskGiB: 64,
-                injectViogpu3d: false, driverPackageDir: nil))
+                isoPath: iso.path, diskGiB: 64))
         let source = plan.sourceBuildCommand()
         XCTAssertEqual(source.environment["ISO"], iso.path)
-        XCTAssertEqual(source.environment["OUT"], plan.sourceImagePath)
-        XCTAssertTrue(plan.sourceImagePath.contains("Application Support"))
+        XCTAssertEqual(source.environment["OUT"], plan.files.setupDisk.path)
+        XCTAssertTrue(plan.files.setupDisk.path.contains("Application Support"))
         XCTAssertEqual(source.arguments,
                        ["/bin/bash", "scripts/build-hvf-windows-scripted-source.sh"])
     }
