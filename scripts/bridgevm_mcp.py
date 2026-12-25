@@ -227,7 +227,7 @@ def running(report):
     state = ("suspending" if session.get("suspending") else "paused" if session.get("paused") else
              "starting" if session.get("pendingStart") else
              "running" if session["connectionState"] in ("booting", "connected") else session["connectionState"])
-    data = dict(state=state, guestReady=state == "running" and session.get("guestServiceStarted") is True)
+    data = dict(state=state, guestReady=state in ("running", "stopping") and session.get("guestServiceStarted") is True)
     if state == "starting":
         return data
     if len(live) > 1 or session["ownership"] != "owned":
@@ -560,10 +560,13 @@ async def serve(options):
             args.setdefault("vm", options.vm[0] if options.vm else None)
         if name in ("list", "status", "wait_guest") or (name == "screenshot" and "window" not in args):
             return await dispatch(name, args)
+        # While a stop waits, the user may have to close the app that blocks it, or agree to force it.
+        if args.get("action") == "stop" and args.get("force"):
+            return await dispatch(name, args)
         if args.get("action") == "stop" and not stopping.locked():
             async with stopping:
                 return await dispatch(name, args)
-        if lock.locked() or stopping.locked():
+        if lock.locked() or args.get("action") == "stop":
             return failure("Another command is running. Nothing was sent: wait for its result, then try again.")
         async with lock:
             return await dispatch(name, args)

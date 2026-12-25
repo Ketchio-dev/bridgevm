@@ -112,11 +112,13 @@ extension HvfEngineSession {
         return true
     }
 
+    var beingSuspended: String { guestText("Windows is being suspended. Start it again when that finishes.") }
+
     func requestResume(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
         switch pause {
         case .running: return .refused("The VM is already running.")
         case .resuming: return .requested
-        case .suspending: return .refused(guestText("Windows is being suspended. Start it again when that finishes."))
+        case .suspending: return .refused(beingSuspended)
         case .pausing, .paused:
             guard appendRunControl(Self.resumeCommand, admit: admit) else {
                 return .refused("Couldn’t send the resume request to the VM.")

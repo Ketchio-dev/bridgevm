@@ -177,6 +177,7 @@ sys.exit(1)
                  ([dict(owned, lastOwnedExit=dict(exited, process=older))], up),
                  ([dict(stopped, lastOwnedExit=exited), owned], up),
                  ([dict(owned, connectionState="booting", guestServiceStarted=False)], dict(up, guestReady=False)),
+                 ([dict(owned, connectionState="stopping")], dict(up, state="stopping")),
                  ([dict(owned, paused=True)], dict(up, state="paused", guestReady=False)),
                  ([dict(owned, paused=True, suspending=True)], dict(up, state="suspending", guestReady=False)))
         app = self.fixture.bridgevm
@@ -676,6 +677,33 @@ else:
             async with asyncio.timeout(5):
                 while not (root / "cancelled").is_file():
                     await asyncio.sleep(.02)
+
+    async def test_a_waiting_stop_leaves_the_other_tools_and_force_usable(self):
+        program = self.fixture.bridgevm.read_text()
+        first, _, rest = program.partition("\n")
+        self.fixture.bridgevm.write_text(first + r'''
+import json, sys, time
+from pathlib import Path
+root = Path(__file__).parent
+if 'stop' in sys.argv:
+    if '--force' in sys.argv:
+        (root / 'forced').touch()
+    else:
+        (root / 'waiting').touch()
+        while not (root / 'forced').exists():
+            time.sleep(.02)
+    print(json.dumps(dict(schema='bridgevm.app-stop.v2', complete=True, vmID=sys.argv[3])))
+    sys.exit()
+''' + rest)
+        async with self.client("--vm", self.vm, "--allow", "stop", "input") as client:
+            pending = asyncio.create_task(self.call(client, "power", action="stop"))
+            async with asyncio.timeout(5):
+                while not self.fixture.bridgevm.with_name("waiting").is_file():
+                    await asyncio.sleep(.02)
+            await self.call(client, "key", key="enter")
+            self.assertIn("Another command", (await self.call(client, "power", action="stop", error=True))["error"])
+            await self.call(client, "power", action="stop", force=True)
+            await pending
 
     async def test_configured_ids_use_the_native_list_spelling_but_calls_must_be_exact(self):
         decomposed = unicodedata.normalize("NFD", self.vm)

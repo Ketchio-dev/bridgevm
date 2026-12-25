@@ -76,6 +76,10 @@ final class NativeRuntimeAppHandlers {
     }
 
     private func stop(_ vmID: String, _ run: NativeRuntimeProcessObservation, force: Bool) -> NativeRuntimeReply<NativeRuntimeStopObservation> {
+        // The run ends once the VM is saved, which is not a shutdown.
+        if !force, let session = library()?.runningSession(vmID: vmID, run: run), session.pause == .suspending {
+            return .init(reason: session.beingSuspended)
+        }
         if let known = stops[vmID], NativeRuntimeProcessObservation(known.target) == run {
             library()?.runningSession(vmID: vmID, run: run)?.continueStop(force: force)
             return .init(observation: .init(known.observation))
