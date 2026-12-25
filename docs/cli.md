@@ -123,7 +123,8 @@ bridgevm app install-status dev-vm
 ```
 
 The first command downloads the Microsoft-signed Windows drivers (about 95 MB, once) and prints the
-ID. The ISO must be a file, not a link, and is copied into the VM. The
+ID. The ISO must be a file, not a link, and is copied into the VM. An ISO with more than one
+edition installs its first, usually Home; `--edition "Windows 11 Pro"` picks another. The
 installation runs in the app and continues if you close the terminal. When it is done, start the
 VM and finish Windows setup in its window.
 

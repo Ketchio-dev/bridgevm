@@ -8,7 +8,6 @@ extension HvfWindowsInstallPlan {
         "scripts/win-assets/autounattend.xml",
         "scripts/win-assets/bvinstall.cmd",
         "scripts/win-assets/bvdiskpart.txt",
-        "helpers/bv-file-compare.exe",
         "scripts/win-assets/unattend.xml",
         "helpers/bridgevm-catalog-verify",
     ] + HvfWindowsAgentAssets.requiredPaths

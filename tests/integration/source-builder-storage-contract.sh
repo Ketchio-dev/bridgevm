@@ -34,6 +34,7 @@ case "$1" in
       mkdir -p "$mountpoint/sources" "$mountpoint/efi/boot"
       : > "$mountpoint/sources/install.wim"
       : > "$mountpoint/sources/boot.wim"
+      echo theirs > "$mountpoint/autounattend.xml"; chmod 444 "$mountpoint/autounattend.xml"
       : > "$mountpoint/efi/boot/boot${BRIDGEVM_ISO_ARCH:-aa64}.efi"
       printf '/dev/disk-iso\t%s\n' "$mountpoint"
     elif [[ -n "$mountpoint" ]]; then
@@ -78,11 +79,10 @@ source_path="${@: -2:1}"; destination="${@: -1}"
 cp -R "$source_path/." "$destination/"
 rm -f "$destination/sources/install.wim"
 MOCK
-chmod 755 "$FAKE/"*; : > "$TMP/bv-file-compare.exe"
+chmod 755 "$FAKE/"*
 build_source() {
 BRIDGEVM_TEST_OUTPUT="$TMP/output" BRIDGEVM_HDIUTIL_LOG="$TMP/$1.log" BRIDGEVM_FAIL_ATTACH="$2" \
 ISO="$TMP/windows.iso" ASSETS="$TMP/assets" OUT="$TMP/output/source.raw" \
-WINDOWS_FILE_COMPARE="$TMP/bv-file-compare.exe" \
 WINDOWS_GUEST_PAYLOAD_DIR="$TMP/payload" WINDOWS_GUEST_PAYLOAD_MANIFEST="$TMP/payload.tsv" WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER="$CATALOG_VERIFIER" \
 TMPDIR="$TMP" PATH="$FAKE:/usr/bin:/bin:/usr/sbin:/sbin" \
   "$ROOT/scripts/build-hvf-windows-scripted-source.sh" >/dev/null

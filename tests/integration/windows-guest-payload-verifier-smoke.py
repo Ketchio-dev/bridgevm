@@ -114,12 +114,10 @@ def main() -> int:
         require_block(missing, "guest-payload-missing")
 
         iso = root / "windows.iso"; iso.write_bytes(b"synthetic ISO")
-        comparator = root / "bv-file-compare.exe"; comparator.write_bytes(b"synthetic PE")
         source_output = root / "must-not-exist.raw"
         build_environment = {
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "ISO": str(iso),
             "ASSETS": str(ASSETS), "OUT": str(source_output),
-            "WINDOWS_FILE_COMPARE": str(comparator),
             "WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER": str(verifier),
         }
         source = subprocess.run(

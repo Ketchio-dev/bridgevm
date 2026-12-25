@@ -59,7 +59,7 @@ jobs:
 
       - name: Install packaging dependencies
         run: |
-          brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers openssl@3 zig
+          brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers openssl@3
           python3 -m pip install --break-system-packages pyyaml==6.0.5
 
       - name: Install the pinned TPM packaging runtime

@@ -473,7 +473,7 @@ first.
 ### Prepare the native dependencies
 
 - Install the Homebrew packages `meson`, `ninja`, `pkgconf`, `libepoxy`,
-  `molten-vk`, `vulkan-loader`, `vulkan-headers`, `openssl@3` and `zig`. Ensure
+  `molten-vk`, `vulkan-loader`, `vulkan-headers` and `openssl@3`. Ensure
   the `python3` on your PATH can import PyYAML (`python3 -c 'import yaml'`). The
   [3D host stack build script](../scripts/build-3d-host-stack.sh) checks its
   inputs before fetching and building its pinned renderer.
