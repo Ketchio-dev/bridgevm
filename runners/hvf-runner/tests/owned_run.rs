@@ -42,6 +42,7 @@ impl Run {
             .arg("--owned-runtime-stdio")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         Self { root, runner }
@@ -59,12 +60,13 @@ impl Run {
         }
     }
 
-    /// The names of the events, with the failure of `complete`.
+    /// The names of the events, with the failure of `complete`, which is the runner's too.
     fn finish(mut self) -> Vec<String> {
         let mut output = String::new();
         let mut stdout = self.runner.stdout.take().unwrap();
         stdout.read_to_string(&mut output).unwrap();
-        assert!(self.runner.wait().unwrap().success());
+        let failed = !output.contains(r#"{"failure":null}"#);
+        assert_eq!(self.runner.wait().unwrap().success(), !failed);
         let checked = command(&self.root).output().unwrap();
         assert!(checked.status.success(), "the media is free again");
         std::fs::remove_dir_all(&self.root).unwrap();
@@ -104,7 +106,8 @@ fn when_the_app_is_gone_windows_shuts_itself_down() {
          until grep -q POWERBUTTON \"$1/evidence/input.ctl\"; do sleep 0.05; done; sleep 0.3",
     );
     run.wait_for("up", "up\n");
-    drop(run.runner.stdin.take());
+    // All of its pipes to the app close.
+    drop((run.runner.stdin.take(), run.runner.stderr.take()));
     run.wait_for("evidence/input.ctl", "RESUME\nPOWERBUTTON\n");
     assert!(!run.root.join("term").exists());
     assert_eq!(run.finish(), ONE_HELPER);

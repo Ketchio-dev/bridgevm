@@ -76,7 +76,9 @@ impl Owner {
                 file.write_all(b"RESUME\nPOWERBUTTON\n")
             });
         self.pressed_at.set(Some(now));
-        eprintln!("the app is gone; pressed the guest's power button: {pressed:?}");
+        bridgevm_hvf_runtime::report(format_args!(
+            "the app is gone; pressed the guest's power button: {pressed:?}"
+        ));
         pressed.is_err()
     }
 }

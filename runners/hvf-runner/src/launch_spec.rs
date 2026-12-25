@@ -5,7 +5,8 @@
 
 use anyhow::{Context, Result};
 use bridgevm_hvf_runtime::{
-    prepare, run_prepared_vm, start_swtpm, HelperEvent, LaunchManifest, PreparedVm, VtpmConfig,
+    prepare, report, run_prepared_vm, start_swtpm, HelperEvent, LaunchManifest, PreparedVm,
+    VtpmConfig,
 };
 use std::fs::File;
 use std::io::Read;
@@ -63,7 +64,7 @@ pub(crate) fn run_launch_spec(spec: &str, args: &crate::Args) -> Result<()> {
     owner::watch(input);
     let failure = match prepare(manifest, "hvf-runner --owned-runtime-stdio") {
         Err(error) => {
-            eprintln!("launch refused: {error}");
+            report(format_args!("launch refused: {error}"));
             Some("mediaAdmissionFailed")
         }
         Ok(prepared) => {
@@ -72,7 +73,8 @@ pub(crate) fn run_launch_spec(spec: &str, args: &crate::Args) -> Result<()> {
         }
     };
     emit(Event::Complete { failure });
-    Ok(())
+    // The app shows how its last run ended.
+    failure.map_or(Ok(()), |failure| Err(anyhow::anyhow!(failure)))
 }
 
 /// Runs swtpm and the helper for one VM; both are gone when it returns.
@@ -130,7 +132,7 @@ fn run_vm(
     })();
     discard_rollback(rollback, suspend_state);
     let error = result.err()?;
-    eprintln!("runtime failed: {error:#}");
+    report(format_args!("runtime failed: {error:#}"));
     (!owner.cancels()).then_some(failure)
 }
 
