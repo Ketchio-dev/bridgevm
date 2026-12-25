@@ -21,7 +21,7 @@ struct HvfRestartControl<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            content(session.vmmControlAvailable && !session.runtimeStartupWorkerPending) { press() }
+            content(session.pauseAvailable) { press() }
             if let text = session.restartRequest?.kind.message(linux: session.isLinuxGuest) ?? session.restartNotice ?? resultMessage {
                 Text(text).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -101,7 +101,7 @@ struct HvfRestartMenuItem: View {
     @ObservedObject var session: HvfEngineSession
 
     var body: some View {
-        if session.vmmControlAvailable, !session.runtimeStartupWorkerPending {
+        if session.pauseAvailable {
             Button("Restart", systemImage: "arrow.counterclockwise") {
                 session.restartFromMenu(tell: HvfPauseControl<EmptyView>.tell) { alert, then in then(alert.runModal()) }
             }

@@ -76,7 +76,7 @@ struct LibraryDashboardRuntimeControls: View {
         !session.runnerDiedWithoutCleanup && !session.hasPendingRuntimeMutation && (model.running || session.hasActiveRuntimeWork)
     }
     private var lifecycleBusy: Bool {
-        session.runtimeStartupWorkerPending || session.connectionState == .stopping
+        session.runtimeStartupWorkerPending || session.connectionState == .stopping || session.pause == .suspending
     }
 }
 

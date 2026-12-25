@@ -33,6 +33,8 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: input, encoding: .utf8).hasSuffix("SUSPEND\n"))
         XCTAssertTrue(session.pause.holdsInput)
         XCTAssertFalse(session.suspendAvailable, "one request is enough")
+        let menu = HvfVirtualMachineMenuState(session: session)
+        XCTAssertFalse(menu.pauses || menu.restarts || menu.stops, "the VM ends by itself once it is saved")
         XCTAssertNotNil(session.requestResume().message)
         XCTAssertEqual(LibraryDashboardRuntimeState(session: session, observedRunning: true), .suspending)
 
