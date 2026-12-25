@@ -175,12 +175,17 @@ static class Controls {
         return !false.Equals(password) && (password is bool || PasswordBox(element) != false);
     }
 
-    // What an ordinary Windows edit box says itself; null for any other.
-    static bool? PasswordBox(Element element) {
+    // An ordinary Windows edit box; zero for any other control.
+    static IntPtr EditBox(Element element) {
         object window = Current(element, Window);
-        IntPtr hwnd = window is int ? new IntPtr((int)window) : IntPtr.Zero, mask;
-        if (hwnd == IntPtr.Zero || ClassOf(hwnd) != "Edit" ||
-            SendMessageTimeout(hwnd, 0xD2, IntPtr.Zero, null, 2, 200, out mask) == IntPtr.Zero) return null; // EM_GETPASSWORDCHAR
+        IntPtr hwnd = window is int ? new IntPtr((int)window) : IntPtr.Zero;
+        return hwnd != IntPtr.Zero && ClassOf(hwnd) == "Edit" ? hwnd : IntPtr.Zero;
+    }
+
+    // What an ordinary edit box says itself; null for any other.
+    static bool? PasswordBox(Element element) {
+        IntPtr hwnd = EditBox(element), mask;
+        if (hwnd == IntPtr.Zero || SendMessageTimeout(hwnd, 0xD2, IntPtr.Zero, null, 2, 200, out mask) == IntPtr.Zero) return null; // EM_GETPASSWORDCHAR
         return mask != IntPtr.Zero || (GetWindowLong(hwnd, -16) & 0x20) != 0; // ES_PASSWORD
     }
 
@@ -356,15 +361,37 @@ static class Controls {
         });
     }
 
-    static void Set(StreamWriter output, Element element, string type, string text) {
+    static void Set(StreamWriter output, Row row, string type, string text) {
+        Element element = row.Element;
         if (element == null) throw new Refused("unsettable");
+        if (type == "combobox") { // The edit box inside it takes the text.
+            Row inner = Rows.Find(delegate(Row other) {
+                return other.Type == "edit" && other.Element != null && other.X >= row.X && other.Y >= row.Y &&
+                    other.X + other.Width <= row.X + row.Width && other.Y + other.Height <= row.Y + row.Height;
+            });
+            if (inner != null) element = inner.Element;
+        }
         if (type != "edit" && type != "document" && type != "combobox") throw new Refused("unsettable");
         // Only a field known not to be a password field.
         if (Secret(element, Current(element, Password))) throw new Refused("password");
         object value;
         element.GetCurrentPattern(10002, out value);
         if (value == null || !false.Equals(Current(element, ReadOnly))) throw new Refused("unsettable");
-        Act(output, "value", delegate() { ((ValuePattern)value).SetValue(text); });
+        IntPtr box = EditBox(element);
+        if (box == IntPtr.Zero) {
+            Act(output, "value", delegate() { ((ValuePattern)value).SetValue(text); });
+            return;
+        }
+        // As typing does. A Save dialog shows text from SetValue, but saves under the old name.
+        text = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+        Act(output, "text", delegate() {
+            IntPtr result;
+            StringBuilder now = new StringBuilder(text.Length + 2);
+            if (SendMessageTimeout(box, 0xB1, IntPtr.Zero, new IntPtr(-1), 2, 400, out result) == IntPtr.Zero || // EM_SETSEL
+                SendMessageTimeout(box, 0xC2, new IntPtr(1), new StringBuilder(text), 2, 600, out result) == IntPtr.Zero || // EM_REPLACESEL
+                SendMessageTimeout(box, 13, new IntPtr(now.Capacity), now, 2, 400, out result) == IntPtr.Zero || // WM_GETTEXT
+                now.ToString() != text) throw new TimeoutException();
+        });
     }
 
     static void Act(StreamWriter output, string pattern, ThreadStart action) {
@@ -408,7 +435,7 @@ static class Controls {
                 // Not a complete list: what is missing from it may still be there.
                 if (plain && list == null && Rows.Count == 0) throw new Refused("timeout");
                 if (request[0] == "press") Press(output, Find(request[3], request[4], request[5]));
-                else if (request[0] == "set") Set(output, Find(request[3], request[4], request[5]).Element, request[3],
+                else if (request[0] == "set") Set(output, Find(request[3], request[4], request[5]), request[3],
                     request[6] == "-" ? "" : Encoding.UTF8.GetString(Convert.FromBase64String(request[6])));
                 else output.WriteLine(partial || plain ? "END partial" : "END complete");
             } catch (Refused why) { output.WriteLine("ERR " + why.Message); }
@@ -433,6 +460,8 @@ static class Controls {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, StringBuilder l, uint flags, uint ms, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
     delegate bool EachWindow(IntPtr hwnd, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EachWindow each, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
