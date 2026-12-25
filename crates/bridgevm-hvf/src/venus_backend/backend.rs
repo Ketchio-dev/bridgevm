@@ -196,7 +196,6 @@ mod threaded_worker_tests {
             mapped_resources: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
-            resource_ids_scratch: Vec::new(),
         }
     }
 
@@ -633,7 +632,6 @@ pub struct VenusBackend {
     // Each array therefore needs stable, per-resource storage rather than a
     // reusable scratch vector.
     pub(crate) resource_iovecs: BTreeMap<u32, Vec<iovec>>,
-    pub(crate) resource_ids_scratch: Vec<u32>,
 }
 
 impl VenusBackend {
@@ -656,7 +654,6 @@ impl VenusBackend {
             mapped_resources: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
-            resource_ids_scratch: Vec::new(),
         })
     }
 
@@ -787,14 +784,6 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
         self.call(move |backend| backend.capset(capset_id, version))
     }
 
-    fn capset_into(&mut self, capset_id: u32, version: u32, out: &mut Vec<u8>) -> bool {
-        let Some(capset) = self.call(move |backend| backend.capset(capset_id, version)) else {
-            return false;
-        };
-        out.extend_from_slice(&capset);
-        true
-    }
-
     fn ctx_create(&mut self, ctx_id: u32, context_init: u32, name: &[u8]) -> bool {
         let name = name.to_vec();
         self.call(move |backend| backend.ctx_create(ctx_id, context_init, &name))
@@ -810,10 +799,6 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
 
     fn ctx_detach_resource(&mut self, ctx_id: u32, resource_id: u32) {
         self.call(move |backend| backend.ctx_detach_resource(ctx_id, resource_id));
-    }
-
-    fn supports_legacy_3d_resources(&self) -> bool {
-        self.call(|backend| backend.supports_legacy_3d_resources())
     }
 
     fn create_3d(&mut self, args: Create3dArgs) -> bool {
