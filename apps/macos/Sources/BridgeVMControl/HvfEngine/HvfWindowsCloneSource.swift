@@ -12,6 +12,13 @@ enum HvfWindowsCloneSource {
         guard selected.resolvingSymlinksInPath().standardizedFileURL == builtin.resolvingSymlinksInPath().standardizedFileURL else {
             return "This VM uses a disk stored outside its folder. Import that disk as a new VM, then duplicate the new VM."
         }
+        // Copying keeps a symbolic link, so both VMs would write one file. A missing disk is no obstacle: Windows starts without it.
+        for name in HvfDataDisks.names(config.dataDisks) {
+            var info = stat()
+            if lstat(HvfDataDisks.url(name, bundlePath: config.bundlePath).path, &info) == 0, info.st_mode & S_IFMT != S_IFREG {
+                return "This VM’s data disk \(name) isn’t an ordinary file in its folder. Put the file itself there, or remove the disk in Settings, then duplicate the VM."
+            }
+        }
         return HvfWindowsCloneMedia.refusal(bundle: bundle, phase: phase)
     }
 }
