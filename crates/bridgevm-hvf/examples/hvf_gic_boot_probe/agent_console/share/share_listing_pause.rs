@@ -25,6 +25,7 @@ impl ShareState {
     pub(in crate::agent_console) fn note_listing_failed(&mut self) {
         if !self.listing_failed {
             self.listing_failed = true;
+            self.engine.for_pass().note_guest_root_lost();
             print_pause_line(format!("BVAGENT SHARE paused windows-folder-unreadable {}", self.guest_dir));
         }
     }

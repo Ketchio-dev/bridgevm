@@ -16,7 +16,7 @@ use std::{
 
 use crate::virtio_gpu_3d::{
     CapsetInfo, CompletedFence, Create3dArgs, CreateBlobArgs, MappedBlob, ScanoutMappedBlob,
-    ScanoutRead, ScanoutSource, Transfer3dArgs, VirtioGpu3dBackend,
+    ScanoutRead, ScanoutSource, Transfer3dArgs, TypedBlob, VirtioGpu3dBackend,
 };
 
 impl VenusBackend {
@@ -194,6 +194,7 @@ mod threaded_worker_tests {
             contexts: Vec::new(),
             fence_capsets: BTreeMap::new(),
             mapped_resources: BTreeMap::new(),
+            imported_blobs: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
         }
@@ -582,6 +583,11 @@ unsafe extern "C" {
         map_info: *mut u32,
     ) -> c_int;
     pub(super) fn virgl_renderer_resource_unref(res_handle: c_uint);
+    pub(super) fn virgl_renderer_resource_export_blob(
+        res_id: u32,
+        fd_type: *mut u32,
+        fd: *mut c_int,
+    ) -> c_int;
 }
 
 #[derive(Default)]
@@ -627,6 +633,8 @@ pub struct VenusBackend {
     /// treatment.
     pub(crate) fence_capsets: BTreeMap<u32, u32>,
     pub(crate) mapped_resources: BTreeMap<u32, VenusMappedResource>,
+    /// Vulkan windows an OpenGL desktop shows (blob_import.rs).
+    pub(crate) imported_blobs: BTreeMap<u32, super::blob_import::ImportedBlob>,
     pub(crate) resources: BTreeSet<u32>,
     // virglrenderer retains the iovec-array pointer for the resource lifetime.
     // Each array therefore needs stable, per-resource storage rather than a
@@ -652,6 +660,7 @@ impl VenusBackend {
             contexts: Vec::new(),
             fence_capsets: BTreeMap::new(),
             mapped_resources: BTreeMap::new(),
+            imported_blobs: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
         })
@@ -845,6 +854,11 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
                 iovecs: &iovecs,
             })
         })
+    }
+
+    fn import_blob(&mut self, ctx_id: u32, resource_id: u32, layout: TypedBlob, size: u64) {
+        // Posted like SUBMIT_3D: it precedes the submits that draw with it.
+        self.dispatch(move |backend| backend.import_blob(ctx_id, resource_id, layout, size));
     }
 
     fn map_blob(&mut self, resource_id: u32) -> Option<MappedBlob> {

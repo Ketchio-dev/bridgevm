@@ -87,10 +87,12 @@
       <section class="wrap share" id="features" aria-labelledby="share-title">
         <h2 id="share-title">One folder, two desktops.</h2>
         <p class="lead">Save a note on your Mac and open it in Windows. With Guest Tools running, you can also copy and paste text in either direction.</p>
-        <fieldset class="viewer">
-          <legend class="visually-hidden">Windows screenshot view</legend>
-          <input class="visually-hidden" type="radio" name="view" id="detail" checked><label for="detail">Shared folder</label>
-          <input class="visually-hidden" type="radio" name="view" id="full"><label for="full">Full desktop</label>
+        <div class="viewer">
+          <fieldset>
+            <legend class="visually-hidden">Windows screenshot view</legend>
+            <input class="visually-hidden" type="radio" name="view" id="detail" checked><label for="detail">Shared folder</label>
+            <input class="visually-hidden" type="radio" name="view" id="full"><label for="full">Full desktop</label>
+          </fieldset>
           <figure>
             <a class="enlarge" href="images/windows-share-20261206.webp" aria-label="Open the full-resolution Windows capture">
               <img class="desktop" src="images/windows-share-20261206.webp" width="1280" height="800" alt="Windows 11 Arm running in BridgeVM. File Explorer lists four files at C:\bridgevm-share and Notepad shows Notes from the Mac.txt.">
@@ -101,7 +103,7 @@
             </a>
             <figcaption><a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/media/windows-share-20261206.webp">Original capture</a> from December 6, 2026: v0.1.1 on an M4 Max, lab Windows 11 Home disk, 3D off.<br>The v0.1.2 download updates the Mac interface and keeps the same shared folder.</figcaption>
           </figure>
-        </fieldset>
+        </div>
       </section>
 
       <section id="setup" aria-labelledby="setup-title">

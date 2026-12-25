@@ -44,6 +44,7 @@ final class HvfModifierChordResolverTests: XCTestCase {
             (0x7b, "\u{f702}", .command, "home", "win+left"),
             (0x2f, ".", .command, "ctrl+period", "win+period"),
             (0x18, "=", .command, "ctrl+equal", "win+equal"),
+            (0x29, "+", [.command, .shift], "ctrl+shift+equal", "win+shift+equal"), // Japanese keyboard: zoom in
             (0x02, "d", [.command, .control], "ctrl+d", "win+ctrl+d"),
             (0x0e, "e", [.command, .option], "ctrl+alt+e", "win+alt+e")
         ]

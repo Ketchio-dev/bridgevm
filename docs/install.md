@@ -324,7 +324,9 @@ Every new VM, installed or imported, shares the Mac folder
 `~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows. VMs
 created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
-down Windows and change it in the VM's **Settings** under **Sharing**. Files you
+down Windows and change it in the VM's **Settings** under **Sharing**. A file you
+delete from it in Windows moves to the Mac's Trash; on a drive without a Trash,
+such as some network drives, it is deleted. Files you
 drop on the VM window are copied into Windows: on a folder window they move into
 that folder, apps that accept drops can open them, and anywhere else they stay
 on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the

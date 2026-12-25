@@ -1016,16 +1016,16 @@ def send_text(guest, options):
     # Never ask INPUTCAPS first: Guest Tools take that for a new host and let go of the keys `key down:` holds.
     queued = True
     while sent < len(text):
-        chunk = text[sent]
-        if queued:
-            # 64 KiB of UTF-8 per request, without splitting a character. RichEdit gets one replacement
-            # per request: keep CRLF in one edit.
-            chunk = text[sent:sent + 65536].encode()[:65536].decode(errors="ignore")
-            if chunk[-1] == "\r" and text[sent + len(chunk):][:1] == "\n":
-                chunk = chunk[:-1]
+        # 64 KiB of UTF-8 per request, without splitting a character. RichEdit gets one replacement
+        # per request: keep CRLF in one edit. Keys are confirmed once queued, so only a little goes ahead of the window.
+        chunk = text[sent:sent + (65536 if queued else 1000)].encode()[:65536].decode(errors="ignore")
+        if chunk[-1] == "\r" and text[sent + len(chunk):][:1] == "\n":
+            chunk = chunk[:-1]
+        # Typed as keys, CR and LF are a line break each.
+        typed = chunk if queued else chunk.replace("\r\n", "\r")
         request = str(uuid.uuid4())
         try:
-            code, output = guest.run(f"TEXTINPUT {request} {b64(chunk)}" + (" S" if queued else ""), label="TEXTINPUT " + request)
+            code, output = guest.run(f"TEXTINPUT {request} {b64(typed)}" + (" S" if queued else ""), label="TEXTINPUT " + request)
         except OPERATION_ERRORS as error:
             # Readiness errors can suggest retrying the whole command, duplicating the prefix.
             return failed(options, ControlError(stopped("Text stopped")) if sent else error, confirmedCodepoints=sent)
@@ -1033,7 +1033,7 @@ def send_text(guest, options):
             return report(options, code, output=f"{stopped('Text stopped')}\n{output}", confirmedCodepoints=sent)
         answer = output.split()
         if queued and answer == ["BVTEXT_UNSUPPORTED", request]:
-            queued = False  # Positively no text dispatched: this window takes one character per receipt.
+            queued = False  # Positively no text dispatched: this window takes it as keys.
             continue
         if answer[:2] != ["BVTEXT_DISPATCHED" if queued else "BVINPUT_INSERTED", request]:
             return report(options, 1, error=stopped("Invalid text receipt"), confirmedCodepoints=sent)

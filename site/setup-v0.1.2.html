@@ -30,10 +30,12 @@
       </div>
     </header>
     <main id="main" class="guide-main">
-      <fieldset class="media-choice">
-        <legend>My Windows media</legend>
-        <input class="visually-hidden" type="radio" id="iso" name="media" checked><label for="iso">Installer ISO</label>
-        <input class="visually-hidden" type="radio" id="disk" name="media"><label for="disk">Installed disk</label>
+      <div>
+        <fieldset class="media-choice">
+          <legend>My Windows media</legend>
+          <input class="visually-hidden" type="radio" id="iso" name="media" checked><label for="iso">Installer ISO</label>
+          <input class="visually-hidden" type="radio" id="disk" name="media"><label for="disk">Installed disk</label>
+        </fieldset>
 
         <section class="path-panel iso-panel">
           <h2>Install from an ISO</h2>
@@ -57,7 +59,7 @@
           </ol>
           <p class="more"><a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#import-an-installed-windows-disk">Supported disks and import requirements</a></p>
         </section>
-      </fieldset>
+      </div>
 
       <figure class="setup-shot">
         <img src="images/mac-setup-20261126.webp" width="810" height="385" alt="BridgeVM’s Welcome window offers two choices: install Windows from an ISO or import an installed disk.">
