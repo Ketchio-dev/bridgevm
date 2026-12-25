@@ -109,8 +109,10 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
 
     private var isoRecoveryHint: String {
         let relativePath = WindowsHVFProductPolicy.installerISO
-        let location = request.isoPath == bundlePath + "/" + relativePath ? "\(relativePath) in the VM’s folder" : "its original location"
-        return "Create a new VM with the Windows 11 Arm ISO, or restore this VM’s ISO to \(location) and choose Try Again."
+        return "Create a new VM with the Windows 11 Arm ISO, or "
+            + (request.isoPath == bundlePath + "/" + relativePath
+                ? "put a copy of the ISO at \(relativePath) in the VM’s folder and choose Try Again. BridgeVM deletes that copy when installation finishes."
+                : "restore this VM’s ISO to its original location and choose Try Again.")
     }
 
     func validationError() -> String? {
