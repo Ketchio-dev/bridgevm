@@ -242,7 +242,7 @@ struct HvfEngineView: View {
         switch session.connectionState {
         case .stopped: return session.isSuspended ? "Suspended" : "Stopped"
         case .booting: return "Booting Windows"
-        case let .connected(host): return "Connected to \(host)"
+        case .connected: return "Connected"
         case .stopping: return "Shutting down"
         case .timedOut: return "Connection timed out"
         }
