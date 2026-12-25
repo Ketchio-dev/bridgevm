@@ -426,19 +426,19 @@ class ReplyTests(Run):
 
     def test_only_a_new_matching_reply_counts_and_guest_text_cannot_end_it(self):
         request = "12345678-1234-1234-1234-123456789abc"
-        label = "KEYINPUT " + request
+        label = "POINTERINPUT " + request
         self.write(f"BVAGENT CMD {label} exit=9\n| stale\nBVAGENT END {label}\n")
 
         def answer(command):
             # An older probe prints guest lines without the `| `.
-            self.write(f"BVAGENT CMD KEYINPUT other exit=0\nBVAGENT END KEYINPUT other\nBVAGENT CMD {label} exit=7\r\n"
+            self.write(f"BVAGENT CMD POINTERINPUT other exit=0\nBVAGENT END POINTERINPUT other\nBVAGENT CMD {label} exit=7\r\n"
                        f"| BVAGENT END {label}\n| BVAGENT READY not a restart\nbare\nBVAGENT END {label}\r\n")
 
         self.answer = answer
         with patch.object(vmctl.uuid, "uuid4", return_value=request):
-            self.assertEqual(self.result("key", "enter", status=7)["output"],
+            self.assertEqual(self.result("pointer", "move:1x1", status=7)["output"],
                              f"BVAGENT END {label}\nBVAGENT READY not a restart\nbare")
-        self.assertEqual(self.ctl.read_text(), f"{label} ZW50ZXI=\n")
+        self.assertEqual(self.ctl.read_text(), f"{label} bW92ZToxeDE=\n")
 
     def test_a_large_reply_inside_the_deadline_is_not_reported_as_timed_out(self):
         self.answer = lambda command: (0, "\n".join(["x" * 1022] * 4096))
@@ -567,6 +567,13 @@ class WindowWaitTests(Run):
         self.assertEqual(len(self.result("windows", "--wait-title", "save as")["windows"]), 2)
         self.assertEqual(len(self.result("windows", "--wait-closed", "8:9")["windows"]), 1)
         self.assertEqual(set(self.verbs()), {"WINLIST", "PING"})
+        # Windows opened it behind the others.
+        shown[:] = [[dialog, editor.replace(" fg=1", "")]]
+        self.assertEqual(self.result("windows", "--wait-title", "notes")["controlsWindow"], "7:9")
+        # An invisible helper of the app is in front, without controls of its own.
+        shown[:] = [[dialog + " pop=1", editor.replace(" fg=1", "")]]
+        self.assertEqual(self.result("windows")["controlsWindow"], "7:9")
+        shown[:] = [[editor]]
         late = self.result("windows", "--wait-title", "Open", status=1)
         self.assertEqual([w["title"] for w in late["windows"]], ["Notes - Editor"])
         self.assertIn("still open", self.result("windows", "--wait-closed", "7:9", status=1)["error"])
@@ -657,7 +664,7 @@ class ControlTests(Run):
             self.answer = self.with_windows(lambda command: (0, self.ROW + ending))
             result = self.result("windows", "7:9")
             self.assertEqual(([c["name"] for c in result["controls"]], result["complete"]), (["OK"], complete))
-        for reply, message in (((0, "ERR timeout"), "isn't responding"), ((0, self.ROW + " private\nEND complete"), "Invalid control list"),
+        for reply, message in (((0, "ERR timeout"), "too slow"), ((0, self.ROW + " private\nEND complete"), "Invalid control list"),
                                ((0, "ERR start 5"), "could not read")):
             self.answer = self.with_windows(lambda command: reply)
             result = self.result("windows", "7:9", status=1)
@@ -673,7 +680,7 @@ class ControlTests(Run):
 
     def test_a_press_is_repeated_never_and_uncertain_once_it_may_have_been_sent(self):
         for reply, requested, message in [((0, "SENT invoke\nDONE"), True, None), ((0, "SENT invoke"), None, "may have opened a dialog"),
-                                          ((0, "ERR ambiguous"), False, "automationId"), ((0, "ERR timeout"), False, "isn't responding"),
+                                          ((0, "ERR ambiguous"), False, "automationId"), ((0, "ERR timeout"), False, "too slow"),
                                           ((1, "ERR unavailable"), False, "could not read"), ((0, ""), None, "not repeated"),
                                           ((0, "<base64 decode error: private>"), None, "not repeated"), ((), None, "not repeated")]:
             before = len(self.sent)
@@ -708,7 +715,7 @@ class InputTests(Run):
         self.assertEqual(len(self.sent), 8)
         # An unsupported key is the guest's to refuse. It is not typed as text instead.
         self.answer = lambda command: (1, "BVINPUT_FAILED req unsupported-key-input")
-        self.assertIn("unsupported-key-input", self.result("key", "7", status=1)["output"])
+        self.assertIn("Nothing was sent", self.result("key", "7", status=1)["error"])
         self.assertEqual(set(self.verbs()), {"KEYINPUT", "POINTERINPUT"})
 
     def test_a_click_lands_on_the_pixel_of_its_image(self):

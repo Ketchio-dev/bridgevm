@@ -102,7 +102,7 @@ using System.Text;
 using System.Threading;
 
 static class Controls {
-    const int MaxRows = 250, MaxVisits = 3000, MaxMillis = 3000, MaxDepth = 100, MaxName = 256, MaxValue = 1024, PressMillis = 1500;
+    const int MaxRows = 250, MaxVisits = 3000, MaxMillis = 6000, MaxDepth = 100, MaxName = 256, MaxValue = 1024, PressMillis = 1500;
     const int Bounds = 30001, ControlType = 30003, Name = 30005, Enabled = 30010, AutomationId = 30011, Password = 30019,
         Window = 30020, Offscreen = 30022, Value = 30045, ReadOnly = 30046, RangeValue = 30047, Expanded = 30070, Selected = 30079, Toggled = 30086;
     // From UIA_ButtonControlTypeId (50000) on; null for layout, which is walked but not listed.
@@ -170,6 +170,25 @@ static class Controls {
         return value is double ? ((double)value).ToString("R", CultureInfo.InvariantCulture) : null;
     }
 
+    // Unless the field is known not to hold a password. The standard Save dialog's file name doesn't say.
+    static bool Secret(Element element, object password) {
+        return !false.Equals(password) && (password is bool || PasswordBox(element) != false);
+    }
+
+    // An ordinary Windows edit box; zero for any other control.
+    static IntPtr EditBox(Element element) {
+        object window = Current(element, Window);
+        IntPtr hwnd = window is int ? new IntPtr((int)window) : IntPtr.Zero;
+        return hwnd != IntPtr.Zero && ClassOf(hwnd) == "Edit" ? hwnd : IntPtr.Zero;
+    }
+
+    // What an ordinary edit box says itself; null for any other.
+    static bool? PasswordBox(Element element) {
+        IntPtr hwnd = EditBox(element), mask;
+        if (hwnd == IntPtr.Zero || SendMessageTimeout(hwnd, 0xD2, IntPtr.Zero, null, 2, 200, out mask) == IntPtr.Zero) return null; // EM_GETPASSWORDCHAR
+        return mask != IntPtr.Zero || (GetWindowLong(hwnd, -16) & 0x20) != 0; // ES_PASSWORD
+    }
+
     static void Visit(Element element, string parentName, int depth) {
         object kind = Cached(element, ControlType);
         int id = kind is int ? (int)kind : 0;
@@ -179,7 +198,7 @@ static class Controls {
         object password = Cached(element, Password);
         bool field = type == "edit" || type == "document" || type == "combobox";
         // Only a field known not to be a password field is read, or looked into.
-        bool secret = field ? !false.Equals(password) : true.Equals(password);
+        bool secret = field ? Secret(element, password) : true.Equals(password);
         double[] at = Cached(element, Bounds) as double[];
         if (type != null && !true.Equals(Cached(element, Offscreen)) && at != null && at.Length == 4 &&
             Math.Abs(at[0]) < 65536 && Math.Abs(at[1]) < 65536 && at[2] >= 1 && at[2] < 65536 && at[3] >= 1 && at[3] < 65536 &&
@@ -195,7 +214,7 @@ static class Controls {
             row.Y = (int)Math.Ceiling(at[1]);
             row.Width = (int)Math.Floor(at[2]);
             row.Height = (int)Math.Floor(at[3]);
-            if (list != null) row.Value = true.Equals(password) ? "password" : "-";
+            if (list != null) row.Value = true.Equals(password) || field && secret && PasswordBox(element) == true ? "password" : "-";
             if (list != null && !secret) {
                 string value = null;
                 try { value = Read(element, type); } catch (COMException) { } // Listed without its value.
@@ -291,7 +310,7 @@ static class Controls {
     }
 
     static Row Find(string type, string name, string id) {
-        if (partial) throw new Refused("too-many");
+        if (partial) throw new Refused(Rows.Count == MaxRows ? "too-many" : "timeout");
         List<Row> found = Rows.FindAll(delegate(Row row) {
             return row.Type == type && Encode(row.Name) == name && (id == "-" || Encode(row.Id) == id);
         });
@@ -342,15 +361,37 @@ static class Controls {
         });
     }
 
-    static void Set(StreamWriter output, Element element, string type, string text) {
+    static void Set(StreamWriter output, Row row, string type, string text) {
+        Element element = row.Element;
         if (element == null) throw new Refused("unsettable");
+        if (type == "combobox") { // The edit box inside it takes the text.
+            Row inner = Rows.Find(delegate(Row other) {
+                return other.Type == "edit" && other.Element != null && other.X >= row.X && other.Y >= row.Y &&
+                    other.X + other.Width <= row.X + row.Width && other.Y + other.Height <= row.Y + row.Height;
+            });
+            if (inner != null) element = inner.Element;
+        }
         if (type != "edit" && type != "document" && type != "combobox") throw new Refused("unsettable");
         // Only a field known not to be a password field.
-        if (!false.Equals(Current(element, Password))) throw new Refused("password");
+        if (Secret(element, Current(element, Password))) throw new Refused("password");
         object value;
         element.GetCurrentPattern(10002, out value);
         if (value == null || !false.Equals(Current(element, ReadOnly))) throw new Refused("unsettable");
-        Act(output, "value", delegate() { ((ValuePattern)value).SetValue(text); });
+        IntPtr box = EditBox(element);
+        if (box == IntPtr.Zero) {
+            Act(output, "value", delegate() { ((ValuePattern)value).SetValue(text); });
+            return;
+        }
+        // As typing does. A Save dialog shows text from SetValue, but saves under the old name.
+        text = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+        Act(output, "text", delegate() {
+            IntPtr result;
+            StringBuilder now = new StringBuilder(text.Length + 2);
+            if (SendMessageTimeout(box, 0xB1, IntPtr.Zero, new IntPtr(-1), 2, 400, out result) == IntPtr.Zero || // EM_SETSEL
+                SendMessageTimeout(box, 0xC2, new IntPtr(1), new StringBuilder(text), 2, 600, out result) == IntPtr.Zero || // EM_REPLACESEL
+                SendMessageTimeout(box, 13, new IntPtr(now.Capacity), now, 2, 400, out result) == IntPtr.Zero || // WM_GETTEXT
+                now.ToString() != text) throw new TimeoutException();
+        });
     }
 
     static void Act(StreamWriter output, string pattern, ThreadStart action) {
@@ -391,8 +432,10 @@ static class Controls {
                 Children(root, "", 0);
                 bool plain = partial && Rows.Count == 0;
                 if (plain) PlainWindows(hwnd);
+                // Not a complete list: what is missing from it may still be there.
+                if (plain && list == null && Rows.Count == 0) throw new Refused("timeout");
                 if (request[0] == "press") Press(output, Find(request[3], request[4], request[5]));
-                else if (request[0] == "set") Set(output, Find(request[3], request[4], request[5]).Element, request[3],
+                else if (request[0] == "set") Set(output, Find(request[3], request[4], request[5]), request[3],
                     request[6] == "-" ? "" : Encoding.UTF8.GetString(Convert.FromBase64String(request[6])));
                 else output.WriteLine(partial || plain ? "END partial" : "END complete");
             } catch (Refused why) { output.WriteLine("ERR " + why.Message); }
@@ -417,6 +460,8 @@ static class Controls {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, StringBuilder l, uint flags, uint ms, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
     delegate bool EachWindow(IntPtr hwnd, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EachWindow each, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
@@ -498,7 +543,7 @@ function Invoke-BvControls([string]$Request) {
         $file = [IO.File]::Open($path, 'CreateNew', 'ReadWrite', 'ReadWrite, Delete')
         $file.Write($body, 0, $body.Length)
         $file.Flush()
-        $failed = Start-BvProgram ('"' + $program + '" "' + $path + '"') 6000
+        $failed = Start-BvProgram ('"' + $program + '" "' + $path + '"') 10000
         [void]$file.Seek(0, 'Begin')
         $text = [IO.StreamReader]::new($file).ReadToEnd()
         $text = $text.Substring(0, $text.LastIndexOf([char]10) + 1).TrimEnd([char]10)

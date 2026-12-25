@@ -233,8 +233,14 @@ namespace BridgeVM {
             if (!found || !IsWindowEnabled(hwnd) || ReadOtherDesktop() != null ||
                 GetWindowThreadProcessId(hwnd, out current) == 0 || current != pid) return false;
             // SW_RESTORE also unmaximizes ordinary windows. Only use it for minimized ones.
-            return IsIconic(hwnd) ? ShowWindowAsync(hwnd, 9) : SetForegroundWindow(hwnd);
+            if (IsIconic(hwnd)) return ShowWindowAsync(hwnd, 9);
+            if (SetForegroundWindow(hwnd)) return true;
+            // Windows lets only the program with the last input change the front window. An empty mouse event is input.
+            mouse_event(0, 0, 0, 0, IntPtr.Zero);
+            return SetForegroundWindow(hwnd);
         }
+
+        [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, IntPtr extra);
 
         // Whether a shown window is up the owner chain (bounded).
         private static bool ShownOwner(IntPtr hwnd) {

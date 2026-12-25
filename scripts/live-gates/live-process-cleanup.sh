@@ -86,7 +86,8 @@ bridgevm_wait_for_tier_group() {
   done
   if bridgevm_process_alive "$tier_pid"; then BRIDGEVM_TIER_STATUS=126; return 1; fi
   wait "$tier_pid" 2>/dev/null || status=$?
-  if bridgevm_process_group_alive "$tier_pid"; then
+  # A child that just finished may still be waiting to be reaped.
+  if ! bridgevm_wait_group_gone "$tier_pid" 20; then
     residue=1
     bridgevm_cleanup_log "job $job_id left a live process in tier group $tier_pid"
     bridgevm_terminate_process_group_bounded "$tier_pid" "${4:-50}" || { BRIDGEVM_TIER_STATUS=126; return 1; }
