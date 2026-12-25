@@ -1017,8 +1017,8 @@ def send_text(guest, options):
     queued = True
     while sent < len(text):
         # 64 KiB of UTF-8 per request, without splitting a character. RichEdit gets one replacement
-        # per request: keep CRLF in one edit.
-        chunk = text[sent:sent + 65536].encode()[:65536].decode(errors="ignore")
+        # per request: keep CRLF in one edit. Keys are confirmed once queued, so only a little goes ahead of the window.
+        chunk = text[sent:sent + (65536 if queued else 1000)].encode()[:65536].decode(errors="ignore")
         if chunk[-1] == "\r" and text[sent + len(chunk):][:1] == "\n":
             chunk = chunk[:-1]
         # Typed as keys, CR and LF are a line break each.
