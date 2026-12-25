@@ -179,8 +179,8 @@ function Invoke-Arm {
     # The guard runs as the agent task's user, elevated like the agent.
     $user = [string]$task.Principal.UserId
     if (-not $user) { $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
-    $arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $final 'bvagent-update.ps1') + '" -Guard -Id ' + $Id
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arguments
+    $arguments = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $final 'bvagent-update.ps1') + '" -Guard -Id ' + $Id
+    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew

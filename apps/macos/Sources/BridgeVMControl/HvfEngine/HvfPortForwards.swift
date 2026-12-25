@@ -171,7 +171,7 @@ struct HvfPortForwardSetting: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Port forwards").frame(width: 92, alignment: .leading)
-                TextField("", text: $text, prompt: Text("8080:80, 3390:3389"))
+                TextField("", text: $text, prompt: Text(session.isLinuxGuest ? "8080:80, 2222:22" : "8080:80, 3390:3389"))
                     .labelsHidden()
                     .accessibilityLabel("Port forwards")
                     .textFieldStyle(.roundedBorder)
@@ -186,7 +186,7 @@ struct HvfPortForwardSetting: View {
         }
         .disabled(isDisabled)
         .onChange(of: focused) { _, active in if !active { commitDraft() } }
-        .help("Connect to 127.0.0.1 on the Mac port to reach the Windows TCP port.")
+        .help(session.guestText("Connect to 127.0.0.1 on the Mac port to reach the Windows TCP port."))
         .settingAlert("Port forwarding", $message)
     }
 

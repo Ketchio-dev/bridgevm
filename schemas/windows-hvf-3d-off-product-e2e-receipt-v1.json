@@ -57,7 +57,7 @@
     "passes": {"$ref": "#/$defs/count"},
     "failures": {"$ref": "#/$defs/count"},
     "elapsed_ms": {"$ref": "#/$defs/count"},
-    "failure_code": {"enum": ["none", "missing-app-artifact", "missing-windows-iso", "missing-guest-payload", "missing-wimlib", "hash-mismatch", "product-model-failed", "installer-failed", "first-boot-failed", "integration-failed", "snapshot-failed", "cleanup-failed", "canceled", "missing-tier-receipt", "internal-error"]},
+    "failure_code": {"enum": ["none", "missing-app-artifact", "missing-windows-iso", "missing-guest-payload", "hash-mismatch", "product-model-failed", "installer-failed", "first-boot-failed", "integration-failed", "snapshot-failed", "cleanup-failed", "canceled", "missing-tier-receipt", "internal-error"]},
     "outcome": {"enum": ["completed", "preflight-blocked", "failed", "canceled", "cleanup-failed", "missing-receipt"]},
     "pass": {"type": "boolean"},
     "claim_eligible": {"type": "boolean"},

@@ -166,12 +166,12 @@ only ISO: BridgeVM deletes `disks/installer.iso` when installation finishes.
    boot it.
 4. After the first start, choose **Install Guest Tools** when BridgeVM offers
    it. Shut down Windows and start it again, then run **install.cmd** from the
-   **BVTOOLS** drive in Windows and approve the administrator prompt. This enables clipboard sharing and shared folders.
+   **BVTOOLS** drive in Windows and approve the administrator prompt. This installs the
+   signed VirtIO serial and network drivers and enables networking, clipboard sharing and shared folders.
 
-Windows on the imported disk must already have the Red Hat VirtIO Serial
-driver; the guest tools install only the BridgeVM agent, which needs it. The VM’s
-network adapter is virtio-net, so Windows also needs the NetKVM driver for
-networking.
+Until then Windows has no network, unless it already has the Red Hat NetKVM
+driver. The first time, **Install Guest Tools** downloads the drivers to your Mac
+(about 95 MB), as creating a new VM does.
 
 If BitLocker protected this disk with another TPM, have your BitLocker recovery
 key ready before the first start.
@@ -182,7 +182,7 @@ from a development build running with 3D off.
 Import accepts RAW, QCOW2, Hyper-V VHDX, fixed-size Hyper-V VHD and Parallels
 `.hdd` disks. BridgeVM
 copies or converts the disk into the library and leaves the source unchanged.
-Import needs no driver payload. Convert a dynamic VHD with
+Convert a dynamic VHD with
 `qemu-img convert -O qcow2` before importing. Encrypted QCOW2 disks and disks
 that depend on a backing file are refused; export a decrypted, standalone copy from the original VM app first.
 
@@ -479,7 +479,7 @@ first.
 ### Prepare the native dependencies
 
 - Install the Homebrew packages `meson`, `ninja`, `pkgconf`, `libepoxy`,
-  `molten-vk`, `vulkan-loader`, `vulkan-headers`, `openssl@3` and `zig`. Ensure
+  `molten-vk`, `vulkan-loader`, `vulkan-headers` and `openssl@3`. Ensure
   the `python3` on your PATH can import PyYAML (`python3 -c 'import yaml'`). The
   [3D host stack build script](../scripts/build-3d-host-stack.sh) checks its
   inputs before fetching and building its pinned renderer.
@@ -502,10 +502,7 @@ export BRIDGEVM_3D_DIR="$PWD/target/native-host"
 export BRIDGEVM_VENUS_PREFIX="$BRIDGEVM_3D_DIR/prefix"
 scripts/build-3d-host-stack.sh --renderer-only
 scripts/verify-venus-native-artifacts.sh
-scripts/build-pinned-wimlib-runtime.sh --output "$PWD/target/wimlib-runtime"
-apps/macos/scripts/package-hvf-control-app.sh \
-  --output target/BridgeVM.app \
-  --wimlib-runtime "$PWD/target/wimlib-runtime"
+apps/macos/scripts/package-hvf-control-app.sh --output target/BridgeVM.app
 open target/BridgeVM.app
 ```
 
@@ -522,12 +519,8 @@ Packaging with `BRIDGEVM_BUNDLE_3D_STACK=1` adds the render server, DXMT and
 MoltenVK to that development build. Release builds never carry them: DXMT is
 LGPL-licensed, and shipping it publicly is an operator licensing decision.
 
-The [wimlib builder](../scripts/build-pinned-wimlib-runtime.sh) downloads the
-pinned wimlib source, checks its SHA-256 and builds the `wimlib-imagex` helper
-the app uses for Windows ISO installation; pass `--source-archive` with an
-absolute path to build from a tarball you already have. Neither script
-overwrites existing output, so delete `target/wimlib-runtime` or
-`target/BridgeVM.app` before building them again.
+The packager does not overwrite existing output, so delete `target/BridgeVM.app`
+before building again.
 
 The result is an ad-hoc-signed app; the packager refuses to finish if a resource
 the app requires for ISO installation is missing. Choose your own Windows ISO,

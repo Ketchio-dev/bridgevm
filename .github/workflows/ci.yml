@@ -346,11 +346,6 @@ jobs:
           }
           if ($failed) { throw "failed: $($failed -join ', ')" }
           exit 0
-      - name: Injector file comparison
-        if: ${{ !cancelled() }}
-        env:
-          CC: clang -D_CRT_SECURE_NO_WARNINGS
-        run: python tests/integration/injector-file-compare-contract.py
 
   windows-paste:
     name: Generated paste commands on Windows

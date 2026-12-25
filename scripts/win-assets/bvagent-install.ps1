@@ -1,4 +1,4 @@
-﻿# Install only the agent; imported Windows must already have the serial driver.
+﻿# Install the VirtIO serial and network drivers, which an imported Windows usually lacks, and the agent.
 $ErrorActionPreference = 'Stop'
 function Test-GuestToolsSerialDevice([scriptblock]$Query = { Get-PnpDevice -PresentOnly }) {
     return @(& $Query | Where-Object { $_.InstanceId -match '^PCI\\VEN_1AF4&DEV_(1043|1003)(&|\\)' -and $_.Status -eq 'OK' }).Count -gt 0
@@ -65,8 +65,19 @@ try {
         $child = Start-Process powershell.exe -ArgumentList $args -Verb RunAs -Wait -PassThru
         exit $child.ExitCode
     }
+    Write-Host 'Installing drivers...'
+    # The drive has no drivers folder when the Mac was offline and the agent had run in this Windows before.
+    $notes = @()
+    foreach ($inf in @(Get-ChildItem -Path (Join-Path $PSScriptRoot 'drivers\*\*.inf'))) {
+        & pnputil.exe /add-driver $inf.FullName /install | Out-Null
+        # 259: Windows already has this driver or a newer one. 1641 and 3010: installed, after a restart.
+        if ($LASTEXITCODE -in 1641, 3010) { $notes += 'Restart Windows to finish installing the drivers.' }
+        elseif ($LASTEXITCODE -notin 0, 259) { $notes += "Windows could not install the $($inf.Directory.Name) driver (error $LASTEXITCODE)." }
+    }
+    $notes | Select-Object -Unique | Write-Host
+    for ($i = 0; $i -lt 20 -and -not (Test-GuestToolsSerialDevice); $i++) { Start-Sleep 1 }
     if (-not (Test-GuestToolsSerialDevice)) {
-        Write-Host 'Install or repair the VirtIO Serial Driver in Windows, then run install.cmd again.'
+        Write-Host 'The VirtIO Serial Driver did not start. Restart Windows, then run install.cmd again.'
         Read-Host 'Press Enter to close'
         exit 1
     }
@@ -81,8 +92,13 @@ try {
     . (Join-Path $target 'bvagent-task.ps1')
     Register-ScheduledTask -TaskName 'BridgeVM Guest Agent' -Xml (Get-GuestAgentTaskXml $user (Join-Path $target 'bvagent.ps1')) -Force | Out-Null
     Start-ScheduledTask -TaskName 'BridgeVM Guest Agent'
-    Write-Host 'Guest Tools is installed. This window closes in a few seconds.'
-    Start-Sleep -Seconds 3
+    if ($notes) {
+        Write-Host 'Guest Tools is installed.'
+        Read-Host 'Press Enter to close'
+    } else {
+        Write-Host 'Guest Tools is installed. This window closes in a few seconds.'
+        Start-Sleep -Seconds 3
+    }
 } catch {
     try {
         $detail = ($_.Exception.GetType().FullName + ': ' + $_.Exception.Message + ' line=' + $_.InvocationInfo.ScriptLineNumber) -replace '[\r\n]+', ' '

@@ -5,10 +5,9 @@ extension HvfWindowsInstallPlan {
         "scripts/hvf-disk-image-utils.sh",
         "scripts/run-hvf-windows-scripted-install.sh",
         "target/release/examples/hvf_gic_boot_probe",
-        "scripts/win-assets/winpeshl.ini",
+        "scripts/win-assets/autounattend.xml",
         "scripts/win-assets/bvinstall.cmd",
         "scripts/win-assets/bvdiskpart.txt",
-        "helpers/bv-file-compare.exe",
         "scripts/win-assets/unattend.xml",
         "helpers/bridgevm-catalog-verify",
     ] + HvfWindowsAgentAssets.requiredPaths

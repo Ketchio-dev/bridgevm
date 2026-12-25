@@ -68,7 +68,6 @@ digest-bound modification record beside the resulting binaries.
 | Locked Rust crate dependencies | licenses recorded per package (permissive allowlist enforced by `deny.toml`) | statically linked into BridgeVM executables as permitted by each package license | ship the generated `rust-dependencies.tsv` inventory and applicable attribution |
 | libtpms 0.10.2 (the TPM 2.0 itself; Copyright IBM Corporation, with TCG reference code) | BSD-3-Clause and the TCG licence | bundled dynamic library (`libtpms.0.dylib`), loaded by the VMM process | ship license text (`Resources/licenses/libtpms-LICENSE.txt`) |
 | swtpm 0.10.1 (upstream `https://github.com/stefanberger/swtpm`, Copyright IBM Corporation) | BSD-3-Clause | not shipped. BridgeVM keeps TPM state in the file format swtpm defines, taken from its source; the implementation (`crates/bridgevm-hvf/src/tpm_state.rs`) is BridgeVM's | ship license text (`docs/licenses/swtpm-BSD-3-Clause.txt`) |
-| wimlib-imagex 1.14.5 | GPL-3.0-or-later | separately executed bundled command-line helper; not linked into BridgeVM | ship the exact GPL text, complete corresponding source archive and build recipe beside the binary; preserve the user's right to replace and redistribute it |
 | OpenSSL (libcrypto) | Apache-2.0 | bundled dynamic library | ship license + notice |
 | libepoxy | MIT | bundled dynamic library | ship license text |
 | TianoCore EDK2 secure firmware volume (with the registered TPM PPI patch) | BSD-2-Clause-Patent | bundled firmware image (`Resources/firmware`) | ship license text and exact build/patch receipt |
@@ -83,7 +82,7 @@ SDK terms; they are not redistributed.
 |---|---|---|---|
 | viogpu3d KMD (arehnman/kvm-guest-drivers-windows `4c27e477e6560cea724d848b98149f03cb1f2083`) | BSD-3-Clause | signed `.sys` + INF in a Graphics Lab driver package; absent from General Preview | ship exact licence text, keep copyright notices and source revision |
 | Mesa (Venus/Neptune/VirGL guest UMDs) | per-file; the BridgeVM-patched files are MIT | guest DLLs in Graphics Lab or internal validation; no driver payload in General Preview | ship the upstream licence overview and complete licence archive with any distributed binary, identify the exact patches |
-| NetKVM (virtio-win) | BSD-3-Clause | guest network driver | ship license text |
+| viostor, vioser and NetKVM drivers (the same virtio-win archive as viogpudo below) | BSD-3-Clause | not bundled: the app downloads the archive for a new Windows VM or Install Guest Tools, refuses other bytes, and puts the drivers on the setup disk or the BVTOOLS drive (`HvfWindowsDriverPayloadFetch.swift`) | licence text on the BVTOOLS drive (`drivers/LICENSE.txt`) and in `docs/licenses/virtio-win-BSD-3-Clause.txt` |
 | viogpudo display driver (Red Hat virtio-win prewhql 0.1-299, Microsoft attestation-signed, `Win11/ARM64`) | BSD-3-Clause | not bundled: on the user's action the guest downloads `https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/upstream-virtio/attestation-virtio-win-prewhql-0.1-299.zip` (94,849,704 bytes, SHA-256 `ff393c5338c35d1606a0108d2d818a29be48de373be7aac95b632aa5a46aead0`), refuses other bytes and installs only `viogpudo.inf`/`.cat`/`.sys` with `pnputil` (`HvfDisplayDriverInstall.swift`) | none while BridgeVM does not redistribute it; licence text in `docs/licenses/virtio-win-BSD-3-Clause.txt` |
 | viogpu3d 3D driver package (viogpu-wddm v0.6 release asset `viogpu3d-arm64x-signed.zip`, provider Turing Software, Microsoft attestation-signed, ARM64X: `viogpu3d.sys`, `vgpusrv.exe`, `viogpuap.exe` and the Neptune Direct3D and Venus Vulkan user-mode drivers) | BSD-2-Clause (kernel driver and tools); the user-mode drivers are built from Mesa (MIT) | not bundled: on the user's action (Install 3D Driver) the guest downloads `https://github.com/utmapp/viogpu-wddm/releases/download/v0.6/viogpu3d-arm64x-signed.zip` from the project's GitHub release (2,784,710 bytes, SHA-256 `723131a1d0a8b7f01037b7efe3b6ac7b90f034734460885fba0edd7d8c75425f`), refuses other bytes and installs only the 13 files of `drivers/viogpu3d/` with `pnputil` (`HvfDisplayDriverInstall.swift`) | none while BridgeVM does not redistribute it |
 | DXVK (BridgeVM relaxation patch) | zlib/libpng | title-local D3D11 validation DLLs only; not shipped in the product or public CI artifacts | retain the zlib notice and plainly mark the altered source; if distributed later, bundle the notice |
@@ -113,7 +112,7 @@ path is a developer convenience that is excluded by `.gitignore`.
   render server or MoltenVK. Shipping DXMT in a public build, with its source
   offer, is an operator licensing decision that has not been made.
 
-No release build contains an LGPL component. A development build that carries
+No release build contains a GPL or LGPL component. A development build that carries
 DXMT has it as a separate `.dylib` under `Contents/Frameworks/`, loaded by name
 at runtime, so the user can replace it as LGPL requires.
 
@@ -125,10 +124,6 @@ explained in [`docs/licensing-and-attribution.md`](docs/licensing-and-attributio
 - Host linkage is audited with `scripts/verify-app-third-party-notices.sh`:
   the app may carry only the libraries listed above (a bundled DXMT must be
   named by the render server that loads it); static archives are rejected.
-- The standalone wimlib helper is audited with
-  `scripts/verify-bundled-wimlib-runtime.sh`: its signed binary, version,
-  system-only dynamic dependencies, GPL text, exact source archive and build
-  receipts must agree.
 - Locked Rust package names, versions, license expressions and registry sources
   are generated into `Contents/Resources/licenses/rust-dependencies.tsv`; their
   source license/notice files are bundled in `rust-license-texts.txt`.

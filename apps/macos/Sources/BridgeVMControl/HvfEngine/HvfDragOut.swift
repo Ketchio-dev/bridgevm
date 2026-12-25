@@ -33,7 +33,8 @@ final class HvfDragOutOffer {
     struct Item: Equatable {
         let isFolder: Bool
         let staged: URL
-        var name: String { staged.lastPathComponent }
+        /// Its name on the Mac: two dragged files can share one in Windows (a search result), the second is "a 2.txt".
+        let name: String
         var type: UTType { isFolder ? .folder : UTType(filenameExtension: staged.pathExtension) ?? .data }
     }
 
@@ -50,8 +51,16 @@ final class HvfDragOutOffer {
     /// Reads `<folder>/items`, one `d <path>` or `f <path>` a line; nil without any.
     init?(id: String, folder: URL) {
         guard let list = try? String(contentsOf: folder.appendingPathComponent("items"), encoding: .utf8) else { return nil }
+        var names: Set<String> = []
         items = list.split(separator: "\n").map {
-            Item(isFolder: $0.hasPrefix("d "), staged: folder.appendingPathComponent(String($0.dropFirst(2))))
+            let isFolder = $0.hasPrefix("d "), staged = folder.appendingPathComponent(String($0.dropFirst(2)))
+            let ending = isFolder || staged.pathExtension.isEmpty ? "" : "." + staged.pathExtension
+            var name = staged.lastPathComponent, copy = 2
+            while !names.insert(name.lowercased()).inserted {
+                name = "\(staged.lastPathComponent.dropLast(ending.count)) \(copy)\(ending)"
+                copy += 1
+            }
+            return Item(isFolder: isFolder, staged: staged, name: name)
         }
         guard !items.isEmpty else { return nil }
         self.id = id
@@ -99,7 +108,7 @@ final class HvfDragOutPromise: NSObject, NSFilePromiseProviderDelegate {
         self.item = item
     }
 
-    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { item.staged.lastPathComponent }
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { item.name }
 
     func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
         let (offer, item) = (offer, item)
