@@ -70,7 +70,7 @@ final class HvfEngineSession: ObservableObject {
     /// Snapshot work that needs no reservation: a delete, and a create while Windows runs (HvfLiveSnapshot).
     var snapshotDeletions = 0
     var liveSaveReply: CheckedContinuation<String, Never>?
-    var liveSaveTimeout: Task<Void, Never>?
+    var liveSaveWatch: Task<Void, Never>?
     var ownedStartNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     let workAdmissionGate = HvfRuntimeWorkAdmissionGate()
     /// Keyboard and mouse are basic (input.ctl only) until an agent restart or guest reset (HvfSessionInputDriver);
