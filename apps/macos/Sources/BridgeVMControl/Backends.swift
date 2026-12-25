@@ -336,7 +336,6 @@ protocol VMBackend: AnyObject {
     func isRunning() -> Bool
     /// Whether the disk helper (a snapshot or export, maybe from the CLI) is using the disk.
     func diskHelperIsRunning() -> Bool
-    func resources() -> (memMiB: Int, cpu: Int)
 }
 
 extension VMBackend {
@@ -351,5 +350,4 @@ final class UnsupportedEngineBackend: VMBackend {
     init(_ config: VMConfig) { self.config = config }
 
     func isRunning() -> Bool { false }
-    func resources() -> (memMiB: Int, cpu: Int) { (config.memMiB ?? 0, config.cpuCount ?? 0) }
 }

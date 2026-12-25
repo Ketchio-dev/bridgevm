@@ -4,7 +4,6 @@ import XCTest
 private final class PaletteEffectBackend: VMBackend {
     var calls = 0
     func isRunning() -> Bool { calls += 1; return false }
-    func resources() -> (memMiB: Int, cpu: Int) { calls += 1; return (4096, 2) }
 }
 
 @MainActor

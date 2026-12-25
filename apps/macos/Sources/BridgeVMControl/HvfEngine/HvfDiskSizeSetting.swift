@@ -43,7 +43,7 @@ struct HvfDiskSizeSetting: View {
                     Text(currentBytes.map(Self.sizeText) ?? "—").foregroundStyle(.secondary)
                         .accessibilityLabel(currentBytes.map { "Current size, \(Self.sizeText($0))" } ?? "Current size unknown")
                 }
-                if let range {
+                if stopped, let range {
                     HStack(spacing: 8) {
                         Text("New size")
                         Spacer()
@@ -62,7 +62,7 @@ struct HvfDiskSizeSetting: View {
                             .disabled(validSize == nil)
                             .accessibilityIdentifier("bridgevm.runtime.disk-grow")
                     }
-                    .disabled(!stopped || busy)
+                    .disabled(busy)
                 }
                 HvfGuestText(note).font(.caption).foregroundColor(.secondary)
                     .accessibilityIdentifier("bridgevm.runtime.disk-grow.status")
@@ -96,9 +96,9 @@ struct HvfDiskSizeSetting: View {
         return HvfDiskGrow.sparseHelp
     }
 
-    /// Reads the selected disk's size and the volume's free space while stopped.
+    /// Reads the selected disk's size and, for the sizes offered while stopped, the volume's free space.
     private func refresh() {
-        guard stopped, !busy, let plan else { return }
+        guard !busy, let plan else { return }
         Task {
             let measured = await Task.detached { () -> (UInt64, UInt64)? in
                 guard let current = try? HvfDiskGrow.currentBytes(plan) else { return nil }
