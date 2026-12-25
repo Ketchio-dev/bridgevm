@@ -334,32 +334,6 @@ fn an_open_drop_opens_each_top_level_item_by_its_final_name_once_all_are_copied(
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// An agent without OPENFILE (no `openfile` in READY) still gets the files, and is never asked to
-/// open them; a plain drop never opens anything, whatever the agent takes.
-#[test]
-fn an_old_agent_only_copies_an_open_drop_and_a_plain_drop_never_opens() {
-    let root = staging("open-old");
-    std::fs::write(root.join("a.txt"), b"").unwrap();
-    let mut wire = Wire::new();
-    wire.h
-        .note_agent_ready("host v3-share2 putdata bigfile lssame agent=0123456789abcdef", wire.now);
-    wire.submit_open("job-11", &root);
-    wire.reply("BVDROP_CAPS 1");
-    wire.reply(&format!("OK DROPBEG {}", b64(b"a.txt")));
-    assert_eq!(opened_field(wire.h.drops.active.as_ref().unwrap()), " opened=old-agent");
-    assert!(wire.reply("OK DROPEND 0").is_empty());
-    assert!(wire.h.drops.active.is_none());
-
-    wire.h.note_agent_ready("host v3-share2 openfile", wire.now);
-    wire.submit("job-12", &root);
-    wire.reply("BVDROP_CAPS 1");
-    wire.reply(&format!("OK DROPBEG {}", b64(b"a (2).txt")));
-    assert_eq!(opened_field(wire.h.drops.active.as_ref().unwrap()), "");
-    assert!(wire.reply("OK DROPEND 0").is_empty());
-    assert!(wire.h.drops.active.is_none());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 /// vmctl put-file: the copy keeps the agent's order (nothing opens) and the done line says where it is.
 #[test]
 fn a_named_drop_reports_the_name_the_guest_gave_the_file() {

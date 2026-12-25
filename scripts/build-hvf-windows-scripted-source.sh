@@ -103,7 +103,13 @@ log "staging unattend.xml at source root"
 cp "$UNATTEND_PATH" "$DST_VOL/unattend.xml"
 
 log "copying install.wim"
-cp "$ISO_MNT/sources/install.wim" "$WIM_VOL/install.wim"
+cp "$ISO_MNT/sources/install.wim" "$WIM_VOL/install.wim" &
+WIM_COPY="$!"
+# The app shows this percentage: the copy takes minutes on a slow or busy drive.
+while sleep 2; kill -0 "$WIM_COPY" 2>/dev/null; do
+  log "copied $(( $(stat -f %z "$WIM_VOL/install.wim") / 1048576 * 100 / WIM_MIB ))% of install.wim"
+done
+wait "$WIM_COPY"
 
 sync
 bridgevm_detach_image "$DST_DEV"

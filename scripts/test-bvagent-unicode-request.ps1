@@ -10,6 +10,8 @@ $result = Invoke-UnicodeInput "$id $payload" $sender
 if ($result.Exit -ne 0 -or $result.Out -cne "BVINPUT_INSERTED $id 6" -or $script:seen -cne $text) {
     throw 'valid Unicode request did not preserve text and receipt identity'
 }
+$typed = [BridgeVM.BvUnicodeInput]::Build("`r`n") | ForEach-Object { '{0:x}/{1}' -f $_.Data.Keyboard.VirtualKey, $_.Data.Keyboard.Flags }
+if ("$typed" -cne 'd/0 d/2 d/0 d/2') { throw 'a line break is not the Enter key' }
 foreach ($bad in @("invalid $payload", "$id ", "$id !", "$id YQ== extra", "$id /w==", "$id YQ==`n", "$id`n YQ==", "$id YQ==`r`n", "$id`r`n YQ==")) {
     $script:seen = $null
     $result = Invoke-UnicodeInput $bad $sender

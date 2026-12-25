@@ -13,9 +13,8 @@
 //! com.apple.quarantine mark before the pasteboard sees it, so Gatekeeper
 //! checks what Finder pastes. A mark that cannot be set refuses the copy.
 //!
-//! A copy past the old limits (`CLIP_FILES_MAX_*`), from an agent whose READY
-//! carries `bigfile`, comes over with the shared folder's GETRANGE
-//! (share_big.rs) instead: each range is its own request, so clipboard polls,
+//! A large copy (past `CLIP_FILES_MAX_*`) comes over with the shared folder's
+//! GETRANGE (share_big.rs) instead: each range is its own request, so clipboard polls,
 //! control and shared-folder traffic go between the ranges, and each GETCHUNK
 //! is written to its file as it comes, so memory holds one chunk. Every range
 //! must carry the listed size and the time of the file's first range: a file
@@ -31,14 +30,13 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 pub(super) const CLIP_CAPS_FILES_MARKER: &str = "CF_HDROP";
 /// The agent serves CLIPSETFILES (with CF_HDROP): Mac file copies go to Windows.
 pub(super) const CLIP_CAPS_SET_FILES_MARKER: &str = "CLIPSETFILES";
-/// Most entries (files and folders) one copy brings over with whole-file GETs and PUTs (an agent
-/// without `bigfile`): its FilesMax.
+/// Most entries (files and folders) of a copy that goes with whole-file GETs and PUTs, ahead of other traffic.
 pub(super) const CLIP_FILES_MAX_ENTRIES: usize = 256;
-/// Most file bytes one copy brings over with whole-file GETs and PUTs.
+/// Most file bytes of such a copy.
 pub(super) const CLIP_FILES_MAX_BYTES: u64 = 64 << 20;
-/// Most entries one copy brings over in ranges and chunks (an agent with `bigfile`): its FilesMax.
+/// Most entries of any copy: the agent's FilesMax.
 pub(super) const CLIP_FILES_BIG_MAX_ENTRIES: usize = 4096;
-/// Most file bytes one copy brings over in ranges and chunks: the shared folder's largest file.
+/// Most file bytes of any copy: the shared folder's largest file.
 pub(super) const CLIP_FILES_BIG_MAX_BYTES: u64 = 16 << 30;
 /// Published copies kept for a paste still reading them: at most this many, each this long.
 pub(super) const CLIP_FILES_KEEP_COPIES: usize = 4;
@@ -472,7 +470,7 @@ impl AgentConsoleHarness {
             return true;
         }
         let copy = self.last_synced.guest_copy;
-        let limits = self.clip_files_limits();
+        let limits = (CLIP_FILES_BIG_MAX_ENTRIES, CLIP_FILES_BIG_MAX_BYTES);
         let list = match listed {
             Ok(list) => list,
             Err(count) => {
@@ -495,15 +493,6 @@ impl AgentConsoleHarness {
         true
     }
 
-    /// The most entries and bytes one copy may hold, either way, with this agent.
-    pub(super) fn clip_files_limits(&self) -> (usize, u64) {
-        if self.share_big {
-            (CLIP_FILES_BIG_MAX_ENTRIES, CLIP_FILES_BIG_MAX_BYTES)
-        } else {
-            (CLIP_FILES_MAX_ENTRIES, CLIP_FILES_MAX_BYTES)
-        }
-    }
-
     /// Every copied item lies below `<clipdir>\files\`, where Mac copies go.
     fn lists_own_push(&self, list: &[GuestFile]) -> bool {
         let Some(images) = self.clip_images.as_ref() else {
@@ -521,7 +510,7 @@ impl AgentConsoleHarness {
             let t_ms = self.t_ms(now);
             return clip_line(guest_files_refusal_line("staging-error", entries, bytes, copy, t_ms));
         };
-        let ranged = self.share_big && over_old_limits(entries, bytes);
+        let ranged = over_old_limits(entries, bytes);
         let made = plan.dirs.iter().try_for_each(|dir| create_staged_dir(&staging, dir));
         // As for a large shared-folder file: the copy and a margin must fit (share_big.rs).
         let free = std::fs::File::open(&staging).and_then(|dir| free_bytes(&dir)).unwrap_or(u64::MAX);

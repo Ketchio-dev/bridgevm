@@ -82,7 +82,7 @@ fn a_pending_get_refuses_a_replacement_root_without_adopting_its_version() {
     assert_eq!(
         request,
         format!(
-            "GET {}\n",
+            "GETRANGE {} 0 8388608\n",
             base64_encode(format!("{ROOT}\\a.txt").as_bytes())
         )
     );

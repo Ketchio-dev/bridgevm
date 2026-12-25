@@ -316,11 +316,6 @@ impl Guest {
                 self.put = Some((path, Vec::new()));
                 "OK PUTBEG".to_owned()
             }
-            "PUTCHUNK" => {
-                let (seq, b64) = arg.split_once(' ').unwrap();
-                self.put.as_mut().unwrap().1.extend(base64_decode(b64).unwrap());
-                format!("OK PUTCHUNK {seq}")
-            }
             // The header names the payload length; the payload is its own line.
             "PUTDATA" => {
                 let (header, payload) = arg.split_once('\n').unwrap();
@@ -571,12 +566,12 @@ fn old_agent_keeps_text_only_and_the_mac_image_is_never_read() {
 fn mac_image_reaches_the_guest_after_its_text() {
     let mut rig = Rig::new(true);
     assert!(rig.h.clip_images.is_some());
-    let image = png(64, 32, 60 * 1024, 7);
+    let image = png(64, 32, 2 * SHARE_PUT_DATA_CHUNK_BYTES + 5, 7);
     rig.mac.copy(Some("caption"), Some(PasteboardImage::Png(image.clone())));
     rig.settle();
     assert_eq!(
         rig.verbs(),
-        verbs(&["CLIPCAPS", "CLIPSET", "PUTBEG", "PUTCHUNK", "PUTCHUNK", "PUTCHUNK", "PUTEND", "CLIPSETIMG"])
+        verbs(&["CLIPCAPS", "CLIPSET", "PUTBEG", "PUTDATA", "PUTDATA", "PUTDATA", "PUTEND", "CLIPSETIMG"])
     );
     assert_eq!(rig.guest.image.as_deref(), Some(image.as_slice()));
     assert_eq!(rig.guest.text, "caption");
@@ -584,15 +579,14 @@ fn mac_image_reaches_the_guest_after_its_text() {
     let second = png(8, 8, 100, 9);
     rig.mac.copy(None, Some(PasteboardImage::Png(second.clone())));
     rig.settle();
-    assert_eq!(rig.verbs(), verbs(&["PUTBEG", "PUTCHUNK", "PUTEND", "CLIPSETIMG"]));
+    assert_eq!(rig.verbs(), verbs(&["PUTBEG", "PUTDATA", "PUTEND", "CLIPSETIMG"]));
     assert_eq!(rig.guest.image.as_deref(), Some(second.as_slice()));
     assert_eq!(rig.guest.text, "");
 }
 
 #[test]
-fn an_agent_that_takes_putdata_gets_the_image_in_mib_chunks() {
+fn a_large_image_goes_in_mib_chunks() {
     let mut rig = Rig::new(true);
-    rig.h.put_data = true;
     let image = png(1920, 1080, 2 * SHARE_PUT_DATA_CHUNK_BYTES + 5, 3);
     rig.mac.copy(Some("caption"), Some(PasteboardImage::Png(image.clone())));
     rig.settle();

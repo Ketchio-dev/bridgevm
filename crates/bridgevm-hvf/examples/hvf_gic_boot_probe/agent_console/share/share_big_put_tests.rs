@@ -27,7 +27,6 @@ fn rig(label: &str) -> Rig {
     let mut h = harness();
     h.service = true;
     h.state = AgentConsoleState::Service;
-    h.share_big = true;
     h.last_send = Some(now);
     let mut share = ShareState::new(ShareSync::new(1 << 30), dir.clone(), ROOT.into(), Duration::from_secs(3600));
     share.last_poll = Some(now);
@@ -167,16 +166,6 @@ fn a_guest_refusal_holds_the_file_until_the_mac_copy_changes() {
     file.set_modified(std::time::SystemTime::now() + Duration::from_secs(5)).unwrap();
     rig.h.share.as_mut().unwrap().host_actions.clear();
     assert!(rig.scan(), "the changed file was not sent");
-}
-
-#[test]
-fn an_agent_without_bigfile_gets_the_whole_file_put_as_before() {
-    let mut rig = rig("old");
-    rig.h.share_big = false;
-    rig.h.put_data = true;
-    std::fs::write(rig.dir.join("big.bin"), data(SHARE_RANGE_BYTES as usize + 1)).unwrap();
-    assert!(rig.scan());
-    assert!(rig.step().unwrap().starts_with("PUTBEG "));
 }
 
 #[test]

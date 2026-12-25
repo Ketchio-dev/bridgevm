@@ -51,7 +51,8 @@ struct LibraryDashboardRuntimeControls: View {
     func actionBar(restartEnabled: Bool, restart: @escaping () -> Void,
                    pauseEnabled: Bool, paused: Bool, pause: @escaping () -> Void) -> some View {
         LibraryDashboardActionBar(library: library, config: config, runtimeActive: runtimeActive,
-            lifecycleBusy: session.runtimeStartupWorkerPending || library.fileOperationTitle(for: config.slug) != nil,
+            lifecycleBusy: session.runtimeStartupWorkerPending || session.hasPendingRuntimeMutation
+                || library.fileOperationTitle(for: config.slug) != nil,
             open: { LibraryDashboardPrimaryAction.perform(config: config, model: model, library: library) },
             showAdvanced: session.isLinuxGuest ? nil : showAdvanced, showSettings: showSettings) {
             LibraryDashboardRuntimeStopControl(config: config, model: model, library: library,
@@ -70,7 +71,10 @@ struct LibraryDashboardRuntimeControls: View {
         }
     }
 
-    private var runtimeActive: Bool { !session.runnerDiedWithoutCleanup && (model.running || session.hasActiveRuntimeWork) }
+    private var runtimeActive: Bool {
+        // A snapshot or another change to the disk or TPM is made on a stopped VM.
+        !session.runnerDiedWithoutCleanup && !session.hasPendingRuntimeMutation && (model.running || session.hasActiveRuntimeWork)
+    }
     private var lifecycleBusy: Bool {
         session.runtimeStartupWorkerPending || session.connectionState == .stopping
     }

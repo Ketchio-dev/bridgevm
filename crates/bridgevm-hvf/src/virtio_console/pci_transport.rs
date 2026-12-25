@@ -22,9 +22,11 @@ impl VirtioPciConsole {
         }
     }
 
-    /// Before the guest runs: the agent port gets qemu-guest-agent's name.
-    pub fn use_qemu_guest_agent_port(&mut self) {
+    /// Before the guest runs: Linux gets the ports of qemu-guest-agent and
+    /// spice-vdagent.
+    pub fn use_linux_ports(&mut self) {
         self.console.port_name = QEMU_GUEST_AGENT_PORT_NAME;
+        self.console.clipboard_port = true;
     }
 
     pub fn stats(&self) -> VirtioConsoleStats {
@@ -50,6 +52,14 @@ impl VirtioPciConsole {
 
     pub fn drain_inbound_into(&mut self, out: &mut Vec<u8>) {
         self.console.drain_inbound_into(out);
+    }
+
+    pub fn clipboard_send(&mut self, data: &[u8]) {
+        self.console.clipboard_send(data);
+    }
+
+    pub fn drain_clipboard_into(&mut self, out: &mut Vec<u8>) {
+        out.append(&mut self.console.clipboard_inbound);
     }
 
     pub fn poll(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {

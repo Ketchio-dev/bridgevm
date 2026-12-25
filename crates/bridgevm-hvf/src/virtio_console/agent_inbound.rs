@@ -20,14 +20,6 @@ pub static AGENT_INBOUND_HOOK: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> 
     std::sync::OnceLock::new();
 
 impl VirtioConsole {
-    pub(crate) fn notify_agent_inbound(&self) {
-        if !self.host_inbound.is_empty() {
-            if let Some(hook) = AGENT_INBOUND_HOOK.get() {
-                hook();
-            }
-        }
-    }
-
     pub fn take_inbound(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.host_inbound)
     }
@@ -35,8 +27,12 @@ impl VirtioConsole {
     pub fn drain_inbound_into(&mut self, out: &mut Vec<u8>) {
         out.append(&mut self.host_inbound);
     }
+}
 
-    pub(crate) fn host_inbound_has_room(&self) -> bool {
-        self.host_inbound.len() < MAX_HOST_INBOUND_LEN
+pub(crate) fn notify_inbound(agent: &[u8], clipboard: &[u8]) {
+    if !agent.is_empty() || !clipboard.is_empty() {
+        if let Some(hook) = AGENT_INBOUND_HOOK.get() {
+            hook();
+        }
     }
 }

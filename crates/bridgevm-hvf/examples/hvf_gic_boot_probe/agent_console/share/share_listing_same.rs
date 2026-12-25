@@ -1,4 +1,4 @@
-//! An unchanged guest folder is not sent again (READY `lssame`). The agent gives each listing it
+//! An unchanged guest folder is not sent again. The agent gives each listing it
 //! makes a gen; the host keeps the last one it applied, parsed and keyed, and names that gen in
 //! the next LSR. The agent answers `LSSAME <gen>` under the same rules under which it used to
 //! send that very line again: its watcher saw no change below the root and the listing is not
@@ -7,8 +7,7 @@
 //! first listing's adoption behave as before; a pass that would plan nothing again is skipped
 //! (share_idle.rs).
 //!
-//! An agent without the marker never gets a gen: it reads the whole argument as the folder's
-//! base64. A new agent process (READY) or session knows no gen, and only an applied listing is
+//! A new agent process (READY) or session knows no gen, and only an applied listing is
 //! kept: any other reply asks for a whole listing next time.
 
 /// The agent's gens are 32 hex digits; a longer one, or another character, is not kept.
@@ -18,8 +17,6 @@ use super::*;
 
 #[derive(Default)]
 pub(in crate::agent_console) struct ListingSame {
-    /// The agent answers LSSAME (READY lssame).
-    offered: bool,
     /// The last applied listing.
     kept: Option<Kept>,
     /// Whole listings and LSSAME replies this session, and as last reported.
@@ -41,18 +38,10 @@ pub(in crate::agent_console) fn usable_gen(gen: &str) -> bool {
 }
 
 impl ListingSame {
-    /// A READY: a new agent process, with or without LSSAME, knows no gen.
-    pub(in crate::agent_console) fn ready(&mut self, offered: bool) {
-        self.offered = offered;
-        self.kept = None;
-    }
-
-    /// ` <gen>` for the next LSR, ` 0` when none is kept; nothing for an agent without LSSAME.
+    /// ` <gen>` for the next LSR, ` 0` when none is kept.
     pub(in crate::agent_console) fn write_lsr_gen(&self, line: &mut String) {
-        if self.offered {
-            line.push(' ');
-            line.push_str(self.kept.as_ref().map_or("0", |kept| kept.gen.as_str()));
-        }
+        line.push(' ');
+        line.push_str(self.kept.as_ref().map_or("0", |kept| kept.gen.as_str()));
     }
 
     /// A whole listing (LSOK): nothing is kept until it is applied.

@@ -90,13 +90,8 @@ fn a_queued_guest_delete_waits_for_the_original_root_to_return() {
     assert_eq!(rig.guest.content("a.txt"), Some(&b"A"[..]));
     restore_root(&rig, &original);
     let sent = pump(&mut rig);
-    assert_eq!(
-        sent,
-        [format!(
-            "DEL {}\n",
-            base64_encode(format!("{ROOT}\\a.txt").as_bytes())
-        )]
-    );
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].starts_with(&format!("DEL {} 1 ", base64_encode(format!("{ROOT}\\a.txt").as_bytes()))));
     for reply in rig.guest.reply(&sent[0]) {
         rig.h.handle_service_reply(&reply, None, None, rig.now);
     }

@@ -74,9 +74,6 @@ pub(super) mod tests {
             pasteboard: None,
             clip_images: None,
             clip_push: false,
-            put_data: false,
-            share_big: false,
-            delete_if_unchanged: false,
             display_verbs_refused: false,
             link_watch: false,
             win_watch: false,
@@ -825,18 +822,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn putdata_follows_each_ready_so_a_rolled_back_agent_gets_putchunk_again() {
-        let mut h = harness();
-        let now = Instant::now();
-        h.note_agent_ready("BRIDGEVM v3-share2 putdata agent=0123456789abcdef", now);
-        assert!(h.put_data);
-        assert_eq!(h.share_put_chunk_bytes(), SHARE_PUT_DATA_CHUNK_BYTES);
-        h.note_agent_ready("BRIDGEVM v3-share2 agent=0123456789abcdef", now);
-        assert!(!h.put_data);
-        assert_eq!(h.share_put_chunk_bytes(), SHARE_PUT_CHUNK_BYTES);
-    }
-
-    #[test]
     fn share_put_small_payload_uses_legacy_single_line() {
         let mut h = harness();
         h.share = Some(test_share_state("small-put"));
@@ -863,20 +848,20 @@ pub(super) mod tests {
     fn share_put_chunked_sequence_restamps_each_step() {
         let mut h = harness();
         h.share = Some(test_share_state("chunk-put"));
-        let bytes = vec![7u8; SHARE_PUT_CHUNK_BYTES * 2 + 1];
+        let bytes = vec![7u8; SHARE_PUT_DATA_CHUNK_BYTES * 2 + 1];
         let hash = share_sync::fnv1a64(&bytes);
         let req = share_put_req("big.bin".into(), bytes, hash, Some(7));
         let t0 = Instant::now();
         let line = h.service_req_line(&req, t0).unwrap();
         assert!(line.starts_with("PUTBEG "));
         let fields: Vec<&str> = line.trim_end().split(' ').collect();
-        let total = SHARE_PUT_CHUNK_BYTES * 2 + 1;
+        let total = SHARE_PUT_DATA_CHUNK_BYTES * 2 + 1;
         assert_eq!(fields[2..], [total.to_string().as_str(), "3", "7"]);
         h.in_flight = Some((req, t0));
 
         let t1 = t0 + Duration::from_millis(1);
         h.handle_share_put_reply("OK PUTBEG", None, None, t1);
-        assert!(h.service_line_scratch.starts_with("PUTCHUNK 0 "));
+        assert!(h.service_line_scratch.starts_with("PUTDATA 0 "));
         let chunk_ptr = h.service_line_scratch.as_ptr();
         let chunk_capacity = h.service_line_scratch.capacity();
         match h.in_flight.as_ref().unwrap() {
@@ -895,7 +880,7 @@ pub(super) mod tests {
 
         let t2 = t0 + Duration::from_millis(2);
         h.handle_share_put_reply("OK PUTCHUNK 0", None, None, t2);
-        assert!(h.service_line_scratch.starts_with("PUTCHUNK 1 "));
+        assert!(h.service_line_scratch.starts_with("PUTDATA 1 "));
         assert_eq!(h.service_line_scratch.as_ptr(), chunk_ptr);
         assert_eq!(h.service_line_scratch.capacity(), chunk_capacity);
         match h.in_flight.as_ref().unwrap() {
@@ -914,7 +899,7 @@ pub(super) mod tests {
 
         let t3 = t0 + Duration::from_millis(3);
         h.handle_share_put_reply("OK PUTCHUNK 1", None, None, t3);
-        assert!(h.service_line_scratch.starts_with("PUTCHUNK 2 "));
+        assert!(h.service_line_scratch.starts_with("PUTDATA 2 "));
         assert_eq!(h.service_line_scratch.as_ptr(), chunk_ptr);
         assert_eq!(h.service_line_scratch.capacity(), chunk_capacity);
         match h.in_flight.as_ref().unwrap() {
@@ -948,7 +933,7 @@ pub(super) mod tests {
             &format!(
                 "PUTOK {} {}",
                 base64_encode(b"C:\\share\\big.bin"),
-                SHARE_PUT_CHUNK_BYTES * 2 + 1
+                SHARE_PUT_DATA_CHUNK_BYTES * 2 + 1
             ),
             None,
             None,

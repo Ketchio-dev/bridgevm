@@ -225,15 +225,11 @@ pub(in crate::agent_console) mod get_test_fixture {
             .expect("share GET wire")
             .to_owned();
         h.in_flight = Some((request, now));
-        let path = wire
-            .strip_prefix("GET ")
-            .and_then(|line| line.strip_suffix('\n'))
-            .expect("GET path argument");
-        // bvagent.ps1 GET replies use 24 KiB raw chunks.
+        let path = wire.split(' ').nth(1).expect("GETRANGE path argument");
         let chunk_bytes = 24 * 1024;
         let chunks = bytes.len().div_ceil(chunk_bytes);
         h.handle_service_reply(
-            &format!("GETBEG {path} {} {chunks}", bytes.len()),
+            &format!("GETBEG {path} {0} {chunks} 0 {0} m1", bytes.len()),
             None,
             None,
             now,

@@ -29,8 +29,6 @@ struct ActiveOut {
 pub(super) struct FileOut {
     /// Drags whose files are coming, one after another.
     active: VecDeque<ActiveOut>,
-    /// The agent's READY carries `dragout`.
-    pub(super) agent: bool,
 }
 
 pub(super) fn is_file_out_range(req: &ServiceReq) -> bool {
@@ -58,7 +56,7 @@ impl AgentConsoleHarness {
         let folder = base64_decode(second).ok().and_then(|path| String::from_utf8(path).ok());
         let id_ok = first.len() <= 64 && first.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
         match folder {
-            Some(folder) if id_ok && path_ok && folder.starts_with('/') && self.file_out.agent => {
+            Some(folder) if id_ok && path_ok && folder.starts_with('/') => {
                 // Next on the wire: the user holds the button meanwhile.
                 let (id, folder) = (first.to_owned(), folder.into());
                 self.queue.push_front(ServiceReq::FileOut(FileOutReq::Take { id, folder, path }));

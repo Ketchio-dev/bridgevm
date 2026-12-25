@@ -68,10 +68,7 @@ impl AgentConsoleHarness {
             let _ = writeln!(self.service_line_scratch, "CLIPSET {payload}");
             return true;
         }
-        // PRINTWATCH waits for an agent that has it (print_jobs.rs).
-        if !self.note_print_watch(command) {
-            return false;
-        }
+        self.note_print_watch(command);
         // A display verb the agent refused, or cannot take, goes as its RUN line.
         match super::display_verbs::run_command(command, self.display_verbs_refused) {
             Some(run) => write_command_wire_line_into(&run, &mut self.service_line_scratch),

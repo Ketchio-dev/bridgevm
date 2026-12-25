@@ -117,7 +117,7 @@ impl AgentConsoleHarness {
         // File copies arrive only while the agent advertises CLIPSETFILES. Over
         // this agent's limits, or with a file that cannot be read, the copy goes
         // as a plain copy would: its names as text.
-        let limits = self.clip_files_limits();
+        let limits = (CLIP_FILES_BIG_MAX_ENTRIES, CLIP_FILES_BIG_MAX_BYTES);
         let (copy, t_ms) = (self.last_synced.host_copy, self.t_ms(now));
         match clip.files.filter(|_| self.clip_files_push) {
             Some(HostFiles::Read(files)) if files.entries.len() <= limits.0 && files.bytes <= limits.1 => {
