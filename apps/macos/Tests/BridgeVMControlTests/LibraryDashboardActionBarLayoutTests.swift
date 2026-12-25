@@ -41,6 +41,32 @@ final class LibraryDashboardActionBarLayoutTests: XCTestCase {
         }
     }
 
+    /// The message sat in the Restart icon's column and pushed Shut Down and Pause apart.
+    func testARestartMessageLeavesTheIconsInOneRow() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config()
+        f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .booting
+        session.restartNotice = "BridgeVM asked Windows to restart. Check the VM display for apps blocking the restart."
+        let host = NSHostingView(rootView: LibraryDashboardRuntimeControls(config: saved, model: library.model(for: saved),
+            library: library, session: session, showAdvanced: {}, showSettings: {}).frame(width: 480))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = host
+        func enhanced(_ on: Bool) {
+            _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: on as NSNumber, with: "AXEnhancedUserInterface")
+        }
+        enhanced(true)
+        defer { enhanced(false); window.contentView = nil }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        let restart = try XCTUnwrap(Self.frame(of: "bridgevm.dashboard.runtime.restart", in: host))
+        let pause = try XCTUnwrap(Self.frame(of: "bridgevm.dashboard.runtime.pause", in: host))
+        XCTAssertEqual(restart.midY, pause.midY, accuracy: 2)
+        XCTAssertLessThan(pause.minX - restart.maxX, 20)
+    }
+
     private static func frame(of identifier: String, in root: NSView) -> NSRect? {
         func get(_ object: NSObject, _ name: String) -> Any? {
             let selector = NSSelectorFromString(name)

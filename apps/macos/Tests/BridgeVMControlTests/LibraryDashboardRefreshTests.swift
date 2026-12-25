@@ -33,7 +33,8 @@ final class LibraryDashboardRefreshTests: XCTestCase {
         let session = HvfEngineSession(config: engine, repoRoot: f.root) { _ in false }
         let bars = [
             ("running controls", LibraryDashboardRuntimeControls(config: config, model: model, library: f.library,
-                session: session, showAdvanced: {}).body as Any),
+                session: session, showAdvanced: {}).actionBar(restartEnabled: true, restart: {},
+                    pauseEnabled: true, paused: false, pause: {}) as Any),
             ("unavailable controls", LibraryDashboardUnavailableRuntimeControls(config: config, model: model,
                 library: f.library, showAdvanced: {}).body as Any),
         ]
