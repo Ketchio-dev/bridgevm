@@ -8,7 +8,7 @@ fn sent(out: &[u8]) -> Vec<(u32, Vec<u8>)> {
     reader.chunks = out.to_vec();
     reader.read_chunks();
     assert!(reader.chunks.is_empty() && reader.message.is_empty());
-    reader.messages
+    reader.messages.into()
 }
 
 fn guest(clipboard: &mut SpiceClipboard, kind: u32, data: &[u8]) -> Vec<(u32, Vec<u8>)> {
@@ -96,4 +96,66 @@ fn a_message_over_the_limit_is_skipped_and_the_next_one_read() {
     }
     clipboard.read_chunks();
     assert_eq!(clipboard.messages, [(CLIPBOARD, b"next".to_vec())]);
+}
+
+#[test]
+fn a_long_message_in_one_chunk_is_read_as_its_bytes_come() {
+    let mut clipboard = SpiceClipboard::new(|| unreachable!());
+    let long = text(&"x".repeat(200_000));
+    let mut whole = words(&[CLIENT_PORT, (MESSAGE_HEADER + long.len()) as u32, PROTOCOL, CLIPBOARD, 0, 0, long.len() as u32]);
+    whole.extend_from_slice(&long);
+    for bytes in whole.chunks(3000) {
+        clipboard.chunks.extend_from_slice(bytes);
+        clipboard.read_chunks();
+    }
+    assert_eq!(clipboard.messages, [(CLIPBOARD, long)]);
+}
+
+/// A guest may ask far faster than it reads.
+#[test]
+fn one_step_answers_one_question_and_takes_no_more_until_all_are_answered() {
+    let mut clipboard = SpiceClipboard::new(|| HostPasteboard::test_pair().0);
+    clipboard.greeted = true;
+    let ask = |clipboard: &mut SpiceClipboard| {
+        let mut rx = Vec::new();
+        let mut frame = Vec::new();
+        for _ in 0..3 {
+            message(&mut |bytes| frame.extend_from_slice(bytes), ANNOUNCE_CAPABILITIES, &words(&[1, OUR_CAPS]));
+        }
+        rx.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        rx.extend(frame);
+        clipboard.take_inbound(&mut rx)
+    };
+    assert!(ask(&mut clipboard) > 0);
+    for _ in 0..3 {
+        assert_eq!(ask(&mut clipboard), 0);
+        let mut out = Vec::new();
+        clipboard.advance(Instant::now(), &mut |bytes| out.extend_from_slice(bytes));
+        assert_eq!(sent(&out).len(), 1);
+    }
+    assert!(ask(&mut clipboard) > 0);
+}
+
+/// The VM was suspended while Linux sent a long text: only its end comes here.
+#[test]
+fn the_end_of_a_message_begun_before_a_suspend_is_dropped() {
+    let mut whole = Vec::new();
+    message(&mut |bytes| whole.extend_from_slice(bytes), CLIPBOARD, &text(&"text".repeat(1024)));
+    // From inside a chunk, and from the start of one.
+    for end in [&whole[500..], &whole[8 + CHUNK_MAX..]] {
+        let mut clipboard = SpiceClipboard::new(|| unreachable!());
+        clipboard.chunks = end.to_vec();
+        clipboard.read_chunks();
+        message(&mut |bytes| clipboard.chunks.extend_from_slice(bytes), CLIPBOARD, b"next");
+        clipboard.read_chunks();
+        assert_eq!(clipboard.messages, [(CLIPBOARD, b"next".to_vec())]);
+    }
+}
+
+/// A restart of Linux uses the launch options again.
+#[test]
+fn the_last_switch_in_the_control_file_counts() {
+    assert_eq!(last_switch("BVCLIPSYNC on\nBVQGA shutdown\nBVCLIPSYNC off\n"), Some(false));
+    assert_eq!(last_switch("BVCLIPSYNC off\nBVCLIPSYNC on\n"), Some(true));
+    assert_eq!(last_switch("BVQGA shutdown\n"), None);
 }

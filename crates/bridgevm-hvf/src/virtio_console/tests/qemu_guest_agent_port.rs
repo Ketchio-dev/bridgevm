@@ -57,3 +57,25 @@ fn a_linux_guest_has_the_clipboard_port_and_an_older_saved_one_resumes_without_i
         (2, 6)
     );
 }
+
+#[test]
+fn a_guest_that_does_not_read_or_has_no_clipboard_port_fills_no_memory() {
+    let close = Control::new(2, VIRTIO_CONSOLE_PORT_OPEN, 0).bytes();
+    let mut windows = VirtioPciConsole::new();
+    windows.console.handle_control_tx(&close);
+    assert!(windows.console.clipboard_inbound.is_empty());
+
+    let mut dev = VirtioPciConsole::new();
+    dev.use_linux_ports();
+    dev.reset_runtime_state();
+    dev.console
+        .handle_control_tx(&Control::new(2, VIRTIO_CONSOLE_PORT_OPEN, 1).bytes());
+    for _ in 0..10 {
+        dev.clipboard_send(&vec![0; 8 << 20]);
+    }
+    assert_eq!(dev.console.clipboard_to_guest.len(), 16 << 20);
+    for _ in 0..10 {
+        dev.console.handle_control_tx(&close);
+    }
+    assert_eq!(dev.console.clipboard_inbound, [0; 4]);
+}

@@ -87,15 +87,19 @@ impl BootAutomation {
             services.agent_service_wake.ensure_started(vcpu, interval);
         }
         let wake = &mut services.agent_service_wake;
+        // The agent notes the control file's end before the clipboard reads the
+        // file, and neither runs yet: no switch falls between them.
+        let linux = probe.config.qemu_guest_agent.then(|| {
+            (QemuGuestAgent::from_env(probe.config.suspended().is_some()), SpiceClipboard::from_env())
+        });
+        let (linux_agent, clipboard) = linux.map_or((None, None), |(agent, clipboard)| (agent, Some(clipboard)));
         let agent_console = if probe.config.qemu_guest_agent {
-            QemuGuestAgent::from_env(probe.config.suspended().is_some())
-                .map(|agent| wake.spawn_service(vcpu, agent, probe.platform, Port::Agent))
+            linux_agent.map(|agent| wake.spawn_service(vcpu, agent, probe.platform, Port::Agent))
         } else {
             agent_harness.map(|harness| wake.spawn_service(vcpu, harness, probe.platform, Port::Agent))
         };
-        let clipboard = probe.config.qemu_guest_agent.then(|| {
-            wake.spawn_service(vcpu, SpiceClipboard::from_env(), probe.platform, Port::Clipboard)
-        });
+        let clipboard = clipboard
+            .map(|clipboard| wake.spawn_service(vcpu, clipboard, probe.platform, Port::Clipboard));
         services.input_control_wake.ensure_started(vcpu);
         // A finished NVMe flush completes at the next pre-run drain: run one now.
         // (vCPU0's live handle; the call only asks it to leave hv_vcpu_run.)
