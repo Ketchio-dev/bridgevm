@@ -98,12 +98,16 @@ struct HvfPausedDisplayOverlay: View {
             ZStack {
                 Color.black.opacity(0.55)
                 VStack(spacing: 12) {
-                    Button { _ = session.requestResume() } label: {
-                        Label("Resume", systemImage: "play.fill").font(.title2)
+                    if session.pause == .suspending {
+                        ProgressView().accessibilityHidden(true)
+                    } else {
+                        Button { _ = session.requestResume() } label: {
+                            Label("Resume", systemImage: "play.fill").font(.title2)
+                        }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .disabled(!session.pause.showsResume)
+                        .accessibilityIdentifier("bridgevm.display.resume")
                     }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(!session.pause.showsResume)
-                    .accessibilityIdentifier("bridgevm.display.resume")
                     Text(label).font(.headline).foregroundStyle(.white)
                     if let notice = session.pauseNotice {
                         HvfGuestText(notice).font(.callout).foregroundStyle(.white.opacity(0.85))

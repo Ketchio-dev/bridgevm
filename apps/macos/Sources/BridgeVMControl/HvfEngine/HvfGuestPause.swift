@@ -72,8 +72,9 @@ extension HvfEngineSession {
     /// The clock for the app's deadlines on guest answers (HvfGuestRunClock).
     func guestNow() -> Date { guestRunClock.now(host: hostNow()) }
 
+    /// Pause and Restart. A VM being suspended ends by itself once it is saved.
     var pauseAvailable: Bool {
-        vmmControlAvailable && !runtimeStartupWorkerPending
+        vmmControlAvailable && !runtimeStartupWorkerPending && pause != .suspending
     }
 
     /// Pause, or Resume when paused: the toolbar's and the menu's one button.

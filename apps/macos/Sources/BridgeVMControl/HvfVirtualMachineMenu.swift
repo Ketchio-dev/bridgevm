@@ -91,9 +91,10 @@ extension HvfVirtualMachineMenuState {
         suspends = session.suspendAvailable
         takesDisc = session.discAvailable
         hasDisc = takesDisc && session.disc != nil
-        restarts = running // HvfRestartControl
+        restarts = session.pauseAvailable // HvfRestartControl
         // The dashboard's Shut Down, as a quit asks it: this app's own run, with no stop under way.
         stops = session.mayHaveOwnedWork && session.terminationStopAvailable && !session.runtimeStartupWorkerPending
+            && session.pause != .suspending
         if case .connected = session.connectionState { listsWindows = !session.pause.holdsInput }
         windowsAppsUnavailable = HvfGuestStartApps.unavailableReason(session)
         secondDisplay = session.config.usesSecondDisplay
