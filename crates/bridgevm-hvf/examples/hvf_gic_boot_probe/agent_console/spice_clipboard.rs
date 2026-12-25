@@ -138,28 +138,28 @@ impl SpiceClipboard {
 
     /// Each length is checked against the limit here. False: not a message.
     fn take_messages(&mut self) -> bool {
-        while let (Some(protocol), Some(kind), Some(size)) =
-            (word(&self.message, 0), word(&self.message, 1), word(&self.message, 4))
-        {
+        let mut rest = &self.message[..];
+        while let (Some(protocol), Some(kind), Some(size)) = (word(rest, 0), word(rest, 1), word(rest, 4)) {
             if protocol != PROTOCOL {
                 return false;
             }
             let size = size as usize;
             let end = MESSAGE_HEADER + size;
             if size > GUEST_CLIP_MAX_BYTES + 8 {
-                let have = self.message.len().min(end);
-                self.message.drain(..have);
+                let have = rest.len().min(end);
+                rest = &rest[have..];
                 self.skip = end - have;
                 println!("BVAGENT CLIP from Linux skipped: {size} bytes");
                 continue;
             }
-            if self.message.len() < end {
+            if rest.len() < end {
                 break;
             }
-            let data = self.message[MESSAGE_HEADER..end].to_vec();
-            self.message.drain(..end);
-            self.messages.push_back((kind, data));
+            self.messages.push_back((kind, rest[MESSAGE_HEADER..end].to_vec()));
+            rest = &rest[end..];
         }
+        let taken = self.message.len() - rest.len();
+        self.message.drain(..taken);
         true
     }
 

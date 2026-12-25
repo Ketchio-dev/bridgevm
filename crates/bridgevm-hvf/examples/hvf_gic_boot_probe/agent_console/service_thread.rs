@@ -33,6 +33,9 @@ use std::thread::{JoinHandle, Thread};
 /// heartbeats, timeouts) runs at least this often.
 const SERVICE_TICK: Duration = Duration::from_millis(250);
 
+/// Bytes waiting for vCPU0 to send at which the service stops making more.
+const MAX_WAITING_TX: usize = 16 * 1024 * 1024;
+
 /// The current boot's service thread, for the probe-lifetime reply hook and ctl watcher.
 #[derive(Default)]
 pub(super) struct ServiceSlot(Mutex<Option<Thread>>);
@@ -250,6 +253,10 @@ fn serve(
                 harness.guest_powered_off();
             }
             return;
+        }
+        // A paused VM takes nothing; the exchange that does brings the next step.
+        if lock(&shared.tx).len() >= MAX_WAITING_TX {
+            continue;
         }
         // A guest reply's bytes are in the device already; no vCPU0 exit needed.
         if device.drain_into(&shared.rx) >= MAX_HOST_INBOUND_LEN {
