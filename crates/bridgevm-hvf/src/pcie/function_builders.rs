@@ -81,7 +81,7 @@ impl Function {
             NVME_MSIX_TABLE_OFFSET,
             NVME_MSIX_PBA_OFFSET,
         );
-        let mut pm_cap = NVME_PM_CAP_BYTES;
+        let mut pm_cap = PM_CAP_BYTES;
         pm_cap[1] = NVME_PCIE_CAP_OFFSET;
         let mut function = Self::endpoint(
             Identity {
@@ -183,6 +183,14 @@ impl Function {
             ),
             host_visible_bar_size.map(|size| (VIRTIO_GPU_SHM_ID_HOST_VISIBLE, 2, size)),
         );
+        // Last in the chain: a VM saved without it restores a chain that ends before it.
+        function.set_capability_byte(
+            u16::from(VIRTIO_GPU_MSIX_CAP_OFFSET) + 1,
+            VIRTIO_GPU_PM_CAP_OFFSET,
+        );
+        function
+            .cap_bytes
+            .extend(at(VIRTIO_GPU_PM_CAP_OFFSET, &PM_CAP_BYTES));
         if let Some(size) = host_visible_bar_size {
             let size = u32::try_from(size).expect("the host-visible BAR is below 4 GiB");
             let (mut bar2, bar3) = Bar::memory64_prefetchable(size);

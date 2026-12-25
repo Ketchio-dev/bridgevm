@@ -557,12 +557,14 @@ fn config_space_after_reset_and_bar_sizing() {
                 (0x78, 0x00000004),
                 (0x7c, 0x00002000),
                 (0x80, 0x00001000),
-                (0x84, 0x00020011),
+                (0x84, 0x0002a811),
                 (0x88, 0x00000001),
                 (0x8c, 0x00000801),
                 (0x90, 0x08188409),
                 (0x94, 0x00000102),
                 (0x9c, 0x40000000),
+                (0xa8, 0x00030001),
+                (0xac, 0x00000008),
             ],
             &[
                 (0x14, 0xfffff000),
@@ -637,9 +639,11 @@ fn config_space_after_reset_and_bar_sizing() {
                 (0x78, 0x00000004),
                 (0x7c, 0x00002000),
                 (0x80, 0x00001000),
-                (0x84, 0x00020011),
+                (0x84, 0x0002a811),
                 (0x88, 0x00000001),
                 (0x8c, 0x00000801),
+                (0xa8, 0x00030001),
+                (0xac, 0x00000008),
             ],
             &[(0x14, 0xfffff000), (0x20, 0xffffc000)],
         ),
@@ -691,6 +695,26 @@ fn nvme_power_state_follows_guest_writes() {
         ecam.cfg_write(pmcsr, 2, written);
         assert_eq!(ecam.cfg_read(pmcsr, 2), read, "after {written}");
     }
+}
+
+/// Linux leaves a sleeping device alone only when it says No_Soft_Reset. A VM
+/// saved before the display said so resumes as its guest knew it.
+#[test]
+fn virtio_gpu_keeps_its_state_over_a_guest_sleep() {
+    let mut ecam = every_device();
+    let gpu = |ecam: &PcieEcam| ecam.function_at(VIRTIO_GPU_BDF).unwrap().clone();
+    let pmcsr = gpu(&ecam).capability_offset(CAP_ID_PM).unwrap() + 4;
+    let at = bdf_ecam_offset(VIRTIO_GPU_BDF, pmcsr);
+    ecam.cfg_write(at, 2, 3);
+    assert_eq!(ecam.cfg_read(at, 2), 0x0b);
+
+    let mut old = every_device();
+    let function = old.function_at_mut(VIRTIO_GPU_BDF).unwrap();
+    function.cap_bytes.retain(|(offset, _)| *offset < pmcsr - 4);
+    function.set_capability_byte(u16::from(VIRTIO_GPU_MSIX_CAP_OFFSET) + 1, 0);
+    ecam.restore_state(&old.snapshot_state());
+    assert_eq!(gpu(&ecam).capability_offset(CAP_ID_PM), None);
+    assert!(gpu(&ecam).msix_capability_offset().is_some());
 }
 
 #[test]

@@ -51,8 +51,9 @@ pub const NVME_SUBSYSTEM_ID: u16 = 0x1100;
 pub const NVME_PM_CAP_OFFSET: u8 = 0x50;
 
 /// Minimal PCI Power Management capability (ID 0x01): PMC version 3, PMCSR in
-/// D0. The `next` byte is patched to chain onward when the endpoint is built.
-pub(crate) const NVME_PM_CAP_BYTES: [u8; 8] = [0x01, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x00];
+/// D0 with No_Soft_Reset, since no power state loses anything here. The `next`
+/// byte is patched to chain onward when the endpoint is built.
+pub(crate) const PM_CAP_BYTES: [u8; 8] = [0x01, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x00];
 
 /// PCI Express capability offset chained after the NVMe Power Management
 /// capability. NVMe is a PCIe endpoint; EDK2's NvmExpressDxe only binds a device
@@ -231,6 +232,11 @@ pub const VIRTIO_GPU_BAR4_SIZE: u32 = 0x4000;
 
 /// PCI capability-list offset for the virtio-gpu MSI-X capability.
 pub const VIRTIO_GPU_MSIX_CAP_OFFSET: u8 = 0x84;
+
+/// Power Management capability, after the shared-memory one. Its No_Soft_Reset
+/// tells Linux not to reset the device around a sleep: its virtio-gpu driver
+/// had no resume of its own until mid-2026, so that reset left a dead display.
+pub const VIRTIO_GPU_PM_CAP_OFFSET: u8 = 0xa8;
 
 /// One configuration vector plus one vector per virtio-gpu queue.
 ///
