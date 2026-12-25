@@ -1,4 +1,4 @@
-﻿# Install only the agent; imported Windows must already have the serial driver.
+﻿# Install the VirtIO serial and network drivers, which an imported Windows usually lacks, and the agent.
 $ErrorActionPreference = 'Stop'
 function Test-GuestToolsSerialDevice([scriptblock]$Query = { Get-PnpDevice -PresentOnly }) {
     return @(& $Query | Where-Object { $_.InstanceId -match '^PCI\\VEN_1AF4&DEV_(1043|1003)(&|\\)' -and $_.Status -eq 'OK' }).Count -gt 0
@@ -65,8 +65,11 @@ try {
         $child = Start-Process powershell.exe -ArgumentList $args -Verb RunAs -Wait -PassThru
         exit $child.ExitCode
     }
+    Write-Host 'Installing drivers...'
+    & pnputil.exe /add-driver (Join-Path $PSScriptRoot 'drivers\*.inf') /subdirs /install | Out-Null
+    for ($i = 0; $i -lt 20 -and -not (Test-GuestToolsSerialDevice); $i++) { Start-Sleep 1 }
     if (-not (Test-GuestToolsSerialDevice)) {
-        Write-Host 'Install or repair the VirtIO Serial Driver in Windows, then run install.cmd again.'
+        Write-Host 'The VirtIO Serial Driver did not start. Restart Windows, then run install.cmd again.'
         Read-Host 'Press Enter to close'
         exit 1
     }

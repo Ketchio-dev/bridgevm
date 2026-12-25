@@ -6,6 +6,9 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- **Install Guest Tools** also installs the signed VirtIO serial and network drivers, so
+  Windows from another VM app gets its network, clipboard sharing and shared folders without
+  finding drivers first. BridgeVM downloads them once (about 95 MB). Not yet release-verified.
 - `vmctl.py` and the MCP server can copy a file to the desktop in Windows or Linux
   (`put-file`) and copy one back (`get-file`). In MCP each direction is a
   separate `--allow` group, limited to one Mac folder you name with `--files`.

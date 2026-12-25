@@ -166,12 +166,12 @@ only ISO: BridgeVM deletes `disks/installer.iso` when installation finishes.
    boot it.
 4. After the first start, choose **Install Guest Tools** when BridgeVM offers
    it. Shut down Windows and start it again, then run **install.cmd** from the
-   **BVTOOLS** drive in Windows and approve the administrator prompt. This enables clipboard sharing and shared folders.
+   **BVTOOLS** drive in Windows and approve the administrator prompt. This installs the
+   signed VirtIO serial and network drivers and enables networking, clipboard sharing and shared folders.
 
-Windows on the imported disk must already have the Red Hat VirtIO Serial
-driver; the guest tools install only the BridgeVM agent, which needs it. The VM’s
-network adapter is virtio-net, so Windows also needs the NetKVM driver for
-networking.
+Until then Windows has no network, unless it already has the Red Hat NetKVM
+driver. The first time, **Install Guest Tools** downloads the drivers to your Mac
+(about 95 MB), as creating a new VM does.
 
 If BitLocker protected this disk with another TPM, have your BitLocker recovery
 key ready before the first start.
@@ -182,7 +182,7 @@ from a development build running with 3D off.
 Import accepts RAW, QCOW2, Hyper-V VHDX, fixed-size Hyper-V VHD and Parallels
 `.hdd` disks. BridgeVM
 copies or converts the disk into the library and leaves the source unchanged.
-Import needs no driver payload. Convert a dynamic VHD with
+Convert a dynamic VHD with
 `qemu-img convert -O qcow2` before importing. Encrypted QCOW2 disks and disks
 that depend on a backing file are refused; export a decrypted, standalone copy from the original VM app first.
 

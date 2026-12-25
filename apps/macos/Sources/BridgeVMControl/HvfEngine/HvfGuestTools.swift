@@ -2,14 +2,14 @@ import Foundation
 import SwiftUI
 
 enum HvfGuestTools {
-    static let missing = "Choose Install Guest Tools to enable clipboard sharing and shared folders."
+    static let missing = "Choose Install Guest Tools to add network drivers, clipboard sharing, and shared folders."
     /// BVTOOLS is the drive's label in Windows (scripts/build-guest-tools-volume.sh).
     static let nextStart = "Shut down Windows, start it again, then run install.cmd from the BVTOOLS drive."
     static let attached = "Run install.cmd from the BVTOOLS drive in Windows and approve the administrator prompt."
     static let failed = "Check the free space on your Mac, then choose Install Guest Tools again."
 
     static func image(_ config: HvfEngineConfig) -> URL? {
-        config.libraryContext.map { URL(fileURLWithPath: $0.config.bundlePath).appendingPathComponent("metadata/guest-tools.raw") }
+        config.libraryContext.map { URL(fileURLWithPath: $0.config.bundlePath).appendingPathComponent("metadata/bvtools.raw") }
     }
 
     static func attachment(_ config: HvfEngineConfig) -> String? {
@@ -18,11 +18,15 @@ enum HvfGuestTools {
         return image.path
     }
 
+    /// The drive carries the signed VirtIO drivers a new VM gets: Windows from another VM app has neither the
+    /// serial port the agent needs nor a network to get a driver from.
     static func build(repoRoot: URL, image: URL) throws {
+        let drivers = try HvfWindowsDriverPayloadFetch.prepare().payloadDirectory
+        try? FileManager.default.removeItem(at: image)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [repoRoot.appendingPathComponent("scripts/build-guest-tools-volume.sh").path,
-            repoRoot.appendingPathComponent("scripts/win-assets").path, image.path]
+            repoRoot.appendingPathComponent("scripts/win-assets").path, image.path, drivers]
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -46,13 +50,15 @@ extension HvfEngineSession {
         let root = repoRoot
         Task {
             do {
-                if !FileManager.default.fileExists(atPath: image.path) {
+                if !guestToolsDriveAttached {
                     try await Task.detached { try HvfGuestTools.build(repoRoot: root, image: image) }.value
                 }
                 // Stopped: the next start attaches the drive. Running with it already attached: no restart needed.
                 let attaches = connectionState == .stopped || guestToolsDriveAttached
                 guestToolsMessage = attaches ? HvfGuestTools.attached : HvfGuestTools.nextStart
-            } catch { guestToolsMessage = HvfGuestTools.failed }
+            } catch {
+                guestToolsMessage = (error as? HvfWindowsDriverPayloadFetch.Failure)?.message ?? HvfGuestTools.failed
+            }
             guestToolsPreparing = false
         }
     }

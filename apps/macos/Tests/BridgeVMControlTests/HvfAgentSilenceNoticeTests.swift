@@ -132,7 +132,7 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
         clock.value += 121
         try run(session)
         XCTAssertEqual(session.agentSilenceNotice.text,
-            "Choose Install Guest Tools to enable clipboard sharing and shared folders.")
+            "Choose Install Guest Tools to add network drivers, clipboard sharing, and shared folders.")
         XCTAssertNil(session.agentSilenceNotice.windowConnectionWarning, "The install action already explains missing Guest Tools.")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("metadata"), withIntermediateDirectories: true)
         for name in [HvfWindowsInstallRequest.fileName, HvfWindowsInstallRequest.doneFileName] {
