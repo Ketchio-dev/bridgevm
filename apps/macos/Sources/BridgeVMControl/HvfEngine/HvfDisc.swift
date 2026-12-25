@@ -91,11 +91,10 @@ extension HvfEngineSession {
         }
     }
 
-    /// At a Guest Tools start. A Windows restart starts a new VM process with an empty drive, so the disc the
-    /// user chose here goes back in; a path is never taken from the log for that.
+    /// A Windows restart starts a new VM process with an empty drive. Once it reads input.ctl, the disc the user chose
+    /// here goes back in; a path is never taken from the log for that.
     func restoreDisc() {
-        if disc != nil { mountDisc() }
-        else if let chosenDisc { _ = appendVMMControl("DISC insert \(chosenDisc)") }
+        if disc == nil, let chosenDisc { _ = appendVMMControl("DISC insert \(chosenDisc)") }
     }
 }
 

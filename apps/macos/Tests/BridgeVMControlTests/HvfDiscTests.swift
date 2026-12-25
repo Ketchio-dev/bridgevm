@@ -34,9 +34,11 @@ final class HvfDiscTests: XCTestCase {
         XCTAssertEqual(commands, [HvfDisc.mountCommand])
         XCTAssertEqual(session.discNotice, "“Office é 2024.iso” is in Windows as drive E:")
 
-        // A Windows restart starts a new VM process with an empty drive.
-        session.disc = nil
-        session.restoreDisc()
+        // A Windows restart starts a new VM process with an empty drive. The disc goes back in without Guest Tools.
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        XCTAssertNil(session.disc)
+        XCTAssertFalse(session.serviceStarted)
+        session.handle(.unknown("BVINPUT open"))
         XCTAssertEqual(try sent().count, 2)
         session.discReported("BVDISC inserted: \(iso.path)")
         // Another one that can't be read leaves this one in the drive, now and after a restart.
