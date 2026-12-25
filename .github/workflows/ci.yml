@@ -234,7 +234,7 @@ jobs:
     # with Expand disk never enabled: optimized, `allSatisfy(digits.contains)`
     # rejected every digit, and the debug suites above passed (#1363).
     # -DDEBUG and -assert-config Debug keep the debug-only paths the tests use
-    # (checkout repository root, legacy wrapper, swtpm override) and do not
+    # (checkout repository root, legacy wrapper) and do not
     # hide that bug; without them 65 tests fail on those paths alone.
     name: macOS app tests (optimized)
     needs: [changes, test]

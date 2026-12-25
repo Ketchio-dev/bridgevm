@@ -101,8 +101,8 @@ The product vTPM path has three layers:
 
 1. the VMM exposes the Windows-visible TPM 2.0 TIS/PPI/ACPI surfaces and a
    measured-boot event-log region;
-2. the runtime supervises a per-VM `swtpm` process and supplies the state key over
-   an inherited file descriptor rather than argv or a key file;
+2. the VMM process runs the TPM itself with libtpms and gets the state key over
+   standard input rather than argv or a key file;
 3. the app stores a device-local 256-bit key per stable VM identity in macOS
    Keychain and manages recovery/clone/reset semantics explicitly.
 

@@ -1,8 +1,8 @@
 //! libtpms itself, on the state swtpm 0.10.1 left behind.
 //!
 //! `tests/fixtures/swtpm-0.10.1-state` was written by the swtpm in the released
-//! BridgeVM v0.1.2 app, under the test key: a new TPM, SHA-256 PCR 16 extended once, then its running state
-//! saved as for a suspend. It belongs to no VM.
+//! BridgeVM v0.1.2 app, under the test key: a new TPM, SHA-256 PCR 16 extended
+//! once, then its running state saved as for a suspend. It belongs to no VM.
 
 use super::*;
 use std::fs;
