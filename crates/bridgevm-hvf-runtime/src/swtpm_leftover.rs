@@ -1,12 +1,11 @@
 //! BridgeVM 0.1 ran the TPM in a program, swtpm. One whose runner was killed never stopped: launchd
 //! adopted it, and it keeps the lock on the VM's TPM state, so after an update Windows could not start
 //! until the Mac restarted. Before a run, a holder of that lock is stopped when it is an orphan (its
-//! parent is launchd) whose executable is swtpm. Delete this once nobody updates from 0.1 any more: a
+//! parent is launchd) named swtpm. Delete this once nobody updates from 0.1 any more: a
 //! Mac restart also ends such a program.
-use std::ffi::OsStr;
+use std::ffi::CStr;
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -67,15 +66,10 @@ fn orphaned_swtpm(pid: libc::pid_t) -> bool {
             size,
         )
     };
-    if read != size || info.pbi_ppid != 1 {
-        return false;
-    }
-    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    // SAFETY: proc_pidpath writes at most `path.len()` bytes.
-    let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-    length > 0
-        && Path::new(OsStr::from_bytes(&path[..length as usize])).file_name()
-            == Some(OsStr::new("swtpm"))
+    // By name: after an update the program's file is gone, and with it its path.
+    // SAFETY: the kernel ends the name with a zero.
+    let name = unsafe { CStr::from_ptr(info.pbi_comm.as_ptr()) };
+    read == size && info.pbi_ppid == 1 && name == c"swtpm"
 }
 
 #[cfg(test)]
@@ -115,6 +109,8 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(pid) = lock_holder(&fixture.root) {
+                // As when the user has replaced the app.
+                std::fs::remove_file(program).unwrap();
                 return pid;
             }
             assert!(Instant::now() < deadline, "{name} did not take the lock");
