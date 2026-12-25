@@ -8,11 +8,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/hvf-disk-image-utils.sh"
 ISO="${ISO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ISO/Win11_25H2_English_Arm64_v2.iso}"
 ASSETS="${ASSETS:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/win-assets}"
-FILE_COMPARE="${WINDOWS_FILE_COMPARE:-}"
+IMAGE_INDEX="${WINDOWS_IMAGE_INDEX:-1}"
 OUT="${OUT:-$HOME/BridgeVM/win-nvme-src.raw}"
 log() { printf '[build-src] %s\n' "$*"; }
 [[ -f "$ISO" ]] || { echo "FAIL: ISO not found: $ISO" >&2; exit 1; }
-[[ "$FILE_COMPARE" == /* && -f "$FILE_COMPARE" && ! -L "$FILE_COMPARE" ]] || { echo "FAIL: WINDOWS_FILE_COMPARE must name an absolute regular non-symlink file" >&2; exit 1; }
+[[ "$IMAGE_INDEX" =~ ^[0-9]+$ ]] || { echo "FAIL: WINDOWS_IMAGE_INDEX must be a number" >&2; exit 1; }
 ISO_DEV=""
 DST_DEV=""
 MOUNT_ROOT=""
@@ -64,13 +64,14 @@ log "ISO mounted at $ISO_MNT"
 # line into its own sentence).
 find "$ISO_MNT/" -maxdepth 3 -ipath '*/efi/boot/bootaa64.efi' -print -quit | grep -q . \
   || { echo "FAIL: not-arm64-iso: the ISO has no efi/boot/bootaa64.efi, so it is not Windows for Arm" >&2; exit 1; }
+IMAGE="install.wim"; [[ -f "$ISO_MNT/sources/$IMAGE" ]] || IMAGE="install.esd"  # dism applies both
 log "creating destination raw $OUT"
 rm -f "$OUT"
-# An MBR with two partitions: FAT16 with what starts Windows PE, and exFAT with install.wim, which is too big for FAT.
+# An MBR with two partitions: FAT16 with what starts Windows PE, and exFAT with install.wim or install.esd, which is too big for FAT.
 # macOS 27 gives a volume 20 seconds to open. A FAT32 volume for everything took 1 to 20 on a busy Mac; each of these
 # took under 3. No diskutil: it formats through storagekitd, which hangs for good once another disk's mount blocked it.
 BOOT_MIB=2048
-WIM_MIB=$(( $(stat -f %z "$ISO_MNT/sources/install.wim") / 1048576 + 128 ))
+WIM_MIB=$(( $(stat -f %z "$ISO_MNT/sources/$IMAGE") / 1048576 + 128 ))
 mkfile -n "$((BOOT_MIB + WIM_MIB))m" "$OUT"
 partition() {  # TYPE FIRST_MIB END_MIB: one MBR entry
   local n
@@ -94,20 +95,24 @@ DST_DEV="$(awk 'NR==1{print $1}' <<<"$DST_ATTACH")"
   || { echo "FAIL: macOS did not open the setup disk" >&2; exit 1; }
 log "copying ISO tree (only what starts Windows PE)"
 rsync -a --include /sources/boot.wim --exclude '/sources/*' --exclude /support --exclude /setup.exe "$ISO_MNT"/ "$DST_VOL"/
+chmod -R u+w "$DST_VOL"  # the ISO's files are read-only, and it may carry an answer file of its own
 mkdir -p "$DST_VOL/bridgevm"
 cp -R "$PROVISION_STAGE" "$DST_VOL/bridgevm/provisioning"
 rm -rf "$PROVISION_STAGE"
-cp "$ASSETS/bvinstall.cmd" "$ASSETS/bvdiskpart.txt" "$FILE_COMPARE" "$DST_VOL/bridgevm/"
+cp "$ASSETS/bvinstall.cmd" "$ASSETS/bvdiskpart.txt" "$DST_VOL/bridgevm/"
+printf '%s\r\n' "$IMAGE_INDEX" > "$DST_VOL/bridgevm/image-index.txt"
+# Setup documents both places; which ones it searches depends on the version and the kind of disk.
 cp "$ASSETS/autounattend.xml" "$DST_VOL/autounattend.xml"
+cp "$ASSETS/autounattend.xml" "$DST_VOL/sources/autounattend.xml"
 log "staging unattend.xml at source root"
 cp "$UNATTEND_PATH" "$DST_VOL/unattend.xml"
 
-log "copying install.wim"
-cp "$ISO_MNT/sources/install.wim" "$WIM_VOL/install.wim" &
+log "copying the Windows image"
+cp "$ISO_MNT/sources/$IMAGE" "$WIM_VOL/$IMAGE" &
 WIM_COPY="$!"
 # The app shows this percentage: the copy takes minutes on a slow or busy drive.
 while sleep 2; kill -0 "$WIM_COPY" 2>/dev/null; do
-  log "copied $(( $(stat -f %z "$WIM_VOL/install.wim") / 1048576 * 100 / WIM_MIB ))% of install.wim"
+  log "copied $(( $(stat -f %z "$WIM_VOL/$IMAGE") / 1048576 * 100 / WIM_MIB ))% of the Windows image"
 done
 wait "$WIM_COPY"
 

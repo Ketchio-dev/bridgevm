@@ -9,6 +9,8 @@ struct HvfWindowsInstallRequest: Codable, Equatable, Sendable {
     static let unfinished = "Windows isn’t installed on this VM yet. Open the VM in BridgeVM and finish the installation, then start it."
     var isoPath: String
     var diskGiB: Int
+    /// The image in the ISO to install (HvfWindowsEdition.index); nil is the first.
+    var edition: Int?
 
     static let fileName = "metadata/hvf-install.json"
     static let doneFileName = "metadata/hvf-install-done.json"
@@ -56,7 +58,6 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
     var catalogVerifierPath: String? {
         HvfWindowsCatalogVerifier.resolve(repoRoot: repoRoot)
     }
-    var fileComparePath: String { repoRoot.appendingPathComponent("helpers/bv-file-compare.exe").path }
 
     var files: HvfWindowsInstallFiles { HvfWindowsInstallFiles(bundlePath: bundlePath) }
     var stagingDirectory: String { files.staging.path }
@@ -75,7 +76,7 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
                 "WINDOWS_GUEST_PAYLOAD_DIR": files.drivers.path,
                 "WINDOWS_GUEST_PAYLOAD_MANIFEST": files.driverManifest.path,
                 "WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER": catalogVerifierPath ?? "",
-                "WINDOWS_FILE_COMPARE": fileComparePath,
+                "WINDOWS_IMAGE_INDEX": String(request.edition ?? 1),
                 "WINDOWS_UNATTEND_PATH": FileManager.default.fileExists(atPath: files.answerFile.path) ? files.answerFile.path : "",
             ],
             arguments: ["/bin/bash", "scripts/build-hvf-windows-scripted-source.sh"]
