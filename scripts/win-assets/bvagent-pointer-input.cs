@@ -194,8 +194,17 @@ namespace BridgeVM {
             if (command.StartsWith("drag:", StringComparison.Ordinal)) return InsertDrag(inputs, send);
             uint inserted = send(inputs);
             RequireComplete(inserted, (uint)inputs.Length);
+            string verb = command.Substring(0, command.IndexOf(':'));
+            if (verb == "releaseall") HeldButtons.RemoveAll(delegate(string held) { return held[0] != 'b' && held[0] != 'f'; });
+            HeldButtons.Remove(verb.Replace("click", "release"));
+            if (verb.EndsWith("press", StringComparison.Ordinal)) {
+                string release = verb.Replace("press", "release");
+                if (!HeldButtons.Contains(release)) HeldButtons.Add(release);
+            }
             return inserted;
         }
+        // The releases of the buttons that presses hold now, for ReleaseHeld (bvagent-key-input.cs).
+        private static readonly List<string> HeldButtons = new List<string>();
         // `<x>x<y>,<x>x<y>`: a left press, twelve moves in a straight line, the last one at the end, and the release there.
         // Only BuildPointer's screenshot form reaches Windows; INPUTCAPS builds one without sending it.
         public static Input[] BuildDrag(string places) {
