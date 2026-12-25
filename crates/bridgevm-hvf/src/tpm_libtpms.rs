@@ -196,9 +196,12 @@ impl LibTpms {
         let library = Library::open()?;
         let state = StateDir::open(directory, key)?;
         // A file that does not open ends here, before libtpms sees anything.
-        state.load(PERMANENT)?;
-        if resuming {
-            state.load(VOLATILE)?;
+        let permanent = state.load(PERMANENT)?;
+        // libtpms would give a running guest a new or a freshly started TPM.
+        if resuming && (permanent.is_none() || state.load(VOLATILE)?.is_none()) {
+            return Err(TpmBackendError::Protocol(
+                "the suspended VM's TPM state is missing".into(),
+            ));
         }
         *STATE.lock().unwrap_or_else(PoisonError::into_inner) = Some(state);
         let mut tpm = Self {
@@ -224,6 +227,8 @@ impl LibTpms {
         if resuming {
             RESUMING.store(true, Ordering::Relaxed);
             tpm.power_on()?;
+            // Until the resume is final, the saved state is the one to continue.
+            tpm.settled = true;
         } else {
             tpm.reset()?;
         }
@@ -325,6 +330,7 @@ impl Tpm2Backend for LibTpms {
     }
 
     fn drop_saved_volatile(&mut self) -> Result<(), TpmBackendError> {
+        self.settled = false;
         Ok(Self::state(|state| state.remove(VOLATILE))?)
     }
 }

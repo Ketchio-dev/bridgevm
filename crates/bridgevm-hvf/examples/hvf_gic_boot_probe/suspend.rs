@@ -253,11 +253,13 @@ impl SecondaryResume {
 /// that can fail: the suspend file goes for good, so not even a crash right
 /// after it can resume the guest twice. On an error the next start tries again.
 fn commit(path: &Path, platform: &mut VirtPlatform) -> io::Result<()> {
-    platform.drop_saved_tpm_volatile()?;
-    checkpoint::discard(path).inspect_err(|_| {
-        // Nothing ran on the TPM yet: put back what the line above removed.
-        let _ = platform.save_tpm_volatile();
-    })
+    checkpoint::discard(path)?;
+    // Second: a suspend file without the TPM's part could never be resumed. The
+    // TPM's part alone does no harm, because a start that is no resume ignores it.
+    if let Err(error) = platform.drop_saved_tpm_volatile() {
+        println!("the TPM's saved state was not removed: {error}");
+    }
+    Ok(())
 }
 
 impl Resume {

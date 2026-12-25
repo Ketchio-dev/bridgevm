@@ -1,7 +1,7 @@
 //! libtpms itself, on the state swtpm 0.10.1 left behind.
 //!
-//! `tests/fixtures/swtpm-0.10.1-state` was written by that program under the
-//! test key: a new TPM, SHA-256 PCR 16 extended once, then its running state
+//! `tests/fixtures/swtpm-0.10.1-state` was written by the swtpm in the released
+//! BridgeVM v0.1.2 app, under the test key: a new TPM, SHA-256 PCR 16 extended once, then its running state
 //! saved as for a suspend. It belongs to no VM.
 
 use super::*;
@@ -18,8 +18,8 @@ const READ_PCR16: [u8; 20] = [
 /// TPM2_CreatePrimary derives from the TPM's endorsement seed.
 const SWTPM_PCR16: &str = "d342b8b5fddabfc1d94e5c8c53388211df379791089b772ec02a15d94adcc7f5";
 const SWTPM_ENDORSEMENT_KEY: &str = "0023000b00030072000000060080004300100003001000\
-    20061c2ad85ebed53df4a70124ecb16a9aea8d88e097d36ea3b2a7972f77182e63\
-    0020cefbfcce7a64317a2533334a3c3a89b6a364592782a09059cd6a6401e0c43bd2";
+    20ddb63e324752e2a1fdaa62fa0de4b5dafe5107eef9c5e7457b06ea28fb58cb65\
+    0020c23177c950efc43b9093b6abc57f2abc385f04de74c95ba741d2eb08eb6780f6";
 
 /// A private copy of the state. The process has one TPM, so tests take turns.
 struct Fixture(PathBuf, #[allow(dead_code)] MutexGuard<'static, ()>);
@@ -167,6 +167,32 @@ fn state_that_does_not_open_is_refused_and_left_as_it_was() {
     fs::write(&permanent, &original).unwrap();
     let mut tpm = fixture.start(KEY, true).unwrap();
     assert_eq!(endorsement_key(&mut tpm), SWTPM_ENDORSEMENT_KEY);
+}
+
+#[test]
+fn a_resume_without_the_whole_saved_tpm_is_refused_and_changes_nothing() {
+    let Some(fixture) = Fixture::new("missing") else {
+        return;
+    };
+    for missing in [VOLATILE, PERMANENT] {
+        let other = if missing == VOLATILE {
+            PERMANENT
+        } else {
+            VOLATILE
+        };
+        let saved = fs::read(fixture.file(missing)).unwrap();
+        let kept = fs::read(fixture.file(other)).unwrap();
+        fs::remove_file(fixture.file(missing)).unwrap();
+        assert!(fixture.start(KEY, true).is_err());
+        assert!(!fixture.file(missing).exists(), "a TPM was made");
+        assert_eq!(fs::read(fixture.file(other)).unwrap(), kept);
+        fs::write(fixture.file(missing), saved).unwrap();
+    }
+    // A resume given up before the guest ran leaves both files for the next try.
+    let before = [PERMANENT, VOLATILE].map(|name| fs::read(fixture.file(name)).unwrap());
+    drop(fixture.start(KEY, true).unwrap());
+    let after = [PERMANENT, VOLATILE].map(|name| fs::read(fixture.file(name)).unwrap());
+    assert!(before == after);
 }
 
 #[test]

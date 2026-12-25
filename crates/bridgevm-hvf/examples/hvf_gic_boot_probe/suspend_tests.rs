@@ -93,36 +93,40 @@ fn a_vm_suspended_by_an_earlier_version_still_loads() {
     assert_eq!(ram[4096], 7);
 }
 
-/// A TPM that `fails` to remove its saved state: the guest has not run, so the
-/// suspended session has to be there for the next start.
+/// A TPM that says when its saved state is removed.
 #[derive(Debug)]
-struct SavedTpm {
-    fails: bool,
-}
+struct SavedTpm(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl Tpm2Backend for SavedTpm {
     fn execute(&mut self, _: u8, _: &[u8]) -> Result<Vec<u8>, TpmBackendError> {
         unreachable!("the guest has not run")
     }
     fn drop_saved_volatile(&mut self) -> Result<(), TpmBackendError> {
-        match self.fails {
-            true => Err(TpmBackendError::Protocol("no".into())),
-            false => Ok(()),
-        }
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
     }
 }
 
+/// While the suspend file is there, so is the TPM's part of it.
 #[test]
-fn a_tpm_that_fails_before_the_guest_runs_keeps_the_suspended_vm() {
-    for fails in [true, false] {
-        let state = std::env::temp_dir().join(format!("bv-resume-{}", std::process::id()));
-        std::fs::write(&state, b"state").unwrap();
-        let mut config = ProbeConfig::from_env().platform_cfg;
-        config.devices.tpm_tis_present = true;
-        let tpm = Box::new(SavedTpm { fails });
-        let mut platform = VirtPlatform::new_with_config_and_tpm_backend(config, Some(tpm));
-        let ready = commit(&state, &mut platform);
-        assert_eq!((ready.is_err(), state.exists()), (fails, fails));
-        let _ = std::fs::remove_file(&state);
-    }
+fn the_tpms_saved_state_goes_only_after_the_suspend_file() {
+    let root = std::env::temp_dir().join(format!("bv-resume-{}", std::process::id()));
+    let state = root.join("suspend.state");
+    // In the way of the rename that discards the suspend file.
+    let obstacle = root.join("suspend.saving");
+    std::fs::create_dir_all(&obstacle).unwrap();
+    std::fs::write(&state, b"state").unwrap();
+    let mut config = ProbeConfig::from_env().platform_cfg;
+    config.devices.tpm_tis_present = true;
+    let dropped = std::sync::Arc::default();
+    let tpm = Box::new(SavedTpm(std::sync::Arc::clone(&dropped)));
+    let mut platform = VirtPlatform::new_with_config_and_tpm_backend(config, Some(tpm));
+    let gone = || dropped.load(std::sync::atomic::Ordering::Relaxed);
+
+    assert!(commit(&state, &mut platform).is_err());
+    assert!(state.exists() && !gone());
+    std::fs::remove_dir(&obstacle).unwrap();
+    commit(&state, &mut platform).unwrap();
+    assert!(!state.exists() && gone());
+    std::fs::remove_dir_all(&root).unwrap();
 }
