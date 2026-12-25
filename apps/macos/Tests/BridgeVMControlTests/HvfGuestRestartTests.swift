@@ -87,7 +87,7 @@ final class HvfGuestRestartTests: XCTestCase {
             XCTAssertEqual(session.restartRequest?.acknowledged, true)
             XCTAssertEqual(session.requestRestart(), .requested(.reset), "no second line")
 
-            try fixture.appendLog(HvfGuestResetRecord.processRecreation + "\n")
+            try fixture.appendLog(HvfGuestResetRecord.processRecreation + "\nBVINPUT open\n")
             session.poll()
             XCTAssertNil(session.restartRequest)
             XCTAssertEqual(session.requestRestart(), .needsResetConfirmation(.agentUnavailable))

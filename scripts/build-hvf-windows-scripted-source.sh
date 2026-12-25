@@ -85,8 +85,8 @@ DST_DEV=""
 DST_ATTACH="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -mountpoint "$DST_VOL" "$OUT")"
 DST_DEV="$(awk 'NR==1{print $1}' <<<"$DST_ATTACH")"
 [[ "$DST_DEV" == /dev/* && -d "$DST_VOL" ]] || { echo "FAIL: destination attach did not produce a device and mount" >&2; exit 1; }
-log "copying ISO tree (excluding install.wim)"
-rsync -a --exclude 'sources/install.wim' "$ISO_MNT"/ "$DST_VOL"/
+log "copying ISO tree (only what starts Windows PE)"
+rsync -a --include /sources/boot.wim --exclude '/sources/*' --exclude /support --exclude /setup.exe "$ISO_MNT"/ "$DST_VOL"/
 mkdir -p "$DST_VOL/bridgevm"
 cp -R "$PROVISION_STAGE" "$DST_VOL/bridgevm/provisioning"
 rm -rf "$PROVISION_STAGE"
@@ -109,9 +109,6 @@ bridgevm_detach_image "$DST_DEV"
 DST_DEV=""
 bridgevm_detach_image "$ISO_DEV"
 ISO_DEV=""
-SOURCE_SHA256="$(/usr/bin/openssl dgst -sha256 -r "$OUT" | cut -d' ' -f1)"
-printf '%s\n' "$SOURCE_SHA256" > "$OUT.sha256.tmp"
-mv "$OUT.sha256.tmp" "$OUT.sha256"
 
 log "DONE: scripted installer source at $OUT"
 log "next: scripts/run-hvf-windows-scripted-install.sh --source $OUT --target <NSID2.raw> --vars <vars.fd> ..."

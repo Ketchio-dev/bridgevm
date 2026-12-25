@@ -7,8 +7,9 @@ struct CreateVMSheet: View {
     @Binding var draft: NewVMDraft
     @Environment(\.dismiss) private var dismiss
     @State private var showAdvanced = false
-    /// Cancelled when the sheet closes, which stops the download.
-    @State private var driverFetch: Task<Void, Never>?
+    /// The driver download's percent while it runs; only then can a creation be cancelled.
+    @State private var downloadPercent: Int?
+    @State private var creation: Task<Void, Never>?
     @State var error = ""
     @State var creationFailureCode = ""
     @State var creationState = CreateVMCreationState()
@@ -23,18 +24,14 @@ struct CreateVMSheet: View {
             Divider()
             resourceSummary.padding(.horizontal, 20).padding(.top, 12)
             VMPreparationQuitStatus(library: library).padding(.horizontal, 20)
-            CreateVMCreationFooter(working: working, error: error, failureCode: creationFailureCode,
-                canCreate: canCreate, hint: footerHint, cancel: { dismiss() }, create: create,
+            CreateVMCreationFooter(working: working, downloadPercent: downloadPercent, error: error, failureCode: creationFailureCode,
+                canCreate: canCreate, hint: footerHint, cancel: { if working { creation?.cancel() } else { dismiss() } }, create: create,
                 recoveryAvailable: !creationState.permitsCreation, recover: recoverCreatedVM)
         }
         .frame(width: 540, height: 640)
         .interactiveDismissDisabled(working)
-        .onChange(of: [draft.kind.identifier, draft.name, draft.isoPath, draft.diskPath, draft.varsPath, draft.vtpmPath,
+        .onChange(of: [draft.kind.identifier, draft.name, draft.isoPath, draft.driverFolder, draft.driverManifest, draft.diskPath, draft.varsPath, draft.vtpmPath,
                        draft.vtpmPackagePath, draft.vtpmCodePath]) { clearInputError() }
-        .onDisappear {
-            driverFetch?.cancel()
-            if draft.drivers.fetchInFlight { draft.drivers = CreateVMDriverSelection() }
-        }
     }
 
     private var fields: some View {
@@ -51,7 +48,7 @@ struct CreateVMSheet: View {
                 Text(VMLibrary.vmNameRule).font(.caption).foregroundColor(.red)
             }
             if draft.kind == .installWindows {
-                CreateWindowsInstallFields(isoPath: $draft.isoPath, drivers: $draft.drivers, fetchDrivers: fetchGuestDrivers)
+                CreateWindowsInstallFields(draft: $draft)
             } else {
                 NewVMImportFields(draft: $draft)
             }
@@ -135,18 +132,6 @@ struct CreateVMSheet: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("bridgevm.create.resource-summary")
     }
-
-    /// Only on the user's click: the sheet opens with every source selection empty.
-    private func fetchGuestDrivers() {
-        guard draft.drivers.beginFetch() else { return }
-        driverFetch = Task.detached {
-            let result = Result { try HvfWindowsDriverPayloadFetch.prepare { percent in
-                Task { @MainActor in draft.drivers.showDownload(percent) }
-            } }
-            let closed = Task.isCancelled
-            await MainActor.run { if !closed { draft.drivers.finishFetch(result) } }
-        }
-    }
 }
 
 extension CreateVMSheet {
@@ -188,22 +173,37 @@ extension CreateVMSheet {
         let draft = draft
         let e2eUnattendedPath = library.e2eUnattendedPath
         let libraryRoot = library.rootURL
-        Task.detached {
-            let outcome: HVFCreationOutcome?
+        creation = Task.detached {
             if let problem = HvfWindowsInstallISOCheck.problem(isoPath: draft.isoPath) {
-                outcome = .refused(problem)
-            } else {
+                await completeCreation(.refused(problem))
+                return
+            }
+            let outcome: HVFCreationOutcome?
+            do {
+                let drivers = try draft.driverFolder.isEmpty ? await downloadDrivers()
+                    : .init(payloadDirectory: draft.driverFolder, manifestPath: draft.driverManifest)
+                try Task.checkCancellation() // checking and unpacking the drivers does not stop for Cancel
                 outcome = VMLibrary.createWindowsHVFInstall(
                     name: name, isoPath: draft.isoPath, diskGiB: draft.diskGiB,
-                    injectViogpu3d: false, driverPackageDir: nil,
-                    guestPayloadDirectory: draft.drivers.payloadPath,
-                    guestPayloadManifest: draft.drivers.manifestPath,
+                    drivers: drivers,
                     e2eUnattendedPath: e2eUnattendedPath,
                     storageDir: draft.storageDir, width: 1440, height: 900,
                     memMiB: draft.memMiB, cpuCount: draft.cpuCount, networkEnabled: draft.network,
                     libraryRoot: libraryRoot)
+            } catch is CancellationError {
+                outcome = .refused("")
+            } catch {
+                outcome = .refused((error as? HvfWindowsDriverPayloadFetch.Failure)?.message ?? error.localizedDescription)
             }
-            await MainActor.run { completeCreation(outcome) }
+            await completeCreation(outcome)
+        }
+    }
+
+    private nonisolated func downloadDrivers() async throws -> HvfWindowsDriverPayloadFetch.Prepared {
+        await MainActor.run { downloadPercent = 0 }
+        defer { Task { @MainActor in downloadPercent = nil } }
+        return try HvfWindowsDriverPayloadFetch.prepare { percent in
+            Task { @MainActor in if downloadPercent != nil { downloadPercent = percent } }
         }
     }
 
@@ -213,7 +213,9 @@ extension CreateVMSheet {
         error = result.message
         if result.dismiss { dismiss() }
         library.preparingNewVM = false
+        let quits = library.quitAfterVMPreparation != nil
         library.finishVMPreparation(succeeded: result.dismiss)
+        if result.dismiss, !quits, case let .created(config)? = outcome { _ = library.windowsInstallSession(for: config).start() }
     }
 
     private func recoverCreatedVM() {

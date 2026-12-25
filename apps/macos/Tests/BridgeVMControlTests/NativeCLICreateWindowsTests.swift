@@ -7,11 +7,11 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let request = fixture.request(name: "개발 VM")
-        let result = try NativeCLICreateWindows.create(request, libraryRoot: fixture.library)
+        let result = try NativeCLICreateWindows.create(request, drivers: .synthetic, libraryRoot: fixture.library)
         let saved = try NativeLibraryReader.readConfig(rootURL: fixture.library, id: result.id)
         let pending = try XCTUnwrap(HvfWindowsInstallRequest.load(bundlePath: saved.bundlePath))
 
-        XCTAssertEqual(result.schema, "bridgevm.app-create-windows.v2")
+        XCTAssertEqual(result.schema, "bridgevm.app-create-windows.v3")
         XCTAssertEqual(result.id, "개발-vm")
         XCTAssertEqual(result.displayName, "개발 VM")
         XCTAssertEqual(result.backendKind, "hvf-engine")
@@ -28,8 +28,7 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         let encoded = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
         XCTAssertFalse(encoded.contains(fixture.iso.path))
         XCTAssertFalse(encoded.lowercased().contains("isopath"))
-        XCTAssertTrue(result.text.contains("bridgevm app inspect \(result.id)"))
-        XCTAssertTrue(result.text.contains("No installation or guest boot was run"))
+        XCTAssertTrue(result.text.contains("bridgevm app install \(result.id)"))
     }
 
     func testEquivalentNameSpellingsCreateDistinctIDsThatRoundTripThroughInventory() throws {
@@ -37,8 +36,8 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         defer { fixture.remove() }
         let name = "Studio 한글"
         let otherSpelling = name.decomposedStringWithCanonicalMapping
-        let first = try NativeCLICreateWindows.create(fixture.request(name: name), libraryRoot: fixture.library)
-        let second = try NativeCLICreateWindows.create(fixture.request(name: otherSpelling), libraryRoot: fixture.library)
+        let first = try NativeCLICreateWindows.create(fixture.request(name: name), drivers: .synthetic, libraryRoot: fixture.library)
+        let second = try NativeCLICreateWindows.create(fixture.request(name: otherSpelling), drivers: .synthetic, libraryRoot: fixture.library)
         XCTAssertEqual(Data(first.id.utf8), Data("studio-한글".utf8))
         XCTAssertEqual(Data(second.id.utf8), Data("studio-한글-2".utf8))
         XCTAssertEqual(Data(second.displayName.utf8), Data(otherSpelling.utf8))
@@ -58,7 +57,7 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let created = try NativeCLICreateWindows.create(
-            fixture.request(name: "Studio 한글".decomposedStringWithCanonicalMapping), libraryRoot: fixture.library)
+            fixture.request(name: "Studio 한글".decomposedStringWithCanonicalMapping), drivers: .synthetic, libraryRoot: fixture.library)
         XCTAssertEqual(Data(created.id.utf8), Data("studio-한글".utf8))
         let appConfig = try XCTUnwrap(VMLibrary.scan(rootURL: fixture.library).configs.first { $0.slug == created.id })
         XCTAssertNotEqual(Data(appConfig.slug.utf8), Data(created.id.utf8), "precondition: the folder is decomposed")
@@ -78,7 +77,7 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: fixture.library, withDestinationURL: actual)
         let options = try NativeCLIOptions.parse(arguments: ["list", "--json", "--library", fixture.library.path])
             .resolvingLibrarySymlinks()
-        let created = try NativeCLICreateWindows.create(fixture.request(name: "Dev VM"), libraryRoot: options.libraryRoot)
+        let created = try NativeCLICreateWindows.create(fixture.request(name: "Dev VM"), drivers: .synthetic, libraryRoot: options.libraryRoot)
         XCTAssertTrue(FileManager.default.fileExists(atPath: actual.appendingPathComponent("\(created.id)/vm.json").path))
         XCTAssertEqual(NativeCLI.run(arguments: ["list", "--json", "--library", fixture.library.path]), 0)
         XCTAssertEqual(NativeCLI.run(arguments: ["inspect", created.id, "--json", "--library", fixture.library.path]), 0)

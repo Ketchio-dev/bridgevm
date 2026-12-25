@@ -51,6 +51,8 @@ extension LibraryModel {
     func libraryActionRefusal(for cfg: VMConfig) -> String? {
         guard vms.first(where: { $0.slug == cfg.slug }) == cfg else { return LibraryBusy.unregistered }
         if let busy = busyReason(slug: cfg.slug) { return busy }
+        // A running VM's snapshot is still being written after the VM stops.
+        if runtimeRecords(slug: cfg.slug).contains(where: \.session.preparingSnapshot) { return LibraryBusy.snapshot }
         return hasMismatchedCachedControlConfiguration(for: cfg) ? LibraryBusy.staleControl : nil
     }
 

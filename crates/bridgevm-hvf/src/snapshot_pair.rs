@@ -27,7 +27,6 @@ use std::path::{Path, PathBuf};
 mod create;
 pub(crate) mod files;
 pub mod managed;
-mod publish;
 pub mod selected;
 
 pub use create::{create_snapshot, import_disk};
@@ -206,6 +205,39 @@ pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     sync_dir(parent)
 }
 
+/// Put a complete directory in place with one rename. An older one there is swapped out to `staged`.
+/// The caller then syncs the parent, before deleting what was swapped out.
+fn publish(staged: &Path, destination: &Path) -> io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    match fs::rename(staged, destination) {
+        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+        done => return done,
+    }
+    let [from, to] = [staged, destination].map(|path| CString::new(path.as_os_str().as_bytes()));
+    let (from, to) = (from?, to?);
+    #[cfg(target_os = "macos")]
+    // SAFETY: both C strings live through the call.
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) };
+    #[cfg(not(target_os = "macos"))]
+    // SAFETY: both C strings live through the call.
+    let result = unsafe {
+        let at = libc::AT_FDCWD;
+        libc::renameat2(at, from.as_ptr(), at, to.as_ptr(), libc::RENAME_EXCHANGE)
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() != Some(libc::ENOTSUP) {
+        return Err(error);
+    }
+    let path = destination.display();
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("{path} was left unchanged, because its drive can't replace a snapshot in one step. Choose an output path that does not exist yet, or one on an APFS volume."),
+    ))
+}
+
 fn staging_path(dest: &Path) -> PathBuf {
     let parent = dest.parent().unwrap_or(Path::new("."));
     parent.join(format!(
@@ -217,7 +249,6 @@ fn staging_path(dest: &Path) -> PathBuf {
 /// Restore by atomically selecting a complete managed generation.
 /// Disk and vars are logical identities; read their current files through
 /// managed::LockedPair while retaining ownership, not through the originals.
-/// An error after publication can still leave the complete new pair selected.
 /// Both writer leases are held until the new generation is selected.
 pub fn restore_snapshot(
     dir: &Path,

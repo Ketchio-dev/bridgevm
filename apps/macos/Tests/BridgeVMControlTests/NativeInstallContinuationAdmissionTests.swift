@@ -10,6 +10,7 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
         func cancel() {}
         func run(plan: HvfWindowsInstallPlan, arguments: [String], environment: [String: String],
                  progressLog: URL?, output: @escaping (String) -> Void) async -> Bool {
+            if arguments.contains("scripts/build-hvf-windows-scripted-source.sh") { return true }
             launches += 1
             XCTAssertTrue(arguments.contains("scripts/run-hvf-windows-scripted-install.sh"))
             return false // Record launch only; no real process or publication.
@@ -31,7 +32,7 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
         var library: LibraryModel!
         library = LibraryModel(rootURL: f.root, migrateLegacy: false, installSessionFactory: { plan in
             let value = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
-                execution: .init(process: process, verifySource: { _ in true }, prepareMedia: { _ in
+                execution: .init(process: process, prepareMedia: { _ in
                     prepared += 1
                     XCTAssertEqual(library.vms.first { $0.slug == saved.slug }, saved,
                                    "media preparation must not mutate the admitted registration")

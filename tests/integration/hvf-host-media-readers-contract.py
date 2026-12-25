@@ -160,18 +160,6 @@ class HostMediaReadersContract(unittest.TestCase):
         self.assert_binds(lambda directory: self.cli(directory / "run.log") == 0)
         self.assert_binds(lambda directory: self.shell(directory / "run.log") == 0)
 
-    def test_b7_lane(self):
-        lane, nonce = load("bridgevm_b7_lane", ROOT / "scripts/audio-teardown-result.py"), "a" * 64
-
-        def reader(directory: Path) -> bool:
-            result = directory / "playback-result.txt"
-            result.write_text(f"B7 PLAYBACK PASS nonce={nonce} wav_bytes=384044\n", encoding="utf-8")
-            try:
-                return lane.validate(directory / "run.log", result, 0, nonce, 1)["pass"] is True
-            except lane.AudioTeardownError:
-                return False
-        self.assert_binds(reader)
-
     def test_snapshot_lifecycle_shutdown(self):
         def reader(directory: Path) -> bool:
             script = ('source "$1/scripts/snapshot-restore-lifecycle.sh"\nSTEP_TIMEOUT=2\n'

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from native_snapshot_restore_seal import read_bounded_regular
+from bounded_regular_file import read_bounded_regular
 
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 

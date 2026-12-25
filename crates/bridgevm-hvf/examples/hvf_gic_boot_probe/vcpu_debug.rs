@@ -21,22 +21,19 @@ pub(crate) fn read_sys_reg(vcpu: HvVcpuT, reg: u16) -> u64 {
 /// ID_AA64PFR1_EL1.SME: nonzero where the CPU has SME (M4 and later).
 const PFR1_SME: u64 = 0xf << 24;
 
-/// The saved VM has no SME state (ZA, ZT0, SMCR_EL1, TPIDR2_EL0), and Linux
-/// uses SME where its CPU has it. `BRIDGEVM_HIDE_SME=1` leaves it out of the
-/// guest's CPU features. On the vCPU's own thread, before its first run.
+/// A saved VM has no SME state (ZA, ZT0, SMCR_EL1, TPIDR2_EL0), so no guest
+/// sees SME: Linux would use it, and a later Windows may (11 26200 does not).
+/// On the vCPU's own thread, before its first run.
 pub(crate) fn hide_sme(vcpu: HvVcpuT) {
-    if env_flag("BRIDGEVM_HIDE_SME") {
-        let features = read_sys_reg(vcpu, HV_SYS_REG_ID_AA64PFR1_EL1);
-        // SAFETY: a live vCPU of this thread, outside `hv_vcpu_run`. When the
-        // write fails SME stays visible, which `sme_visible` finds at a save.
-        unsafe { hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_ID_AA64PFR1_EL1, features & !PFR1_SME) };
-    }
+    let features = read_sys_reg(vcpu, HV_SYS_REG_ID_AA64PFR1_EL1);
+    // SAFETY: a live vCPU of this thread, outside `hv_vcpu_run`. When the
+    // write fails SME stays visible, which `sme_visible` finds at a save.
+    unsafe { hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_ID_AA64PFR1_EL1, features & !PFR1_SME) };
 }
 
-/// Whether a guest that must not see SME sees it.
+/// Whether the guest sees SME after all.
 pub(crate) fn sme_visible(vcpu: HvVcpuT) -> bool {
-    env_flag("BRIDGEVM_HIDE_SME")
-        && read_sys_reg(vcpu, HV_SYS_REG_ID_AA64PFR1_EL1) & PFR1_SME != 0
+    read_sys_reg(vcpu, HV_SYS_REG_ID_AA64PFR1_EL1) & PFR1_SME != 0
 }
 
 /// Write the value of a decoded MMIO read to its destination register.

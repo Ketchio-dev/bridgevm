@@ -6,7 +6,6 @@ import Foundation
 /// The memory, and the TPM's part of it, sit beside the snapshot as its name does. Restoring puts them where a
 /// suspend does, so the next start continues Windows from that moment.
 enum HvfLiveSnapshot {
-    static let saveTimeout: TimeInterval = 120
     static let memoryLost = "The disk was restored, but not what Windows had open. The next start is like one after a power loss."
 
     static func stagingURL(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/live-snapshot", isDirectory: true) }
@@ -14,14 +13,6 @@ enum HvfLiveSnapshot {
     static func tpmFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("tpm") }
     /// swtpm's own name for the state that `SAVE` had it write.
     static func savedTPM(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/vtpm/tpm2-00.volatilestate") }
-
-    /// No answer, and nothing written to the memory file (saved_vm.rs staged_path) for `saveTimeout`. Much memory
-    /// on a slow drive takes longer than that in all.
-    static func saveStalled(staging: URL, began: Date) -> Bool {
-        let file = staging.appendingPathComponent("suspend.saving").path
-        let written = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date
-        return max(began, written ?? began).timeIntervalSinceNow < -saveTimeout
-    }
 
     /// Why the VM can't be saved while it runs, from `BVSAVE failed: <reason>`.
     static func failedText(_ line: String) -> String {
@@ -113,27 +104,25 @@ extension HvfEngineSession {
         return notice
     }
 
-    /// The probe's `BVSAVE` line, or a failure of the same form when none comes.
+    /// The probe's `BVSAVE` line, or a failure of the same form when the VM stops first.
     private func saveRunningVM(to folder: URL) async -> String {
         await withCheckedContinuation { continuation in
             liveSaveReply = continuation
             guard appendVMMControl("SAVE \(folder.path)") else { return liveSaveReported("BVSAVE failed: not sent") }
-            let began = Date()
-            liveSaveTimeout = Task { [weak self] in
+            // No time limit: a retry would share the folder with a save still under way, and take its answer.
+            liveSaveWatch = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
                     guard !Task.isCancelled, let self else { return }
-                    if connectionState == .stopped || HvfLiveSnapshot.saveStalled(staging: folder, began: began) {
-                        return liveSaveReported("BVSAVE failed: no answer")
-                    }
+                    if connectionState == .stopped { return liveSaveReported("BVSAVE failed: the VM stopped") }
                 }
             }
         }
     }
 
     func liveSaveReported(_ line: String) {
-        liveSaveTimeout?.cancel()
-        liveSaveTimeout = nil
+        liveSaveWatch?.cancel()
+        liveSaveWatch = nil
         liveSaveReply?.resume(returning: line)
         liveSaveReply = nil
     }

@@ -136,6 +136,21 @@ fn a_failed_or_cut_short_save_never_looks_like_a_suspended_vm() {
         .is_err());
 }
 
+/// The guest runs on after a failed save, so nothing may be left that looks like
+/// a suspended VM: also when only the directory's sync after the rename failed.
+#[test]
+fn a_save_whose_name_is_not_durable_leaves_no_suspended_vm() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("unsynced");
+    let mode = |mode| fs::set_permissions(&dir.0, fs::Permissions::from_mode(mode)).unwrap();
+    // Files can be made and renamed here, but the directory can't be opened to sync it.
+    mode(0o300);
+    let result = saved().save(&dir.0.join("suspend.state"), &ram());
+    mode(0o700);
+    assert!(result.is_err());
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
 #[test]
 fn a_disk_written_since_the_suspend_has_another_stamp() {
     let dir = Dir::new("stamp");

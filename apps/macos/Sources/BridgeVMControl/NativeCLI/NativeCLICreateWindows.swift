@@ -1,58 +1,41 @@
 import Foundation
 import Darwin
 
-enum NativeCLICreateWindows {
-    typealias Creator = (NativeCLICreateWindowsOptions, URL) -> HVFCreationOutcome?
-    typealias Reader = (URL, String) throws -> VMConfig
-
-    static func create(_ request: NativeCLICreateWindowsOptions, libraryRoot: URL,
-                       creator: Creator = createSavedVM,
-                       reader: Reader = NativeLibraryReader.readConfig) throws -> NativeCLICreateWindowsOutput {
-        let created = try requireCreated(creator(request, libraryRoot))
-        let saved = try reader(libraryRoot, created.slug)
-        guard saved == created, saved.backendKind == "hvf-engine", saved.bootMode == "windows-hvf",
-              saved.installPending == true, saved.displayName == request.name,
-              saved.cpuCount == request.cpuCount, saved.memMiB == request.memoryMiB,
-              saved.displayWidth == request.resolution.width, saved.displayHeight == request.resolution.height,
-              saved.guestResolution == request.resolution.text,
-              saved.networkEnabled == request.networkEnabled,
-              let pending = HvfWindowsInstallRequest.load(bundlePath: saved.bundlePath),
-              pending.diskGiB == request.diskGiB, pending.isoSHA256 != nil,
-              (request.guestPayload == nil) == (pending.guestPayloadIdentity == nil) else {
-            throw NativeCLIError.unavailable("Saved VM registration did not match the accepted creation request.")
-        }
-        return NativeCLICreateWindowsOutput(id: saved.slug.precomposedStringWithCanonicalMapping, displayName: saved.displayName,
-            backendKind: saved.backendKind, bootMode: saved.bootMode ?? "", installPending: true,
-            cpuCount: request.cpuCount, memoryMiB: request.memoryMiB, diskGiB: request.diskGiB,
-            resolution: request.resolution.text, networkEnabled: request.networkEnabled,
-            guestDriversSealed: pending.guestPayloadIdentity != nil)
-    }
-
-
-}
-
 extension NativeCLI {
-    static func executeCreateWindows(_ options: NativeCLICreateWindowsOptions, _ cli: NativeCLIOptions) throws -> Int32 {
-        var request = options
+    static func executeCreateWindows(_ request: NativeCLICreateWindowsOptions, _ cli: NativeCLIOptions) throws -> Int32 {
         // Before the driver download and the copy, not at install time.
         // Wrong or unreadable media is invalid input (exit 2): nothing was created.
         if let problem = HvfWindowsInstallISOCheck.problem(isoPath: request.isoPath) {
             throw NativeCLIError.invalid(problem)
         }
-        if request.fetchDrivers {
-            write("BridgeVM: preparing the pinned Red Hat virtio-win drivers (about 95 MB on first use)...\n", to: .standardError)
-            do { request.guestPayload = try HvfWindowsDriverPayloadFetch.prepare() } catch {
-                throw NativeCLIError.unavailable((error as? HvfWindowsDriverPayloadFetch.Failure)?.message
-                    ?? "Couldn’t prepare the Windows drivers. Try again.")
+        let drivers: HvfWindowsDriverPayloadFetch.Prepared
+        do {
+            drivers = try HvfWindowsDriverPayloadFetch.prepare { percent in
+                if percent % 10 == 0 { write("Downloading Windows drivers (about 95 MB, once): \(percent)%\n", to: .standardError) }
             }
+        } catch {
+            throw NativeCLIError.unavailable((error as? HvfWindowsDriverPayloadFetch.Failure)?.message ?? error.localizedDescription)
         }
-        let result = try NativeCLICreateWindows.create(request, libraryRoot: cli.libraryRoot)
+        write("Copying the ISO into the new VM.\n", to: .standardError)
+        let result = try NativeCLICreateWindows.create(request, drivers: drivers, libraryRoot: cli.libraryRoot)
         try output(result, json: cli.json, text: result.text)
         return 0
     }
 }
 
-extension NativeCLICreateWindows {
+enum NativeCLICreateWindows {
+    static func create(_ request: NativeCLICreateWindowsOptions, drivers: HvfWindowsDriverPayloadFetch.Prepared,
+                       libraryRoot: URL) throws -> NativeCLICreateWindowsOutput {
+        let saved = try requireCreated(VMLibrary.createWindowsHVFInstall(name: request.name, isoPath: request.isoPath,
+            diskGiB: request.diskGiB, drivers: drivers, width: request.resolution.width, height: request.resolution.height,
+            guestResolution: request.resolution.text, memMiB: request.memoryMiB, cpuCount: request.cpuCount,
+            networkEnabled: request.networkEnabled, libraryRoot: libraryRoot))
+        return NativeCLICreateWindowsOutput(id: saved.slug.precomposedStringWithCanonicalMapping, displayName: saved.displayName,
+            backendKind: saved.backendKind, bootMode: saved.bootMode ?? "", installPending: true,
+            cpuCount: request.cpuCount, memoryMiB: request.memoryMiB, diskGiB: request.diskGiB,
+            resolution: request.resolution.text, networkEnabled: request.networkEnabled)
+    }
+
     static func requireCreated(_ outcome: HVFCreationOutcome?) throws -> VMConfig {
         switch outcome {
         case .created(let config): return config
@@ -61,40 +44,13 @@ extension NativeCLICreateWindows {
         case .refused(let message):
             throw NativeCLIError.unavailable(message)
         case nil:
-            throw NativeCLIError.unavailable("VM creation did not publish a confirmed registration.")
+            throw NativeCLIError.unavailable(WindowsFileFailureFeedback.publication)
         }
-    }
-
-    static func createSavedVM(_ request: NativeCLICreateWindowsOptions,
-                                      _ libraryRoot: URL) -> HVFCreationOutcome? {
-        VMLibrary.createWindowsHVFInstall(name: request.name, isoPath: request.isoPath,
-            diskGiB: request.diskGiB, injectViogpu3d: false, driverPackageDir: nil,
-            guestPayloadDirectory: request.guestPayload?.payloadDirectory,
-            guestPayloadManifest: request.guestPayload?.manifestPath,
-            storageDir: nil, width: request.resolution.width, height: request.resolution.height,
-            guestResolution: request.resolution.text, memMiB: request.memoryMiB, cpuCount: request.cpuCount,
-            networkEnabled: request.networkEnabled, libraryRoot: libraryRoot)
-    }
-}
-
-enum NativeCLICreateWindowsGuidance {
-    static let limitation = "A VM created without driver files can’t install Windows."
-    static let setup = "To install Windows, delete this VM in the app and create it again with --fetch-drivers, or create it in the app with Download Drivers."
-    static func text(id: String) -> String {
-        "No installation or guest boot was run.\n"
-            + limitation + "\n" + setup + "\n"
-            + "Inspect the saved registration: bridgevm app inspect \(id)\n"
-    }
-
-    static func sealedText(id: String) -> String {
-        "No installation or guest boot was run.\n"
-            + "Signed ARM64 guest drivers (Red Hat virtio-win) are sealed in the VM bundle.\n"
-            + "Next: bridgevm app install \(id)\n"
     }
 }
 
 struct NativeCLICreateWindowsOutput: Encodable, Equatable {
-    let schema = "bridgevm.app-create-windows.v2"
+    let schema = "bridgevm.app-create-windows.v3"
     let id: String
     let displayName: String
     let backendKind: String
@@ -105,13 +61,10 @@ struct NativeCLICreateWindowsOutput: Encodable, Equatable {
     let diskGiB: Int
     let resolution: String
     let networkEnabled: Bool
-    /// The pinned virtio-win payload from `--fetch-drivers` is sealed in the bundle.
-    let guestDriversSealed: Bool
 
     var text: String {
-        "Created pending Windows VM \(id) (\(displayName)).\n" +
-        "Saved resources: \(cpuCount) CPU, \(memoryMiB) MiB, \(diskGiB) GiB, \(resolution).\n" +
-        (guestDriversSealed ? NativeCLICreateWindowsGuidance.sealedText(id: id) : NativeCLICreateWindowsGuidance.text(id: id))
+        "Created \(displayName) (\(id)): \(cpuCount) CPUs, \(memoryMiB) MiB memory, \(diskGiB) GiB disk, \(resolution).\n"
+            + "Next, with BridgeVM open: bridgevm app install \(id)\n"
     }
 }
 
@@ -129,10 +82,6 @@ struct NativeCLICreateWindowsOptions: Equatable {
     let cpuCount: Int
     let resolution: Resolution
     let networkEnabled: Bool
-    /// `--fetch-drivers`: prepare the pinned virtio-win payload and seal it with the VM.
-    var fetchDrivers = false
-    /// The prepared payload, filled in just before creation.
-    var guestPayload: HvfWindowsDriverPayloadFetch.Prepared? = nil
 
     static let diskChoices = [64, 96, 128, 256, 512]
     static let memoryChoices = [2_048, 4_096, 6_144, 8_192, 12_288, 16_384, 24_576, 32_768]
@@ -163,7 +112,7 @@ enum NativeCLICreateWindowsParser {
         // The Create sheet's recommendation: 6 GiB, or 4 GiB on an 8 GiB Mac.
         var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB, cpus = 4
         var resolution = NativeCLICreateWindowsOptions.resolutions["1440x900"]!
-        var json = false, network = true, fetchDrivers = false, index = 0
+        var json = false, network = true, index = 0
         var seen = Set<String>()
         while index < arguments.count {
             let argument = arguments[index]
@@ -185,7 +134,7 @@ enum NativeCLICreateWindowsParser {
                 library = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
             case "--json": try once(argument, seen: &seen); json = true
             case "--no-network": try once(argument, seen: &seen); network = false
-            case "--fetch-drivers": try once(argument, seen: &seen); fetchDrivers = true
+            case "--fetch-drivers": break // scripts for 0.1 pass it; every VM gets the drivers now
             default:
                 guard !argument.hasPrefix("-"), name == nil else {
                     throw NativeCLIError.invalid("Unknown or duplicate create-windows argument. Run `bridgevm app --help`.")
@@ -217,8 +166,7 @@ enum NativeCLICreateWindowsParser {
             throw NativeCLIError.invalid("--cpus must be between 1 and \(maximumCPUs) on this Mac.")
         }
         let request = NativeCLICreateWindowsOptions(name: name, isoPath: iso, diskGiB: disk,
-            memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: network,
-            fetchDrivers: fetchDrivers)
+            memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: network)
         return .init(command: .createWindows(request), libraryRoot: library ?? defaultLibrary,
                      json: json, showHelp: false)
     }

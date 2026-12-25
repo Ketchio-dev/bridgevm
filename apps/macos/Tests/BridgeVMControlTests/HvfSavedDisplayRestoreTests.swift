@@ -20,13 +20,29 @@ final class HvfSavedDisplayRestoreTests: XCTestCase {
             session.poll()
             XCTAssertEqual(try fixture.bytes(fixture.input), Data(resize.utf8), "one request per boot")
 
-            try append(HvfGuestResetRecord.processRecreation + "\nBVAGENT READY host=test t=3\n", fixture)
+            try append(HvfGuestResetRecord.processRecreation + "\nBVINPUT open\nBVAGENT READY host=test t=3\n", fixture)
             session.poll()
             XCTAssertEqual(try fixture.bytes(fixture.input), Data(resize.utf8), "wait for the recreated helper's service")
             try append("BVAGENT SERVICE start t=4\n", fixture)
             session.poll()
             XCTAssertEqual(try fixture.bytes(fixture.input), Data((resize + resize).utf8))
             XCTAssertNil(session.displayResize.view, "restoration opens no display window")
+        }
+    }
+
+    /// Until its first RESIZE, Windows keeps the firmware's display next to the virtio one, and Guest Tools refuses a
+    /// click on a screenshot. `bridgevm app start` opens no window that would send one.
+    func testAnAutomaticResolutionIsSentToAWindowlessVMWithTheDisplayDriver() throws {
+        for (driver, sent) in [(true, "RESIZE 1280x800\n"), (false, "")] {
+            let fixture = try HvfRuntimeKeyboardDraftFixture()
+            defer { fixture.remove() }
+            try fixture.withSession { session in
+                session.config.virtioGpu2d = driver
+                session.beginOwnedInputBoot()
+                try append("BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n", fixture)
+                session.poll()
+                XCTAssertEqual(String(decoding: (try? fixture.bytes(fixture.input)) ?? Data(), as: UTF8.self), sent)
+            }
         }
     }
 
@@ -43,7 +59,7 @@ final class HvfSavedDisplayRestoreTests: XCTestCase {
             session.displayViewResized(to: CGSize(width: 1517, height: 931), scale: 2, settled: true)
             let before = "RESIZE 2560x1600\nRESIZE 3034x1862@200\n"
             XCTAssertEqual(try fixture.bytes(fixture.input), Data(before.utf8))
-            try append(HvfGuestResetRecord.processRecreation + "\nBVAGENT READY host=test t=3\nBVAGENT SERVICE start t=4\n", fixture)
+            try append(HvfGuestResetRecord.processRecreation + "\nBVINPUT open\nBVAGENT READY host=test t=3\nBVAGENT SERVICE start t=4\n", fixture)
             session.poll()
             XCTAssertEqual(try fixture.bytes(fixture.input), Data((before + "RESIZE 3034x1862@200\n").utf8))
         }

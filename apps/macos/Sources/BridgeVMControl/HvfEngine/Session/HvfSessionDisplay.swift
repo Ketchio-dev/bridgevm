@@ -38,11 +38,13 @@ extension HvfEngineSession {
         if appendDisplayResize(size) { displayResize.didSend(size) } else { displayResize.sendFailed() }
     }
 
-    /// With no laid-out window, restore the saved pixel mode after each service start.
+    /// With no laid-out window, restore the saved pixel mode, or the VMM's own for Automatic, after each service start:
+    /// until its first RESIZE, Windows keeps the firmware's display as a second one next to the virtio display.
     /// Keep Windows' DPI until a window supplies its actual backing scale.
     private var savedDisplaySize: HvfDisplayResizeRequest.Size? {
         guard serviceStarted, !attachedToExistingProcess,
-              let mode = HvfGuestResolutionPicker.firmwareMode(config.guestResolution) else { return nil }
+              let mode = HvfGuestResolutionPicker.firmwareMode(config.guestResolution)
+                ?? (config.virtioGpu2d || config.virtioGpu3d ? "1280x800" : nil) else { return nil }
         let parts = mode.split(separator: "x")
         guard let width = Int(parts[0]), let height = Int(parts[1]) else { return nil }
         return .init(width: width, height: height)
@@ -157,8 +159,10 @@ extension HvfEngineSession {
                                           binding: inputBinding)
         // The VMM's mouse has no `here`; a button the agent still holds goes up through its cleanup.
         if admission != .legacy || mouseCaptured { return admission == .queued ? "queued" : "refused-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess) }
-        guard display == .first else { return "refused-second-display" } // the VMM's mouse stays on the first
-        guard appendLiveInput("POINTER \(action.legacyVerb):\(point.x)x\(point.y)") else { return "refused-write" }
+        // The VMM's mouse stays on the first display; a drag let go on the second goes up where it left the first.
+        guard display == .first || action.releasesButton else { return "refused-second-display" }
+        if display == .first { lastLegacyPlace = "\(point.x)x\(point.y)" }
+        guard appendLiveInput("POINTER \(action.legacyVerb):\(lastLegacyPlace)") else { return "refused-write" }
         return "legacy-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess)
     }
 

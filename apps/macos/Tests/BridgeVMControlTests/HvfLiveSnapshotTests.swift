@@ -49,6 +49,17 @@ final class HvfLiveSnapshotTests: XCTestCase {
         try await create("BVSAVE failed: a VM with 3D graphics can't be suspended")
         XCTAssertEqual(model.status, "With 3D graphics on, shut down Windows before creating a snapshot.")
 
+        // Without an answer it goes on, however long, until the VM stops: a retry would write to the same folder.
+        let silent = model.create { try await session.runSnapshot($0, configuration: config, name: "Open work") }
+        for _ in 0..<200 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertNotNil(session.liveSaveReply)
+        XCTAssertFalse(session.liveSnapshotAvailable)
+        session.connectionState = .stopped
+        await silent?.value
+        XCTAssertFalse(session.preparingSnapshot)
+        session.connectionState = .booting
+
         try files.createDirectory(at: staging, withIntermediateDirectories: true)
         let work = model.create { try await session.runSnapshot($0, configuration: config, name: "Open work") }
         for _ in 0..<200 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -104,22 +115,6 @@ final class HvfLiveSnapshotTests: XCTestCase {
         }
         HvfWindowsSnapshotStore.removeLeftovers(bundle: bundle)
         XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [])
-    }
-
-    /// The app gave up after 120 s and removed the folder the VMM was still writing to: with much memory on a slow
-    /// drive a live snapshot could never succeed.
-    func testASaveIsGivenUpOnlyWhenNothingIsWrittenAnyMore() throws {
-        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("save-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: staging) }
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        let began = Date(timeIntervalSinceNow: -600)
-        XCTAssertTrue(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
-        XCTAssertFalse(HvfLiveSnapshot.saveStalled(staging: staging, began: Date()))
-        let writing = staging.appendingPathComponent("suspend.saving")
-        try Data([1]).write(to: writing)
-        XCTAssertFalse(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -300)], ofItemAtPath: writing.path)
-        XCTAssertTrue(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
     }
 
     /// An app crash or force quit after `SAVE` left a file as large as Windows' memory, and a disk clone, for good.
