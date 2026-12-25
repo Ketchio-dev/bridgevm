@@ -48,8 +48,7 @@ pub(crate) fn copy_backing_to_resource(
         let Some(guest_row_off) = offset.checked_add(u64::from(y - rect.y) * stride) else {
             return;
         };
-        // Preserve complete pixels in a partially covered row, but never retry
-        // its uncovered suffix once per pixel.
+        // A backing shorter than the rectangle: copy the pixels there are.
         let covered_bytes = backing_len
             .saturating_sub(guest_row_off)
             .min(row_bytes as u64) as usize
@@ -59,35 +58,13 @@ pub(crate) fn copy_backing_to_resource(
             return;
         }
         let dst_row = ((y as usize) * (resource.width as usize) + (rect.x as usize)) * 4;
-        if read_from_backing_into_from(
+        read_from_backing_into_from(
             mem,
             &resource.backing,
             guest_row_off,
             &mut resource.host_pixels[dst_row..dst_row + covered_bytes],
             &mut cursor,
-        ) {
-            continue;
-        }
-        // A memory hole may invalidate a row read while later pixels remain
-        // readable. Reuse a forward cursor for that legitimate fallback.
-        let mut pixel_cursor = BackingReadCursor::default();
-        for x in rect.x..rect.x + (covered_bytes / 4) as u32 {
-            let Some(guest_off) = guest_row_off.checked_add(u64::from(x - rect.x) * 4) else {
-                break;
-            };
-            let mut pixel = [0u8; 4];
-            if !read_from_backing_into_from(
-                mem,
-                &resource.backing,
-                guest_off,
-                &mut pixel,
-                &mut pixel_cursor,
-            ) {
-                continue;
-            }
-            let dst = ((y as usize) * (resource.width as usize) + (x as usize)) * 4;
-            resource.host_pixels[dst..dst + 4].copy_from_slice(&pixel);
-        }
+        );
     }
 }
 

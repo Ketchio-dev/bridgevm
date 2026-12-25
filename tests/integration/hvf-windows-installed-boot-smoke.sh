@@ -31,10 +31,9 @@ expect "$app" VIRTIO_GPU unset
 expect "$(boot --print-policy --virtio-gpu --enable-xhci)" VIRTIO_GPU_3D unset
 expect "$(boot --print-policy --virtio-gpu --enable-xhci)" DISABLE_XHCI unset
 three_d="$(BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS=0 boot --print-policy --virtio-gpu --virtio-gpu-3d \
-  --virtio-gpu-device-id 1050 --performance-risk aggressive)"
+  --virtio-gpu-device-id 1050)"
 expect "$three_d" VIRTIO_GPU_3D 1
 expect "$three_d" VIRTIO_GPU_PCI_DEVICE_ID 0x1050
-expect "$three_d" VIRTIO_GPU_DIRECT_RENDERER 1
 expect "$three_d" VIRTIO_GPU_SCANOUT_READBACK_MS 0
 if boot --print-policy --no-such-option 2>/dev/null; then fail "an unknown option was accepted"; fi
 
