@@ -722,8 +722,9 @@ class InputTests(Run):
         self.assertEqual(set(self.verbs()), {"KEYINPUT", "POINTERINPUT"})
         # What Windows answers at an administrator prompt.
         self.answer = lambda command: (1, "BVINPUT_FAILED req Exception: unicode-input-incomplete inserted=0 requested=2")
-        for args in (("key", "enter"), ("pointer", "click:0x0", "--on", self.capture()), ("text", "a")):
+        for args in (("key", "enter"), ("pointer", "drag:0x0,1x0", "--on", self.capture()), ("text", "a")):
             error = self.result(*args, status=1)["error"]
+            self.assertNotIn("may still", error)
             self.assertIn("Nothing was sent", error)
             self.assertIn("administrator prompt", error)
 
