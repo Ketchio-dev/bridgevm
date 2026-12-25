@@ -55,7 +55,7 @@ fn prepare() -> Option<(ProbeConfig, RuntimeLease, Tpm)> {
         .ok()?;
     let tpm = generation_tpm(&config)
         .map_err(|error| match config.suspended() {
-            Some(_) => println!("BVSUSPEND refused: {error}"),
+            Some(_) => println!("BVSUSPEND refused: the TPM did not open: {error}"),
             None => println!("BVTPM failed: {error}"),
         })
         .ok()?;

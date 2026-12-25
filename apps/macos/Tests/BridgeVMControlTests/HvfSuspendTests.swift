@@ -93,6 +93,8 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertTrue(HvfSuspend.refusedText(changed, files: ["/dev/null", "/absent/ubuntu.iso"])
             .contains("a file that is missing: /absent/ubuntu.iso. Put that file back, or choose Discard Suspended State"))
         XCTAssertTrue(HvfSuspend.refusedText(changed, files: ["/dev/null"]).contains("settings changed"))
+        XCTAssertTrue(HvfSuspend.refusedText("BVSUSPEND refused: the TPM did not open: TPM state: incomplete file")
+            .hasPrefix("Windows couldn’t continue because its TPM didn’t open. Restart your Mac and try again, or choose Discard"))
         XCTAssertTrue(HvfSuspend.refusedText("BVSUSPEND refused: a file the VM uses is missing: /absent/office.iso")
             .contains("missing: /absent/office.iso. Put"))
     }

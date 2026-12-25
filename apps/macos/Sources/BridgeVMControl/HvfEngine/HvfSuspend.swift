@@ -37,6 +37,7 @@ enum HvfSuspend {
         let cause = if let missing { "because it was using a file that is missing: \(missing). Put that file back" }
             else if reason.contains("settings changed") { "because the VM’s settings changed. Change them back" }
             else if reason.contains("disk changed") || reason.contains("variables changed") { "because the VM’s disk changed while it was suspended. Undo that change" }
+            else if reason.contains("TPM did not open") { "because its TPM didn’t open. Restart your Mac and try again" }
             else if reason.contains("another version") { "because another version of BridgeVM saved it. Use that version" }
             else { "from its saved state. Try again" }
         return "Windows couldn’t continue \(cause), or choose Discard Suspended State to start Windows as after a power loss."
