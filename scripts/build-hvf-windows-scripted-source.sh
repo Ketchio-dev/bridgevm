@@ -85,8 +85,8 @@ DST_DEV=""
 DST_ATTACH="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -mountpoint "$DST_VOL" "$OUT")"
 DST_DEV="$(awk 'NR==1{print $1}' <<<"$DST_ATTACH")"
 [[ "$DST_DEV" == /dev/* && -d "$DST_VOL" ]] || { echo "FAIL: destination attach did not produce a device and mount" >&2; exit 1; }
-log "copying ISO tree (excluding install.wim)"
-rsync -a --exclude 'sources/install.wim' "$ISO_MNT"/ "$DST_VOL"/
+log "copying ISO tree (only what starts Windows PE)"
+rsync -a --include /sources/boot.wim --exclude '/sources/*' --exclude /support --exclude /setup.exe "$ISO_MNT"/ "$DST_VOL"/
 mkdir -p "$DST_VOL/bridgevm"
 cp -R "$PROVISION_STAGE" "$DST_VOL/bridgevm/provisioning"
 rm -rf "$PROVISION_STAGE"
