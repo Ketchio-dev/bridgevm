@@ -105,7 +105,7 @@ def reply(command):
         return command, (f"button 1 20 10 60 40 {name} bnVtN0J1dHRvbg== -\n| edit 1 20 60 200 24 - - password\n"
                          f"| document 0 20 90 200 24 - - +{name}\n| END complete")
     if verb == "TEXTINPUT" and rest[1:] == ["S"]:
-        return f"{verb} {request}", f"BVTEXT_UNSUPPORTED {request}"  # One text receipt per scalar.
+        return f"{verb} {request}", f"BVTEXT_UNSUPPORTED {request}"  # The text goes as keys.
     return f"{verb} {request}", f"BVINPUT_INSERTED {request} 2"
 
 

@@ -71,7 +71,7 @@ enum HvfModifierChord {
     /// AZERTY and Czech too); a letter by its Latin character, so Dvorak or AZERTY letters stay themselves;
     /// without Shift, a US punctuation character by its name, so German ⌘- is Ctrl+Minus, not the US '/' key
     /// it sits on. '+' is Windows' Ctrl+Plus, VK_OEM_PLUS: the US '=' key, and the key a German PC's '+'
-    /// sends. Anything else (Shift held, ß, Korean) goes by its ANSI key position.
+    /// sends (with Shift on a Japanese one). Anything else (Shift held, ß, Korean) goes by its ANSI key position.
     static func keyName(keyCode: UInt16, charactersIgnoringModifiers: String, shift: Bool) -> String? {
         if let name = namedKeyCodes[keyCode] { return name }
         let scalars = charactersIgnoringModifiers.lowercased().unicodeScalars
@@ -79,8 +79,10 @@ enum HvfModifierChord {
             return String(UnicodeScalar(UInt8(value)))
         }
         let position = HvfControlChordKeys.letterPositions[keyCode] ?? characterKeyCodes[keyCode]
-        if !shift, position?.first?.isNumber != true,
-           let name = punctuation[charactersIgnoringModifiers == "+" ? "=" : charactersIgnoringModifiers] { return name }
+        if position?.first?.isNumber != true {
+            if charactersIgnoringModifiers == "+" { return "equal" }
+            if !shift, let name = punctuation[charactersIgnoringModifiers] { return name }
+        }
         return position
     }
 

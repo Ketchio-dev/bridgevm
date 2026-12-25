@@ -17,7 +17,7 @@ final class HvfFileDropQueue: ObservableObject {
     /// How long a finished drop's notice stays up.
     var finishedNoticeSeconds: TimeInterval = 8
 
-    /// A Linux VM gets its drops another way (HvfLinuxFileDrop), without progress.
+    /// A Linux VM gets its drops another way (HvfLinuxFileDrop).
     var linux = false
     /// How long Linux's agent may be silent before its copies count as lost.
     var linuxLostSeconds: TimeInterval = 30
@@ -133,6 +133,12 @@ final class HvfFileDropQueue: ObservableObject {
             }
         }
         let fields = line.split(separator: " ").map(String.init)
+        if linux, fields.count == 4, fields[0] == "BVQGA", fields[1] == "progress", let copied = Int64(fields[3].dropFirst(6)),
+           let index = jobs.firstIndex(where: { fields[2] == $0.id + "-files" && $0.sent }) {
+            jobs[index].started = true
+            jobs[index].bytes.done = min(copied, jobs[index].bytes.total) // tar adds some of its own
+            return show()
+        }
         guard fields.count >= 4, fields[0] == "BVAGENT", fields[1] == "DROP",
               let index = jobs.firstIndex(where: { $0.id == fields[3] && $0.sent }) else { return }
         let values = Dictionary(fields.compactMap { field -> (String, String)? in
@@ -304,6 +310,8 @@ final class HvfFileDropQueue: ObservableObject {
             text = "The copy starts when Windows is ready…"
         } else if !job.sent {
             text = "Preparing to copy…"
+        } else if linux, job.started {
+            text = "Copying to Linux · \(Self.quantity(job.files.total, "file")) · \(Self.size(job.bytes.done)) / \(Self.size(job.bytes.total))"
         } else if linux {
             text = "Copying to Linux · \(amount(job.files.total, job.bytes.total))…"
         } else if !job.started {

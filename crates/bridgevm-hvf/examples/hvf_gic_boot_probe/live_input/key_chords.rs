@@ -28,6 +28,9 @@ const NAMED: &[(&str, u8)] = &[
     ("up", 0x52),
     // Left of Z on a European keyboard: the app types <, > and | with it at a sign-in screen.
     ("isobackslash", 0x64),
+    // Beside right Shift and left of Backspace on a Japanese keyboard: \ _ and |.
+    ("ro", 0x87),
+    ("yen", 0x89),
     // Hangul or Kana, and Hanja or Eisu: they switch the guest's own input method.
     ("lang1", 0x90),
     ("lang2", 0x91),
@@ -135,6 +138,8 @@ mod tests {
             ("alt+space", 0x04, 0x2c),
             ("shift+isobackslash", 0x02, 0x64),
             ("lang1", 0x00, 0x90),
+            ("shift+ro", 0x02, 0x87),
+            ("yen", 0x00, 0x89),
             ("lang2", 0x00, 0x91),
             ("ctrl+alt+isobackslash", 0x05, 0x64),
             ("ctrl+shift+a", 0x03, 0x04),
