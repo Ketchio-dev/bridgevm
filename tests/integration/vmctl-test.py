@@ -680,7 +680,7 @@ class ControlTests(Run):
 
     def test_a_press_is_repeated_never_and_uncertain_once_it_may_have_been_sent(self):
         for reply, requested, message in [((0, "SENT invoke\nDONE"), True, None), ((0, "SENT invoke"), None, "may have opened a dialog"),
-                                          ((0, "ERR ambiguous"), False, "automationId"), ((0, "ERR timeout"), False, "too slow"),
+                                          ((0, "ERR ambiguous"), False, "Add its id"), ((0, "ERR timeout"), False, "too slow"),
                                           ((1, "ERR unavailable"), False, "could not read"), ((0, ""), None, "not repeated"),
                                           ((0, "<base64 decode error: private>"), None, "not repeated"), ((), None, "not repeated")]:
             before = len(self.sent)
@@ -717,6 +717,12 @@ class InputTests(Run):
         self.answer = lambda command: (1, "BVINPUT_FAILED req unsupported-key-input")
         self.assertIn("Nothing was sent", self.result("key", "7", status=1)["error"])
         self.assertEqual(set(self.verbs()), {"KEYINPUT", "POINTERINPUT"})
+        # What Windows answers at an administrator prompt.
+        self.answer = lambda command: (1, "BVINPUT_FAILED req Exception: unicode-input-incomplete inserted=0 requested=2")
+        for args in (("key", "enter"), ("pointer", "click:0x0", "--on", self.capture()), ("text", "a")):
+            error = self.result(*args, status=1)["error"]
+            self.assertIn("Nothing was sent", error)
+            self.assertIn("administrator prompt", error)
 
     def test_a_click_lands_on_the_pixel_of_its_image(self):
         for action, crop, x, y in [("move", "full", 0, 0), ("click", "full", 37, 51), ("doubleclick", "full", 1279, 799),

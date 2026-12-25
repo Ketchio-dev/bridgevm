@@ -539,7 +539,7 @@ def focus(guest, options):
 
 CONTROL_ERRORS = {
     "missing": "No visible control has that type and name. List them again with windows.",
-    "ambiguous": "More than one control has that type and name. Add its automationId with --id, or use a screenshot and a click.",
+    "ambiguous": "More than one control has that type and name. Add its id if it has one, or use a screenshot and a click.",
     "changed": "The control changed while it was being found. List them again with windows.",
     "disabled": "The control is disabled.",
     "password": "This is a password field. The user must fill it in.",
@@ -761,10 +761,16 @@ def aim(value, size, crop):
     return match[1], (match[2] or "") + ",".join(points)
 
 
+def check_desktop(output):
+    if "unicode-input-incomplete inserted=0 requested=" in output:  # Windows takes keys and clicks only from its user there.
+        raise ControlError("Nothing was sent. " + CONTROL_ERRORS["desktop"])
+
+
 def insert(guest, verb, value, **how):
     """Guest Tools validates the value, inserts it once and answers with the event count, or exits nonzero."""
     request = str(uuid.uuid4())
     code, output = guest.run(f"{verb} {request} {b64(value)}", label=f"{verb} {request}", **how)
+    check_desktop(output)
     receipt = re.search(rf"^BVINPUT_INSERTED {request} ([0-9]+)\r?$", output, re.M)
     if code == 0 and not receipt:
         raise ControlError("Could not confirm input insertion; input was not replayed. Check Windows.")
@@ -1026,6 +1032,7 @@ def send_text(guest, options):
         request = str(uuid.uuid4())
         try:
             code, output = guest.run(f"TEXTINPUT {request} {b64(typed)}" + (" S" if queued else ""), label="TEXTINPUT " + request)
+            check_desktop(output)
         except OPERATION_ERRORS as error:
             # Readiness errors can suggest retrying the whole command, duplicating the prefix.
             return failed(options, ControlError(stopped("Text stopped")) if sent else error, confirmedCodepoints=sent)
