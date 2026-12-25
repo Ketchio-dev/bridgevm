@@ -43,7 +43,7 @@ const SUSPEND_WAIT: Duration = Duration::from_secs(5);
 
 /// How systemd, in Linux, mounts the folder at each start: a line for its fstab
 /// that it reads from the machine (systemd.system-credentials(7)). So the user
-/// types nothing, nothing is written in Linux, and it ends with the setting.
+/// types nothing and it ends with the setting; only the empty folder stays.
 pub const MOUNT_BY_SYSTEMD: &str = "io.systemd.credential:fstab.extra=\
     bridgevm /media/Mac virtiofs ro,nosuid,nodev,nofail,x-gvfs-show 0 0";
 
