@@ -312,3 +312,12 @@ fn a_file_goes_to_linux_and_back_and_replaces_nothing() {
     assert!(linux.open.is_empty() && !folder.join("late").exists());
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// Ubuntu Desktop's answer, as it came. The clock was right after it.
+#[test]
+fn a_clock_set_without_hwclock_is_set() {
+    let ubuntu = "child process has failed to set hardware clock to system time: \
+                  failed to exec '/sbin/hwclock': No such file or directory";
+    assert_eq!(clock_line(Some(ubuntu.into())), "BVQGA clock set");
+    assert_eq!(clock_line(Some("no".into())), "BVQGA clock failed: no");
+}
