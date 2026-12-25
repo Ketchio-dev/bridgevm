@@ -1570,7 +1570,12 @@ function Invoke-BvDragOut([string]$Arg = '') {
         }
         Initialize-BvLauncher
         $program = Get-BvProgram 'bvdragout' $script:BvDragOutProgram @('System.Windows.Forms', 'System.Drawing')
-        if (-not [BridgeVM.BvDragOut]::Dragging()) { return 'OK DRAGOUT 0 -' }
+        # Explorer can take a moment to begin a drag, its first one most of all.
+        $asked = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not [BridgeVM.BvDragOut]::Dragging()) {
+            if ($asked.ElapsedMilliseconds -gt 1500) { return 'OK DRAGOUT 0 -' }
+            Start-Sleep -Milliseconds 25
+        }
         $list = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'bvdragout-' + [guid]::NewGuid().ToString('N') + '.txt')
         $failed = Start-BvProgram ('"' + $program + '" "' + $list + '"') 10000 # its first start can take several seconds
         if ($failed) { throw $failed }
