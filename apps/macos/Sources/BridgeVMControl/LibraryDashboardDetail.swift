@@ -239,7 +239,7 @@ struct LibraryDashboardDetail: View {
             return mode.replacingOccurrences(of: "x", with: " × ") + " at startup"
         }
         // Automatic preserves an existing firmware choice. A supplied invalid mode leaves it untouched.
-        return config.guestResolution == nil ? "Automatic at startup (1280 × 800 by default)" : "Firmware setting at startup"
+        return config.guestResolution == nil ? "Automatic" : "Firmware setting at startup"
     }
 }
 
