@@ -1516,6 +1516,9 @@ namespace BridgeVM {
         }
         [StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr Process, Thread; public int Pid, Tid; }
 
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+        public static bool ButtonHeld() { return GetAsyncKeyState(1) < 0; }
+
         // OLE's drag loop holds the mouse with a hidden window of this class; moving a window or selecting text does not.
         public static bool Dragging() {
             GuiThread info = new GuiThread();
@@ -1578,10 +1581,11 @@ function Invoke-BvDragOut([string]$Arg = '') {
         }
         Initialize-BvLauncher
         $program = Get-BvProgram 'bvdragout' $script:BvDragOutProgram @('System.Windows.Forms', 'System.Drawing')
-        # Explorer can take a moment to begin a drag, its first one most of all.
+        # Explorer can take a moment to begin a drag, its first one most of all. A button let go ends the
+        # wait: the next drag is another one.
         $asked = [System.Diagnostics.Stopwatch]::StartNew()
         while (-not [BridgeVM.BvDragOut]::Dragging()) {
-            if ($asked.ElapsedMilliseconds -gt 1500) { return 'OK DRAGOUT 0 -' }
+            if ($asked.ElapsedMilliseconds -gt 1500 -or -not [BridgeVM.BvDragOut]::ButtonHeld()) { return 'OK DRAGOUT 0 -' }
             Start-Sleep -Milliseconds 25
         }
         $list = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'bvdragout-' + [guid]::NewGuid().ToString('N') + '.txt')
