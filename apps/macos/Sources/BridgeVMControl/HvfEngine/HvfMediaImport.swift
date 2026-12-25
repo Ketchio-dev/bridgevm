@@ -95,7 +95,9 @@ enum HvfImportSpace {
     static func available(_ directory: URL) -> Int64? {
         let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey,
                                                              .volumeAvailableCapacityKey])
-        return values?.volumeAvailableCapacityForImportantUsage ?? values?.volumeAvailableCapacity.map(Int64.init)
+        guard let values, let free = values.volumeAvailableCapacity.map(Int64.init) else { return nil }
+        // The important-usage figure adds what macOS can purge, but is 0 on some drives with room.
+        return max(free, values.volumeAvailableCapacityForImportantUsage ?? 0)
     }
 
     static func tooLittle(disk: URL, into directory: URL, available: (URL) -> Int64?) -> Bool {
