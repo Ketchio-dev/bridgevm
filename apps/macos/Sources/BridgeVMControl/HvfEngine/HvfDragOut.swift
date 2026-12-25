@@ -199,15 +199,16 @@ extension FBLayerView: NSDraggingSource {
               NSApp.window(withWindowNumber: NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)) == nil
         else { return }
         dragOutTried = true
+        let press = dragOutPress
         session.askDragOut { [weak self, weak session] offer in
             guard let offer else { return }
             guard let self, let session, self.window != nil, let event = self.dragOutEvent,
-                  self.mouseButtonHeld() else { session?.cancelDragOut(offer); return }
+                  self.dragOutPress == press, self.mouseButtonHeld() else { session?.cancelDragOut(offer); return }
             // Windows already has its release (the agent ended its drag); the Mac drag gets this one's mouse-up.
             self.releaseForDragOut()
             self.draggedOut = offer
             let items = HvfDragOutPromise.draggingItems(offer, at: self.convert(event.locationInWindow, from: nil))
-            self.beginDraggingSession(with: items, event: event, source: self)
+            self.beginMacDrag(items, event)
         }
     }
 
