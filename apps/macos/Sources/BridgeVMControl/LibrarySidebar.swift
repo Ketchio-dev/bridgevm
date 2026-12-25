@@ -29,10 +29,6 @@ struct LibrarySidebar: View {
             .accessibilityAddTraits(library.selectedRetainedControl == nil ? .isSelected : [])
             .padding(.horizontal, 12).padding(.bottom, 8)
             LibraryRetainedControlsNavigation(library: library, didSelect: didShowRetained)
-            VStack(spacing: 16) {
-                LibraryHostSummary(library: library)
-            }
-            .padding(14)
         }
         .toolbar {
             ToolbarItem {
@@ -46,7 +42,6 @@ struct LibrarySidebar: View {
     static func vmCountText(_ count: Int) -> String { count == 1 ? "1 VM" : "\(count) VMs" }
 
     func showOverview() {
-        library.proMode = false
         // A failed import is finished: going back shows Get Started without the old error.
         if library.vms.isEmpty, library.selectedID == LibraryModel.firstRunImportSelectionID,
            library.discardFirstRunImportFailure() {
@@ -70,24 +65,5 @@ struct LibraryBrand: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 22)
-    }
-}
-
-struct LibraryHostSummary: View {
-    @ObservedObject var library: LibraryModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Mac hardware", systemImage: "desktopcomputer")
-                .font(.callout.weight(.semibold))
-            HStack(spacing: 18) {
-                LibraryMetadataLabel(title: "Memory", value: "\(Int(library.hostMemGiB.rounded())) GB", symbol: "memorychip")
-                LibraryMetadataLabel(title: "CPUs", value: "\(library.hostCPU)", symbol: "cpu")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .modifier(LibraryCardSurface())
-        .help("Total memory and CPUs available on this Mac.")
     }
 }

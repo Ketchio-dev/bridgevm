@@ -26,9 +26,9 @@ struct HvfVMSettingsSheet: View {
         var title: String { self == .allVMs ? "All VMs" : rawValue.capitalized }
 
         // The shortcuts stay available when search results replace the links.
-        static let shortcuts: [(target: Self, icon: String, key: KeyEquivalent)] = [
-            (.general, "gearshape", "1"), (.hardware, "cpu", "2"), (.display, "display", "3"),
-            (.sharing, "folder", "4"), (.network, "network", "5"), (.snapshots, "clock.arrow.circlepath", "6")
+        static let shortcuts: [(target: Self, key: KeyEquivalent)] = [
+            (.general, "1"), (.hardware, "2"), (.disk, "3"), (.display, "4"),
+            (.sharing, "5"), (.network, "6"), (.keyboard, "7"), (.snapshots, "8")
         ]
 
         private var terms: String {
@@ -146,9 +146,7 @@ struct HvfVMSettingsSheet: View {
     private func sectionLinks(_ proxy: ScrollViewProxy, focusable: Bool) -> some View {
         HStack(spacing: 8) {
             ForEach(Destination.shortcuts.filter { isShown($0.target) }, id: \.target) { item in
-                let link = Button { jump(to: item.target, proxy) } label: {
-                    Label(item.target.title, systemImage: item.icon)
-                }
+                let link = Button(item.target.title) { jump(to: item.target, proxy) }
                 .keyboardShortcut(item.key, modifiers: .command)
                 .help("\(item.target.title) settings (⌘\(String(item.key.character)))")
                 .accessibilityIdentifier("bridgevm.runtime.settings.\(item.target.rawValue)")
@@ -161,7 +159,7 @@ struct HvfVMSettingsSheet: View {
     private func navigation(_ proxy: ScrollViewProxy) -> some View {
         let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return ZStack(alignment: .leading) {
-            // Hidden behind the results, for ⌘1 to ⌘6; Tab must not stop on what can't be seen.
+            // Hidden behind the results, for ⌘1 to ⌘8; Tab must not stop on what can't be seen.
             if filtering { sectionLinks(proxy, focusable: false).opacity(0).allowsHitTesting(false).accessibilityHidden(true) }
             else { sectionLinks(proxy, focusable: true) }
             if filtering {

@@ -67,9 +67,12 @@ pub(super) fn init_share_from_env() -> Option<ShareState> {
         Duration::from_millis(interval_ms),
     );
     share.host_watch = HostWatch::Pending;
-    // What synced in earlier sessions, kept beside the VM's own UEFI vars (share_sync_file.rs).
-    if let Some(vars) = std::env::var_os("BRIDGEVM_AARCH64_UEFI_VARS").filter(|vars| !vars.is_empty()) {
-        share.attach_sync_state(Path::new(&vars));
+    // What synced in earlier sessions, kept beside the UEFI vars this session runs on: a Discard
+    // changes session's copies (managed/runtime.rs), else the VM's own (share_sync_file.rs).
+    let path = |name| std::env::var_os(name).filter(|path| !path.is_empty()).map(PathBuf::from);
+    let copies = path("BRIDGEVM_ROLLBACK_DIR").map(|dir| dir.join(bridgevm_hvf::snapshot_pair::VARS_NAME));
+    if let Some(vars) = copies.or_else(|| path("BRIDGEVM_AARCH64_UEFI_VARS")) {
+        share.attach_sync_state(&vars);
     }
     // Until a READY says the agent moves files in ranges (share_big.rs).
     share.engine.set_whole_file_limit(Some(harness_protocol::MAX_AGENT_GET_BYTES as u64));

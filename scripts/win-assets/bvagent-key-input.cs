@@ -192,6 +192,8 @@ namespace BridgeVM {
                         int name = "-=[]\\;'`,./".IndexOf(us);
                         key = name < 0 ? us.ToString() : "minus equal lbracket rbracket backslash semicolon quote grave comma period slash".Split(' ')[name];
                     } else if (place[0] == 0x56) key = "isobackslash"; // left of Z on a European keyboard
+                    else if (place[0] == 0x73) key = "ro"; // beside right Shift on a Japanese keyboard
+                    else if (place[0] == 0x7D) key = "yen";
                     else continue;
                     key = (modifiers == 0 ? "" : "ctrl+alt+") + (shift ? "shift+" : "") + key;
                 }

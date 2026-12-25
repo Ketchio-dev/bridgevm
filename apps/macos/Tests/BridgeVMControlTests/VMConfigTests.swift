@@ -35,9 +35,7 @@ final class VMConfigSlugifyTests: XCTestCase {
 
 final class BackendKindTests: XCTestCase {
     func testLabels() {
-        XCTAssertEqual(BackendKind.hvfEngine.shortLabel, "BridgeVM")
         XCTAssertEqual(BackendKind.hvfEngine.detailLabel, "BridgeVM engine")
-        XCTAssertEqual(BackendKind.unsupported.shortLabel, "Unsupported")
         XCTAssertEqual(BackendKind.unsupported.detailLabel, "Unsupported engine")
         XCTAssertEqual(BackendKind(savedKind: "hvf-engine"), .hvfEngine)
         XCTAssertEqual(BackendKind(savedKind: "bogus"), .unsupported)

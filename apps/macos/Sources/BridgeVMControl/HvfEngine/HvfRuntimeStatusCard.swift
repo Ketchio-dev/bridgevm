@@ -12,7 +12,6 @@ struct HvfRuntimeStatusCard: View {
                 HStack(spacing: 24) {
                     infoItem("State", stateText, stateIdentifier)
                     HvfRuntimeHeartbeatItem(heartbeat: session.heartbeat)
-                    infoItem("Events", "\(session.events.count)", "bridgevm.windows.runtime.events")
                 }
                 if let failure = session.runtimeFailureText {
                     Text(failure).font(.callout).foregroundStyle(.red).textSelection(.enabled)

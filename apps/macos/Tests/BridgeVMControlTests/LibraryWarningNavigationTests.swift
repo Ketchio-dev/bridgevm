@@ -42,7 +42,6 @@ final class LibraryWarningNavigationTests: XCTestCase {
         let disclosure = values(LibraryIssuesSection.self, in: workspace.body)
         XCTAssertEqual(disclosure.count, issueCount == 0 ? 0 : 1, "Current overview must expose the issue detail control, not only a count")
         XCTAssertEqual(disclosure.first?.issues, issueCount == 0 ? nil : library.libraryIssues)
-        XCTAssertEqual(disclosure.first?.compact, issueCount == 0 ? nil : true, "The dashboard keeps the compact warning action")
         for path in issuePaths {
             XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), Data("{invalid".utf8))
         }

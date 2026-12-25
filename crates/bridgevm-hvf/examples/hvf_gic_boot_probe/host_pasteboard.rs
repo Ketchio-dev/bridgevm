@@ -28,6 +28,8 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};
 use std::path::PathBuf;
+#[path = "host_trash.rs"]
+pub(crate) mod trash;
 #[path = "host_pasteboard_bridge.rs"]
 mod bridge;
 pub use bridge::{HostClip, HostPasteboard, PasteboardOwner};

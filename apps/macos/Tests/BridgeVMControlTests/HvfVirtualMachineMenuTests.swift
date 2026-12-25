@@ -128,7 +128,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         _ = (start.target as? NSObject)?.perform(try XCTUnwrap(start.action))
         XCTAssertEqual(activations, 1)
         XCTAssertEqual(try Data(contentsOf: input), Data(), "after BridgeVM came forward")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        for _ in 0..<50 where try Data(contentsOf: input).isEmpty { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
         XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY win\n")
     }
 

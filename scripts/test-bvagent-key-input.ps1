@@ -150,6 +150,11 @@ $find = [Func[char, int[]]]{ param($character) if ($places.ContainsKey([string]$
 $keyboard = [BridgeVM.BvUnicodeInput]::DescribeKeyboard($find)
 $expected = ' --/ /-& <-isobackslash >-shift+isobackslash @-ctrl+alt+q Z-Y \-ctrl+alt+minus ^d` `d+ y-z z-y |-ctrl+alt+isobackslash'
 if ($keyboard -cne $expected) { throw "keyboard description: $keyboard" }
+# A Japanese 106 keyboard: \ and _ beside right Shift, | on the Yen key.
+$places = [Collections.Generic.Dictionary[string, int[]]]::new([StringComparer]::Ordinal)
+$places['\'] = [int[]](0x73, 0, 0); $places['_'] = [int[]](0x73, 1, 0); $places['|'] = [int[]](0x7D, 1, 0)
+$keyboard = [BridgeVM.BvUnicodeInput]::DescribeKeyboard($find)
+if ($keyboard -cne ' \-ro _-shift+ro |-shift+yen') { throw "Japanese keyboard description: $keyboard" }
 # A VM suspended mid-game resumes with a host that knows of no held key: its INPUTCAPS releases them.
 Assert-Held 'down:w' '87:0'; Assert-Held 'down:shift' '16:0'
 $sent.Clear()

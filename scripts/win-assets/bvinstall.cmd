@@ -1,18 +1,24 @@
 @echo off
 rem BridgeVM WinPE scripted install — replaces setup.exe via winpeshl.ini.
-rem Applies the split install.swm from the NSID-1 FAT32 installer onto the
+rem Applies install.wim from the NSID-1 installer disk onto the
 rem NSID-2 target, then writes a UEFI boot entry. Keyboard-free.
 echo BVINSTALL START
 wpeinit
 
-rem --- locate the installer source drive (has \sources\install.swm) ---
+rem --- locate the installer disk: the FAT volume with the payload and the exFAT one with install.wim ---
 set SRC=
-for %%D in (C D E F G H I) do if exist %%D:\sources\install.swm set SRC=%%D:
+set IMG=
+for %%D in (C D E F G H I) do if exist %%D:\bridgevm\provisioning set SRC=%%D:
+for %%D in (C D E F G H I) do if exist %%D:\install.wim set IMG=%%D:
 if "%SRC%"=="" (
-  echo BVINSTALL ERROR: install.swm source not found
+  echo BVINSTALL ERROR: installer source not found
   goto :end
 )
-echo SOURCE DRIVE=%SRC%
+if "%IMG%"=="" (
+  echo BVINSTALL ERROR: install.wim not found
+  goto :end
+)
+echo SOURCE DRIVE=%SRC% IMAGE DRIVE=%IMG%
 
 rem --- require the host-verified signed ARM64 storage/serial/network payload ---
 set PROVISION=%SRC%\bridgevm\provisioning
@@ -33,9 +39,9 @@ if errorlevel 1 (
   goto :end
 )
 
-rem --- apply the split WIM to W: ---
+rem --- apply install.wim to W: ---
 echo BVINSTALL DISM APPLY
-dism /apply-image /imagefile:%SRC%\sources\install.swm /swmfile:%SRC%\sources\install*.swm /index:1 /applydir:W:\
+dism /apply-image /imagefile:%IMG%\install.wim /index:1 /applydir:W:\
 if errorlevel 1 (
   echo BVINSTALL ERROR: dism apply failed
   goto :end
