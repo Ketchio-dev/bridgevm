@@ -37,7 +37,8 @@ enum VMLibrary {
     }
 
     /// Enumerate all VMs in the library (sorted by display name).
-    static func scan(rootURL: URL = root) -> VMLibraryScan {
+    /// `moving`: VMs this app is moving right now, whose unfinished-move record is not a problem.
+    static func scan(rootURL: URL = root, moving: Set<String> = []) -> VMLibraryScan {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
@@ -116,7 +117,7 @@ enum VMLibrary {
         }
         var out: [VMConfig] = []
         for (slug, candidates) in Dictionary(grouping: decoded, by: { $0.config.slug }) {
-            if candidates.contains(where: { VMRelocationJournal.isPending($0.config, rootURL: rootURL) }) {
+            if !moving.contains(slug), candidates.contains(where: { VMRelocationJournal.isPending($0.config, rootURL: rootURL) }) {
                 for candidate in candidates {
                     issues.append(VMLibraryIssue(candidate.directory,
                         message: VMRelocationJournal.recoveryIssue(candidate.config, rootURL: rootURL)))
