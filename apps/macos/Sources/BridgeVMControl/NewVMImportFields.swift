@@ -9,9 +9,10 @@ struct NewVMImportFields: View {
             LibraryFileField(title: "Linux installer ISO or disk",
                 detail: "Choose an installer ISO for ARM64 (aarch64) Linux, or a RAW or QCOW2 disk with it installed that starts with UEFI. For an installed disk, you need its user name and password.",
                 accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.diskPath)
-            Text((draft.isInstallerISO ? "Keep the ISO where it is until Linux is installed. " : "")
-                 + "Shared folders don’t work in Linux yet.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if draft.isInstallerISO {
+                Text("Keep the ISO where it is until Linux is installed.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         } else {
             LibraryFileField(title: "Windows disk",
                 detail: "Choose a RAW, QCOW2, VHDX or fixed-size VHD disk with Windows 11 Arm installed. For a Parallels VM, drop its .pvm or .hdd here. BridgeVM makes a RAW copy and keeps the original intact.",

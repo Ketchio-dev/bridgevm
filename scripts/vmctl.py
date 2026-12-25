@@ -274,7 +274,10 @@ class Guest:
                 self.acted = False
                 raise ControlError(refusal[1])
             if self.linux and line.startswith(f"BVQGA failed {label[6:]}: ".encode()):
-                raise ControlError("Linux: " + line.decode("utf-8", "replace").partition(": ")[2].strip() + ". It was not retried.")
+                reason = line.decode("utf-8", "replace").partition(": ")[2].strip()
+                if reason == "not finished at the time limit":
+                    raise ControlError("The time is up, but the script may still be running in Linux. Check what it did before running it again.")
+                raise ControlError(f"Linux: {reason}. It was not retried.")
         code, output, size = int(line[len(header):]), [], 0
         while (line := self.next_line()).rstrip(b"\r") != end:
             size += len(line)
@@ -476,7 +479,7 @@ def screen_state(guest, rows=None, title=None):
             if state["controls"]:
                 break
         else:
-            state["stateError"] = NO_CONTROLS
+            state["stateError"] = NO_CONTROLS if state["complete"] else CONTROL_ERRORS["timeout"]
     except OPERATION_ERRORS as error:
         state["stateError"] = str(error) if isinstance(error, ControlError) else "Could not read the windows and controls."
     return state
@@ -511,7 +514,7 @@ def list_windows(guest, options):
             return report(options, 1, error=str(error), windows=rows)
         state = dict(windows=rows, controlsWindow=options.target, controls=found, complete=complete)
         if not found:
-            state["stateError"] = NO_CONTROLS
+            state["stateError"] = NO_CONTROLS if complete else CONTROL_ERRORS["timeout"]
     else:
         state = screen_state(guest, rows, title)
     lines = state_lines(state)

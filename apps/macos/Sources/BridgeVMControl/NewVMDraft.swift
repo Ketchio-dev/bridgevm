@@ -13,7 +13,11 @@ struct NewVMDraft {
         }
     }
     var name = "Windows 11"
-    var isoPath = ""
+    var isoPath = "" { didSet { if isoPath != oldValue { iso = nil; edition = nil } } }
+    /// What the chosen ISO holds, once CreateWindowsInstallFields has read it.
+    var iso: HvfWindowsInstallISOCheck.Result? { didSet { edition = iso?.editions.first?.index } }
+    var edition: Int?
+    var readingISO = false
     /// The user's own Windows drivers. Left empty, Create downloads them.
     var driverFolder = ""
     var driverManifest = ""
@@ -56,6 +60,7 @@ struct NewVMDraft {
         case .installWindows where isoPath.isEmpty: return "Choose a Windows 11 Arm ISO to continue."
         case .installWindows where driverFolder.isEmpty != driverManifest.isEmpty:
             return driverFolder.isEmpty ? "Choose the driver folder to continue." : "Choose the SHA-256 manifest to continue."
+        case .installWindows where readingISO: return "Reading the ISO…"
         case .importDisk where diskPath.isEmpty: return "Choose the Windows disk to continue."
         case .linux where diskPath.isEmpty: return "Choose a Linux installer ISO or disk to continue."
         default: break

@@ -90,6 +90,9 @@ impl VirtPlatform {
         if let Some(gpio) = self.wake_gpio.as_ref() {
             out.write_blob(&gpio.snapshot_state());
         }
+        if let Some(folder) = self.virtio_fs.as_ref() {
+            out.write_blob(&folder.snapshot_state());
+        }
         out.into_inner()
     }
 
@@ -174,6 +177,10 @@ impl VirtPlatform {
             if !input.cursor.is_finished() {
                 gpio.restore_state(&input.read_blob());
             }
+        }
+        // The saved VM had it too: suspend.rs compares the VMs' shapes.
+        if let Some(folder) = self.virtio_fs.as_mut() {
+            folder.restore_state(&input.read_blob());
         }
         if self.guest_asleep() {
             println!("BVSLEEP asleep");

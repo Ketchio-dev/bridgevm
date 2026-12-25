@@ -13,6 +13,7 @@ use crate::dtb::build_virt_fdt_with_devices;
 use crate::dtb::VirtFdtConfig;
 use crate::dtb::VirtFdtDeviceConfig;
 use crate::fwcfg::FwCfg;
+use crate::fwcfg::GuestMemoryMut;
 use crate::hda::HdaController;
 use crate::host_power::HostPowerPage;
 use crate::machine;
@@ -38,10 +39,12 @@ use crate::tpm_tis::TpmBackendError;
 use crate::tpm_tis::TpmTis;
 use crate::virtio_blk::VirtioPciBlock;
 use crate::virtio_console::VirtioPciConsole;
+use crate::virtio_fs::{VirtioPciFs, MOUNT_BY_SYSTEMD};
 use crate::virtio_gpu::VirtioPciGpu;
 use crate::virtio_net::VirtioPciNet;
 use crate::wake_gpio::WakeGpio;
 use crate::xhci::XhciController;
+use std::path::PathBuf;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -72,6 +75,7 @@ pub struct VirtPlatform {
     pub(crate) virtio_gpu: Option<VirtioPciGpu>,
     pub(crate) second_display: Option<VirtioPciGpu>,
     pub(crate) virtio_console: Option<VirtioPciConsole>,
+    pub(crate) virtio_fs: Option<VirtioPciFs>,
     pub(crate) tpm_tis: Option<TpmTis>,
     pub(crate) tpm_ppi: Option<TpmPpi>,
     pub(crate) ramfb: Ramfb,
@@ -179,7 +183,7 @@ impl VirtPlatform {
             crate::fwcfg::BOOT_MENU_WAIT_FILE,
             0u16.to_le_bytes().to_vec(),
         );
-        let smbios = build_smbios(config.fdt.cpu_count, config.fdt.ram_size);
+        let smbios = build_smbios(config.fdt.cpu_count, config.fdt.ram_size, None);
         fw_cfg.add_file(SMBIOS_ANCHOR_FILE, smbios.anchor);
         fw_cfg.add_file(SMBIOS_TABLE_FILE, smbios.tables);
         let mut nvme = NvmeController::new(DEFAULT_NVME_DISK_BYTES);
@@ -207,6 +211,7 @@ impl VirtPlatform {
                 .devices
                 .virtio_console_present
                 .then(VirtioPciConsole::new),
+            virtio_fs: None,
             tpm_tis: tpm_backend.map(TpmTis::new),
             tpm_ppi: config.devices.tpm_tis_present.then(TpmPpi::new),
             ramfb: Ramfb::new(),
@@ -231,6 +236,33 @@ impl VirtPlatform {
             xhci_dci5_last_emission: None,
             teardown_records: TeardownRecords::default(),
         }
+    }
+
+    /// Share a Mac folder with a Linux VM of this size, before it boots. Like
+    /// the wake button, not part of the device config.
+    pub fn add_shared_folder(&mut self, folder: PathBuf, cpus: u64, ram_size: u64) {
+        self.pcie.add_virtio_fs();
+        self.virtio_fs = Some(VirtioPciFs::new(folder));
+        let smbios = build_smbios(cpus, ram_size, Some(MOUNT_BY_SYSTEMD));
+        self.fw_cfg.add_file(SMBIOS_ANCHOR_FILE, smbios.anchor);
+        self.fw_cfg.add_file(SMBIOS_TABLE_FILE, smbios.tables);
+    }
+
+    pub fn poll_shared_folder(&mut self, mem: &mut dyn GuestMemoryMut) {
+        if self.virtio_fs.as_mut().is_some_and(|dev| dev.poll(mem)) {
+            self.flush_virtio_fs_pending_msix();
+        }
+    }
+
+    /// Before a suspend.
+    pub fn finish_shared_folder(&mut self, mem: &mut dyn GuestMemoryMut) -> std::io::Result<()> {
+        let finished = match self.virtio_fs.as_mut() {
+            Some(dev) => dev.finish_requests(mem),
+            None => Ok(()),
+        };
+        // Also after a failure: the VM runs on with the answers it got.
+        self.flush_virtio_fs_pending_msix();
+        finished
     }
 
     /// Give a Linux VM its wake button ([`crate::wake_gpio`]), before it boots.
@@ -275,6 +307,9 @@ impl VirtPlatform {
         self.uart = Pl011::new();
         self.rtc = Pl031::new();
         self.pcie = PcieEcam::new_with_config(pcie_config(&self.devices, self.virtio_gpu.as_ref()));
+        if self.virtio_fs.is_some() {
+            self.pcie.add_virtio_fs();
+        }
         self.nvme.reset_registers_keep_disks();
         self.xhci = XhciController::new();
         if let Some(hda) = self.hda.as_mut() {
@@ -295,6 +330,9 @@ impl VirtPlatform {
             dev.reset_runtime_state();
         }
         if let Some(dev) = self.virtio_console.as_mut() {
+            dev.reset_runtime_state();
+        }
+        if let Some(dev) = self.virtio_fs.as_mut() {
             dev.reset_runtime_state();
         }
         if let Some(ppi) = self.tpm_ppi.as_mut() {

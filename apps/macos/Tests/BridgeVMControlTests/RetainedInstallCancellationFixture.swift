@@ -30,12 +30,11 @@ final class RetainedInstallCancellationFixture {
         self.finalizing = finalizing
         let helpers = repo.appendingPathComponent("helpers")
         try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
-        for name in ["wimlib-imagex", "bridgevm-catalog-verify"] {
+        for name in ["bridgevm-catalog-verify"] {
             let path = helpers.appendingPathComponent(name)
             try Data("owned marker; never executed\n".utf8).write(to: path)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path.path)
         }
-        XCTAssertEqual(HvfWindowsWimlib.resolve(repoRoot: repo), helpers.appendingPathComponent("wimlib-imagex").path)
         XCTAssertEqual(HvfWindowsCatalogVerifier.resolve(repoRoot: repo), helpers.appendingPathComponent("bridgevm-catalog-verify").path)
         XCTAssertTrue(VMLibrary.save(config, rootURL: root))
         let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path, diskGiB: 64)

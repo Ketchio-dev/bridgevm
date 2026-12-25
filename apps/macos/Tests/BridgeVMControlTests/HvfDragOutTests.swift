@@ -76,6 +76,27 @@ final class HvfDragOutTests: XCTestCase {
         XCTAssertNil(session.dragOutNotice)
     }
 
+    /// Files of one name from two Windows folders (a search result), dropped into one Mac folder, both land.
+    func testFilesOfOneNameBothLand() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bv-same-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staged = root.appendingPathComponent("staged"), to = root.appendingPathComponent("to")
+        try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
+        for (n, name) in ["same.txt", "Same.txt", "same 2.txt"].enumerated() {
+            try FileManager.default.createDirectory(at: staged.appendingPathComponent("\(n)"), withIntermediateDirectories: true)
+            try "\(n)".write(to: staged.appendingPathComponent("\(n)/\(name)"), atomically: true, encoding: .utf8)
+        }
+        try "f 0/same.txt\nf 1/Same.txt\nf 2/same 2.txt\n".write(to: staged.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+        let offer = try XCTUnwrap(HvfDragOutOffer(id: "same", folder: staged))
+        let landed = expectation(description: "landed")
+        landed.expectedFulfillmentCount = 3
+        for item in offer.items { offer.deliver(item, to: to.appendingPathComponent(item.name)) { XCTAssertNil($0); landed.fulfill() } }
+        offer.finish(.success(()))
+        wait(for: [landed], timeout: 20)
+        let files = try FileManager.default.contentsOfDirectory(at: to, includingPropertiesForKeys: nil)
+        XCTAssertEqual(try files.map { try String(contentsOf: $0, encoding: .utf8) }.sorted(), ["0", "1", "2"])
+    }
+
     /// The button went up and down again before Windows answered: the files stuck to a press that dragged nothing.
     func testALateAnswerNeverJoinsAnotherPress() throws {
         try HvfFramebufferAvailabilityFixture.run { _, session, view, _ in

@@ -56,15 +56,13 @@ final class HvfRuntimeWorkAdmissionFixture {
         self.validator = validator
         let helpers = installRepo.appendingPathComponent("helpers")
         try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
-        for name in ["wimlib-imagex", "bridgevm-catalog-verify"] {
+        for name in ["bridgevm-catalog-verify"] {
             let url = helpers.appendingPathComponent(name)
             try Data("owned marker; never executed\n".utf8).write(to: url)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         }
-        let wimlib = HvfWindowsWimlib.resolve(repoRoot: installRepo)
         let verifier = HvfWindowsCatalogVerifier.resolve(repoRoot: installRepo)
-        guard wimlib == helpers.appendingPathComponent("wimlib-imagex").path,
-              verifier == helpers.appendingPathComponent("bridgevm-catalog-verify").path else {
+        guard verifier == helpers.appendingPathComponent("bridgevm-catalog-verify").path else {
             XCTFail("Stop before Plan construction if a resolver selects anything outside the owned markers")
             throw CocoaError(.fileReadUnknown)
         }
