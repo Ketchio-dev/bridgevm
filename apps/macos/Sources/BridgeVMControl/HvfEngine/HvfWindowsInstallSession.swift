@@ -136,6 +136,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         if stage == .preparingSource, let activity = HvfWindowsInstallStage.sourceActivity(for: line) {
             sourceActivity = activity
         }
+        if line.hasPrefix(HvfWindowsInstallStage.splitProgress) { return }
         logLines.append(line)
         if logLines.count > 400 { logLines.removeFirst(logLines.count - 400) }
         if !diskFull, !commitStarted, line.hasPrefix("BVSTORAGE full") || line.contains("No space left on device") {

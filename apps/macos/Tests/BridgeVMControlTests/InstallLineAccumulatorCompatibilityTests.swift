@@ -27,11 +27,11 @@ final class InstallLineAccumulatorCompatibilityTests: XCTestCase {
         XCTAssertEqual(accumulator.append(Data("tail\nnext\n".utf8)), ["next"])
     }
 
-    func testSplitUTF8InvalidBytesBlankLinesAndCRRemainCompatible() {
+    func testSplitUTF8InvalidBytesAndBlankLinesRemainCompatible() {
         let accumulator = LineAccumulator()
         let bytes = Array("가".utf8)
         XCTAssertEqual(accumulator.append(Data(bytes.prefix(1))), [])
-        XCTAssertEqual(accumulator.append(Data(bytes.dropFirst()) + Data("\r\n\n\r\n".utf8)), ["가\r", "\r"])
+        XCTAssertEqual(accumulator.append(Data(bytes.dropFirst()) + Data("\r\n\n\r\n".utf8)), ["가"])
         XCTAssertEqual(accumulator.append(Data([0xff, 10]) + Data("valid\n".utf8)), ["valid"])
         XCTAssertEqual(accumulator.append(Data("incomplete".utf8)), [])
         XCTAssertEqual(accumulator.append(Data()), [])
@@ -48,11 +48,8 @@ final class InstallLineAccumulatorCompatibilityTests: XCTestCase {
         XCTAssertTrue(lines.allSatisfy { $0 == line })
     }
 
-    func testCarriageReturnCountsTowardLimitAndReplacementCharacterIsValid() {
-        let accumulator = LineAccumulator()
-        let data = Data(repeating: 120, count: LineAccumulator.maximumLineBytes)
-        XCTAssertEqual(accumulator.append(data), [])
-        XCTAssertEqual(accumulator.append(Data("\r\n\u{fffd}\na\rb\n".utf8)), ["\u{fffd}", "a\rb"])
+    func testACarriageReturnEndsAProgressLine() {
+        XCTAssertEqual(LineAccumulator().append(Data("\r1%\r2%\r\ndone\n".utf8)), ["1%", "2%", "done"])
     }
 
     func testConcurrentCompleteRecordsAreNotLost() {
