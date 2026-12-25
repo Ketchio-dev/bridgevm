@@ -17,14 +17,12 @@ mod update;
 #[derive(Debug)]
 pub struct MediaLease {
     files: BTreeMap<String, File>,
-    pinned: BTreeSet<String>,
 }
 
 impl MediaLease {
     pub fn acquire<'a>(paths: impl IntoIterator<Item = &'a Path>) -> io::Result<Self> {
         let mut lease = Self {
             files: BTreeMap::new(),
-            pinned: BTreeSet::new(),
         };
         lease.extend(paths)?;
         Ok(lease)
@@ -42,8 +40,6 @@ impl Drop for MediaLease {
 #[path = "media_lease_keys.rs"]
 mod keys;
 use keys::resource_keys;
-#[path = "media_lease_pin.rs"]
-mod pin;
 #[cfg(test)]
 #[path = "media_lease_tests.rs"]
 mod tests;

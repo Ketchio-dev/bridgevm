@@ -44,11 +44,13 @@ yet release-verified.
 
 ## Why this boundary
 
+This was the state on July 30, 2026. The section above says what changed since.
+
 The repository has two different mechanisms that must not be conflated.
 
-1. `WritableMedia` supports durable media copies through `snapshot_path` and
-   labels them as snapshots (`crates/bridgevm-hvf/src/media.rs`). This is the
-   correct primitive for a powered-off disk/vars pair.
+1. `create_snapshot` copies a powered-off disk/vars pair under one lease
+   (`crates/bridgevm-hvf/src/snapshot_pair.rs`). This is the correct primitive
+   for that pair.
 2. `VirtPlatform::snapshot_state` serializes substantial device state and has a
    matching restore method (`crates/bridgevm-hvf/src/platform_virt/snapshot.rs`),
    but it is used only by probe checkpoint glue. BridgeVMControl has no product

@@ -57,9 +57,8 @@ fn only_linux_live_input_delivers_a_middle_drag() {
     use crate::xhci_hid_input::parse_pointer_input_actions;
 
     const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
-    assert!(parse_pointer_input_actions("middle-press:1x2", false).is_err());
     if !crate::env_flag(FLAG) {
-        assert!(parse_pointer_input_actions("middle-press:1x2", true).is_err());
+        assert!(parse_pointer_input_actions("middle-press:1x2").is_err());
         // Exercise Linux mode without changing the environment of parallel tests.
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -75,8 +74,8 @@ fn only_linux_live_input_delivers_a_middle_drag() {
         );
         return;
     }
-    assert!(parse_pointer_input_actions("middle-press:32768x2", true).is_err());
-    assert!(parse_pointer_input_actions("move:0x0,middle-press:1x2", true).is_err());
+    assert!(parse_pointer_input_actions("middle-press:32768x2").is_err());
+    assert!(parse_pointer_input_actions("move:0x0,middle-press:1x2").is_err());
     let file = InputFile::new(
         "middle",
         b"POINTER middle-press:1x2\nPOINTER move:3x4\nPOINTER release:5x6\n",

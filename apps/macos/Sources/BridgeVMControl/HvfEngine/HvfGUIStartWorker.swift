@@ -50,9 +50,6 @@ enum HvfGUIStartWorker {
                 HvfWindowsSnapshotStore.removeLeftovers(bundle: bundle)
             }
             let runner = input.repoRoot.appendingPathComponent("target/release/hvf-runner")
-            guard FileManager.default.isExecutableFile(atPath: runner.path) else {
-                return .init(result: .failed(.helper, "hvf-runner is missing"))
-            }
             try await checkAdmission(input)
             do { key = try VTPMRuntimeKey.withKey(for: config, provider: input.keyProvider) { $0 } }
             catch {
@@ -64,9 +61,7 @@ enum HvfGUIStartWorker {
                 case .keychainRead(errSecAuthFailed), .keychainRead(errSecUserCanceled),
                      .keychainWrite(errSecAuthFailed), .keychainWrite(errSecUserCanceled):
                     stage = .keyAccessDenied
-                case .missingKeyForExistingState: stage = .keyStateMissing
-                case .invalidVMIdentifier, .invalidKeyLength: stage = .keyStateInvalid
-                case .randomGeneration: stage = .keyGeneration
+                case .missingKeyForExistingState, .invalidKeyLength: stage = .keyUnusable
                 default: stage = .keyAccess
                 }
                 return .init(result: .failed(stage, error.localizedDescription))

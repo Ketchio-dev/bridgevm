@@ -255,7 +255,7 @@ pub(crate) fn read_bytes(mem: &FlatGuestRam, gpa: u64, len: usize) -> Vec<u8> {
     mem.read_bytes(gpa, len).unwrap()
 }
 
-fn write_xhci_bar0(
+pub(crate) fn write_xhci_bar0(
     platform: &mut VirtPlatform,
     mem: &mut FlatGuestRam,
     offset: u64,

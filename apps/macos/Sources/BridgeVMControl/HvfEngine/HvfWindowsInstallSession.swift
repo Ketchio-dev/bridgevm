@@ -11,9 +11,22 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     @Published private(set) var sourceActivity: String?
     @Published private(set) var startedAt: Date?
 
-    /// These inputs are sealed into the VM. Retrying cannot replace them.
+    /// These inputs are sealed into the VM: a new VM takes others, or `drivers` this VM's ISO again.
     enum Replacement { case installer, drivers }
     private(set) var replacement: Replacement?
+
+    /// Whether trying again can't end differently. The CLI has only the failure's sentence.
+    nonisolated static func retryIsUseless(_ failure: String) -> Bool {
+        [HvfWindowsInstallPlan.missingDriverFiles, HvfWindowsInstallPlan.setupFilesChanged, notArm64ISO].contains(failure)
+            || failure.hasPrefix(unusableDriversPrefix)
+    }
+    private nonisolated static let unusableDriversPrefix = "The driver files for this VM can’t be used"
+
+    private static func replacement(forInvalid message: String) -> Replacement? {
+        if message == HvfWindowsInstallPlan.setupFilesChanged { return .drivers }
+        return [HvfWindowsInstallPlan.isoUnreadable, HvfWindowsInstallPlan.isoChanged].contains(where: message.hasPrefix)
+            ? .installer : nil
+    }
 
     /// The VM's driver files failed stage-hvf-windows-guest-payload.sh (`BLOCKER[guest-payload-<code>]:
     /// <why>`); they are sealed into the VM like the ISO. Codes about BridgeVM's own tools are not the user's.
@@ -24,7 +37,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         }) else { return nil }
         let why = line.components(separatedBy: "]: ").dropFirst().joined(separator: "]: ")
             .trimmingCharacters(in: .whitespaces).prefix(160)
-        return "The driver files for this VM can’t be used" + (why.isEmpty ? "" : " (\(why))")
+        return unusableDriversPrefix + (why.isEmpty ? "" : " (\(why))")
             + ". Create a new VM and choose Download Drivers."
     }
 
@@ -32,8 +45,8 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         "This ISO isn’t Windows 11 for Arm. Create a new VM with the Windows 11 Arm ISO from Microsoft."
     /// The screen shows a sentence, not the log's path (WindowsFileFailureFeedback): Try Again deletes
     /// that log, and its path stays in the log lines below the progress.
-    nonisolated static let setupDidNotFinish = "Windows Setup didn’t finish. Choose Try Again."
-    nonisolated static let setupFilesFailed = "Couldn’t prepare the setup files from the Windows ISO. Choose Try Again."
+    nonisolated static let setupDidNotFinish = "Windows Setup stopped before it finished. Choose Try Again to start Setup over. If it stops again, the log shows where."
+    nonisolated static let setupFilesFailed = "BridgeVM couldn’t prepare the setup files from the Windows ISO. Choose Try Again. If it fails again, download the ISO again and create a new VM with it."
 
     let plan: HvfWindowsInstallPlan
     var workAdmission: LibraryWorkAdmission?
@@ -60,7 +73,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     /// it before the install's 25-minute watchdog. Either failure then says so.
     var diskFull = false
     nonisolated static let diskFullMessage =
-        "Your Mac’s disk is full, so the installation stopped. Free about 20 GB on the drive that holds this VM, then choose Try Again."
+        "The installation stopped because a drive is full. Free about 20 GB on the drive that holds this VM and on your Mac’s own disk, then choose Try Again."
 
     init(
         plan: HvfWindowsInstallPlan,
@@ -176,7 +189,7 @@ extension HvfWindowsInstallSession {
         }
         let error = await Task.detached(priority: .userInitiated) { [plan, validate] in validate(plan) }.value
         guard !acknowledgeCancellation() else { return }
-        if let error { finish(.failed(error)); return }
+        if let error { replacement = Self.replacement(forInvalid: error); finish(.failed(error)); return }
         stage = .preparingSource
         schedule { await self.run() }
     }
@@ -207,7 +220,7 @@ extension HvfWindowsInstallSession {
                 } else if let message = Self.unusableDrivers(logLines) {
                     failUnlessCancelled(message, replacing: .drivers)
                 } else {
-                    failUnlessCancelled(Self.setupFilesFailed)
+                    failUnlessCancelled(Self.setupFilesFailed, replacing: .installer)
                 }
                 return
             }
@@ -219,6 +232,7 @@ extension HvfWindowsInstallSession {
             try await execution.prepareMedia(plan)
         } catch {
             appendLog(WindowsFileFailureFeedback.diagnostic("preparation", error))
+            if WindowsFileFailureFeedback.isOutOfSpace(error) { diskFull = true }
             failUnlessCancelled(WindowsFileFailureFeedback.preparation)
             return
         }

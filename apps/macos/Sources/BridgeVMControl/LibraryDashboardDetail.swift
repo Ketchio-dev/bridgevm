@@ -47,7 +47,7 @@ struct LibraryDashboardDetail: View {
             announcedStatus = status
             AccessibilityNotification.Announcement(message).post()
         }
-        .focusedSceneValue(\.hvfVMSettings, settingsSession == nil ? nil : { showingSettings = true })
+        .focusedSceneValue(\.hvfVMSettings, settingsSession == nil || presentation?.wrappedValue.sheetOpen == true ? nil : { showingSettings = true })
         .sheet(isPresented: $showingSettings) { settingsSheet }
         .onChange(of: presentation?.wrappedValue.settingsRequest, initial: true) { _, slug in
             guard slug == config.slug else { return }
@@ -157,7 +157,9 @@ struct LibraryDashboardDetail: View {
                         .font(.callout).lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled).help(config.bundlePath)
                 }
-                .accessibilityElement(children: .combine)
+                // Combined, selectable text left VoiceOver only the title.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Location").accessibilityValue(config.bundlePath)
                 Spacer(minLength: 0)
                 Button("Show in Finder") {
                     library.revealBundleInFinder(config) { NSWorkspace.shared.activateFileViewerSelecting($0) }

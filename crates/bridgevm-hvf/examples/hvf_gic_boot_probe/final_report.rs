@@ -14,7 +14,7 @@ pub(crate) fn persist_and_report_stop(
     guest_ram: &MappedRam,
     (vcpu, exits): (HvVcpuT, u64),
     stop_reason: &str,
-    scripted_input: &[ScriptedInput],
+    scripted_input: Option<&ScriptedInput>,
 ) {
     let mut guard = platform.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let platform = &mut *guard;
@@ -31,7 +31,7 @@ pub(crate) fn persist_and_report_stop(
     print_tpm_stats(platform);
     println!("{}", bridgevm_hvf::nvme::dsm_record());
     print_gpu_stats(platform);
-    for script in scripted_input {
+    if let Some(script) = scripted_input {
         script.print_summary();
     }
     if let Some(stats) = platform.virtio_net_nat_stats() {
@@ -123,3 +123,7 @@ fn print_gpu_stats(platform: &VirtPlatform) {
         ratio.is_some_and(|ratio| ratio <= 0.10)
     );
 }
+
+#[cfg(test)]
+#[path = "final_report_tests.rs"]
+mod tests;

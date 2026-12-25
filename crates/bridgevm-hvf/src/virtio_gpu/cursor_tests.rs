@@ -194,7 +194,7 @@ fn reset_hides_and_a_new_boot_starts_hidden_with_the_serial_continued() {
     send(&mut first, &moved(CURSOR, 40, 40), &resources);
     first.reset();
     let (_, state, _, _) = read_cursor_file(&path);
-    assert_eq!((state.visible, state.shape_this_boot), (false, true));
+    assert_eq!((state.visible, state.shape_this_boot), (false, false));
     assert_eq!(first.hides, 1);
     drop(first);
 

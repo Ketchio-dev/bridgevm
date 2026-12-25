@@ -4,21 +4,26 @@ import AppKit
 /// Every action for one VM, in one order. The workspace row's context menu and actions menu and the
 /// dashboard's More Actions menu all show this.
 struct LibraryVMContextMenu: View {
-    @Environment(\.libraryWindowPresentation) private var presentation
+    @Environment(\.libraryWindowPresentation) private var windowPresentation
     @ObservedObject var library: LibraryModel
     let config: VMConfig
     /// Duplicate waits until the VM stops.
     var running = false
+    /// Set in the menu bar, which the window's environment doesn't reach and which has its own Settings…, with ⌘,.
+    var menuBar: Binding<LibraryWindowPresentation>?
+    private var presentation: Binding<LibraryWindowPresentation>? { menuBar ?? windowPresentation }
 
     var body: some View {
-        // The VM's dashboard opens its Settings sheet once it shows this VM.
-        Button("Settings…", systemImage: "gearshape") {
-            library.proMode = false
-            library.selectedID = config.slug
-            presentation?.wrappedValue.settingsRequest = config.slug
+        if menuBar == nil {
+            // The VM's dashboard opens its Settings sheet once it shows this VM.
+            Button("Settings…", systemImage: "gearshape") {
+                library.proMode = false
+                library.selectedID = config.slug
+                presentation?.wrappedValue.settingsRequest = config.slug
+            }
+            // Reads without creating a session: every row builds this menu.
+            .disabled(library.shouldShowWindowsInstall(for: config) || !library.hasHvfRuntimeDetail(config))
         }
-        // Reads without creating a session: every row builds this menu.
-        .disabled(library.shouldShowWindowsInstall(for: config) || !library.hasHvfRuntimeDetail(config))
         Button("Show in Finder", systemImage: "folder") {
             library.revealBundleInFinder(config) { NSWorkspace.shared.activateFileViewerSelecting($0) }
         }
@@ -31,6 +36,7 @@ struct LibraryVMContextMenu: View {
         if config.engineKind == .hvfEngine, let session = library.hvfRuntimeSessions.existingRecord(slug: config.slug)?.session {
             HvfPauseMenuItem(session: session)
             HvfSuspendMenuItem(session: session)
+            HvfRestartMenuItem(session: session)
             HvfDiscMenuItem(session: session)
         }
         if library.canDiscardSuspendedState(config) {

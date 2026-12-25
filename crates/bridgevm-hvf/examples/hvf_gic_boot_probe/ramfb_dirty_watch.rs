@@ -5,7 +5,7 @@
 //! translation fault, which a vCPU answers by making the pages writable again,
 //! marking the frame dirty, then retrying the store. An idle desktop costs no
 //! exits and no frame compare, and a drawing guest at most one exit per export
-//! tick. `BRIDGEVM_RAMFB_DIRTY_WATCH=0` turns it off (every tick compares).
+//! tick.
 //!
 //! The guest chooses the framebuffer address, so the watch protects a range
 //! only when the guest RAM the exporter reads backs every page of it; any
@@ -20,7 +20,7 @@
 //! fault inside the pages the watch ever protected is therefore retried, never
 //! emulated as MMIO.
 
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 
@@ -119,7 +119,7 @@ impl FbWatch {
         ram: &dyn GuestMemoryMut,
     ) -> bool {
         let mut state = self.state();
-        let usable = enabled() && !state.unavailable;
+        let usable = !state.unavailable;
         let wanted = framebuffer.filter(|_| usable).and_then(page_range);
         if wanted != state.armed {
             if let Some((start, len)) = state.armed.take() {
@@ -210,11 +210,6 @@ fn page_range((gpa, len): (u64, u64)) -> Option<(u64, u64)> {
     let start = gpa & !(PAGE - 1);
     let end = gpa.checked_add(len)?.checked_add(PAGE - 1)? & !(PAGE - 1);
     Some((start, end - start))
-}
-
-fn enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BRIDGEVM_RAMFB_DIRTY_WATCH").as_deref() != Ok("0"))
 }
 
 #[cfg(test)]

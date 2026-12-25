@@ -26,6 +26,9 @@ pub(crate) const AGENT_PORT_ID: u32 = 1;
 
 pub const AGENT_PORT_NAME: &[u8] = b"org.bridgevm.agent.0";
 
+/// A Linux guest's agent port: udev starts qemu-guest-agent when it appears.
+pub(crate) const QEMU_GUEST_AGENT_PORT_NAME: &[u8] = b"org.qemu.guest_agent.0";
+
 pub(crate) const VIRTIO_CONSOLE_DEVICE_READY: u16 = 0;
 
 pub(crate) const VIRTIO_CONSOLE_DEVICE_ADD: u16 = 1;
@@ -44,7 +47,7 @@ pub(crate) const VIRTIO_CONSOLE_PORT_NAME: u16 = 7;
 
 pub(crate) const CONTROL_LEN: usize = 8;
 
-pub(crate) const MAX_CONTROL_MESSAGE_LEN: usize = CONTROL_LEN + AGENT_PORT_NAME.len();
+pub(crate) const MAX_CONTROL_MESSAGE_LEN: usize = CONTROL_LEN + QEMU_GUEST_AGENT_PORT_NAME.len();
 
 // The most one guest TX chain may carry. vioser hands each WriteFile over as
 // one chain. Agents since 2026-11-07 write at most 32 KiB at a time, but older

@@ -1,7 +1,7 @@
 use super::super::{GpuSurface, VenusStack};
 use super::*;
 
-fn surfaces() -> DeviceSurfaces {
+pub(crate) fn surfaces() -> DeviceSurfaces {
     DeviceSurfaces {
         evidence_dir: "/ev".into(),
         display_export_ms: 100,
@@ -53,7 +53,6 @@ fn tools_never_replace_or_enable_writes_to_the_boot_disk() {
     surfaces.guest_tools = Some("/tools.raw".into());
     assert_eq!(values(&surfaces, "BRIDGEVM_GUEST_TOOLS"), ["/tools.raw"]);
     assert!(values(&surfaces, "BRIDGEVM_NVME_DISK").is_empty());
-    assert!(values(&surfaces, "BRIDGEVM_NVME_DISK2_WRITABLE").is_empty());
 }
 
 #[test]

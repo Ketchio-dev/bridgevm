@@ -120,3 +120,16 @@ foreach ($kind in 0, 1) {
 $whole = Seen @(200, 200, 600, 400, 193, 200, 614, 407) 2 @(193, 200, 807, 607) @(0, 0, 614, 407)
 if ($whole -ne '200,200,600,400,193,200,614,407') { throw "a region over the whole window changed the frame: $whole" }
 Write-Output 'PASS: window watch notices: move= tokens per moved window as WINLIST frames (outer= when the window rect differs), plain WINCHANGED for any other change, bounded (C# 5, model frames)'
+
+# Whether Windows shows a pointer (BvClipWatch.LookAtPointer): told once per change, and again to a new host.
+Add-Type -TypeDefinition 'namespace BridgeVM { public static class PointerModel { public static bool Shows = true; } }'
+$watch = [BridgeVM.BvClipWatch]
+$watch::PointerShows = [Func[bool]] { [BridgeVM.PointerModel]::Shows }
+$private = [Reflection.BindingFlags]'NonPublic, Static'
+$pending = $watch.GetField('pointerPending', $private)
+function Look { [void]$watch.GetMethod('LookAtPointer', $private).Invoke($null, @()); $news = $pending.GetValue($null); $pending.SetValue($null, $false); $news }
+if (-not (Look) -or $watch::TakePointer() -cne 'POINTER 1') { throw 'the first look tells the host' }
+if (Look) { throw 'an unchanged pointer was told again' }
+[BridgeVM.PointerModel]::Shows = $false
+if (-not (Look) -or $watch::TakePointer() -cne 'POINTER 0') { throw 'a hidden pointer was not told' }
+Write-Output 'PASS: a pointer notice per change'

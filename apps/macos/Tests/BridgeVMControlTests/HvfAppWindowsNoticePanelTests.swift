@@ -8,20 +8,6 @@ import XCTest
 /// App Windows hides the VM window and the notices over it: while one shows, it shows in a small panel of its own.
 @MainActor
 final class HvfAppWindowsNoticePanelTests: XCTestCase {
-    private final class NoWindow: HvfAppMacWindow {
-        func update(_ window: HvfAppWindow, frame: CGRect, crop: CGRect) {}
-        func order(behind other: any HvfAppMacWindow) {}
-        func orderFront() {}
-        func windowsAnswered() {}
-        func activate() -> Bool { false }
-        func close() {}
-    }
-
-    private final class NoWindows: HvfAppWindowFactory {
-        func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
-                        act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow { NoWindow() }
-    }
-
     /// Real panel: Guest Tools stopped answering or the disk is nearly full while the app windows froze, and nothing
     /// said so. The strip shows bottom centre of the screen above the Dock, the strips' size, never key, until it goes
     /// or App Windows ends.
@@ -52,8 +38,8 @@ final class HvfAppWindowsNoticePanelTests: XCTestCase {
         session.displayViewResized(to: CGSize(width: 1280, height: 800), scale: 2, settled: true)
         // A 1440x900 screen with a 25 pt menu bar and a 60 pt Dock.
         let screen = CGRect(x: 0, y: 60, width: 1440, height: 815)
-        let controller = HvfAppWindowsController(session: session, factory: NoWindows(),
-            desktop: HvfAppWindowsDesktop(visibleFrame: screen, backingScale: 2, retina: nil)) { _ in }
+        let controller = HvfAppWindowsController(session: session, factory: HvfAppWindowsRig.FakeFactory(),
+            desktop: HvfAppWindowsDesktop(visibleFrame: screen, backingScale: 2, retina: nil)) { _, hid in hid() }
         defer { controller.leave() }
         func settle(_ done: () -> Bool) {
             let deadline = Date().addingTimeInterval(2)

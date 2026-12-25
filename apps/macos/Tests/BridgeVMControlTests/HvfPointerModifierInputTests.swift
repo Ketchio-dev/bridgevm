@@ -325,6 +325,17 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    /// Captured from the menu mid-syllable, the text goes first: the keyboard holds keys from then on.
+    func testCapturingWhileComposingSendsTheSyllable() throws {
+        try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { view, session, fixture in
+            view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
+                               replacementRange: NSRange(location: NSNotFound, length: 0))
+            capture(view, session)
+            XCTAssertFalse(view.hasMarkedText())
+            XCTAssertEqual(try deliver(fixture, session), ["TEXTINPUT 한"])
+        }
+    }
+
     /// Movement made while the queue has no room is kept, not lost.
     func testCapturedMovementWaitsForRoom() throws {
         try withOrderedDisplay(pointer: Self.capturing) { view, session, fixture in
@@ -363,6 +374,48 @@ final class HvfPointerModifierInputTests: XCTestCase {
                 XCTAssertEqual(held, [true, false], name)
                 if name == "shortcut" || name == "focus" { XCTAssertEqual(try deliver(fixture, session), ["release:here"], name) }
             }
+        }
+    }
+
+    /// SwiftUI aborts on a session change while it takes the view down (FBLayerView.teardown).
+    func testASwiftUITeardownWhileCapturedChangesTheSessionOneTurnLater() throws {
+        try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { view, session, fixture in
+            var pointerHeld: [Bool] = []
+            capture(view, session) { pointerHeld.append($0) }
+            session.holdPhysicalKey("w", keyCode: 0x0d)
+            view.mouseDown(with: PointerEvent())
+            XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT down:w", "press:here"])
+            negotiated = try fixture.commands().count
+            try fixture.appendLog("BVAGENT SERVICE alive t=9\n") // the next poll publishes it
+            var changes = 0
+            let observation = session.objectWillChange.sink { changes += 1 }
+            view.teardown(whileSwiftUITearsDown: true)
+            XCTAssertEqual(changes, 0)
+            XCTAssertEqual(pointerHeld, [true, false], "the Mac has its pointer back at once")
+            XCTAssertEqual(try fixture.commands().count, negotiated, "nothing polled the session")
+            observation.cancel()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertFalse(session.mouseCaptured)
+            XCTAssertEqual(Set(try deliver(fixture, session)), ["KEYINPUT up:w", "release:here"])
+        }
+    }
+
+    /// Capture Mouse from the menu while the second display's window is key.
+    func testTheMenuCapturesInTheDisplayWithTheKeyWindow() throws {
+        try withOrderedDisplay(pointer: Self.capturing) { view, session, _ in
+            session.config.virtioGpu2d = true
+            session.config.secondDisplay = true
+            let second = FBLayerView(session: session, display: .second)
+            defer { second.teardown() }
+            let window = NSWindow(contentRect: view.frame, styleMask: [], backing: .buffered, defer: true)
+            window.contentView = second
+            defer { window.contentView = nil }
+            view.windowIsKey = { false }
+            second.windowIsKey = { true }
+            XCTAssertTrue(session.captureView === second)
+            view.windowIsKey = { true }
+            second.windowIsKey = { false }
+            XCTAssertTrue(session.captureView === view)
         }
     }
 
@@ -490,7 +543,8 @@ final class HvfPointerModifierInputTests: XCTestCase {
                 let words = command.split(separator: " ").map(String.init)
                 guard words.count == 3, let data = Data(base64Encoded: words[2]) else { XCTFail(command); return sent }
                 let value = String(decoding: data, as: UTF8.self)
-                let event: HvfOrderedInputQueue.Event = words[0] == "KEYINPUT" ? .key(value) : .pointer(value)
+                let event: HvfOrderedInputQueue.Event = words[0] == "KEYINPUT" ? .key(value)
+                    : words[0] == "TEXTINPUT" ? .text(value) : .pointer(value)
                 let count = try XCTUnwrap(HvfGuestInputEncoding(event)?.insertedEventCount, command)
                 sent.append(words[0] == "POINTERINPUT" ? value : words[0] + " " + value)
                 let label = words[0] + " " + words[1]

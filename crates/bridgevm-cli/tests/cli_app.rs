@@ -28,35 +28,8 @@ fn invoke(args: &[&str]) -> Output {
 }
 
 #[test]
-fn help_describes_the_commands_without_looking_for_the_app() {
-    for (args, expected) in [
-        (&["--help"][..], &["app", "hvf"][..]),
-        (
-            &["app", "--help"],
-            &["--library", "--json", "  start ", "needs the app open"],
-        ),
-        (
-            &["hvf", "--help"],
-            &["virtio-gpu-trace-report", "virtio-gpu-3d-host-preflight"],
-        ),
-    ] {
-        let output = invoke(args);
-        assert_eq!(output.status.code(), Some(0));
-        let help = String::from_utf8(output.stdout).unwrap();
-        for text in expected {
-            assert!(help.contains(text), "{args:?}: {text}");
-        }
-    }
-}
-
-#[test]
 fn wrong_arguments_exit_2_with_nothing_on_stdout() {
-    for args in [
-        &["app"][..],
-        &["app", "unsupported", "vm"],
-        &["app", "list", "--store", "/s"],
-        &["app", "status", "vm", "--json", "--json"],
-    ] {
+    for args in [&[][..], &["unsupported"], &["hvf"], &["list", "--json"]] {
         let output = invoke(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty() && !output.stderr.is_empty());
@@ -82,6 +55,7 @@ fn the_paired_app_takes_over_the_process() {
             "app",
             "stop",
             "개발-vm",
+            "--help",
             "--library",
             "/library with 'quotes'",
             "--json",
@@ -106,6 +80,6 @@ fn the_paired_app_takes_over_the_process() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        format!("pid={pid}\narg=<--cli>\narg=<stop>\narg=<개발-vm>\narg=<--library>\narg=</library with 'quotes'>\narg=<--json>\nstdin=<owned stdin>\n")
+        format!("pid={pid}\narg=<--cli>\narg=<stop>\narg=<개발-vm>\narg=<--help>\narg=<--library>\narg=</library with 'quotes'>\narg=<--json>\nstdin=<owned stdin>\n")
     );
 }

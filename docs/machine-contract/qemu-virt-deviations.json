@@ -26,7 +26,7 @@
       "id": "virtio-blk-status-zero-reset",
       "area": "storage",
       "qemu_behavior": "Writing device status zero resets guest-programmed device state for a new negotiation.",
-      "bridgevm_behavior": "Status-zero MMIO and legacy PCI resets clear driver features, both feature selectors, queue selector and legacy page size along with queue state. Backend configuration and request statistics are retained.",
+      "bridgevm_behavior": "A status-zero legacy PCI reset clears driver features, both feature selectors, queue selector and legacy page size along with queue state. Backend configuration is retained.",
       "guest_visible": true,
       "impact": "Resolved: stale guest negotiation state no longer survives a device reset. The reset path adds only scalar stores and leaves request processing unchanged.",
       "evidence": "crates/bridgevm-hvf/src/virtio_blk/tests/mod.rs"

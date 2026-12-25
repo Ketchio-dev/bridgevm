@@ -59,6 +59,33 @@ impl VirtPlatform {
             .press_power_button(&mut self.pending_spi_levels);
     }
 
+    /// Whether a Linux VM sleeps: its last word to the USB controller was to save
+    /// it, which Linux does on the way into suspend. Its next start or reset ends
+    /// it. The app reads the `BVSLEEP` lines that say so (HvfLinuxGuest.swift).
+    pub fn guest_asleep(&self) -> bool {
+        self.wake_gpio.is_some() && self.xhci.saved_for_sleep()
+    }
+
+    /// Press the wake button once. Linux only wakes: it is not a power button.
+    pub fn press_wake_button(&mut self) {
+        if let Some(gpio) = self.wake_gpio.as_mut() {
+            gpio.press(&mut self.pending_spi_levels);
+        }
+    }
+
+    pub(crate) fn wake_gpio_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
+        let Some(gpio) = self.wake_gpio.as_mut() else {
+            return MmioOutcome::Unmapped;
+        };
+        match op {
+            MmioOp::Read { .. } => MmioOutcome::ReadValue(gpio.mmio_read(offset)),
+            MmioOp::Write { value, .. } => {
+                gpio.mmio_write(offset, value, &mut self.pending_spi_levels);
+                MmioOutcome::WriteAck
+            }
+        }
+    }
+
     pub(crate) fn acpi_ged_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
         match op {
             MmioOp::Read { size } => {

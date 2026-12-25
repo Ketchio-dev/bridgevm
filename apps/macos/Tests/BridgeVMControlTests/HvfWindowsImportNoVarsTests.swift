@@ -15,7 +15,7 @@ final class HvfWindowsImportNoVarsTests: XCTestCase {
         try checkImport(hasGPT: true, suppliedVars: true)
     }
 
-    private let noESP = "This disk has no boot partition, so Windows may not start."
+    private let noESP = HvfWindowsImportNotice.noESP
 
     func testLegacyMissingPartitionNoticeDisplaysInEnglishAfterReopening() throws {
         let bundle = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

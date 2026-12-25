@@ -17,8 +17,6 @@ final class NativeSnapshotExportHelpTests: XCTestCase {
                           ["snapshot-export", "not canonical", "relative", "--help"]] {
             XCTAssertTrue(try NativeCLIOptions.parse(arguments: arguments).showHelp)
         }
-        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: ["snapshot-export", "vm", "/out", "--unknown", "--help"]))
-        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: ["snapshot-export", "vm", "/out", "--library", "relative", "--help"]))
         XCTAssertFalse(try NativeCLIOptions.parse(arguments: ["snapshot-export", "vm", "/out"]).showHelp)
     }
 }

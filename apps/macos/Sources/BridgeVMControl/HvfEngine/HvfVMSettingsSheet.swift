@@ -122,6 +122,7 @@ struct HvfVMSettingsSheet: View {
             TextField("Search settings", text: $query)
                 .textFieldStyle(.plain)
                 .focused($searching)
+                .accessibilityLabel("Search settings")
                 .accessibilityIdentifier("bridgevm.runtime.settings.search")
                 .onChange(of: query) { _, value in
                     guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -142,23 +143,27 @@ struct HvfVMSettingsSheet: View {
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
     }
 
+    private func sectionLinks(_ proxy: ScrollViewProxy, focusable: Bool) -> some View {
+        HStack(spacing: 8) {
+            ForEach(Destination.shortcuts.filter { isShown($0.target) }, id: \.target) { item in
+                let link = Button { jump(to: item.target, proxy) } label: {
+                    Label(item.target.title, systemImage: item.icon)
+                }
+                .keyboardShortcut(item.key, modifiers: .command)
+                .help("\(item.target.title) settings (⌘\(String(item.key.character)))")
+                .accessibilityIdentifier("bridgevm.runtime.settings.\(item.target.rawValue)")
+                if focusable { link } else { link.focusable(false) }
+            }
+        }
+    }
+
     // Search only changes the links. The form, including unsaved fields and validation, stays mounted.
     private func navigation(_ proxy: ScrollViewProxy) -> some View {
         let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return ZStack(alignment: .leading) {
-            HStack(spacing: 8) {
-                ForEach(Destination.shortcuts.filter { isShown($0.target) }, id: \.target) { item in
-                    Button { jump(to: item.target, proxy) } label: {
-                        Label(item.target.title, systemImage: item.icon)
-                    }
-                    .keyboardShortcut(item.key, modifiers: .command)
-                    .help("\(item.target.title) settings (⌘\(String(item.key.character)))")
-                    .accessibilityIdentifier("bridgevm.runtime.settings.\(item.target.rawValue)")
-                }
-            }
-            .opacity(filtering ? 0 : 1)
-            .allowsHitTesting(!filtering)
-            .accessibilityHidden(filtering)
+            // Hidden behind the results, for ⌘1 to ⌘6; Tab must not stop on what can't be seen.
+            if filtering { sectionLinks(proxy, focusable: false).opacity(0).allowsHitTesting(false).accessibilityHidden(true) }
+            else { sectionLinks(proxy, focusable: true) }
             if filtering {
                 let results = matches
                 if results.isEmpty {
@@ -182,7 +187,7 @@ struct HvfVMSettingsSheet: View {
                 .id(Destination.general)
             Section("Hardware") {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
-                if !session.isLinuxGuest { microphoneToggle }
+                microphoneToggle
             }
             .id(Destination.hardware)
             Section("Disk") {

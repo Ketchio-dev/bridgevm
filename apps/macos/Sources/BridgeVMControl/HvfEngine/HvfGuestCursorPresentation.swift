@@ -4,24 +4,39 @@ import CoreGraphics
 /// Where the guest's hardware cursor shows, decided without touching AppKit so tests never move the
 /// real cursor (HvfGuestCursorPresenter applies it).
 struct HvfGuestCursorPresentation: Equatable {
-    /// The macOS cursor takes the guest's image: the pointer is on the VM image of the key window.
-    /// That is the zero-lag case: macOS draws its own cursor at the pointer on every refresh.
-    var macCursor: Bool
+    enum Pointer {
+        case arrow
+        /// The macOS cursor takes the guest's image: the pointer is on the VM image of the key window.
+        /// That is the zero-lag case: macOS draws its own cursor at the pointer on every refresh.
+        case guestImage
+        /// Windows draws its pointer into the picture itself (one too large for the display's hardware pointer, or
+        /// one that inverts what is under it): none of the Mac's on top.
+        case drawnByGuest
+        /// Windows shows no pointer: while someone types, or for a video or a game.
+        case hidden
+    }
+    var pointer: Pointer
     /// The guest's sprite at its own position, in view points, while the host is not driving it.
     var sprite: CGRect?
 
     /// The macOS arrow and no sprite, exactly as without a hardware cursor.
-    static let none = HvfGuestCursorPresentation(macCursor: false, sprite: nil)
+    static let none = HvfGuestCursorPresentation(pointer: .arrow, sprite: nil)
 
-    /// `pointer` is the host pointer in view points, nil when it is outside the view. `paused`: the paused
+    /// `keyWindow`: the window has the pointer (FBLayerView.hasPointer). `pointer` is the host pointer in view points, nil when it is outside the view. `paused`: the paused
     /// overlay and its Resume button cover the image, so the pointer keeps the Mac arrow there.
-    static func decide(cursor: HvfGuestCursorState?, keyWindow: Bool, pointer: CGPoint?,
-                       fit: HvfDisplayFit?, imageSize: CGSize, paused: Bool = false) -> HvfGuestCursorPresentation {
-        // A hidden sprite (Windows drawing the pointer itself) gets the macOS arrow, as today.
-        guard let cursor, cursor.visible, cursor.shapeThisBoot, let fit else { return .none }
+    /// `guestShows`: Guest Tools say that Windows shows a pointer.
+    static func decide(cursor: HvfGuestCursorState?, keyWindow: Bool, pointer: CGPoint?, fit: HvfDisplayFit?,
+                       imageSize: CGSize, paused: Bool = false, guestShows: Bool = false) -> HvfGuestCursorPresentation {
+        guard let cursor, cursor.shapeThisBoot, let fit else { return .none }
         if keyWindow, !paused, let pointer, fit.shows(pointer) {
-            return HvfGuestCursorPresentation(macCursor: true, sprite: nil)
+            // viogpudo also hides a sprite whose top left is off the screen, or parked at (0, 0): an I-beam or a
+            // resize arrow near the top or left edge. There the pointer keeps the shape it had.
+            let left = Int((pointer.x - fit.rect.minX) / fit.scale) - cursor.hotX
+            let top = Int((pointer.y - fit.rect.minY) / fit.scale) - cursor.hotY
+            let shows = cursor.visible || left < 0 || top < 0 || (left == 0 && top == 0)
+            return HvfGuestCursorPresentation(pointer: shows ? .guestImage : guestShows ? .drawnByGuest : .hidden, sprite: nil)
         }
+        guard cursor.visible else { return .none }
         // The guest position is the sprite's top left (virtio-gpu's cursor position: WDDM's pointer
         // position, which can be negative); the pointer itself is at the hot spot.
         let x = CGFloat(cursor.x), y = CGFloat(cursor.y)
@@ -31,7 +46,7 @@ struct HvfGuestCursorPresentation: Equatable {
         }
         let origin = CGPoint(x: fit.rect.minX + x * fit.scale, y: fit.rect.minY + y * fit.scale)
         let size = CGSize(width: CGFloat(cursor.width) * fit.scale, height: CGFloat(cursor.height) * fit.scale)
-        return HvfGuestCursorPresentation(macCursor: false, sprite: CGRect(origin: origin, size: size))
+        return HvfGuestCursorPresentation(pointer: .arrow, sprite: CGRect(origin: origin, size: size))
     }
 }
 

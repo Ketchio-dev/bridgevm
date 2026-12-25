@@ -28,8 +28,19 @@ impl LiveInputController {
                 self.pending.remove(index),
                 Some(LiveInputCommand::PowerButton(true))
             );
-            self.restart_pressed = restart.then_some(now);
-            press_power_button(platform);
+            self.power_button = Some(restart);
+            if self.power_button_due().is_some_and(|from| now < from) {
+                println!("BVPOWER button held until Linux has started");
+            }
+        }
+        if platform.guest_asleep() {
+            self.wake_guest(platform, now);
+        }
+        if self.power_button_due().is_none_or(|from| now >= from) {
+            if let Some(restart) = self.power_button.take() {
+                self.restart_pressed = restart.then_some(now);
+                press_power_button(platform);
+            }
         }
         self.read_suspend();
         // A reset ends this boot and a pause stops it: the run loop takes
@@ -42,6 +53,32 @@ impl LiveInputController {
         self.apply_input(platform, mem, now);
         if self.suspend.is_some() {
             self.suspend = Some(!self.input_is_being_read(platform));
+        }
+    }
+
+    /// A sleeping guest reads no input: a key press, a click or the wheel wakes it,
+    /// and what was typed at the dark screen is dropped rather than typed later.
+    /// Shut Down and Restart wake it too, and press the power button once it is up.
+    fn wake_guest(&mut self, platform: &mut VirtPlatform, now: Instant) {
+        let mut pressed = false;
+        if self.power_button.is_some() {
+            platform.press_wake_button();
+            self.power_button_from = Some(now + std::time::Duration::from_secs(5));
+        }
+        self.pending.retain(|command| {
+            pressed |= match command {
+                LiveInputCommand::Key(value) => !value.trim_start().starts_with("up:"),
+                LiveInputCommand::Pointer(value) => {
+                    !command.is_plain_move() && !value.starts_with("release:")
+                }
+                _ => return true,
+            };
+            note_accepted(command, &mut self.accepted_pointer_moves);
+            false
+        });
+        if pressed {
+            platform.press_wake_button();
+            println!("BVSLEEP wake pressed");
         }
     }
 
@@ -166,6 +203,25 @@ impl LiveInputController {
             Err(_) => return, // busy, or judged once it is in front
         }
         self.pending.remove(index);
+    }
+
+    /// Linux boots from `now`. Its kernel takes a press from the first second on,
+    /// but nothing acts on it until systemd-logind listens, about 10 s after the
+    /// start in Fedora 45, and the kernel keeps no key for it. Slower systems
+    /// need longer.
+    pub fn linux_starts(&mut self, now: Instant) {
+        self.power_button_from = Some(now + std::time::Duration::from_secs(30));
+    }
+
+    /// Linux's agent answers: systemd-logind starts at about the same time.
+    pub fn linux_answers(&mut self, now: Instant) {
+        let soon = now + std::time::Duration::from_secs(5);
+        self.power_button_from = self.power_button_from.map(|from| from.min(soon));
+    }
+
+    /// When a held press is due.
+    pub fn power_button_due(&self) -> Option<Instant> {
+        self.power_button.and(self.power_button_from)
     }
 
     /// Whether a guest power-off at `now` is the restart the app asked for. A
@@ -306,7 +362,7 @@ fn queue_input(
                 Ok(false)
             }
         },
-        LiveInputCommand::Pointer(value) => match parse_pointer_input_actions(value, true) {
+        LiveInputCommand::Pointer(value) => match parse_pointer_input_actions(value) {
             Ok(actions) => {
                 { platform.queue_xhci_pointer_input_actions_with_mem(&actions, mem) }
                     .map(|()| true)

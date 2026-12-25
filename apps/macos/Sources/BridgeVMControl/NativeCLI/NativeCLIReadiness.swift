@@ -22,7 +22,6 @@ struct NativeCLIReadiness: Encodable {
     let launchReady: Bool
     let launchBlockers: [NativeCLIReadinessIssue]
     let releaseBlockers: [NativeCLIReadinessIssue]
-    let productLimitations: [String]
     let recoveryObservations: [String]
     var suspendStatePresent: Bool? = nil
 }
@@ -32,11 +31,11 @@ extension NativeCLIReadiness {
         let config = try NativeLibraryReader.readConfig(rootURL: rootURL, id: id)
         guard config.backendKind == "hvf-engine" else {
             return blocked(config: config, rootURL: rootURL, code: "unsupported-backend",
-                           summary: "This readiness query supports only the saved hvf-engine backend.")
+                           summary: BackendKind.unsupportedNotice)
         }
         guard config.installPending != true else {
             return blocked(config: config, rootURL: rootURL, code: "installation-pending",
-                           summary: "Windows installation must finish before installed-VM launch readiness can be checked.")
+                           summary: HvfWindowsInstallRequest.unfinished)
         }
         guard let engine = HvfEngineConfig.libraryVM(config, rootURL: rootURL) else {
             throw NativeCLIError.unavailable("BridgeVM couldn’t use this VM’s saved settings. Check the VM in BridgeVM.")
@@ -47,7 +46,7 @@ extension NativeCLIReadiness {
 
     private static func blocked(config: VMConfig, rootURL: URL, code: String, summary: String) -> Self {
         let issue = HvfWindowsReadinessIssue(code: code, scope: .launch, summary: summary)
-        let report = HvfWindowsReadinessReport(issues: [issue], productLimitations: [])
+        let report = HvfWindowsReadinessReport(issues: [issue])
         return Self(config: config, rootURL: rootURL, report: report, engineChecksPerformed: false)
     }
 
@@ -59,7 +58,6 @@ extension NativeCLIReadiness {
         launchReady = engineChecksPerformed && report.launchReady
         launchBlockers = report.launchBlockers.map(NativeCLIReadinessIssue.init)
         releaseBlockers = report.releaseBlockers.map(NativeCLIReadinessIssue.init)
-        productLimitations = report.productLimitations
         recoveryObservations = NativeLibraryRecord(config: config, rootURL: rootURL).recoveryObservations
         if engineChecksPerformed, config.bundlePath.hasPrefix("/") {
             let state = HvfSuspend.stateURL(bundlePath: config.bundlePath)

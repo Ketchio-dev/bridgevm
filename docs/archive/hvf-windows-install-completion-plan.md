@@ -1,5 +1,9 @@
 # BridgeVM HVF Engine — Windows completion plan (Codex-ready)
 
+Archived on 2026-12-25: this plan is finished. Windows installs, boots to the desktop and
+suspends in the shipping app. Line numbers, options and environment variables below are from
+July 2026, and several no longer exist.
+
 Goal: take BridgeVM's from-scratch HVF VMM (the QEMU-independent VMM directly on Apple
 Hypervisor.framework, `crates/bridgevm-hvf`) from "Windows 11 ARM64 Setup boots from
 NVMe" all the way to **a usable Windows 11 ARM desktop** — install completes, boots to
@@ -117,10 +121,10 @@ Assistant memory with the full history: `bridgevm-hvf-engine-status.md`.
   - The PSCI handler treats SYSTEM_OFF as terminal and SYSTEM_RESET as another
     bounded boot generation after vCPU join plus GIC/platform/RAM/vCPU reset.
   - Device attach from media (~L1410): `attach_nvme_raw_file`,
-    `attach_nvme_second_namespace_raw_file`, `attach_pci_boot_media`, `attach_virtio_iso`.
+    `attach_nvme_second_namespace_raw_file`, `attach_pci_boot_media`.
 - Platform (device container): `crates/bridgevm-hvf/src/platform_virt/mod.rs`
-  - `struct VirtPlatform` (~L124): `fw_cfg, uart, rtc, pcie, nvme, xhci, virtio_iso,
-    pci_boot_media, ramfb, flash_vars`, plus nvme liveness flags + `dtb`.
+  - `struct VirtPlatform` (~L124): `fw_cfg, uart, rtc, pcie, nvme, xhci,
+    pci_boot_media, ramfb, flash_vars`, plus `dtb`.
   - `new_with_ramfb_state` (~L161); `on_mmio` dispatch (~L498).
 - NVMe model: `crates/bridgevm-hvf/src/nvme/mod.rs` (single controller, NSID 1 + optional NSID 2).
 - xHCI model: `crates/bridgevm-hvf/src/xhci/` (DCI3 HID keyboard; built for key delivery).

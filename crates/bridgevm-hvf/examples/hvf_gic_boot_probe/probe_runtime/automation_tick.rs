@@ -20,8 +20,7 @@ impl BootGeneration {
         // The input file is read without the platform lock.
         let input_prepared = live_input.prepare_tick(Instant::now(), input_wake);
         let panicked = {
-            let mut platform_guard =
-                lock_platform(probe.platform, HoldSite::Automation);
+            let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
             let locked_platform = &mut *platform_guard;
             if input_prepared {
                 live_input.apply_pending(
@@ -54,7 +53,7 @@ impl BootGeneration {
         let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
         let locked_platform = &mut *platform_guard;
         let mut captures = Vec::new();
-        for script in &mut automation.scripted_input {
+        if let Some(script) = &mut automation.scripted_input {
             let now = std::time::Instant::now();
             if let Some(due) = script.tick(locked_platform, probe.guest_ram, now, &mut captures) {
                 automation
@@ -62,10 +61,11 @@ impl BootGeneration {
                     .arm_at(due, &mut automation.setup_input_host_wake);
             }
         }
-        probe
-            .services
-            .input_control_wake
-            .schedule_pointer(locked_platform, probe.guest_ram, std::time::Instant::now());
+        probe.services.input_control_wake.schedule_pointer(
+            locked_platform,
+            probe.guest_ram,
+            std::time::Instant::now(),
+        );
         // Framebuffer checkpoints read and write the frame after the lock
         // is released (display_checkpoints.rs).
         let checkpoints = crate::display_checkpoints::DisplayCheckpoints::take(
@@ -76,9 +76,21 @@ impl BootGeneration {
         automation
             .live_display_exporter
             .export_due(locked_platform, std::time::Instant::now());
+        if let Some(due) = live_input.power_button_due() {
+            let now = std::time::Instant::now();
+            if crate::agent_console::LINUX_ANSWERED.load(std::sync::atomic::Ordering::Relaxed) {
+                live_input.linux_answers(now);
+            }
+            // Look for that answer every second.
+            let next = due.min(now + std::time::Duration::from_secs(1));
+            probe.services.input_control_wake.wake_by(next);
+        }
         // On every tick: scripted input above also queues keys.
         let followup = live_input.followup(locked_platform);
-        let (serial, scans) = (locked_platform.uart_output(), &mut automation.serial_stop_scans);
+        let (serial, scans) = (
+            locked_platform.uart_output(),
+            &mut automation.serial_stop_scans,
+        );
         let stop = if probe.config.stop_on_linux && serial_reached_linux_early_boot(serial, scans) {
             Some("serial reached Linux early boot")
         } else if serial_reached_shell(serial, scans) {
@@ -91,7 +103,10 @@ impl BootGeneration {
             &*probe.guest_ram,
             ramfb_dump::print_checkpoint,
         );
-        probe.services.input_control_wake.schedule_followup(followup, std::time::Instant::now());
+        probe
+            .services
+            .input_control_wake
+            .schedule_followup(followup, std::time::Instant::now());
         stop.map(Into::into)
     }
 }

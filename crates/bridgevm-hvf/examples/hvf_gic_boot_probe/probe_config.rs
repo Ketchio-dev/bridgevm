@@ -19,6 +19,8 @@ pub(crate) struct ProbeConfig {
     pub(crate) guest_resolution: Option<String>,
     /// The VM's suspend file, which need not exist.
     pub(crate) suspend_state: Option<PathBuf>,
+    /// The console is for a Linux guest's own agent.
+    pub(crate) qemu_guest_agent: bool,
     pub(crate) smp_cpus: u64,
     pub(crate) swtpm_data_socket: Option<PathBuf>,
     pub(crate) swtpm_control_socket: Option<PathBuf>,
@@ -78,6 +80,11 @@ impl ProbeConfig {
         let smp_cpus = if machine::redist_fits(smp_cpus) { smp_cpus } else { 1 };
         let swtpm_data_socket = vars.path("SWTPM_DATA_SOCKET");
         let power_source = PowerSource::from_value(lookup(FAKE_ENV).and_then(|v| v.into_string().ok()).as_deref());
+        let suspend_state = vars.path("SUSPEND_STATE");
+        let wants_agent = vars.flag("QEMU_GUEST_AGENT");
+        // A Linux VM saved before it had the port comes back without it, until its next boot.
+        let portless = wants_agent && suspend_state.as_deref().is_some_and(suspend::saved_without_console);
+        let console = media.platform_devices.virtio_console_present && !portless;
         let platform_cfg = VirtPlatformConfig {
             fdt: VirtFdtConfig {
                 cpu_count: smp_cpus,
@@ -85,6 +92,7 @@ impl ProbeConfig {
             },
             devices: VirtPlatformDeviceConfig {
                 tpm_tis_present: swtpm_data_socket.is_some(),
+                virtio_console_present: console,
                 host_power: crate::host_power::initial_reading(&power_source),
                 ..media.platform_devices
             },
@@ -110,7 +118,8 @@ impl ProbeConfig {
             disk_boots_first: vars.flag("DISK_BOOTS_FIRST"),
             nvme_unlocked_io: vars.text("NVME_UNLOCKED_IO").as_deref() != Some("0"),
             guest_resolution: vars.text("GUEST_RESOLUTION"),
-            suspend_state: vars.path("SUSPEND_STATE"),
+            suspend_state,
+            qemu_guest_agent: wants_agent && console,
             smp_cpus,
             swtpm_data_socket,
             swtpm_control_socket: vars.path("SWTPM_CONTROL_SOCKET"),

@@ -13,16 +13,18 @@ fn command_ring() -> (XhciController, TestRam) {
     let mut xhci = XhciController::new();
     let mut mem = TestRam::new(RAM_BYTES);
     setup_event_ring(&mut xhci, &mut mem);
-    for index in 0..32 {
-        mem.write_u32(CMD_RING + index * TRB_SIZE + 12, command_control(NO_OP, 0));
-    }
     xhci.mmio_write(0x40, 4, 1);
     (xhci, mem)
+}
+
+fn queue(mem: &mut TestRam, index: u64) {
+    mem.write_u32(CMD_RING + index * TRB_SIZE + 12, command_control(NO_OP, 0));
 }
 
 fn reject_and_retry(segment_base: u64, acknowledge: bool) {
     let (mut xhci, mut mem) = command_ring();
     for index in 0..4 {
+        queue(&mut mem, index);
         assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem));
         assert_success_completion(
             &mem,
@@ -40,6 +42,7 @@ fn reject_and_retry(segment_base: u64, acknowledge: bool) {
         xhci.mmio_read(0x44, 4),
         xhci.mmio_read(0x1038, 8),
     ];
+    queue(&mut mem, 4);
     // The descriptor remains guest-owned RAM and is read anew on every post.
     mem.write_u64(ERST, segment_base);
     let ram_before = mem.read_bytes(0, RAM_BYTES).unwrap();
@@ -72,6 +75,7 @@ fn mapped_event_ring_wraps_and_toggles_cycle_after_guest_consumption() {
     let (mut xhci, mut mem) = command_ring();
     for index in 0..32 {
         let event = EVENT_RING + (index % 16) * TRB_SIZE;
+        queue(&mut mem, index);
         assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem));
         assert_eq!(mem.read_u64(event), CMD_RING + index * TRB_SIZE);
         assert_eq!(mem.read_u32(event + 8) >> 24, 1);

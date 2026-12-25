@@ -3,9 +3,6 @@
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::machine;
-use crate::nvme::REG_CC;
-use crate::nvme::REG_DOORBELL_BASE;
-use crate::pcie::CfgAddr;
 use crate::pcie::PcieMmioTarget;
 use crate::pcie::PciePioTarget;
 use crate::pcie::HDA_BDF;
@@ -16,7 +13,6 @@ use crate::pcie::VIRTIO_CONSOLE_BDF;
 use crate::pcie::VIRTIO_GPU_BDF;
 use crate::pcie::VIRTIO_NET_BDF;
 use crate::pcie::XHCI_BDF;
-use crate::virtio_blk::INSTALLER_ISO_SLOT;
 
 impl VirtPlatform {
     /// Resolve a guest-physical PCIe MMIO address against the currently
@@ -65,12 +61,15 @@ impl VirtPlatform {
             "uart" => self.uart_access(gpa - machine::UART.base, op),
             "rtc" => self.rtc_access(gpa - machine::RTC.base, op),
             "acpi-ged" => self.acpi_ged_access(gpa - machine::ACPI_GED.base, op),
+            "gpio" if self.wake_gpio.is_some() => {
+                self.wake_gpio_access(gpa - machine::GPIO.base, op)
+            }
             "host-power" => self.host_power_access(gpa - machine::HOST_POWER.base, op),
             "pcie-ecam" => self.pcie_access(gpa - machine::PCIE_ECAM.base, op),
             "pcie-mmio-32" => self.pcie_mmio_access("pcie-mmio-32", pcie_mmio_target, op, mem),
             "pcie-mmio-64" => self.pcie_mmio_access("pcie-mmio-64", pcie_mmio_target, op, mem),
             "pcie-pio" => self.pcie_pio_access(gpa, op, mem),
-            "virtio-mmio" => self.virtio_mmio_access(gpa - machine::VIRTIO_MMIO.base, op, mem),
+            "virtio-mmio" => self.virtio_mmio_access(gpa - machine::VIRTIO_MMIO.base, op),
             "tpm-tis" if self.devices.tpm_tis_present => {
                 let tpm = self
                     .tpm_tis
@@ -115,35 +114,11 @@ impl VirtPlatform {
     /// DeviceID 0 so the firmware sees "valid transport, no device" and skips it
     /// silently. Returning 0 (no magic) instead made the bundled firmware's
     /// VirtioMmioInit fail with EFI_UNSUPPORTED and log 32 errors per boot.
-    pub(crate) fn virtio_mmio_access(
-        &mut self,
-        slot_offset: u64,
-        op: MmioOp,
-        mem: &mut dyn GuestMemoryMut,
-    ) -> MmioOutcome {
+    pub(crate) fn virtio_mmio_access(&mut self, slot_offset: u64, op: MmioOp) -> MmioOutcome {
         if !self.devices.legacy_virtio_mmio_present {
             return MmioOutcome::Unmapped;
         }
-        let slot = slot_offset / machine::VIRTIO_MMIO_SLOT_SIZE;
         let reg = slot_offset % machine::VIRTIO_MMIO_SLOT_SIZE;
-        if slot == INSTALLER_ISO_SLOT {
-            if let Some(dev) = self.virtio_iso.as_mut() {
-                let (is_write, size, value) = match op {
-                    MmioOp::Read { size } => (false, size, 0),
-                    MmioOp::Write { size, value } => (true, size, value),
-                };
-                let old_irq = dev.interrupt_line_level();
-                let result = dev.access(reg, is_write, size, value, mem);
-                let new_irq = dev.interrupt_line_level();
-                if old_irq != new_irq {
-                    self.pending_spi_levels.push((
-                        machine::spi_to_intid(machine::virtio_mmio_spi(INSTALLER_ISO_SLOT as u32)),
-                        new_irq,
-                    ));
-                }
-                return result;
-            }
-        }
         match op {
             MmioOp::Read { .. } => {
                 let value = match reg {
@@ -162,9 +137,6 @@ impl VirtPlatform {
     /// PCIe ECAM config-space access: a real host bridge at 00:00.0, all-ones
     /// (no device) elsewhere.
     pub(crate) fn pcie_access(&mut self, ecam_offset: u64, op: MmioOp) -> MmioOutcome {
-        if CfgAddr::from_ecam_offset(ecam_offset).bdf() == NVME_BDF {
-            self.nvme_ecam_touched = true;
-        }
         match op {
             MmioOp::Read { size } => MmioOutcome::ReadValue(self.pcie.cfg_read(ecam_offset, size)),
             MmioOp::Write { size, value } => {
@@ -208,18 +180,6 @@ impl VirtPlatform {
         let Some(target) = target else {
             return MmioOutcome::KnownUnimplemented(aperture);
         };
-        if target.bdf == NVME_BDF && target.bar_index == 0 {
-            self.nvme_mmio_reached = true;
-            match op {
-                MmioOp::Write { value, .. } if target.offset == REG_CC && value & 1 != 0 => {
-                    self.nvme_cc_enabled = true;
-                }
-                MmioOp::Write { .. } if target.offset == REG_DOORBELL_BASE => {
-                    self.nvme_admin_doorbell_rung = true;
-                }
-                MmioOp::Read { .. } | MmioOp::Write { .. } => {}
-            }
-        }
         match (target.bdf, target.bar_index) {
             (NVME_BDF, 0) => self.nvme_access(target.offset, op, mem),
             (HDA_BDF, 0) => self.hda_access(target.offset, op, mem),
@@ -232,10 +192,15 @@ impl VirtPlatform {
                     // caller drains DCI3 after this access (MmioPostDrain::NONE);
                     // unpaced, the controller answers each keyboard poll itself.
                     self.xhci.hold_keyboard_reports = self.keyboard_pacing_active();
+                    let was_asleep = self.guest_asleep();
                     let posted_completion =
                         self.xhci
                             .mmio_write_with_mem(target.offset, size, value, mem);
                     self.xhci.hold_keyboard_reports = false;
+                    if self.guest_asleep() != was_asleep {
+                        let state = if was_asleep { "awake" } else { "asleep" };
+                        println!("BVSLEEP {state}");
+                    }
                     if posted_completion {
                         self.queue_xhci_completion_msix();
                     }

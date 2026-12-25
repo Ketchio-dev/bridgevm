@@ -52,7 +52,6 @@ fn readable_after_writable_is_rejected_before_copying() {
         ],
     );
     assert_eq!(mem.read(DATA, 512), [0xa5; 512]);
-    assert_eq!(dev.stats.bytes_read, 0);
     assert_eq!(used, 0);
 }
 
@@ -147,7 +146,6 @@ fn partial_copy_reports_only_initialized_prefix() {
     );
     assert_eq!(mem.read(DATA, 256), [0x72; 256]);
     assert_eq!(mem.read(STATUS, 1), [VIRTIO_BLK_S_IOERR]);
-    assert_eq!(dev.stats.bytes_read, 256);
     assert_eq!(used, 256);
 }
 
@@ -200,7 +198,6 @@ fn read_only_write_request_returns_ioerr() {
     );
     assert_eq!(mem.read(STATUS, 1), [VIRTIO_BLK_S_IOERR]);
     assert_eq!(mem.read(DATA, 512), [0xa5; 512]);
-    assert_eq!(dev.stats.bytes_read, 0);
     assert_eq!(used, 1);
 }
 

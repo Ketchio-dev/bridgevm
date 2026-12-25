@@ -35,10 +35,10 @@ extension VMLibrary {
         if HvfParallelsDisk.hasSeveralDisks(targetURL.path) { return HvfParallelsDisk.severalDisks }
         let parallels = HvfParallelsDisk.folder(at: targetURL.path)
         guard parallels != nil || isReadableRegularFile(targetURL.path) else {
-            return "Choose a readable disk file with Windows installed."
+            return "Choose a readable disk file with Windows installed. If it’s on another drive, check that the drive is connected."
         }
         let targetBytes = ((try? fm.attributesOfItem(atPath: targetURL.path)[.size] as? NSNumber)?.uint64Value) ?? 0
-        guard parallels != nil || targetBytes > 0 else { return "The Windows disk is empty." }
+        guard parallels != nil || targetBytes > 0 else { return "The Windows disk is empty. Choose another disk file." }
         if let error = HvfImportedDiskFormat.detect(path: targetURL.path)?.importError { return error.description }
         if parallels == nil, isInstallerISO(targetURL.path) { return installerISORefusal }
         if varsPath.isEmpty { return nil }

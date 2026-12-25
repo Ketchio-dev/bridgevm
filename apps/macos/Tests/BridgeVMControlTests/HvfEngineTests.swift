@@ -13,9 +13,11 @@ final class HvfEngineConfigTests: XCTestCase {
         try FileManager.default.createDirectory(at: wrapper.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: runner.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "#!/bin/sh\n".write(to: wrapper, atomically: true, encoding: .utf8)
-        try "#!/bin/sh\n".write(to: runner, atomically: true, encoding: .utf8)
+        for file in [runner, root.appendingPathComponent("target/release/hvf-runner")] {
+            try "#!/bin/sh\n".write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: runner.path)
         try Data([1]).write(to: disk)
         FileManager.default.createFile(atPath: vars.path, contents: nil)
         let handle = try FileHandle(forWritingTo: vars)
@@ -36,8 +38,6 @@ final class HvfEngineConfigTests: XCTestCase {
         XCTAssertTrue(report.releaseBlockers.contains { $0.code == "secure-boot-live-receipt" })
         XCTAssertFalse(report.releaseBlockers.contains { $0.code == "durable-suspend" })
         XCTAssertTrue(report.releaseBlockers.contains { $0.code == "gpu-live-receipt" })
-        XCTAssertEqual(report.productLimitations,
-            ["BridgeVM can pause Windows but can’t save it to resume later. Shut down Windows when you’re finished."])
     }
 
     func testReadinessFailsClosedForMutableMediaAndRunner() throws {

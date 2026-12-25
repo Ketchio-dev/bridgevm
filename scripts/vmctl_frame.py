@@ -24,16 +24,9 @@ def _pause(deadline):
         time.sleep(min(0.01, remaining))
 
 
-def _headers(source, deadline, check=None):
+def _headers(source, deadline):
     """Yield validated headers at the pixel offset. Recheck the sequence after using each one."""
-    next_check = time.monotonic() + 0.5 if check is not None else None
-    while (now := time.monotonic()) < deadline:
-        if check is not None and now >= next_check:
-            check()
-            now = time.monotonic()
-            if now >= deadline:
-                break
-            next_check = now + 0.5
+    while time.monotonic() < deadline:
         source.seek(24)
         sequence_bytes = source.read(8)
         if len(sequence_bytes) != 8:
@@ -97,27 +90,25 @@ def _rgb_rows(pixels, width, height, stride, digest, deadline):
     return rows
 
 
-def capture(source, timeout=5, *, crop=None, include_digest=False, after_digest=None, expected_size=None,
-            check=None, digest_prefix=b""):
+def capture(source, timeout=5, *, crop=None, include_digest=False, after_digest=None, expected_size=None):
     """Return a stable PNG and metadata, optionally waiting for a different visible RGB digest.
 
-    SHA-256 covers digest_prefix then packed RGB rows of the region, top to bottom.
-    expected_size is the full source size. During waits check() may raise to abort;
-    the caller still owns initial and final source identity checks.
+    SHA-256 covers the packed RGB rows of the region, top to bottom. expected_size is the full source size.
+    The caller checks that the source still belongs to the same run.
     """
     waiting = after_digest is not None
     if waiting and (not isinstance(after_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", after_digest)):
-        raise CropError("Invalid RGB digest. Take a new screenshot.")
+        raise CropError("Use the ref of a screenshot of this VM.")
     deadline = time.monotonic() + timeout
     read_deadline = deadline if waiting else None
     previous = None  # Only a stable, matching sample can suppress another pixel read.
-    for width, height, stride, sequence, sequence_bytes in _headers(source, deadline, check):
+    for width, height, stride, sequence, sequence_bytes in _headers(source, deadline):
         resized = expected_size is not None and (width, height) != expected_size
         if resized or sequence == previous:
             if not _complete(source, stride * height, sequence_bytes):
                 continue
             if resized:
-                raise CropError("Framebuffer size changed. Take a new screenshot.")
+                raise CropError("The screen size changed. Take a new screenshot.")
             _pause(deadline)
             continue
         metadata = {"sequence": sequence, "scope": "last-published-2d-frame"}
@@ -129,7 +120,7 @@ def capture(source, timeout=5, *, crop=None, include_digest=False, after_digest=
                 source.seek(24)
                 if source.read(8) != sequence_bytes:
                     continue
-                raise CropError(f"Crop is empty or outside the {width}x{height} framebuffer.")
+                raise CropError(f"The crop is empty or outside the {width}x{height} screen.")
             metadata.update(sourceWidth=width, sourceHeight=height, cropX=x, cropY=y)
             pixels = bytearray()
             # Don't accept a truncated publication just because the crop lies near the top.
@@ -145,7 +136,7 @@ def capture(source, timeout=5, *, crop=None, include_digest=False, after_digest=
             continue
         if len(pixels) != stride * height:
             raise ValueError("Incomplete framebuffer pixels.")
-        digest = hashlib.sha256(digest_prefix) if include_digest or waiting else None
+        digest = hashlib.sha256() if include_digest or waiting else None
         rows = _rgb_rows(pixels, width, height, stride, digest, read_deadline)
         del pixels
         if digest is not None:
@@ -165,7 +156,7 @@ def capture(source, timeout=5, *, crop=None, include_digest=False, after_digest=
     if previous is not None:
         source.seek(24)
         if source.read(8) == struct.pack("<Q", previous):
-            raise NoChange("Timed out waiting for visible pixels to change. Check Windows before trying again.")
+            raise NoChange("Timed out waiting for the picture to change.")
     if waiting:
-        raise CropError("Framebuffer stayed busy. Take a new screenshot.")
+        raise CropError("The screen never stood still. Take a new screenshot.")
     raise ValueError("Framebuffer stayed busy; no capture was saved.")

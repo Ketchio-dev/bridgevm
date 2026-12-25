@@ -8,158 +8,14 @@ import XCTest
 /// App Windows against a real session on temporary run.log/agent.ctl/input.ctl files and a fake window factory.
 @MainActor
 final class HvfAppWindowsControllerTests: XCTestCase {
-    private final class FakeWindow: HvfAppMacWindow {
-        var window: HvfAppWindow
-        var frame: CGRect
-        var crop: CGRect
-        let owner: FakeWindow? // the window it is a child of
-        var closed = false
-        var behind: String? // the window it was last ordered behind
-        var activations = 0
-        var becomesKey = true // false: BridgeVM is not the active app
-        var updates = 0
-        var answers = 0
-        let act: @MainActor (HvfAppWindowAction) -> Void
-        init(window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: FakeWindow?,
-             act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
-            self.window = window; self.frame = frame; self.crop = crop; self.owner = owner; self.act = act
-        }
-        func update(_ window: HvfAppWindow, frame: CGRect, crop: CGRect) {
-            self.window = window; self.frame = frame; self.crop = crop; updates += 1
-        }
-        func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
-        func orderFront() {}
-        func windowsAnswered() { answers += 1 }
-        func activate() -> Bool { activations += 1; return becomesKey }
-        var onClose: () -> Void = {}
-        func close() { closed = true; onClose() }
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { HvfDisplayWindowPlacement.experimentalName = "BridgeVM display test \(getpid())" }
     }
 
-    private final class FakeFactory: HvfAppWindowFactory {
-        var made: [FakeWindow] = []
-        var opensInactive = false // BridgeVM is not the active app
-        func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
-                        act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
-            let fake = FakeWindow(window: window, frame: frame, crop: crop, owner: owner as? FakeWindow, act: act)
-            fake.becomesKey = !opensInactive
-            made.append(fake)
-            return fake
-        }
-        func window(_ id: String) -> FakeWindow? { made.last { $0.window.id == id } }
-    }
-
-    /// What the VM window was told, with the control lines written by then.
-    private final class VMWindowLog {
-        var calls: [(shown: Bool, agent: [String], input: [String], openWindows: Int)] = []
-    }
-
-    @MainActor private final class Rig {
-        let root: URL
-        let session: HvfEngineSession
-        let factory = FakeFactory()
-        let vmWindow = VMWindowLog()
-        var clock: TimeInterval = 1000
-        /// The app's real Mac windows (HvfAppWindowsFactory) instead of the fakes.
-        let realWindows: Bool
-        /// The shown Mac window titled so (real windows): a closed one of an earlier test may still be in NSApp.windows,
-        /// as under the CI's test runner, which drains no autorelease pool between tests.
-        func macWindow(_ title: String) throws -> NSWindow {
-            try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title == title && $0.contentView is FBLayerView })
-        }
-        private(set) var controller: HvfAppWindowsController!
-
-        init(realWindows: Bool = false) throws {
-            self.realWindows = realWindows
-            root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let config = HvfEngineConfig(
-                targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: root.path,
-                watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: true,
-                shareHostDir: nil, shareGuestDir: nil, virtioNet: true, virtioGpu3d: false,
-                nvmeBufferedIO: true, ctlFilePath: root.appendingPathComponent("agent.ctl").path)
-            try "BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n".write(
-                to: root.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
-            session = HvfEngineSession(config: config, repoRoot: root) { _ in true }
-            session.ownedStartNow = { [unowned self] in self.clock }
-            XCTAssertTrue(session.attachToRunningVM())
-            // The VM window as laid out before: 1280x800 points.
-            session.displayViewResized(to: CGSize(width: 1280, height: 800), scale: 2, settled: true)
-            controller = makeController()
-        }
-
-        /// A 1440x900 screen with a 25 pt menu bar: the guest desktop asks for 1440x875 at 1x.
-        func makeController() -> HvfAppWindowsController {
-            let desktop = HvfAppWindowsDesktop(visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875), backingScale: 2,
-                                               retina: nil)
-            let log = vmWindow, factory = factory, root = root
-            let windows: any HvfAppWindowFactory = realWindows ? HvfAppWindowsFactory(session: session) : factory
-            return HvfAppWindowsController(session: session, factory: windows, desktop: desktop) { shown in
-                log.calls.append((shown, Rig.lines(root, "agent.ctl"), Rig.lines(root, "input.ctl"),
-                                  factory.made.filter { !$0.closed }.count))
-            }
-        }
-
-        static func lines(_ root: URL, _ name: String) -> [String] {
-            ((try? String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)) ?? "")
-                .split(separator: "\n").map(String.init)
-        }
-        var agent: [String] { Self.lines(root, "agent.ctl") }
-        var input: [String] { Self.lines(root, "input.ctl") }
-        var lists: [String] { agent.filter { $0.hasPrefix("WINLIST ") } }
-
-        func log(_ text: String) throws {
-            let handle = try FileHandle(forWritingTo: root.appendingPathComponent("run.log"))
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: Data(text.utf8))
-            session.poll()
-        }
-
-        /// The guest answers the last WINLIST; each window is `hwnd x y w h title`, with `tokens` after some.
-        func answer(_ windows: [(String, Int, Int, Int, Int, String)], foreground: String? = nil,
-                    tokens: [String: String] = [:]) throws {
-            try log(reply(windows, foreground: foreground, tokens: tokens))
-        }
-
-        /// The run.log lines of `answer`.
-        func reply(_ windows: [(String, Int, Int, Int, Int, String)], foreground: String? = nil,
-                   tokens: [String: String] = [:]) throws -> String {
-            let command = try XCTUnwrap(lists.last)
-            let records = windows.map { id, x, y, w, h, title in
-                "BVAGENT \(command) WIN \(id) 7 \(x) \(y) \(w) \(h) \(Data(title.utf8).base64EncodedString())"
-                    + (id == foreground ? " fg=1" : "") + (tokens[id].map { " " + $0 } ?? "") + "\n"
-            }
-            return records.joined() + "BVAGENT \(command) WINEND\n"
-        }
-
-        /// The session's ordered input route negotiated and ready (a synthetic owned boot, as HvfOrderedSessionTransportTests).
-        func readyOrderedInput() throws {
-            session.beginOwnedInputBoot()
-            session.poll()
-            let command = try XCTUnwrap(agent.last), id = command.split(separator: " ").last ?? ""
-            try log("BVAGENT CMD \(command) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
-                    + "BVAGENT END \(command)\n")
-            session.poll()
-            XCTAssertEqual(session.inputDriver.router.state, .ready)
-        }
-
-        /// The agent's receipt for an ordered text request: Windows inserted all of `text`.
-        func inserted(_ command: String, text: String) throws { try inserted(command, event: .text(text)) }
-
-        /// The agent's receipt for an ordered request: Windows inserted all of `event`.
-        func inserted(_ command: String, event: HvfOrderedInputQueue.Event) throws {
-            let fields = command.split(separator: " "), label = fields.prefix(2).joined(separator: " ")
-            let events = try XCTUnwrap(HvfGuestInputEncoding(event)).insertedEventCount
-            try log("BVAGENT CMD \(label) exit=0\nBVINPUT_INSERTED \(fields[1]) \(events)\nBVAGENT END \(label)\n")
-        }
-
-        func clean() {
-            session.timer?.invalidate()
-            session.timer = nil // a session kept alive (a VM window) polls no more: its run.log watch checks it
-            session.ownedStartNow = { 1000 } // nor reads this rig's clock
-            try? FileManager.default.removeItem(at: root)
-        }
-    }
+    private typealias FakeWindow = HvfAppWindowsRig.FakeWindow
+    private typealias FakeFactory = HvfAppWindowsRig.FakeFactory
+    private typealias Rig = HvfAppWindowsRig.Rig
 
     /// While App Windows is on, a window list is read as soon as run.log grows, not at the session's next poll.
     func testWindowListsAreReadAsRunLogGrows() throws {
@@ -1324,17 +1180,30 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         let vmWindow = try XCTUnwrap(controller.window)
         vmWindow.orderFront(nil)
         let display = controller.state
+        func settle(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
         display.show(.settings)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        settle { vmWindow.attachedSheet != nil && rig.session.openSettingsSheets.count == 1 }
         XCTAssertNotNil(vmWindow.attachedSheet)
 
-        display.toggleAppWindows() // as the mode entering by itself after a wait, through the same showVMWindow(false)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        // Hidden with the sheet still on it, the window kept the sheet and its draft now and then, on a busy Mac.
+        var endedInSight: Bool?
+        let ended = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: vmWindow,
+                                                           queue: nil) { _ in
+            MainActor.assumeIsolated { endedInSight = vmWindow.isVisible }
+        }
+        defer { NotificationCenter.default.removeObserver(ended) }
+        display.toggleAppWindows() // as the mode entering by itself after a wait
+        settle { display.detachedSheet != nil && rig.session.openSettingsSheets.count == 1 }
+        XCTAssertEqual(endedInSight, true, "the sheet closes before the VM window hides")
         XCTAssertFalse(vmWindow.isVisible)
         XCTAssertNil(vmWindow.attachedSheet, "no sheet left on the hidden VM window")
         XCTAssertEqual(display.detachedSheet?.title, "Settings")
+        let window = display.detachedSheet
         display.show(.settings)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(display.detachedSheet === window, "the same window")
         XCTAssertEqual(rig.session.openSettingsSheets.count, 1, "one Settings draft")
         display.closeDetachedSheet()
     }

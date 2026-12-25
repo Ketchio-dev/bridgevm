@@ -291,9 +291,20 @@ impl SavedVmFile {
 }
 
 /// Remove a suspend file for good: after this returns, no crash brings it back.
+/// On an error it is still there. Renamed first, as an unlink can't be undone;
+/// a leftover under the staged name is never resumed and goes at the next start.
 pub fn discard(path: &Path) -> io::Result<()> {
-    remove_if_present(path)?;
-    sync_directory(nonempty_parent(path))
+    let staged = staged_path(path);
+    match fs::rename(path, &staged) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        renamed => renamed?,
+    }
+    if let Err(error) = sync_directory(nonempty_parent(path)) {
+        let _ = fs::rename(&staged, path);
+        return Err(error);
+    }
+    let _ = fs::remove_file(&staged);
+    Ok(())
 }
 
 fn remove_if_present(path: &Path) -> io::Result<()> {

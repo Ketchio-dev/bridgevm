@@ -89,7 +89,7 @@ final class NativeRuntimeStartLedger {
         }
         guard let outcome = ticket.outcome else { return make(.preparing) }
         guard case let .ownedLaunchAccepted(identity) = outcome else {
-            return make(.failed, failure: outcome.failureText ?? "Windows is already running.")
+            return make(.failed, failure: outcome.failureText.map { record.session?.guestText($0) ?? $0 } ?? "The VM is already running.")
         }
         target = .init(token: identity.token.uuidString, processID: identity.processID)
         if record.proof != nil { return make(.started) }

@@ -16,6 +16,7 @@ EXEC_OUTPUT = "synthetic guest output"
 APP_ID = "Fixture.편집기"
 APP_NAME = "편집기"
 GUEST_FILE = r"C:\out\result.txt"
+LINUX_FILE = "/home/me/result.txt"
 
 
 def native(root, args):
@@ -50,7 +51,7 @@ def native(root, args):
     if command == "readiness":
         return dict(schema="bridgevm.app-readiness.v1", id=vm, libraryPath=str(folder), backendKind="hvf-engine",
                     runtimeState="unobserved", engineChecksPerformed=True, launchReady=True, suspendStatePresent=False, launchBlockers=[],
-                    releaseBlockers=[], productLimitations=[], recoveryObservations=[])
+                    releaseBlockers=[], recoveryObservations=[])
 
     state = folder / vm / "state"
     run = json.loads(state.read_text())
@@ -61,7 +62,7 @@ def native(root, args):
         sessions = []
         if run:
             sessions.append(dict(ownership="owned", configurationMatch="same", connectionState="connected",
-                                 guestServiceStarted=True, ownedProcess=dict(processID=pid, token=run["token"])))
+                                 guestServiceStarted=run.get("agent", True), ownedProcess=dict(processID=pid, token=run["token"])))
             if "standardAutomationPaths" in run:
                 sessions[0]["standardAutomationPaths"] = run["standardAutomationPaths"]
             if run.get("paused"):
@@ -157,6 +158,29 @@ class Fixture:
         else:
             print(f"BVAGENT DRAGOUT none {request}", file=log, flush=True)
 
+    def linux(self, command, log):
+        """qemu-guest-agent through the probe (qemu_guest_agent.rs). Scripts are recognised, never run."""
+        _, action, request, _, *fields = command.split()
+        fields = [base64.b64decode(field).decode() for field in fields]
+        if action == "exec" and fields == ["refused"]:
+            answer = f"BVQGA failed {request}: not run: disabled"
+        elif action == "exec":
+            output = EXEC_OUTPUT
+            if "mktemp" in fields[0]:
+                output = "/var/tmp/bridgevm-put.abcdefghij"
+            elif "loginctl" in fields[0]:
+                output = base64.b64encode("/home/me/Desktop/메모 (2).txt".encode()).decode()
+            answer = f"BVAGENT CMD BVQGA {request} exit=0\n| {output}\nBVAGENT END BVQGA {request}"
+        elif action == "put" and "full" not in Path(fields[0]).name:
+            self.received[fields[1]] = Path(fields[0]).read_bytes()
+            answer = f"BVQGA done {request} bytes={Path(fields[0]).stat().st_size}"
+        elif action == "get" and fields[0] == LINUX_FILE:
+            Path(fields[1]).write_text("from Linux")
+            answer = f"BVQGA done {request} bytes=10"
+        else:
+            answer = f"BVQGA failed {request}: No such file or directory"
+        print(answer, file=log, flush=True)
+
     def serve(self, stop):
         with ExitStack() as files:
             channels = []
@@ -196,6 +220,9 @@ class Fixture:
                                 print("BVAGENT re-READY guest", file=log)
                             status = "ERR" if self.focus_outcome == "refused" else "OK"
                             print(f"BVAGENT {command} -> {status} WINRESTORE", file=log, flush=True)
+                            continue
+                        if command.startswith("BVQGA "):
+                            self.linux(command, log)
                             continue
                         label, output = reply(command)
                         code = 0

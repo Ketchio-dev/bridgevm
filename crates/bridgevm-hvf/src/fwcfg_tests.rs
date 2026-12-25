@@ -107,13 +107,10 @@ fn registering_the_same_file_replaces_without_duplicate_directory_entry() {
 #[test]
 fn fixed_items_are_readable_without_file_dir_entries() {
     let mut fw = FwCfg::new();
-    fw.add_item(KEY_KERNEL_SIZE, 4u32.to_le_bytes().to_vec());
-    fw.add_item(KEY_KERNEL_DATA, b"boot".to_vec());
+    fw.add_item(KEY_BOOT_MENU, 1u16.to_le_bytes().to_vec());
 
-    fw.select(KEY_KERNEL_SIZE);
-    assert_eq!(fw.mmio_read(REG_DATA, 4), 4);
-    fw.select(KEY_KERNEL_DATA);
-    assert_eq!(fw.read_data(4), b"boot");
+    fw.select(KEY_BOOT_MENU);
+    assert_eq!(fw.read_data(2), [1, 0]);
 
     fw.select(KEY_FILE_DIR);
     let dir = fw.read_data(fw.file_dir_bytes().len());

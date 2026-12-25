@@ -63,8 +63,9 @@ struct HvfWindowsInstallStatusCard: View {
                 Text("This VM was created without setup drivers. Create a new VM with this ISO, then choose Download Drivers or select your signed Arm64 driver folder and SHA-256 manifest.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                 newVM(installer: installerForNewVM)
-            } else if case .failed = session.stage, let replacement = session.replacement {
+            } else if case let .failed(failure) = session.stage, let replacement = session.replacement {
                 HStack(spacing: 16) {
+                    if !HvfWindowsInstallSession.retryIsUseless(failure) { controls.controlSize(.large) }
                     newVM(installer: replacement == .drivers ? URL(fileURLWithPath: session.plan.request.isoPath) : nil)
                     if replacement == .installer {
                         Link("Download from Microsoft", destination: CreateWindowsInstallFields.windowsISODownload)

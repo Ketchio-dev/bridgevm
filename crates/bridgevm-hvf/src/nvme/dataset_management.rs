@@ -54,7 +54,7 @@
 //!   - READs and other WRITEs are not ordered. A FLUSH covers a Deallocate
 //!     completed before it was submitted, as it does a WRITE: its punches
 //!     returned before the completion was posted. A reset, shutdown, queue
-//!     deletion, export, restore and the disk-full RESUME wait for the punches
+//!     deletion, restore and the disk-full RESUME wait for the punches
 //!     in flight with the other jobs in flight.
 //! - Cost: while no punch is in flight, which is all the time but a punch's
 //!   few ms, a WRITE's fetch only checks that the controller's list of them

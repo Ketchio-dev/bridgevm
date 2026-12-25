@@ -62,6 +62,16 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertNotNil(library.requestWindowsClone(saved))
     }
 
+    /// The ISO deleted while the VM was suspended read as "settings changed", which nobody had.
+    func testARefusedResumeNamesTheMissingFile() {
+        let changed = "BVSUSPEND refused: the VM's settings changed since it was suspended"
+        XCTAssertTrue(HvfSuspend.refusedText(changed, installer: "/absent/ubuntu.iso")
+            .contains("a file that is missing: /absent/ubuntu.iso. Put that file back, or choose Discard Suspended State"))
+        XCTAssertTrue(HvfSuspend.refusedText(changed, installer: "/dev/null").contains("settings changed"))
+        XCTAssertTrue(HvfSuspend.refusedText("BVSUSPEND refused: a file the VM uses is missing: /absent/office.iso")
+            .contains("missing: /absent/office.iso. Put"))
+    }
+
     /// Each of these made the suspended Windows' next start fail with "the VM's settings changed", and the
     /// display driver's own flag could not even be changed back.
     func testChangesToTheMachineWaitForASuspendedWindows() throws {

@@ -33,6 +33,12 @@ extension HvfEngineSession {
         return inputDriver.router.takes(.relativePointer) ? nil : "needs current Guest Tools"
     }
 
+    /// The display Capture Mouse is for: the one whose window is key.
+    var captureView: FBLayerView? {
+        let second = config.usesSecondDisplay ? secondDisplay.frameSource.vmView : nil
+        return second?.windowIsKey() == true ? second : frameSource.vmView
+    }
+
     var holdsPhysicalKeys: Bool { mouseCaptured && inputDriver.router.takes(.physicalKeys) }
 
     /// Presses a captured keyboard's key until its key-up. A repeat, a second Shift or a key over the limit does nothing:
@@ -57,6 +63,7 @@ extension FBLayerView {
     func captureMouse() {
         guard let session, !session.mouseCaptured, session.mouseCaptureUnavailable == nil, crop == nil, guestInputAvailable,
               windowIsKey(), let window, window.makeFirstResponder(self) else { return }
+        commitTextComposition()
         releaseForDragOut() // a button held now goes up at its own place
         session.mouseLook = .zero
         session.mouseCaptured = true
@@ -64,13 +71,16 @@ extension FBLayerView {
         holdMacPointer(CGPoint(x: middle.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - middle.y))
     }
 
-    /// `later`: SwiftUI is tearing the view down and must not see the session change now.
+    /// `later`: SwiftUI is tearing the view down and must not see the session change now, as a release's poll would.
     func releaseMouse(later: Bool = false) {
         guard crop == nil, let session, session.mouseCaptured else { return }
-        releaseForDragOut() // held buttons go up while they still count as captured: without a position
-        session.releaseHeldKeys()
         holdMacPointer(nil)
-        if later { DispatchQueue.main.async { session.mouseCaptured = false } } else { session.mouseCaptured = false }
+        let release = { [self] in
+            releaseForDragOut() // held buttons go up while they still count as captured: without a position
+            session.releaseHeldKeys()
+            session.mouseCaptured = false
+        }
+        if later { DispatchQueue.main.async(execute: release) } else { release() }
     }
 }
 
@@ -94,7 +104,7 @@ private struct HvfMouseCaptureMenuItem: View {
         var body: some View {
             let reason = session.mouseCaptured ? nil : session.mouseCaptureUnavailable
             Button(session.mouseCaptured ? "Release Mouse" : "Capture Mouse" + (reason.map { " (\($0))" } ?? "")) {
-                guard let view = session.frameSource.vmView else { return }
+                guard let view = session.captureView else { return }
                 if session.mouseCaptured { view.releaseMouse() } else { view.captureMouse() }
             }
             .keyboardShortcut(HvfMouseCapture.shortcut)

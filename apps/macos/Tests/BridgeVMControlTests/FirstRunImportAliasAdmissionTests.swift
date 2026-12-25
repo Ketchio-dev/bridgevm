@@ -68,7 +68,7 @@ final class FirstRunImportAliasAdmissionTests: XCTestCase {
         let varsBefore = try Fingerprint(fixture.vars)
         var inputs = fixture.inputs()
         if usingAlias { inputs.diskPath = alias.path }
-        let expected = FirstRunImport.ValidationError.media("The Windows disk is empty.")
+        let expected = FirstRunImport.ValidationError.media("The Windows disk is empty. Choose another disk file.")
         XCTAssertEqual(FirstRunImport.validate(inputs), expected)
         let result = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
             snapshotHelper: HvfMediaImportTestSupport.helper)
@@ -174,7 +174,7 @@ final class FirstRunImportAliasAdmissionTests: XCTestCase {
         let copiedVars = try Fingerprint(layout.varsURL)
         XCTAssertEqual(copiedDisk.hash, diskBefore.hash)
         XCTAssertEqual(copiedVars.hash, varsBefore.hash)
-        XCTAssertEqual(copiedVars.identity.bytes, FirstRunImport.requiredVarsBytes)
+        XCTAssertEqual(copiedVars.identity.bytes, VMLibrary.windowsHVFVarsBytes)
         XCTAssertNotEqual(copiedDisk.identity.inode, diskBefore.identity.inode)
         XCTAssertNotEqual(copiedVars.identity.inode, varsBefore.identity.inode)
 

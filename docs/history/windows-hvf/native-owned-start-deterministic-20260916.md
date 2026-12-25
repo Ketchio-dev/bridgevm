@@ -43,7 +43,7 @@ Restore/reset transfer the reservation into local ownership through the entire
 lifecycle call, so closing the view cannot release in-flight work. Snapshot
 workers revalidate library admission before directory/process effects. Preparing
 and pending cleanup are visible in the app; Start and pre-spawn Stop no longer
-present actions that preparation cannot accept. See the [start contract](../../app-cli-start.md).
+present actions that preparation cannot accept. See the [start contract](../../cli.md).
 
 ## Retained validation, including failures
 

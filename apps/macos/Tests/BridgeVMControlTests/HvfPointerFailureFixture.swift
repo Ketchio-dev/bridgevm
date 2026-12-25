@@ -20,7 +20,7 @@ struct HvfPointerFailureFixture {
 
     @discardableResult
     mutating func poll(lines: [String] = [], ready: Bool = true, binding next: [String]? = nil,
-                       send: Bool = true) -> HvfAcknowledgedInputStream.Update? {
+                       send: Bool = true) -> HvfOrderedInputQueue.Update? {
         var sent: [String] = []
         let update = router.poll(binding: next ?? binding, serviceReady: ready, lines: lines, now: now) {
             sent.append($0); return send

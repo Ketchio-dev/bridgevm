@@ -13,7 +13,7 @@ pub(crate) fn read_u16(mem: &dyn GuestMemoryMut, gpa: u64) -> Option<u16> {
     Some(u16::from_le_bytes(bytes))
 }
 
-impl VirtioMmioBlock {
+impl VirtioBlock {
     pub(crate) fn process_queue(&mut self, mem: &mut dyn GuestMemoryMut) {
         if !self.queue_ready || self.queue_num == 0 || self.queue_desc == 0 {
             return;

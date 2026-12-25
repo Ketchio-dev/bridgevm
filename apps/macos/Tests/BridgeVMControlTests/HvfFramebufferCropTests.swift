@@ -66,8 +66,8 @@ final class HvfFramebufferCropTests: XCTestCase, HvfLegacyPasteFixture {
             HvfGuestCursorPresentation.decide(cursor: cursor, keyWindow: key, pointer: pointer, fit: fit, imageSize: self.image)
         }
         XCTAssertEqual(decide(false, nil).sprite, CGRect(x: 100, y: 100, width: 16, height: 16))
-        XCTAssertTrue(decide(true, CGPoint(x: 10, y: 10)).macCursor)
-        XCTAssertFalse(decide(true, CGPoint(x: 10, y: -10)).macCursor, "above the view: the Mac's arrow")
+        XCTAssertTrue(decide(true, CGPoint(x: 10, y: 10)).pointer == .guestImage)
+        XCTAssertFalse(decide(true, CGPoint(x: 10, y: -10)).pointer == .guestImage, "above the view: the Mac's arrow")
     }
 
     /// The VM window and an app window of one session: one copy of the frame, one surface, two layers.
@@ -196,7 +196,7 @@ final class HvfFramebufferCropTests: XCTestCase, HvfLegacyPasteFixture {
             let cursor = HvfGuestCursorState(serial: 1, visible: true, shapeThisBoot: true, x: 22, y: 30, hotX: 0, hotY: 0,
                                              width: 32, height: 32)
             XCTAssertTrue(HvfGuestCursorPresentation.decide(cursor: cursor, keyWindow: true, pointer: border, fit: fit,
-                                                            imageSize: CGSize(width: 200, height: 100)).macCursor)
+                                                            imageSize: CGSize(width: 200, height: 100)).pointer == .guestImage)
         }
     }
 

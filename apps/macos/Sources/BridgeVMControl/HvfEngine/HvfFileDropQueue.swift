@@ -17,6 +17,12 @@ final class HvfFileDropQueue: ObservableObject {
     /// How long a finished drop's notice stays up.
     var finishedNoticeSeconds: TimeInterval = 8
 
+    /// A Linux VM gets its drops another way (HvfLinuxFileDrop), without progress.
+    var linux = false
+    /// How long Linux's agent may be silent before its copies count as lost.
+    var linuxLostSeconds: TimeInterval = 30
+    private var linuxLost: Task<Void, Never>?
+
     private struct Job {
         let id: String
         let staging: URL
@@ -101,16 +107,30 @@ final class HvfFileDropQueue: ObservableObject {
             : "Nothing to copy. Choose regular files or folders instead of symbolic links or special files.", failed: true))
     }
 
-    func stagingFailed(_ id: String) {
+    func stagingFailed(_ id: String, _ text: String = "Couldn’t prepare the files. Check their permissions and the free space on your Mac.") {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        finish(index, Notice(text: "Couldn’t prepare the files. Check their permissions and the free space on your Mac.", failed: true))
+        finish(index, Notice(text: text, failed: true))
     }
 
     func consume(_ event: BvAgentEvent) {
         guard case let .unknown(raw) = event else { return }
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         if HvfGuestResetRecord.matches(line) {
-            return abandon("Windows restarted before the copy finished. Try again.")
+            return abandon(HvfLinuxGuest.text("Windows restarted before the copy finished. Try again.", linux: linux))
+        }
+        if line == "BVQGA ready" { linuxLost?.cancel() }
+        if line == "BVQGA lost" {
+            linuxLost?.cancel()
+            linuxLost = Task { [weak self, linuxLostSeconds] in
+                try? await Task.sleep(nanoseconds: UInt64(linuxLostSeconds * 1_000_000_000))
+                if !Task.isCancelled { self?.abandon(HvfLinuxFileDrop.unconfirmed) }
+            }
+        }
+        if linux, let ended = HvfLinuxFileDrop.ended(line),
+           let index = jobs.firstIndex(where: { $0.id == ended.id && $0.sent }) {
+            let job = jobs[index]
+            let done = HvfLinuxFileDrop.result(job.id, exit: ended.exit, amount: amount(job.files.total, job.bytes.total))
+            return finish(index, Notice(text: done.text + left(job), failed: done.failed || job.unreadable > 0))
         }
         let fields = line.split(separator: " ").map(String.init)
         guard fields.count >= 4, fields[0] == "BVAGENT", fields[1] == "DROP",
@@ -130,7 +150,7 @@ final class HvfFileDropQueue: ObservableObject {
             show()
         case "done":
             let job = jobs[index]
-            let amount = "\(Self.quantity(job.files.done, "file")), \(Self.size(job.bytes.done))"
+            let amount = amount(job.files.done, job.bytes.done)
             let copied = "Copied to the Windows desktop (\(amount))."
             // DROPAT runs after the copy. A placement error must not suggest copying the files again.
             var done: Notice
@@ -156,10 +176,8 @@ final class HvfFileDropQueue: ObservableObject {
                         : Notice(text: "\(copied) Opened \(Self.quantity(ok, "selected item")).", failed: false)
                 }
             }
-            let skipped = job.skipped > 0 ? " Skipped \(Self.quantity(job.skipped, "unsupported item")) (symbolic links or special files)." : ""
             // Not copied though the user chose them: the notice stays until it is closed.
-            let unreadable = job.unreadable > 0 ? " Skipped \(Self.quantity(job.unreadable, "item")) the Mac isn’t allowed to read." : ""
-            finish(index, Notice(text: done.text + skipped + unreadable, failed: done.failed || job.unreadable > 0))
+            finish(index, Notice(text: done.text + left(job), failed: done.failed || job.unreadable > 0))
         case "failed":
             let job = jobs[index]
             let reason = fields.count > 4 ? fields[4] : ""
@@ -168,6 +186,15 @@ final class HvfFileDropQueue: ObservableObject {
         default:
             break
         }
+    }
+
+    private func amount(_ files: Int, _ bytes: Int64) -> String {
+        "\(Self.quantity(files, "file")), \(Self.size(bytes))"
+    }
+
+    private func left(_ job: Job) -> String {
+        (job.skipped > 0 ? " Skipped \(Self.quantity(job.skipped, "unsupported item")) (symbolic links or special files)." : "")
+            + (job.unreadable > 0 ? " Skipped \(Self.quantity(job.unreadable, "item")) the Mac isn’t allowed to read." : "")
     }
 
     /// The VM stopped: nothing is in flight any more, and no notice outlives the run.
@@ -277,6 +304,8 @@ final class HvfFileDropQueue: ObservableObject {
             text = "The copy starts when Windows is ready…"
         } else if !job.sent {
             text = "Preparing to copy…"
+        } else if linux {
+            text = "Copying to Linux · \(amount(job.files.total, job.bytes.total))…"
         } else if !job.started {
             text = "Starting the copy to Windows…"
         } else {

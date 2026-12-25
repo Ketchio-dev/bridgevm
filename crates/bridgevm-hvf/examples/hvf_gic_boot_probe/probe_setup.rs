@@ -13,6 +13,10 @@ pub(crate) unsafe fn prepare_platform(
         HV_MEMORY_READ | HV_MEMORY_EXEC,
     );
     let mut platform = VirtPlatform::new_with_config_and_tpm_backend(config.platform_cfg, tpm_backend);
+    if config.qemu_guest_agent {
+        platform.use_qemu_guest_agent_port();
+        platform.add_wake_button(config.smp_cpus);
+    }
     // Straight into the flash bank: a separate 64 MiB buffer stays resident after it is freed.
     read_file_into(&media.flash_vars.path, platform.flash_vars_mut())
         .unwrap_or_else(|e| panic!("read UEFI vars {}: {e}", media.flash_vars.path.display()));
@@ -33,17 +37,6 @@ pub(crate) unsafe fn prepare_platform(
         }
     }
     hda_capture_setup::install_hda_capture(&mut platform, devices.hda_present);
-    if devices.ramfb_present {
-        println!("ramfb fw_cfg: enabled");
-    } else {
-        println!("ramfb fw_cfg: disabled");
-    }
-    if !devices.xhci_present {
-        println!("qemu-xhci: disabled by BRIDGEVM_DISABLE_XHCI");
-    }
-    if !devices.virtio_boot_media_present {
-        println!("virtio installer ISO PCI slot: absent (no installer ISO)");
-    }
     let interval = Duration::from_millis(XHCI_REPORT_INTERVAL_DEFAULT_MS);
     platform.set_xhci_report_interval(interval);
     // Only named keys need the wider gap; pointer reports follow host events.

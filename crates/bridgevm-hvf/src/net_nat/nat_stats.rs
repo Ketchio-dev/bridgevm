@@ -13,15 +13,6 @@ pub struct NatStats {
     pub tcp_segments: u64,
     pub udp_datagrams: u64,
     pub other: u64,
-    pub arp_replies: u64,
-    pub dhcp_offers: u64,
-    pub dhcp_acks: u64,
-    pub dns_replies: u64,
-    pub icmp_replies: u64,
-    pub icmp_forwarded: u64,
-    pub icmp_external_replies: u64,
-    pub tcp_segments_out: u64,
-    pub udp_datagrams_out: u64,
     pub dhcp_lease_ip: Ipv4Addr,
     pub tcp_flow_count: usize,
     pub udp_flow_count: usize,
@@ -41,8 +32,6 @@ pub struct NatStats {
     /// Host-to-guest segments resent after a retransmission timeout.
     pub tcp_timeout_retransmits: u64,
     pub tcp_zero_window_probes: u64,
-    /// Polls where a flow's host data waited for room in the guest's window.
-    pub tcp_window_full: u64,
     /// Socket sweeps skipped while a full RX ring of frames waited.
     pub sweeps_deferred: u64,
     /// Times guest DNS moved to another host nameserver (resolv.conf changed).
@@ -58,6 +47,6 @@ pub struct NatStats {
     /// Resets sent to the guest because the NAT dropped the flow: idle past
     /// its limit, or the oldest when the flow table was full.
     pub rst_evicted: u64,
-    /// Guest TCP segments that matched no flow, dropped without a reset.
-    pub tcp_noflow_drops: u64,
+    /// Resets sent for guest TCP segments that matched no flow.
+    pub rst_noflow: u64,
 }

@@ -43,7 +43,7 @@ newer.
 
 An interrupted replacement export can preserve both complete copies and ask for a
 new output name. A legacy VM moved before storage-identity migration can need its
-original location for recovery. [Snapshot recovery instructions](docs/app-cli-snapshot.md)
+original location for recovery. [Snapshot recovery instructions](docs/cli.md#recover-a-moved-vm-with-older-snapshots)
 
 ## Current development focus
 

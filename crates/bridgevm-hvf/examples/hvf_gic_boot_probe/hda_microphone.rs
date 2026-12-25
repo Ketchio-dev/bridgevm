@@ -14,9 +14,10 @@
 //! again. A ring above HIGH_WATER_BYTES drops its oldest audio down to the
 //! prime level, which bounds the delay when the Mac's input clock runs ahead;
 //! a full ring drops new input. A new capture stream starts from an empty ring,
-//! and so does the guest's first read after a pause closed the queue.
+//! and so does the guest's first read after a pause.
 //! A queue that cannot open queues one line, printed by the next guest read so
-//! it comes before the final report, and the guest records silence.
+//! it comes before the final report. The guest records silence, and the queue is
+//! tried again every STALL while it does.
 //!
 //! When the Mac's default input changes (AirPods connect, say), the supervisor
 //! closes the queue, its callbacks ended, and while the guest captures opens a
@@ -30,16 +31,16 @@
 
 use super::hda_audio_queue::{
     AudioQueue, AudioQueueBuffer, AudioQueueEnqueueBuffer, AudioStreamBasicDescription,
-    DefaultDeviceListener, QueueContext, BITS_PER_CHANNEL, CHANNELS, DEFAULT_INPUT, FRAME_BYTES,
-    SAMPLE_RATE,
+    DefaultDeviceListener, DeviceChanged, QueueContext, BITS_PER_CHANNEL, CHANNELS, DEFAULT_INPUT,
+    FRAME_BYTES, SAMPLE_RATE,
 };
 use super::hda_coreaudio_atomic_ring::AtomicPcmRing;
 use bridgevm_hvf::hda::HdaPcmSource;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
-use std::thread::{self, JoinHandle, Thread};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const BYTES_PER_MS: usize = 48 * FRAME_BYTES;
@@ -48,7 +49,11 @@ const PRIME_BYTES: usize = 30 * BYTES_PER_MS;
 const HIGH_WATER_BYTES: usize = 120 * BYTES_PER_MS;
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(1);
 /// An input queue delivers a buffer every 10 ms; this long without one means it stopped.
+/// Also the time between tries to open one.
 const STALL: Duration = Duration::from_secs(2);
+/// 100 ms: CoreAudio drops input while no buffer is free, so a callback thread
+/// that a busy Mac holds up must not run out. They add no delay.
+const BUFFERS: usize = 10;
 
 /// A started input queue; dropping it stops and disposes the queue.
 pub(crate) type RunningInput = Box<dyn Send>;
@@ -86,6 +91,7 @@ pub(crate) fn open_default_input(ring: Arc<CaptureRing>) -> Result<RunningInput,
                     queue,
                 )
             },
+            BUFFERS,
             |_| {},
         )
     }?;
@@ -135,27 +141,9 @@ struct Control {
     capturing: AtomicBool,
     /// The Mac's default input changed since the supervisor last looked.
     input_changed: AtomicBool,
-    /// The queue closed while the VM was paused: the ring holds audio from the pause.
+    /// The VM was paused while its guest recorded: the ring may hold audio from the pause.
     paused_audio: AtomicBool,
     shutdown: AtomicBool,
-}
-
-/// What the default-input listener calls on the HAL's thread. Once the source
-/// is gone it does nothing.
-struct InputChanges {
-    control: Weak<Control>,
-    supervisor: Thread,
-}
-
-impl InputChanges {
-    /// Set the flag and wake the supervisor, which moves an active capture to
-    /// the new default input.
-    fn note_default_input_changed(&self) {
-        if let Some(control) = self.control.upgrade() {
-            control.input_changed.store(true, Ordering::Release);
-            self.supervisor.unpark();
-        }
-    }
 }
 
 pub(crate) struct MicrophoneSource {
@@ -204,23 +192,26 @@ impl MicrophoneSource {
 
     /// Follow the Mac's default input while this source lives. Only the
     /// production open path (hda_capture_setup.rs) listens; tests call
-    /// `note_default_input_changed` themselves.
+    /// `input_changed` themselves.
     pub(crate) fn follow_default_input(&mut self) -> Result<(), String> {
-        let changes = self.input_changes();
-        let changed = Box::new(move || changes.note_default_input_changed());
-        self.listener = Some(DefaultDeviceListener::add(DEFAULT_INPUT, changed)?);
+        self.listener = Some(DefaultDeviceListener::add(
+            DEFAULT_INPUT,
+            self.input_changed(),
+        )?);
         Ok(())
     }
 
-    fn input_changes(&self) -> InputChanges {
-        let supervisor = self
-            .supervisor
-            .as_ref()
-            .expect("the supervisor runs until drop");
-        InputChanges {
-            control: Arc::downgrade(&self.control),
-            supervisor: supervisor.thread().clone(),
-        }
+    /// What the listener calls on the HAL's thread: the supervisor moves an active
+    /// capture to the new default input. Once the source is gone it does nothing.
+    fn input_changed(&self) -> DeviceChanged {
+        let control = Arc::downgrade(&self.control);
+        let supervisor = self.supervisor.as_ref().map(|it| it.thread().clone());
+        Box::new(move || {
+            if let (Some(control), Some(supervisor)) = (control.upgrade(), &supervisor) {
+                control.input_changed.store(true, Ordering::Release);
+                supervisor.unpark();
+            }
+        })
     }
 
     fn wake_supervisor(&self) {
@@ -338,7 +329,7 @@ fn supervise(
 ) {
     let mut input: Option<RunningInput> = None;
     let mut watch = StallWatch::new(ring);
-    let mut tried = false; // this capture stream already tried to open a queue
+    let mut failed_at: Option<Instant> = None; // the last try to open, if it failed
     let mut reported = false;
     let mut stall_reported = false;
     let mut idle_since: Option<Instant> = None;
@@ -349,7 +340,7 @@ fn supervise(
             // `reported` stays: a new input that opens says so, which clears the app's notice.
             input = None;
             idle_since = None;
-            tried = false;
+            failed_at = None;
         }
         // A paused VM captures nothing, so it lets go of the Mac microphone like an idle guest
         // (the orange indicator goes off); the capture opens again on resume. Nothing wakes this
@@ -360,7 +351,6 @@ fn supervise(
             if input.is_some() && watch.stalled(ring, stall) {
                 // Dropping the stopped queue ends its callbacks before a new one opens.
                 input = None;
-                tried = false;
                 if !std::mem::replace(&mut stall_reported, true) {
                     notices.lock().unwrap().push(
                         "HDA capture: the Mac microphone stopped delivering audio; \
@@ -369,7 +359,8 @@ fn supervise(
                     );
                 }
             }
-            if input.is_none() && !std::mem::replace(&mut tried, true) {
+            if input.is_none() && failed_at.is_none_or(|at| at.elapsed() >= stall) {
+                failed_at = None;
                 match open(Arc::clone(ring)) {
                     Ok(running) => {
                         input = Some(running);
@@ -382,20 +373,26 @@ fn supervise(
                                 .push("HDA capture: the Mac microphone is on again".into());
                         }
                     }
-                    Err(error) if !std::mem::replace(&mut reported, true) => {
-                        // The app shows a notice for this line's start (HvfAudioNotice.microphoneOffPrefix).
-                        notices.lock().unwrap().push(format!(
-                            "HDA capture: the Mac microphone did not start ({error}); \
-                             the guest microphone records silence"
-                        ));
+                    Err(error) => {
+                        failed_at = Some(Instant::now());
+                        if !std::mem::replace(&mut reported, true) {
+                            // The app shows a notice for this line's start (HvfAudioNotice.microphoneOffPrefix).
+                            notices.lock().unwrap().push(format!(
+                                "HDA capture: the Mac microphone did not start ({error}); \
+                                 the guest microphone records silence until it does"
+                            ));
+                        }
                     }
-                    Err(_) => {}
                 }
             }
             thread::park_timeout(PAUSE_POLL.min(stall));
             continue;
         }
-        tried = false;
+        failed_at = None;
+        if wanted {
+            // Paused: the guest's next read drops what the queue records until it closes.
+            control.paused_audio.store(true, Ordering::Release);
+        }
         if input.is_none() {
             if wanted {
                 thread::park_timeout(PAUSE_POLL);
@@ -410,11 +407,6 @@ fn supervise(
             _ => {
                 input = None;
                 idle_since = None;
-                if wanted {
-                    // Closed by the pause, its callbacks ended: Windows' next read drops what it
-                    // recorded during the pause.
-                    control.paused_audio.store(true, Ordering::Release);
-                }
             }
         }
     }

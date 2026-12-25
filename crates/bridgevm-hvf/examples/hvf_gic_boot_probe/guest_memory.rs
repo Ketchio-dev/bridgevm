@@ -58,9 +58,8 @@ fn reset_gpu_bar2_store(
         tcr_el1: read_system_register(HV_SYS_REG_TCR_EL1)?,
         ttbr0_el1: read_system_register(HV_SYS_REG_TTBR0_EL1)?,
         ttbr1_el1: read_system_register(HV_SYS_REG_TTBR1_EL1)?,
-        mair_el1: read_system_register(HV_SYS_REG_MAIR_EL1)?,
     };
-    let translate = |va| Some(stage1::translate(mem, &stage1, va).ok()?.ipa);
+    let translate = |va| stage1::translate(mem, &stage1, va);
     if stage1.sctlr_el1 & 1 == 0
         || translate(fault.virtual_address) != Some(fault.physical_address)
     {

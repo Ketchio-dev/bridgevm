@@ -14,7 +14,7 @@
 //!
 //! Optional installer ISO media, on PCI:
 //!   BRIDGEVM_INSTALLER_ISO=/path/to/windows.iso ...
-//!   BRIDGEVM_XHCI_SETUP_INPUT_ACTIONS='win+r,text:notepad,enter' BRIDGEVM_XHCI_SETUP_INPUT2_ACTIONS='text:g021keys' BRIDGEVM_XHCI_SETUP_INPUT_SERIAL_MARKER='BdsDxe: starting Boot0003' ... # queue guarded setup input actions
+//!   BRIDGEVM_XHCI_SETUP_INPUT_ACTIONS='win+r,text:notepad,enter' BRIDGEVM_XHCI_SETUP_INPUT_SERIAL_MARKER='BdsDxe: starting Boot0003' ... # queue guarded setup input actions
 //!   BRIDGEVM_RAMFB_SAMPLE_MS=1000,5000,15000 ...       # symmetric elapsed RAMFB checkpoints for no-input/setup-input probes
 //!   BRIDGEVM_VIRTIO_CONSOLE=1 BRIDGEVM_VIRTIO_CONSOLE_TEST=1 BRIDGEVM_VIRTIO_CONSOLE_CMDS='whoami|ver' BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS=180000 ... # drive bvagent.ps1 over virtio-console
 //!   BRIDGEVM_HDA=1 BRIDGEVM_HDA_COREAUDIO=1 ...       # play guest HDA PCM on Mac speakers
@@ -46,9 +46,7 @@ use std::{process::ExitCode, ptr::null_mut};
 use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::machine;
-use bridgevm_hvf::media::{
-    read_file_into, MediaWrite, MediaWriteKind, VirtBootMediaConfig, WritableMedia,
-};
+use bridgevm_hvf::media::{read_file_into, VirtBootMediaConfig, WritableMedia};
 use bridgevm_hvf::mmio_data_abort::DataAbort;
 use bridgevm_hvf::msix::MsixMessage;
 use bridgevm_hvf::net_nat::NatStats;
@@ -162,18 +160,6 @@ mod open_file_limit;
 mod platform_lock_holds;
 use platform_lock_holds::lock_platform;
 use platform_lock_holds::HoldSite;
-
-fn probe_exit_code(failed: bool, recreate: bool) -> ExitCode {
-    if failed {
-        ExitCode::FAILURE
-    } else if recreate {
-        // The supervisor contract: 42 = the guest requested SYSTEM_RESET
-        // and this process ended cleanly for recreation, storage synced.
-        ExitCode::from(RESET_EXIT_CODE)
-    } else {
-        ExitCode::SUCCESS
-    }
-}
 
 fn main() -> ExitCode {
     open_file_limit::raise();

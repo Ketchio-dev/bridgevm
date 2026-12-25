@@ -85,6 +85,10 @@ mod pointer_cleanup_order_tests;
 mod print_jobs;
 #[path = "agent_console/protocol.rs"]
 mod protocol;
+#[path = "agent_console/qemu_guest_agent.rs"]
+mod qemu_guest_agent;
+#[path = "agent_console/qemu_guest_copy.rs"]
+mod qemu_guest_copy;
 #[path = "agent_console/resident_service.rs"]
 mod resident_service;
 #[path = "agent_console/service_queue.rs"]
@@ -126,6 +130,7 @@ use print_jobs::*;
 use protocol::*;
 pub use desktop_scale::{request_desktop_scale, DESKTOP_SCALES};
 pub use desktop_switch::request_desktop_mode;
+pub use qemu_guest_agent::{QemuGuestAgent, LINUX_ANSWERED};
 pub use service_thread::ServiceThread;
 pub use service_wake::ServiceWake;
 use share::*;

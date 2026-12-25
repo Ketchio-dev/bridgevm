@@ -601,6 +601,10 @@ impl AgentConsoleHarness {
             }
             return;
         }
+        if let Some(line) = super::guest_link::pointer_line(line) {
+            println!("{line}");
+            return;
+        }
         // A Windows link for the Mac browser (guest_link.rs), a finished print job
         // (print_jobs.rs) and a window change (window_protocol.rs), written like CLIPCHANGED.
         if self.guest_link(line) || self.print_job_announced(line) || self.windows_changed(line) {

@@ -6,6 +6,7 @@ import Foundation
 /// later from the VM detail panel. Persisted as metadata/hvf-install.json so
 /// an interrupted install can be retried after an app relaunch.
 struct HvfWindowsInstallRequest: Codable, Equatable, Sendable {
+    static let unfinished = "Windows isn’t installed on this VM yet. Open the VM in BridgeVM and finish the installation, then start it."
     var isoPath: String
     var isoSHA256: String? = nil
     var diskGiB: Int
@@ -141,7 +142,7 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
     private var isoRecoveryHint: String {
         let relativePath = WindowsHVFProductPolicy.installerISO
         let location = request.isoPath == bundlePath + "/" + relativePath ? "\(relativePath) in the VM’s folder" : "its original location"
-        return "Restore the ISO used to create this VM to \(location), then retry."
+        return "Create a new VM with the Windows 11 Arm ISO, or restore this VM’s ISO to \(location) and choose Try Again."
     }
 
     func validationError() -> String? {
@@ -150,17 +151,17 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         }
         let fm = FileManager.default
         guard fm.isReadableFile(atPath: request.isoPath) else {
-            return "BridgeVM can’t read the Windows installation ISO. \(isoRecoveryHint)"
+            return "\(Self.isoUnreadable) \(isoRecoveryHint)"
         }
         if let sealed = request.isoSHA256, HvfWindowsInstallCacheIdentity.sha256File(request.isoPath) != sealed {
-            return "The Windows installation ISO has changed since this VM was created. \(isoRecoveryHint)"
+            return "\(Self.isoChanged) \(isoRecoveryHint)"
         }
         let requiredResources = Self.installResourcePaths
         if let missing = requiredResources.first(where: {
             !fm.isReadableFile(atPath: repoRoot.appendingPathComponent($0).path)
         }) {
             NSLog("Windows installation resource missing: %@", missing)
-            return Self.missingInstallResource
+            return WindowsFileFailureFeedback.reinstall
         }
         if let error = Self.diskSizeError(request.diskGiB) { return error }
         let expectedPayloadDirectory = "\(bundlePath)/metadata/windows-guest-payload"
@@ -172,9 +173,9 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         let payload = HvfWindowsGuestPayloadIdentity.inspect(
             payloadDirectory: request.guestPayloadDirectory,
             manifestPath: request.guestPayloadManifest)
-        if let error = payload.error { return error }
-        guard payload.digest == sealedGuestPayloadIdentity else {
-            return "The Windows driver files or their manifest have changed since this VM was created. Restore the original files and retry."
+        guard payload.error == nil, payload.digest == sealedGuestPayloadIdentity else {
+            NSLog("Windows setup drivers changed: %@", payload.error ?? "different files")
+            return Self.setupFilesChanged
         }
         if request.unattendedPath != nil || request.unattendedIdentity != nil {
             let expected = "\(bundlePath)/metadata/windows-install-unattend.xml"
@@ -182,18 +183,21 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
                   request.unattendedIdentity == sealedUnattendedIdentity,
                   HvfWindowsInstallCacheIdentity.sha256File(expected)
                     == sealedUnattendedIdentity else {
-                return "The unattended setup file is missing from its saved location or has changed. Restore the original file and retry."
+                return Self.setupFilesChanged
             }
         }
         guard wimlibPath != nil, catalogVerifierPath != nil else {
-            return "Reinstall BridgeVM to restore a missing installation tool."
+            return WindowsFileFailureFeedback.reinstall
         }
         return nil
     }
 }
 
 extension HvfWindowsInstallPlan {
-    static let missingInstallResource = "BridgeVM is missing a file it needs to install Windows. Reinstall BridgeVM, then try again."
+    static let isoUnreadable = "BridgeVM can’t read this VM’s Windows ISO."
+    static let isoChanged = "This VM’s Windows ISO has changed since the VM was created."
+    /// The drivers and setup answers sealed into the VM; the user has no original to put back.
+    static let setupFilesChanged = "This VM’s setup files are missing or have changed. Create a new VM with the same ISO."
     static let unrepresentableDiskSizeMessage = "The requested Windows disk size exceeds the supported file size."
 
     /// FileHandle truncation ultimately uses signed off_t, not the full UInt64 range.

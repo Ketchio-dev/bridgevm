@@ -12,19 +12,18 @@ const DRAG_HOLD_REPORTS: usize = 25;
 const DRAG_STEPS: i32 = 8;
 const DRAG_STEP_REPORTS: usize = 5;
 
-/// Pointer actions separated by commas or blanks. `live` input.ctl lines also
-/// take the Linux launcher's gestures. The error is the reason its reader reports.
+/// An input.ctl line's pointer actions, separated by commas or blanks. A Linux VM
+/// also takes its launcher's gestures. The error is the reason its reader reports.
 pub(crate) fn parse_pointer_input_actions(
     value: &str,
-    live: bool,
 ) -> Result<Vec<PointerInputAction>, &'static str> {
     if value.len() > MAX_BYTES {
         return Err("too_long");
     }
     let trimmed = value.trim();
-    // The Linux launcher's physical input extensions apply only to live commands.
-    // Each is a whole line, never part of a coalescible move or a boot sequence.
-    if live && crate::env_flag("BRIDGEVM_LINUX_KEYBOARD") {
+    // The Linux launcher's physical input extensions. Each is a whole line, never
+    // part of a coalescible move.
+    if crate::env_flag("BRIDGEVM_LINUX_KEYBOARD") {
         if let Some(position) = trimmed.strip_prefix("middle-press:") {
             return Ok(vec![PointerInputAction::Press {
                 position: parse_position(position)?,

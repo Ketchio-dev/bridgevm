@@ -40,6 +40,10 @@ impl<B: NetBackend> VirtioPciNet<B> {
         self.net.stats()
     }
 
+    pub fn set_link(&mut self, up: bool) {
+        self.net.set_link(up);
+    }
+
     pub fn interrupt_line_level(&self) -> bool {
         self.net.interrupt_line_level()
     }

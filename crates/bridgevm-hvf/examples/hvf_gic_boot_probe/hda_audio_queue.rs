@@ -15,7 +15,6 @@ pub(super) const BITS_PER_CHANNEL: u8 = 16;
 pub(super) const FRAME_BYTES: usize = 4;
 /// 10 ms.
 pub(super) const BUFFER_BYTES: usize = 480 * FRAME_BYTES;
-const BUFFERS: usize = 3;
 
 const QUEUE_PROPERTY_IS_RUNNING: u32 = u32::from_be_bytes(*b"aqrn");
 
@@ -95,11 +94,12 @@ pub(super) struct AudioQueue<T> {
 unsafe impl<T: Send + Sync> Send for AudioQueue<T> {}
 
 impl<T> AudioQueue<T> {
-    /// A stopped queue with its buffers enqueued. `create` calls AudioQueueNewOutput
+    /// A stopped queue with `buffers` of BUFFER_BYTES enqueued. `create` calls AudioQueueNewOutput
     /// or AudioQueueNewInput with this format, user data and place for the queue.
     pub(super) unsafe fn new(
         shared: T,
         create: impl FnOnce(*const AudioStreamBasicDescription, *mut c_void, *mut *mut c_void) -> i32,
+        buffers: usize,
         prepare: impl Fn(&mut AudioQueueBuffer),
     ) -> Result<Self, String> {
         let context = Box::into_raw(Box::new(QueueContext {
@@ -114,7 +114,7 @@ impl<T> AudioQueue<T> {
         }
         // From here a failure drops `this`, which disposes the queue.
         let this = Self { queue, context };
-        for _ in 0..BUFFERS {
+        for _ in 0..buffers {
             let mut buffer = ptr::null_mut();
             let status = AudioQueueAllocateBuffer(queue, BUFFER_BYTES as u32, &mut buffer);
             if status != 0 {

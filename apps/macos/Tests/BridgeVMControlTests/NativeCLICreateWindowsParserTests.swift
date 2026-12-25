@@ -74,7 +74,7 @@ final class NativeCLICreateWindowsParserTests: XCTestCase {
     func testHelpDoesNotReadMediaOrCreateTheLibrary() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let library = root.appendingPathComponent("absent-library")
-        let parsed = try NativeCLICreateWindowsParser.parse(
+        let parsed = try NativeCLIOptions.parse(
             arguments: ["--library", library.path, "create-windows", "--help"], defaultLibrary: root)
         XCTAssertTrue(parsed.showHelp)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))

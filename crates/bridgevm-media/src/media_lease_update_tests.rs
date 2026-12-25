@@ -60,7 +60,6 @@ fn partial_update_failure_preserves_prior_locks_and_releases_additions() {
         let root = os::private_root(uid).unwrap();
         let blocker = MediaLease {
             files: BTreeMap::from([(blocked.clone(), lock_key(&root, &blocked, uid).unwrap())]),
-            pinned: BTreeSet::new(),
         };
         let result = if extend {
             lease.extend([first.as_path(), second.as_path()])
@@ -102,7 +101,5 @@ fn replacement_unlocks_removed_keys_even_with_duplicate_descriptors() {
     MediaLease::acquire([new.as_path()]).unwrap();
 }
 
-#[path = "media_lease_pin_tests.rs"]
-mod pin;
 #[path = "media_lease_rebind_tests.rs"]
 mod rebind;

@@ -74,7 +74,7 @@ final class FirstRunImportTests: XCTestCase {
         let inputs = FirstRunImport.Inputs(
             displayName: "W", diskPath: "/no/such/disk.raw", varsPath: "/y",
             vtpmStateDir: nil, memMiB: 6144, cpuCount: 4)
-        XCTAssertEqual(FirstRunImport.validate(inputs), .media("Choose a readable disk file with Windows installed."))
+        XCTAssertEqual(FirstRunImport.validate(inputs), .media("Choose a readable disk file with Windows installed. If it’s on another drive, check that the drive is connected."))
     }
 
     func testDirectoryAsDiskRejected() throws {
@@ -84,7 +84,7 @@ final class FirstRunImportTests: XCTestCase {
         let inputs = FirstRunImport.Inputs(
             displayName: "W", diskPath: root.path, varsPath: "/y",
             vtpmStateDir: nil, memMiB: 6144, cpuCount: 4)
-        XCTAssertEqual(FirstRunImport.validate(inputs), .media("Choose a readable disk file with Windows installed."))
+        XCTAssertEqual(FirstRunImport.validate(inputs), .media("Choose a readable disk file with Windows installed. If it’s on another drive, check that the drive is connected."))
     }
 
     func testEmptyDiskRejected() throws {
@@ -96,7 +96,7 @@ final class FirstRunImportTests: XCTestCase {
         let inputs = FirstRunImport.Inputs(
             displayName: "W", diskPath: disk.path, varsPath: "/y",
             vtpmStateDir: nil, memMiB: 6144, cpuCount: 4)
-        XCTAssertEqual(FirstRunImport.validate(inputs), .media("The Windows disk is empty."))
+        XCTAssertEqual(FirstRunImport.validate(inputs), .media("The Windows disk is empty. Choose another disk file."))
     }
 
     func testWrongVarsSizeRejected() throws {

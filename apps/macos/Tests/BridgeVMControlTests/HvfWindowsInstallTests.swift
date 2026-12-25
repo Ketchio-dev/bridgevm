@@ -97,7 +97,7 @@ final class HvfWindowsInstallTests: XCTestCase {
         let plan = try makePlan(slug: "missing-resource")
         XCTAssertEqual(
             plan.validationError(),
-            "BridgeVM is missing a file it needs to install Windows. Reinstall BridgeVM, then try again.")
+            WindowsFileFailureFeedback.reinstall)
     }
 
     func testValidationRejectsMissingIsoAndDriverPackage() throws {

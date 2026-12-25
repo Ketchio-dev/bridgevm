@@ -16,7 +16,7 @@ final class HvfCurrentGenerationImportTests: XCTestCase {
             try Data("disk-old".utf8).write(to: disk)
             try Data("vars-old".utf8).write(to: vars)
             let handle = try FileHandle(forWritingTo: vars)
-            try handle.truncate(atOffset: FirstRunImport.requiredVarsBytes)
+            try handle.truncate(atOffset: VMLibrary.windowsHVFVarsBytes)
             try handle.close()
         }
 

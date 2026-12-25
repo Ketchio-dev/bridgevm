@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Developer CLI for the installed app and its own-HVF guest agent (stdlib only)."""
+"""Control a BridgeVM VM from the terminal: start it, look at it, act, copy files, stop it."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -23,15 +24,18 @@ from unicodedata import normalize
 import uuid
 
 from vmctl_frame import CropError, NoChange, capture, dimensions
-from vmctl_windows import ControlError, focus_window, guest_restarted, parse_controls, window_bounds, window_target, windows
+
+
+class ControlError(Exception):
+    """A sentence for the user. With --json never include raw input, paths or subprocess output."""
 
 
 # Passed through as they are: the native CLI has its own options, checks and exit codes.
-NATIVE_COMMANDS = ("doctor", "list", "inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
-                   "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution", "set-command-key",
-                   "set-network", "set-durable-disk-writes", "set-auto-start", "set-retina", "set-hardware-cursor")
+NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
+                   "start", "pause", "resume", "suspend", "stop", "set", "install", "install-cancel",
+                   "snapshot-create", "snapshot-restore", "snapshot-export", "create-windows")
 OPERATION_ERRORS = (ControlError, OSError, ValueError, LookupError)
-RUN_CHANGED = "VM run changed. Check its status, and take a new screenshot before sending pixel input."
+RUN_CHANGED = "The VM was stopped or started again since then. Check its status and take a new screenshot first."
 # The guest may still act on these after an error, so none is ever repeated.
 UNCERTAIN = {
     "launch-app": "Could not confirm the launch request. Check Windows before retrying.",
@@ -41,7 +45,7 @@ UNCERTAIN = {
     "pointer": "Windows may still hold the left button down. Check Windows before sending anything else; a click there "
                "releases it. The drag was not replayed.",
     "set-field": "The text was sent once, but the app hasn't confirmed it. Check the field. It was not repeated.",
-    "put-file": "Copy not confirmed. The file may still arrive; check the Windows desktop before copying it again.",
+    "put-file": "Copy not confirmed. The file may still arrive; check the desktop in the VM before copying it again.",
 }
 
 
@@ -78,7 +82,7 @@ def owned_session(options, timeout):
                     if s["ownership"] == "owned" and s.get("configurationMatch") == "same"), None)
     if session is None:
         raise ControlError(f"{options.vm} isn't running in BridgeVM, or runs with settings changed since "
-                           f"it started. Start it with: vmctl.py start {options.vm}")
+                           "it started. Start it, or shut it down and start it again.")
     process = session["ownedProcess"]
     # An exited runner may still be marked owned during teardown.
     if session.get("pendingStart") or (session.get("lastOwnedExit") or {}).get("process") == process:
@@ -95,6 +99,15 @@ def guest_ready(session):
     return session.get("connectionState") == "connected" and session.get("guestServiceStarted") is not False
 
 
+NO_LINUX_AGENT = ("If this repeats, install the qemu-guest-agent package in Linux and restart Linux. "
+                  "A VM suspended by an older BridgeVM gets the agent's port at its next restart.")
+
+
+def linux_agent_ready(session):
+    guest_ready(session)  # Says when the VM is paused or being suspended.
+    return session.get("guestServiceStarted") is True
+
+
 def saved_record(options, timeout):
     record, = query(options, "inspect", timeout)["records"]
     return record
@@ -102,8 +115,7 @@ def saved_record(options, timeout):
 
 def wait_guest(options):
     deadline = time.monotonic() + options.timeout
-    if saved_record(options, options.timeout).get("guestOS") == "linux":
-        raise ControlError("A Linux VM has no Guest Tools to wait for. Take a screenshot to see whether Linux is ready.")
+    linux = saved_record(options, options.timeout).get("guestOS") == "linux"
     identity = None
     while (remaining := deadline - time.monotonic()) > 0:
         current, session = owned_session(options, remaining)
@@ -112,13 +124,30 @@ def wait_guest(options):
             raise ControlError(RUN_CHANGED)
         if session.get("connectionState") not in ("booting", "connected"):
             raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
-        if guest_ready(session):
+        if linux:
+            if linux_agent_ready(session):
+                return report(options, 0, output="qemu-guest-agent answers in Linux.")
+        elif guest_ready(session):
             if "guestServiceStarted" not in session:
                 raise ControlError("This app doesn't report Guest Tools service startup. Update BridgeVM to use wait-guest.")
             return report(options, 0, output="Guest Tools command service started.")
         time.sleep(min(0.5, remaining))
+    if linux:
+        raise ControlError("qemu-guest-agent hasn't answered yet. Linux may still be starting: it is safe to wait again. " + NO_LINUX_AGENT)
     raise ControlError("Guest Tools hasn't started yet. Windows may still be starting: it is safe to wait again. "
                        "If this repeats, check Windows in BridgeVM.")
+
+
+# Match HvfWindowInventoryRequest and HvfGuestResetRecord, including a reboot in the same process.
+_RESET = re.compile(rb"PSCI SYSTEM_RESET: reboot [0-9]+/[0-9]+|"
+                    rb"stop: PSCI 0x84000009 (?:exiting for process recreation \(exit 42\)|max reboot count [0-9]+ reached)")
+
+
+def guest_restarted(line: bytes) -> bool:
+    """Check one run.log line with its CR/LF terminator removed."""
+    return (line in (b"BVAGENT READY", b"BVAGENT re-READY")
+            or line.startswith((b"BVAGENT READY ", b"BVAGENT re-READY ", b"BVAGENT SERVICE start"))
+            or _RESET.fullmatch(line) is not None)
 
 
 class Guest:
@@ -132,11 +161,11 @@ class Guest:
         self.identity = None
         record = saved_record(options, self.remaining())
         if record["backendKind"] != "hvf-engine":
-            raise ControlError("Select one saved own-HVF VM ID from list.")
+            raise ControlError("This VM doesn't use BridgeVM's own engine. Choose another ID from list.")
         self.linux = record.get("guestOS") == "linux"
         if self.linux and options.command not in LINUX_COMMANDS:
             raise ControlError(f"{options.command} needs Guest Tools, which Linux VMs don't have. "
-                               "Use screenshot, key, text, pointer or resize.")
+                               "Use exec, put-file, get-file, screenshot, key, text, pointer or resize.")
         self.bundle = Path(record["bundlePath"])
         self.evidence = self.bundle / "logs/hvf"
         self.check()
@@ -211,7 +240,7 @@ class Guest:
         """Write one command, once. Never call this again for the same action."""
         session = self.check()
         if not guest_ready(session) and not (self.linux and session.get("connectionState") == "booting"):
-            raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
+            raise ControlError("Guest Tools isn't ready. Use wait-guest, then try again.")
         with regular(control or self.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
             if control:
                 # The app seeks before writing, and the VMM can truncate the file under this lock.
@@ -225,7 +254,7 @@ class Guest:
             self.sent = True
             data = (command + "\n").encode()
             if ctl.write(data) != len(data):
-                raise ControlError("Incomplete control write; command was not retried.")
+                raise ControlError("The command was only partly written and may not run. Check the Mac's free space, then the VM.")
 
     def cancel(self, command):
         """Best effort, after an error or the deadline."""
@@ -244,6 +273,8 @@ class Guest:
             if refusal and line.rstrip(b"\r") == refusal[0].encode():
                 self.acted = False
                 raise ControlError(refusal[1])
+            if self.linux and line.startswith(f"BVQGA failed {label[6:]}: ".encode()):
+                raise ControlError("Linux: " + line.decode("utf-8", "replace").partition(": ")[2].strip() + ". It was not retried.")
         code, output, size = int(line[len(header):]), [], 0
         while (line := self.next_line()).rstrip(b"\r") != end:
             size += len(line)
@@ -260,7 +291,7 @@ def regular(path, flags):
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
         os.close(fd)
-        raise ControlError("Expected an account-owned regular control/evidence file.")
+        raise ControlError("A file BridgeVM made for this VM was replaced, so it wasn't used. Shut the VM down and start it again.")
     return os.fdopen(fd, "rb" if flags == os.O_RDONLY else "ab", buffering=0)
 
 
@@ -287,12 +318,14 @@ def exec_script(guest, options):
     # Universal newline translation would also change multiline literals.
     script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
     if not script.strip():
-        raise ControlError("Supply PowerShell on stdin or with --file.")
+        raise ControlError("Supply a script on stdin or with --file.")
+    if guest.linux:
+        return linux_exec(guest, options, script)
     # A unique comment correlates the reply without running code before the user's script.
     payload = f"# vmctl {uuid.uuid4()}\n{script}".encode("utf-16-le")
     command = "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.b64encode(payload).decode()
     if len(command) > 8157:  # cmd.exe /c wrapper leaves this much of Windows' 8191-character limit
-        raise ControlError("PowerShell source exceeds the guest cmd.exe limit; place a larger script in the shared folder and invoke its guest path.")
+        raise ControlError("The script is too long for Windows' cmd.exe limit (about 2,990 characters). Split it, or copy it with put-file and run it from there.")
     code, output = guest.run(command)
     return report(options, code, output=plain_output(output))
 
@@ -330,10 +363,13 @@ def launch_app(guest, options):
     code, apps = start_apps(guest)
     if code:
         return report(options, code, error=apps)
-    if not any(app["id"] == options.app_id for app in apps):
-        raise ControlError("Choose an exact app ID from the current Windows app list.")
+    wanted = options.app.casefold()
+    found = [a for a in apps if a["id"] == options.app] or [a for a in apps if a["name"].casefold() == wanted]
+    if len(found) != 1:
+        near = found or [a for a in apps if any(word in a["name"].casefold() for word in wanted.split())]
+        return report(options, 1, apps=near or apps, error="No single Start menu app has that name. Choose one from apps.")
     # The relay keeps the UUID in the receipt but strips it on the wire. Never retry untagged.
-    code, output = guest.run(f"STARTAPP {b64(options.app_id)} {uuid.uuid4()}", action=True)
+    code, output = guest.run(f"STARTAPP {b64(found[0]["id"])} {uuid.uuid4()}", action=True)
     if code == 0 and output.strip() == "BVSTARTAPP ok":
         return report(options, 0, output="Windows app launch requested.", requested=True)
     if code == 255:
@@ -343,52 +379,70 @@ def launch_app(guest, options):
     return report(options, code or 1, error=UNCERTAIN["launch-app"], requested=None)
 
 
-# Exact optional markers from HvfInputCapability. Never return guest-provided names.
-INPUT_FLAGS = {
-    "shiftEnterSpace": "BVINPUT_KEYS {} SHIFT_ENTER_SPACE",
-    "ctrlShiftChords": "BVINPUT_CHORDS {} CTRL_SHIFT_CHORDS",
-    "modifierChords": "BVINPUT_CHORDS {} MODIFIER_CHORDS",
-    "printScreen": "BVINPUT_KEYS {} PRINTSCREEN",
-    "keyHold": "BVINPUT_KEYS {} HOLD",
-    "scrollUnits": "BVINPUT_POINTER {} SCROLL_UNITS",
-    "pointerModifiers": "BVINPUT_POINTER {} MODIFIERS",
-    "middleButton": "BVINPUT_POINTER {} MIDDLE",
-    "xButtons": "BVINPUT_POINTER {} XBUTTONS",
-    "doubleClick": "BVINPUT_POINTER {} DOUBLECLICK",
-    "physicalKeys": "BVINPUT_KEYS {} PHYSICAL",
-    "relativePointer": "BVINPUT_POINTER {} RELATIVE",
-    "caret": "BVINPUT_TEXT {} CARET",
-    "queuedTextDispatch": "BVINPUT_TEXT {} QUEUED_DISPATCH",
-    "drag": "BVINPUT_POINTER {} DRAG",
-}
+def _row(payload):
+    _, hwnd, pid, x, y, width, height, title, *tokens = payload.split()
+    tokens = dict(token.partition("=")[::2] for token in tokens)
+    # HWND stays a string: JSON numbers can lose 64-bit precision.
+    return dict(hwnd=hwnd, pid=int(pid), x=int(x), y=int(y), width=int(width), height=int(height),
+                title=base64.b64decode(title).decode("utf-8", "replace"),
+                foreground=tokens.get("fg") == "1", minimized=tokens.get("min") == "1",
+                popup=tokens.get("pop") == "1", taskbar=tokens.get("bar") == "1", owner=tokens.get("own"))
 
 
-def input_capabilities(guest, options):
-    request = str(uuid.uuid4())
-    code, output = guest.run("INPUTCAPS " + request)
-    lines = output.splitlines()
-    if code or not any(line.startswith(f"BVINPUT_CAPS {request} 3 ") for line in lines):
-        return report(options, code or 1, error="Windows could not report input capabilities. Check or update Guest Tools.")
-    flags = {name: marker.format(request) in lines for name, marker in INPUT_FLAGS.items()}
-    capabilities = dict(version=3, actions=["text", "key", "pointer"], maxPayloadBytes=65536, flags=flags)
-    summary = "Guest Tools reports input v3: text, key, pointer (65536 bytes per request)."
-    if not options.json:
-        summary += "\nReported extensions: " + (", ".join(name for name in flags if flags[name]) or "none")
-    return report(options, 0, output=summary, inputCapabilities=capabilities)
+def windows(guest):
+    """The complete front-to-back window list. The probe checks each row (window_protocol.rs)."""
+    command = f"WINLIST {uuid.uuid4()}"
+    guest.send(command)
+    prefix, rows = f"BVAGENT {command} ", []
+    while True:
+        line = guest.next_line().decode("utf-8", "replace").rstrip("\r")
+        if line == f"BVAGENT CMD {command} exit=255":
+            raise ControlError("Guest Tools does not support WINLIST. Update Guest Tools.")
+        if line == prefix + "WINEND":
+            return rows
+        if line.startswith(prefix + "-> ERR"):
+            raise ControlError("Guest Tools could not enumerate windows. Check the Windows session.")
+        if line.startswith(prefix + "WIN "):
+            if len(rows) == 4096:
+                raise ControlError("Too many windows in WINLIST. Check Guest Tools.")
+            rows.append(_row(line[len(prefix):]))
 
 
-def caret(guest, options):
-    code, output = guest.run(f"CARET {uuid.uuid4()}")
-    output = output.strip()
-    if output == "BVCARET none":
-        return report(options, 0, output="Guest Tools reported no caret.", caret=None)
-    # HvfGuestCaret.parse: physical virtual-desktop pixels, including zero-width carets.
-    match = re.fullmatch(r"BVCARET ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5})", output)
-    if code or not match:
-        raise ControlError("Guest Tools did not report a caret. Check or update Guest Tools.")
-    x, y, width, height = map(int, match.groups())
-    return report(options, 0, output=f"Guest caret: {width}x{height} at {x},{y} (Windows pixels).",
-                  caret=dict(x=x, y=y, width=width, height=height))
+def window_bounds(guest, target):
+    """Observe a foreground app window, not a guarantee that nothing covers it."""
+    front = [w for w in windows(guest) if w["foreground"]]
+    if len(front) == 1:
+        w = front[0]
+        if (f"{w['hwnd']}:{w['pid']}" == target and w["x"] >= 0 and w["y"] >= 0
+                and not (w["minimized"] or w["popup"] or w["taskbar"])):
+            return w["x"], w["y"], w["width"], w["height"]
+    raise ControlError("This window isn't the one in front, or part of it is off screen. Bring it to the front, or take a full screenshot.")
+
+
+def window_target(target):
+    if not re.fullmatch(r"[0-9]+:[0-9]+", target, re.ASCII):  # Guest Tools checks that it's a listed window.
+        raise ControlError("Use HWND:PID from windows.")
+    return target
+
+
+def parse_controls(rows):
+    """Controls as the guest's reader lists them (bvagent-window-inventory.ps1). The app chose every label and value."""
+    def text(field):
+        return "" if field == "-" else base64.b64decode(field, validate=True).decode("utf-8", "replace")
+
+    controls = []
+    for row in rows:
+        kind, enabled, x, y, width, height, name, automation_id, value = row.split(" ")
+        control = dict(type=kind, name=text(name), enabled=enabled == "1",
+                       x=int(x), y=int(y), width=int(width), height=int(height))
+        if automation_id != "-":
+            control["automationId"] = text(automation_id)
+        if value == "password":
+            control["password"] = True
+        elif value.startswith("+"):
+            control["value"] = text(value[1:])
+        controls.append(control)
+    return controls
 
 
 def window_lines(rows):
@@ -400,10 +454,8 @@ def window_lines(rows):
     return lines
 
 
-def screen_state(guest, options, rows=None):
-    """With --state: the windows and the front one's controls. The action before it stands even if this fails."""
-    if not options.state:
-        return {}
+def screen_state(guest, rows=None):
+    """The windows and the controls of the front one. The action before it stands even if this fails."""
     state = {}
     try:
         if rows is None:
@@ -441,22 +493,45 @@ def list_windows(guest, options):
                 "The window is still open. Check for a dialog that needs an answer." if title is None else
                 "No window with that title appeared. Check the listed windows for a dialog or a different title."))
         time.sleep(0.5)
-    state = {"windows": rows} | screen_state(guest, options, rows)
+    if options.target:
+        try:
+            found, complete = read_controls(guest, options.target)
+        except ControlError as error:
+            return report(options, 1, error=str(error), windows=rows)
+        state = dict(windows=rows, controls=found, complete=complete)
+    else:
+        state = screen_state(guest, rows)
     lines = state_lines(state)
     return report(options, 0, output=lines[0] if options.json else "\n".join(lines), **state)
 
 
 def focus(guest, options):
-    sent = focus_window(guest, options.target)
-    if sent is None:
-        return report(options, 1, error="Windows refused focus. Check the window and update Guest Tools.")
-    return report(options, 0, output="Window observed in the foreground.", requested=sent, foreground=True)
+    """Request at most one focus change."""
+    target, sent = window_target(options.target), False
+
+    def in_front():
+        front = [w for w in windows(guest) if w["foreground"]]
+        return len(front) == 1 and f"{front[0]['hwnd']}:{front[0]['pid']}" == target and not front[0]["minimized"]
+
+    if not in_front():
+        # Old agents reject the nonnumeric WINRESTORE argument. Never downgrade to a bare handle.
+        command = f"WINRESTORE focus:{target}:{uuid.uuid4()}"
+        guest.send(command, action=True)
+        while (line := guest.next_line().decode("utf-8", "replace").rstrip("\r")) != f"BVAGENT {command} -> OK WINRESTORE":
+            if line.startswith((f"BVAGENT {command} -> ERR", f"BVAGENT CMD {command} exit=")):
+                return report(options, 1, error="Windows refused focus. Check the window and update Guest Tools.")
+        sent = True
+        # SW_RESTORE is asynchronous. Only repeat the read, never the focus request.
+        guest.deadline = min(guest.deadline, time.monotonic() + 3)
+        while not in_front():
+            time.sleep(0.1)
+    return report(options, 0, output="The window is in front.", requested=sent, foreground=True)
 
 
 CONTROL_ERRORS = {
-    "missing": "No visible control has that type and name. List the controls again.",
-    "ambiguous": "More than one control has that type and name. Add its automationId, or use a screenshot and a click.",
-    "changed": "The control changed while it was being found. List the controls again.",
+    "missing": "No visible control has that type and name. List them again with windows.",
+    "ambiguous": "More than one control has that type and name. Add its automationId with --id, or use a screenshot and a click.",
+    "changed": "The control changed while it was being found. List them again with windows.",
     "disabled": "The control is disabled.",
     "password": "This is a password field. The user must fill it in.",
     "unsettable": "This control's text can't be set by name. Click it, then type.",
@@ -506,22 +581,16 @@ def control_lines(found, complete):
     return lines
 
 
-def controls(guest, options):
-    found, complete = read_controls(guest, options.target)
-    lines = control_lines(found, complete)
-    return report(options, 0, output=lines[0] if options.json else "\n".join(lines), controls=found, complete=complete)
-
-
 def act_on_control(guest, options, verb, done, *more, **how):
     """One press or text change by exact name, sent at most once."""
     if not (options.name or options.id):
         raise ControlError("Give the control's name or its automationId.")
     if not re.fullmatch("[a-z]{1,16}", options.type) or max(len(options.name), len(options.id or "")) > 256:
-        raise ControlError("Use type, name and automationId from controls --json.")
+        raise ControlError("Use type, name and automationId as windows --json shows them.")
     lines = query_controls(guest, " ".join([
         verb, window_target(options.target).replace(":", " "), options.type,
         *(b64(text) or "-" for text in (options.name, options.id or "", *more))]), action=True, **how)
-    state = screen_state(guest, options)
+    state = {} if options.no_state else screen_state(guest)
     if lines[-1] not in ("DONE", "POSTED"):
         return report(options, 1, error=UNCERTAIN[options.command], requested=None, **state)
     confirmed = lines[-1] == "DONE"
@@ -557,6 +626,8 @@ def put_file(guest, options):
         raise ControlError("Use a file name without a folder for --name.")
     if not options.file.is_file():
         raise ControlError("Choose an existing file on this Mac. Put a folder in a ZIP first.")
+    if guest.linux:
+        return linux_put(guest, options, name)
     # Removing the staged copy on any exit also stops a copy that is still waiting for its turn.
     with tempfile.TemporaryDirectory(prefix="bridgevm-put-") as temp:
         folder = os.path.realpath(temp)
@@ -577,28 +648,32 @@ def put_file(guest, options):
                   file=dict(folder="Desktop", name=final, bytes=int(fields["bytes"])))
 
 
+def windows_get(guest, options, folder):
+    request = str(uuid.uuid4())
+    try:
+        state, words = transfer(guest, "DRAGOUT", request,
+                                f"BVDRAGOUT {request} {b64(str(folder))} {b64(options.path)}")
+    except BaseException:
+        guest.cancel(f"BVDRAGOUT cancel {request}")
+        raise
+    if state != "done":
+        reason = " ".join(words)
+        raise ControlError(
+            r"Windows has no file at that path, or Guest Tools needs an update. Use a full path such as "
+            r"C:\Users\Public\Documents\result.txt, not a folder." if state == "none" else
+            "The file is too large to copy this way. Use the shared folder." if reason.startswith("too-large") else
+            "This Mac doesn't have enough free space for the file." if reason.startswith("low-space") else
+            "The file changed while it was being copied. Wait until Windows has finished writing it, then try again."
+            if reason.startswith("changed") else "The file could not be copied. Check Windows, then try again.")
+    return folder / (folder / "items").read_text().splitlines()[0][2:]
+
+
 def get_file(guest, options):
     if os.path.lexists(options.output):
         raise FileExistsError(f"{options.output} already exists. Choose a new path.")
     with tempfile.TemporaryDirectory(prefix="bridgevm-get-") as temp:
         folder = Path(os.path.realpath(temp)) / "file"
-        request = str(uuid.uuid4())
-        try:
-            state, words = transfer(guest, "DRAGOUT", request,
-                                    f"BVDRAGOUT {request} {b64(str(folder))} {b64(options.path)}")
-        except BaseException:
-            guest.cancel(f"BVDRAGOUT cancel {request}")
-            raise
-        if state != "done":
-            reason = " ".join(words)
-            return report(options, 1, error=(
-                r"Windows has no file at that path, or Guest Tools needs an update. Use a full path such as "
-                r"C:\Users\Public\Documents\result.txt, not a folder." if state == "none" else
-                "The file is too large to copy this way. Use the shared folder." if reason.startswith("too-large") else
-                "This Mac doesn't have enough free space for the file." if reason.startswith("low-space") else
-                "The file changed while it was being copied. Wait until Windows has finished writing it, then try again."
-                if reason.startswith("changed") else "The file could not be copied. Check Windows, then try again."))
-        staged = folder / (folder / "items").read_text().splitlines()[0][2:]
+        staged = (linux_get if guest.linux else windows_get)(guest, options, folder)
         size = staged.stat().st_size
         options.output.open("xb").close()  # Claim the name; cp then keeps the quarantine mark.
         try:
@@ -609,80 +684,70 @@ def get_file(guest, options):
     return report(options, 0, output=str(options.output), file=dict(name=options.output.name, bytes=size))
 
 
-def frame_size(guest, options):
-    with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
-        try:
-            width, height = dimensions(source, min(guest.remaining(), 5), require_published=True)
-        except ValueError as error:
-            raise ControlError("No complete 2D frame available. Check the VM and try again.") from error
-    return report(options, 0, metadata=dict(scope="last-published-2d-frame", width=width, height=height))
+def read_ref(text):
+    """A screenshot's ref: its run, screen size, region, window and digest."""
+    try:
+        run, size, region, window, digest = text.split("/")
+        size = tuple(map(int, size.split("x")))
+        crop = None if region == "full" else tuple(map(int, region.split(",")))
+        return run, size, crop, window, digest
+    except ValueError:
+        raise ControlError("Use the ref of a screenshot of this VM.") from None
 
 
 def screenshot(guest, options):
     waiting = options.after_change is not None
     crop = size = digest = None
+    window = options.window or "-"
     if waiting:
-        if options.crop is not None or options.window is not None:
-            raise ControlError("Start with a fixed crop or full frame, then use --after-change without a region.")
-        # A changeRef is runRef:WIDTHxHEIGHT:region:digest.
-        try:
-            reference, dimension, region, digest = options.after_change.split(":")
-            size = tuple(map(int, dimension.split("x")))
-            crop = None if region == "full" else tuple(map(int, region.split(",")))
-        except ValueError:
-            raise ControlError("Use changeRef from a previous screenshot of this VM.") from None
-        guest.resume(reference)
-    elif options.window is not None:
-        crop = window_bounds(guest, options.window)
-    elif options.crop is not None:
+        run, size, crop, window, digest = read_ref(options.after_change)
+        guest.resume(run)
+    elif options.window:
+        crop = window_bounds(guest, window)
+    elif options.crop:
         if not re.fullmatch(r"[0-9]{1,5}(?:,[0-9]{1,5}){3}", options.crop):
-            raise ControlError("Expected --crop X,Y,WIDTH,HEIGHT in framebuffer pixels.")
+            raise ControlError("Expected --crop X,Y,WIDTH,HEIGHT in pixels of the VM's screen.")
         crop = tuple(map(int, options.crop.split(",")))
-    referenced = waiting or options.with_change_ref
-    with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
-        try:
+    try:
+        with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
             png, metadata = capture(source, guest.remaining() if waiting else min(guest.remaining(), 5), crop=crop,
-                                    include_digest=referenced, after_digest=digest, expected_size=size)
-        except NoChange:
-            png = None
-    if options.window is not None:
-        if window_bounds(guest, options.window) != crop:
-            raise ControlError("The window moved or resized. Check Windows before capturing again.")
-        hwnd, pid = options.window.split(":")
-        metadata["window"] = {"hwnd": hwnd, "pid": int(pid)}
+                                    include_digest=True, after_digest=digest, expected_size=size)
+    except NoChange:
+        png = None
+    except CropError:
+        raise
+    except (ValueError, FileNotFoundError):
+        raise ControlError("The VM has no complete picture yet. Wait a few seconds, then try again.") from None
+    if options.window and window_bounds(guest, window) != crop:
+        raise ControlError("The window moved or resized. Take the screenshot again.")
     guest.check()
     if waiting:
         guest.catch_up()
     if png is None:
-        return report(options, 1, changed=False, error="No RGB change observed before the deadline.")
-    reference = guest.reference(guest.start)
-    if referenced:
-        size = metadata.get("sourceWidth", metadata["width"]), metadata.get("sourceHeight", metadata["height"])
-        region = "full" if crop is None else ",".join(map(str, crop))
-        metadata["changeRef"] = f"{reference}:{size[0]}x{size[1]}:{region}:{metadata.pop('rgbDigest')}"
-    if options.with_run_ref:
-        metadata["runRef"] = reference
+        return report(options, 1, changed=False, error="Nothing changed there before the deadline.")
+    size = metadata.get("sourceWidth", metadata["width"]), metadata.get("sourceHeight", metadata["height"])
+    region = "full" if crop is None else ",".join(map(str, crop))
+    metadata["ref"] = f"{guest.reference(guest.start)}/{size[0]}x{size[1]}/{region}/{window}/{metadata.pop('rgbDigest')}"
     with options.output.open("xb") as output:
         output.write(png)
     return report(options, 0, output=str(options.output), metadata=metadata, **({"changed": True} if waiting else {}))
 
 
-def pixel_pointer(value, size):
-    """A click or drag on frame pixels, as Guest Tools takes it: checked against the display just before sending."""
-    match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick|drag):([0-9]+x[0-9]+(?:,[0-9]+x[0-9]+)?)", value, re.ASCII)
-    frame = re.fullmatch(r"([1-9][0-9]{0,4})x([1-9][0-9]{0,4})", size)
-    if not match or not frame:
-        raise ControlError("Use move, click, doubleclick, rightclick or middleclick with XxY, or drag with XxY,XxY, "
-                           "and --pixels WIDTHxHEIGHT.")
-    width, height = map(int, frame.groups())
+def aim(value, size, crop):
+    """An action on pixels of a screenshot, with its points as Guest Tools and the VMM take them: 0..32767 across the screen."""
+    match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick|drag|scroll):(-?[0-9]+@)?([0-9]+x[0-9]+(?:,[0-9]+x[0-9]+)?)",
+                         value, re.ASCII)
+    if not match or (match[1] == "drag") != ("," in match[3]) or (match[1] == "scroll") != bool(match[2]):
+        raise ControlError("With --on use move, click, doubleclick, rightclick or middleclick:XxY, drag:XxY,XxY or scroll:TICKS@XxY.")
+    left, top, width, height = crop or (0, 0, *size)
     points = []
-    for point in match[2].split(","):
+    for point in match[3].split(","):
         x, y = map(int, point.split("x"))
         if x >= width or y >= height:
-            raise ControlError("Pixel outside the uncropped framebuffer.")
+            raise ControlError(f"Outside the image, which is {width}x{height}.")
         # Aim at the center of each pixel before Guest Tools expands 0..32767 to SendInput units.
-        points.append(f"{(2 * x + 1) * 16384 // width}x{(2 * y + 1) * 16384 // height}")
-    return f"{match[1]}:{size}/{','.join(points)}"
+        points.append(f"{(2 * (x + left) + 1) * 16384 // size[0]}x{(2 * (y + top) + 1) * 16384 // size[1]}")
+    return match[1], (match[2] or "") + ",".join(points)
 
 
 def insert(guest, verb, value, **how):
@@ -696,8 +761,103 @@ def insert(guest, verb, value, **how):
 
 
 # Linux VMs take the VMM's own keyboard, mouse and screen. BridgeVM knows when a device took the input, not what Linux did.
-LINUX_COMMANDS = ("key", "text", "pointer", "resize", "frame-size", "screenshot")
+LINUX_COMMANDS = ("exec", "put-file", "get-file", "key", "text", "pointer", "resize", "screenshot")
 LINUX_SENT = "Sent to the VM's keyboard or mouse. Linux doesn't confirm input: take a screenshot to check it."
+
+
+def linux_shell(guest, script, **how):
+    """Run a script once with /bin/sh through qemu-guest-agent (the probe's qemu_guest_agent.rs)."""
+    if "\0" in script or len(script.encode()) > 60000:
+        raise ControlError("A shell script can have up to 60,000 bytes and no NUL characters.")
+    if not linux_agent_ready(guest.check()):
+        raise ControlError("qemu-guest-agent isn't answering in Linux. Nothing was sent. " + NO_LINUX_AGENT)
+    request = uuid.uuid4()
+    return guest.run(f"BVQGA exec {request} {max(1, int(guest.remaining()))} {b64(script)}", label=f"BVQGA {request}", **how)
+
+
+def linux_exec(guest, options, script):
+    code, output = linux_shell(guest, script)
+    return report(options, code, output=output)
+
+
+# Run as root with $stage (a private folder holding `file`) and $name set. The copy is written as the user at the screen,
+# so root never writes in a folder that user controls. Prints the file's path in base64.
+LINUX_PUBLISH = r'''
+umask 022
+save='cd "$1" 2>/dev/null || exit 1
+case $2 in ?*.*) stem=${2%.*} end=.${2##*.} ;; *) stem=$2 end= ;; esac
+new=$2 n=1
+until [ ! -e "./$new" ] && [ ! -L "./$new" ] && (set -C; : > "./$new") 2>/dev/null; do
+  [ -e "./$new" ] || [ -L "./$new" ] || exit 1
+  n=$((n + 1)); [ $n -lt 1000 ] || exit 1
+  new="$stem ($n)$end"
+done
+cat > "./$new" || { rm -f "./$new"; exit 1; }
+printf %s "${1%/}/$new" | base64 | tr -d "\n"'
+user=
+for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+  show() { loginctl show-session "$id" -p "$1" 2>/dev/null | cut -d= -f2-; }
+  [ "$(show Active) $(show Remote) $(show Class)" = "yes no user" ] || continue
+  user=$(show Name)
+  case $(show Type) in wayland|x11|mir) break ;; esac
+done
+[ -n "$user" ] || user=$(who 2>/dev/null | awk '$2 ~ /^(tty|:)/ {print $1; exit}')
+home=$(getent passwd "$user" 2>/dev/null | cut -d: -f6)
+if [ -n "$user" ] && [ -d "$home" ]; then
+  as_user() { runuser -u "$user" -- env HOME="$home" "$@"; }
+  desktop=$(as_user xdg-user-dir DESKTOP 2>/dev/null)
+  [ -d "$desktop" ] || desktop=$home/Desktop
+  for folder in "$desktop" "$home"; do
+    as_user sh -c "$save" sh "$folder" "$name" < "$stage/file" 2>/dev/null && exit
+  done
+fi
+folder=/var/tmp/bridgevm
+mkdir "$folder" 2>/dev/null
+# Any user can make this folder first: only root's own is used.
+[ ! -L "$folder" ] && [ -O "$folder" ] && sh -c "$save" sh "$folder" "$name" < "$stage/file"
+'''
+
+
+def linux_copy(guest, verb, source, target):
+    """One file through the probe's agent connection. Its contents never reach the log. Returns its size."""
+    request = str(uuid.uuid4())
+    guest.send(f"BVQGA {verb} {request} {max(1, int(guest.remaining()))} {b64(str(source))} {b64(str(target))}")
+    while True:
+        line = guest.next_line().decode("utf-8", "replace").strip()
+        if line.startswith(f"BVQGA done {request} bytes="):
+            return int(line.rpartition("=")[2])
+        if line.startswith(f"BVQGA failed {request}: "):
+            raise ControlError(f"Linux: {line.partition(': ')[2]}. It was not retried.")
+
+
+def linux_put(guest, options, name):
+    code, stage = linux_shell(guest, "umask 077; mktemp -d /var/tmp/bridgevm-put.XXXXXXXXXX")
+    stage = stage.strip()
+    if code or not re.fullmatch(r"/var/tmp/bridgevm-put\.\w{10}", stage, re.ASCII):
+        raise ControlError("Linux could not make a temporary folder in /var/tmp. Check its free space.")
+    remove = f"rm -rf {stage}"
+    try:
+        size = linux_copy(guest, "put", options.file.resolve(), stage + "/file")
+        code, output = linux_shell(guest, f"stage={stage} name={shlex.quote(name)}\ntrap '{remove}' EXIT\n{LINUX_PUBLISH}", action=True)
+    except BaseException:
+        guest.cancel(f"BVQGA exec {uuid.uuid4()} 60 {b64(remove)}")
+        raise
+    if code:
+        return report(options, 1, error="Linux did not save the file. Check its free space, then try again.")
+    folder, _, final = base64.b64decode(output).decode().rpartition("/")
+    return report(options, 0, output=f"Copied to {folder}/{final} in Linux.", file=dict(folder=folder, name=final, bytes=size))
+
+
+def linux_get(guest, options, folder):
+    if not options.path.startswith("/"):
+        raise ControlError("Use a full Linux path, such as /home/me/result.txt.")
+    folder.mkdir()
+    staged = folder / "file"
+    linux_copy(guest, "get", options.path, staged)
+    mark = f"0083;{int(time.time()):x};BridgeVM;{str(uuid.uuid4()).upper()}"
+    if sys.platform == "darwin":  # The tests also run on Linux.
+        subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", mark, staged], check=True, capture_output=True)
+    return staged
 
 
 def linux_send(guest, *lines):
@@ -731,16 +891,13 @@ def linux_text(guest, options, text):
 
 def linux_pointer(guest, options):
     value = options.value
-    if options.expect_window is not None:
-        raise ControlError("Linux VMs don't report their windows. Use --pixels without --expect-window.")
-    if options.pixels is not None:
-        size, _, points = pixel_pointer(value, options.pixels).partition(":")[2].partition("/")
+    if options.on:
+        run, size, crop, *_ = read_ref(options.on)
+        value = ":".join(aim(value, size, crop))
         with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
-            if "{}x{}".format(*dimensions(source, min(guest.remaining(), 5))) != size:
+            if dimensions(source, min(guest.remaining(), 5)) != size:
                 raise ControlError("The screen size changed. Take a new screenshot.")
-        value = value.partition(":")[0] + ":" + points
-    if options.expect_run is not None:
-        guest.resume(options.expect_run)
+        guest.resume(run)
     match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick|drag|scroll):([0-9x@,-]+)", value, re.ASCII)
     if not match:
         raise ControlError("Use move, click, doubleclick, rightclick or middleclick with XxY, drag with XxY,XxY, or scroll:TICKS@XxY.")
@@ -776,14 +933,17 @@ def pointer(guest, options):
     if guest.linux:
         return linux_pointer(guest, options)
     action, value = options.value.partition(":")[0], options.value
-    if options.pixels is not None:
-        value = pixel_pointer(value, options.pixels)
-    if (action == "drag" or options.expect_window is not None) and None in (options.pixels, options.expect_run):
-        raise ControlError("Use a drag or --expect-window with --pixels and --expect-run from one screenshot.")
-    if options.expect_window is not None:
-        value += "@" + options.expect_window
-    if options.expect_run is not None:
-        guest.resume(options.expect_run)
+    if options.on:
+        run, size, crop, window, _ = read_ref(options.on)
+        action, points = aim(value, size, crop)
+        value = f"{action}:{points}"
+        if action != "scroll":  # Guest Tools checks the size, and the window under the first point, just before sending.
+            value = f"{action}:{size[0]}x{size[1]}/{points}"
+            if window != "-":
+                value += f"@{window}:" + ",".join(map(str, crop))
+        guest.resume(run)
+    elif action == "drag":
+        raise ControlError("A drag needs --on with the ref of a screenshot.")
     code, output, count = insert(guest, "POINTERINPUT", value, action=action == "drag")
     if code == 0 and action == "drag":
         return report(options, 0, insertedEvents=count, output="Guest Tools reports the press, moves and release inserted. "
@@ -791,7 +951,7 @@ def pointer(guest, options):
     if code == 0 and action == "doubleclick":
         return report(options, 0, insertedEvents=count, output="Guest Tools reports four events inserted. "
                       "The first click may change the target. Check whether the app handled a double-click.")
-    if code == 0 or action not in ("drag", "doubleclick") and options.pixels is None:
+    if code == 0 or action not in ("drag", "doubleclick") and not options.on:
         return report(options, code, output=output)
     reason = output.rpartition(" ")[2].strip('"')  # PowerShell quotes the module's reason after its own words.
     if reason == "pointer-drag-held":
@@ -882,93 +1042,70 @@ class SingleOption(argparse.Action):
 
 
 def parser():
-    result = argparse.ArgumentParser(description=__doc__)
-    result.add_argument("--bridgevm", default="/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm")
-    result.add_argument("--library", action=SingleOption, help="Native app library (absolute path)")
-    result.add_argument("--timeout", type=float, default=40, help="Guest readiness or reply deadline in seconds (default: 40)")
-    commands = result.add_subparsers(dest="command", required=True)
+    result = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, epilog=(
+        "Loop: start VM, wait-guest VM, launch-app VM NAME, windows VM, press-control or set-field, stop VM.\n"
+        "Without named controls, and in Linux: screenshot, then pointer --on REF, text or key.\n\n"
+        "These go to `bridgevm app` as they are (see `bridgevm app --help`):\n  " + ", ".join(NATIVE_COMMANDS)))
+    result.add_argument("--bridgevm", default="/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm",
+                        help="The app's command line tool, if BridgeVM isn't in /Applications")
+    result.add_argument("--library", action=SingleOption, help="Another VM library (absolute path)")
+    result.add_argument("--timeout", type=float, default=40, help="Seconds to wait for the guest (default: 40)")
+    commands = result.add_subparsers(dest="command", required=True, metavar="COMMAND")
     for name in NATIVE_COMMANDS:
         # Take everything after the name as it is, including --json and --help.
-        command = commands.add_parser(name, help="Delegate to bridgevm app " + name, add_help=False, prefix_chars="\0")
-        command.add_argument("operands", nargs=argparse.REMAINDER)
+        commands.add_parser(name, add_help=False, prefix_chars="\0").add_argument("operands", nargs=argparse.REMAINDER)
 
-    def guest_command(name, **kwargs):
-        command = commands.add_parser(name, **kwargs)
-        command.add_argument("vm", type=vm_id, help="Exact running own-HVF VM ID")
-        command.add_argument("--json", action="store_true", help="Print one bridgevm.vmctl.v1 result")
+    def guest_command(name, text):
+        command = commands.add_parser(name, help=text, description=text)
+        command.add_argument("vm", type=vm_id, help="VM ID from list")
+        command.add_argument("--json", action="store_true", help="Print one JSON object on one line, also on failure")
+        command.add_argument("--timeout", type=float, default=argparse.SUPPRESS, help="Seconds to wait for the guest (default: 40)")
         return command
 
-    description = "Wait for Guest Tools to start its command service using only app status."
-    guest_command("wait-guest", help=description, description=description)
-    state = "Also list the windows and the front window's controls, read afterwards"
-    windows_command = guest_command("windows", help="List guest windows and their bounds in Windows pixels")
-    windows_command.add_argument("--state", action="store_true", help="Also list the front window's controls")
-    waiting = windows_command.add_mutually_exclusive_group()
-    waiting.add_argument("--wait-title", metavar="TEXT", help="Wait for a window whose title contains TEXT, in any case")
-    waiting.add_argument("--wait-closed", metavar="HWND:PID", help="Wait until this window is no longer listed")
-    put = guest_command("put-file", help="Copy one Mac file to the Windows desktop, never replacing a file there")
-    put.add_argument("file", type=Path, help="File on this Mac")
-    put.add_argument("--name", help="Name to use in Windows (default: the Mac file's name)")
-    get = guest_command("get-file", help="Copy one Windows file to this Mac")
-    get.add_argument("path", help=r"Full Windows path, e.g. C:\Users\Public\Documents\result.txt")
-    get.add_argument("output", type=Path, help="New file on this Mac (never overwritten)")
-    guest_command("focus-window", help="Request focus for a listed Windows app window and check the result").add_argument(
-        "target", metavar="HWND:PID", help="Copy the handle and process ID pair from windows")
-    guest_command("controls", help="List a window's visible controls: type, name, state, bounds and value").add_argument(
-        "target", metavar="HWND:PID", help="Handle and process ID pair from windows")
-    press = guest_command("press-control", help="Press one control once by its type and exact name")
-    field = guest_command("set-field", help="Replace the text of one field once by its type and exact name, never a password field")
+    window = dict(metavar="HWND:PID", help="Window from windows")
+    guest_command("wait-guest", "Wait until Guest Tools (Windows) or qemu-guest-agent (Linux) answers")
+    command = guest_command("windows", "List the windows, and the controls of the front one or of the one you name")
+    command.add_argument("target", nargs="?", **window)
+    waiting = command.add_mutually_exclusive_group()
+    waiting.add_argument("--wait-title", metavar="TEXT", help="First wait until a window title contains TEXT")
+    waiting.add_argument("--wait-closed", metavar="HWND:PID", help="First wait until this window is gone")
+    press = guest_command("press-control", "Press one control once, then show the windows and controls")
+    field = guest_command("set-field", "Replace the text of one field once, never a password, then show the windows and controls")
     for command in (press, field):
-        command.add_argument("target", metavar="HWND:PID", help="Handle and process ID pair from windows")
-        command.add_argument("type", help="Type from controls, e.g. button or edit")
-        command.add_argument("name", help='Exact name from controls ("" for a control without one)')
-        command.add_argument("--id", metavar="AUTOMATION_ID", help="Also require this automationId, if several share the name")
-        command.add_argument("--state", action="store_true", help=state)
-    source = field.add_mutually_exclusive_group(required=True)
-    source.add_argument("value", nargs="?", help='New text ("" clears the field)')
-    source.add_argument("--stdin", action="store_true", help="Read the new text as UTF-8 through EOF")
-    guest_command("apps", help="List Windows Start menu apps and IDs")
-    guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
-        "app_id", metavar="APP_ID", help="Exact ID returned by apps")
-    guest_command("exec").add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
-    guest_command("input-capabilities", help="Show reported Guest Tools input support without sending input")
-    guest_command("caret", help="Query the Windows user desktop's text caret rectangle without reading text")
-    guest_command("key", help="Send a named key or shortcut, not literal text", description=(
-        "Use lowercase names and modifiers in win, ctrl, alt, shift order. For literal digits, letters or "
-        "punctuation use text, e.g. vmctl.py text MY_VM 7. Prefer one shortcut to a hold. If keyHold is "
-        "supported, pair down:ctrl with up:ctrl. Check Windows before retrying uncertain input."
-    )).add_argument("value", help="e.g. enter, ctrl+7, ctrl+shift+left, win+r")
-    source = guest_command("text", help="Send literal Unicode text, including single digits", description=(
-        "Send text to the focused control, not physical keystrokes. Use key for shortcuts. "
-        "confirmedCodepoints counts guest receipts, not visible text. Check Windows before retrying."
-    )).add_mutually_exclusive_group(required=True)
-    source.add_argument("value", nargs="?", help="Unicode text (no clipboard use)")
-    source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
-    pointer = guest_command("pointer")
-    pointer.add_argument("value", help="e.g. click:16000x16000 or doubleclick:16000x16000; default coordinates 0..32767. "
-                         "drag:X1xY1,X2xY2 requires --pixels, --expect-run and updated Guest Tools. "
-                         "Double-click requires updated Guest Tools. The first click may change the target.")
-    pointer.add_argument("--expect-run", help="Require the runRef from screenshot --with-run-ref before sending input")
-    pointer.add_argument("--expect-window", metavar="HWND:PID:X,Y,WIDTH,HEIGHT", action=SingleOption,
-                         help="Recheck the window, bounds and hit target with --pixels and --expect-run (updated Guest Tools)")
-    pointer.add_argument("--pixels", metavar="WIDTHxHEIGHT",
-                         help="Move or click at a zero-based pixel from the top left of the uncropped primary 2D frame. "
-                              "Checks size, not freshness. Use only with a single primary display.")
-    guest_command("resize").add_argument("value", help="WidthxHeight, e.g. 2560x1600")
-    description = "Read the last published 2D frame size without reading pixels. The frame may be stale."
-    guest_command("frame-size", help=description, description=description)
-    screenshot = guest_command("screenshot")
-    screenshot.add_argument("output", type=Path, help="New PNG path (never overwritten)")
-    screenshot.add_argument("--with-run-ref", action="store_true", help="Include an opaque runRef for pointer --expect-run")
-    change = screenshot.add_mutually_exclusive_group()
-    change.add_argument("--with-change-ref", action="store_true", help="Include a changeRef for a full frame or fixed crop")
-    change.add_argument("--after-change", metavar="REF", action=SingleOption,
-                        help="Wait for different RGB pixels in the same region; use a previous changeRef")
-    region = screenshot.add_mutually_exclusive_group()
-    region.add_argument("--window", metavar="HWND:PID", action=SingleOption,
-                        help="Crop a foreground app on a single primary display (requires Guest Tools; includes overlays)")
-    region.add_argument("--crop", metavar="X,Y,WIDTH,HEIGHT",
-                        help="Exact rectangle in framebuffer pixels from the top left (no clipping)")
+        command.add_argument("target", **window)
+        command.add_argument("type", help="Its type from windows, e.g. button or edit")
+        command.add_argument("name", help='Its exact name from windows ("" for a control without one)')
+        command.add_argument("--id", metavar="AUTOMATION_ID", help="Its automationId, if several share the name")
+        command.add_argument("--no-state", action="store_true", help="Don't read the windows and controls afterwards")
+    guest_command("focus-window", "Bring a window to the front").add_argument("target", **window)
+    guest_command("apps", "List the Start menu apps in Windows")
+    guest_command("launch-app", "Open a Start menu app in Windows").add_argument("app", help="Its name, or its ID from apps")
+    text = guest_command("text", "Type literal text, even a single 7, into the focused field")
+    for command, meaning in ((field, 'New text ("" clears the field)'), (text, "The text")):
+        source = command.add_mutually_exclusive_group(required=True)
+        source.add_argument("value", nargs="?", help=meaning)
+        source.add_argument("--stdin", action="store_true", help="Read the text as UTF-8 from standard input")
+    guest_command("key", "Tap a key or shortcut: enter, f5, ctrl+shift+left, win+r").add_argument(
+        "value", help="Lowercase, modifiers in the order win, ctrl, alt, shift. down:ctrl holds a key until up:ctrl")
+    command = guest_command("screenshot", "Save the VM's screen, or part of it, as a new PNG and print its ref")
+    command.add_argument("output", type=Path, help="New PNG file (never overwritten)")
+    region = command.add_mutually_exclusive_group()
+    region.add_argument("--window", metavar="HWND:PID", help="Only this window, which must be in front")
+    region.add_argument("--crop", metavar="X,Y,WIDTH,HEIGHT", help="Only this part, in pixels of the VM's screen")
+    region.add_argument("--after-change", metavar="REF", help="Wait until the area of that screenshot looks different")
+    command = guest_command("pointer", "Click, drag or scroll")
+    command.add_argument("value", help="click, doubleclick, rightclick, middleclick or move:XxY, drag:XxY,XxY, scroll:TICKS@XxY (positive is up)")
+    command.add_argument("--on", metavar="REF", help="Count X and Y in pixels of the screenshot with this ref, and refuse if the VM "
+                         "restarted or its window moved. Without it they go from 0 to 32767 across the screen")
+    guest_command("resize", "Change the display size now").add_argument("value", metavar="WIDTHxHEIGHT")
+    guest_command("exec", "Run a script: PowerShell in Windows, /bin/sh as root in Linux").add_argument(
+        "--file", type=Path, help="The script (default: standard input)")
+    command = guest_command("put-file", "Copy a Mac file to the desktop in the VM, never replacing one")
+    command.add_argument("file", type=Path, help="File on this Mac")
+    command.add_argument("--name", help="Another name to use in the VM")
+    command = guest_command("get-file", "Copy a file from the VM to this Mac")
+    command.add_argument("path", help=r"Full path in the VM: C:\Users\Public\result.txt or /home/me/result.txt")
+    command.add_argument("output", type=Path, help="New file on this Mac (never overwritten)")
     return result
 
 
@@ -1004,9 +1141,8 @@ def failed(options, error, **fields):
 
 
 COMMANDS = {"exec": exec_script, "apps": list_apps, "launch-app": launch_app, "windows": list_windows,
-            "focus-window": focus, "controls": controls, "press-control": press_control,
-            "set-field": set_field, "input-capabilities": input_capabilities, "caret": caret,
-            "key": key, "text": send_text, "pointer": pointer, "resize": resize, "frame-size": frame_size,
+            "focus-window": focus, "press-control": press_control,
+            "set-field": set_field, "key": key, "text": send_text, "pointer": pointer, "resize": resize,
             "screenshot": screenshot, "put-file": put_file, "get-file": get_file}
 
 

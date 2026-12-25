@@ -31,7 +31,7 @@ expect "$app" VIRTIO_GPU unset
 expect "$(boot --print-policy --virtio-gpu --enable-xhci)" VIRTIO_GPU_3D unset
 expect "$(boot --print-policy --virtio-gpu --enable-xhci)" DISABLE_XHCI unset
 three_d="$(BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS=0 boot --print-policy --virtio-gpu --virtio-gpu-3d \
-  --virtio-gpu-device-id 1050 --performance-risk aggressive --gpu-trace-protocol venus)"
+  --virtio-gpu-device-id 1050 --performance-risk aggressive)"
 expect "$three_d" VIRTIO_GPU_3D 1
 expect "$three_d" VIRTIO_GPU_PCI_DEVICE_ID 0x1050
 expect "$three_d" VIRTIO_GPU_DIRECT_RENDERER 1
@@ -59,7 +59,7 @@ run() { # STOP-LINE PROBE-STATUS WANTED-STATUS [options]
   [[ "$got" == "$want" ]] || fail "exit $got, want $want: $(cat "$STORE/evidence/run.log")"
 }
 off='stop: PSCI 0x84000008 (system off)'
-BRIDGEVM_NVME_DISK2=/tmp/other.raw BRIDGEVM_NVME_DISK2_WRITABLE=1 BRIDGEVM_DATA_DISKS=/tmp/data.raw \
+BRIDGEVM_NVME_DISK2=/tmp/other.raw BRIDGEVM_DATA_DISKS=/tmp/data.raw \
   run "$off" 0 0 --agent-service-control "$STORE/ctl"
 seen="$(cat "$STORE/evidence/run.log")"
 expect "$seen" NVME_DISK2 unset

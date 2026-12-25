@@ -2,6 +2,8 @@ import Foundation
 import BridgeVMWindowProtocol
 
 extension HvfEngineSession {
+    private static let pointerPrefix = "BVAGENT POINTER "
+
     func append(_ event: BvAgentEvent) {
         shareRootNotice.consume(event)
         diskSyncNotice.consume(event)
@@ -13,6 +15,8 @@ extension HvfEngineSession {
         // Measured live: with App Windows' lines in it, a dragged window's moves re-rendered every view of this VM (the
         // library, its menus) dozens of times a second and pushed Guest Tools' messages out of the feed.
         if appWindows?.isActive == true, case let .unknown(line) = event, GuestWindowWire.isTraffic(line) { return }
+        if case let .unknown(line) = event, line.hasPrefix(Self.pointerPrefix) { return }
+        if case let .commandOutput(label, _) = event, label.hasPrefix(HvfAppWindows.iconVerb) { return } // a picture
         events.append(HvfGuestLinks.feedEvent(event))
         if events.count > 500 { events.removeFirst(events.count - 500) }
     }
@@ -94,6 +98,10 @@ extension HvfEngineSession {
             if !FileManager.default.fileExists(atPath: agentSeenMarker.path) { guestToolsMessage = HvfGuestTools.attached }
         case let .unknown(line) where line.hasPrefix(Self.resetAcknowledgement):
             resetAcknowledged()
+        case let .unknown(line) where line.hasPrefix("BVQGA "):
+            linuxAgentReported(line)
+        case .unknown("BVSLEEP asleep"): guestAsleep = true
+        case .unknown("BVSLEEP awake"): guestAsleep = false
         case let .unknown(line) where line.hasPrefix("BVPAUSE "):
             pauseReported(line)
         case let .unknown(line) where line.hasPrefix("BVSUSPEND "):
@@ -110,6 +118,8 @@ extension HvfEngineSession {
             guestFileReported(line)
         case let .unknown(line) where line.hasPrefix("BVAGENT DRAGOUT "):
             dragOutReported(line)
+        case let .unknown(line) where line.hasPrefix(Self.pointerPrefix):
+            guestShowsPointer = line == Self.pointerPrefix + "1"
         case let .unknown(line) where line.hasPrefix("BVDISC "):
             discReported(line)
         case let .unknown(line) where line.hasPrefix("HDA "):
@@ -123,6 +133,7 @@ extension HvfEngineSession {
         case let .unknown(line) where line.hasPrefix("BVPRINT "):
             printLineReported(line)
         case let .commandOutput(label, body):
+            appWindows?.iconReported(body, label: label)
             displayDriverReported(body)
             guestLinksSetupReported(body, label: label)
             guestFilesSetupReported(body, label: label)
@@ -134,6 +145,7 @@ extension HvfEngineSession {
             guestStartApps = HvfGuestStartApps.advertised(line)
             guestDragOut = HvfDragOut.advertised(line)
             guestSecondDisplay = HvfSecondDisplay.advertised(line)
+            guestShowsPointer = false
         case .aliveHeartbeat:
             lastHeartbeatDate = hostNow()
             lastHeartbeatAge = 0

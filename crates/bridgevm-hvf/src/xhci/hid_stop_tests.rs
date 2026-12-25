@@ -75,7 +75,8 @@ fn setup(ep: u32) -> (XhciController, TestRam, u64, u64, u64) {
 }
 fn queue(x: &mut XhciController, ep: u32) {
     if ep == 3 {
-        assert!(x.queue_boot_keyboard_space());
+        x.queue_setup_input_actions(&[SetupInputAction::Space])
+            .unwrap();
     } else {
         x.queue_pointer_input_actions(&[PointerInputAction::Move(
             PointerPosition::new(12000, 20000).unwrap(),
@@ -126,9 +127,10 @@ fn hid_stop_blocks_dma_until_doorbell_and_set_dequeue_resumes_at_new_ring() {
         let (mut x, mut m, ring, buffer, context) = setup(ep);
         command(&mut x, &mut m, 15, ep, 0);
         queue(&mut x, ep);
-        let events = x.event_lifecycle_stats.transfer_event_posts;
+        let events = m.read_bytes(EVENT_RING, 0x100).unwrap();
         assert_eq!(
-            events, 0,
+            events[2 * TRB_SIZE as usize..],
+            [0; 0xe0],
             "Stop must not manufacture an event for an unexecuted TD"
         );
         for _ in 0..3 {
@@ -138,7 +140,7 @@ fn hid_stop_blocks_dma_until_doorbell_and_set_dequeue_resumes_at_new_ring() {
             );
         }
         assert_eq!(m.read_bytes(buffer, 8).unwrap(), [0xaa; 8]);
-        assert_eq!(x.event_lifecycle_stats.transfer_event_posts, events);
+        assert_eq!(m.read_bytes(EVENT_RING, 0x100).unwrap(), events);
         let new_ring = 0x6600;
         let new_buffer = 0x6c00;
         write_normal_trb(&mut m, new_ring, new_buffer, false);
@@ -178,4 +180,15 @@ fn hid_reset_and_set_dequeue_reject_inappropriate_states_without_stranding_comma
         assert_eq!(m.read_u64(context + 8), ring | 1);
         assert!(!drain(&mut x, &mut m, ep));
     }
+}
+
+/// A paced report left the transfer it waits for unnamed, so the guest was not told it stopped.
+#[test]
+fn hid_stop_names_the_transfer_a_paced_pointer_report_waits_for() {
+    let (mut x, mut m, ring, _, _) = setup(5);
+    queue(&mut x, 5);
+    assert!(!x.mmio_write_with_mem(DOORBELL_BASE + 4, 4, 5, &mut m));
+    command(&mut x, &mut m, 15, 5, 0);
+    assert_eq!(m.read_u64(EVENT_RING + TRB_SIZE), ring);
+    assert_eq!(m.read_u32(EVENT_RING + TRB_SIZE + 8), (26 << 24) | 8);
 }

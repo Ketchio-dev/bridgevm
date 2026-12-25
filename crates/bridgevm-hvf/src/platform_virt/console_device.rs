@@ -6,6 +6,13 @@ use crate::virtio_console::VirtioConsoleStats;
 use crate::virtio_console::VirtioPciConsole;
 
 impl VirtPlatform {
+    /// Not part of the device config: a suspended VM's file compares that text.
+    pub fn use_qemu_guest_agent_port(&mut self) {
+        if let Some(dev) = self.virtio_console.as_mut() {
+            dev.use_qemu_guest_agent_port();
+        }
+    }
+
     pub fn virtio_console_stats(&self) -> Option<VirtioConsoleStats> {
         self.virtio_console.as_ref().map(VirtioPciConsole::stats)
     }

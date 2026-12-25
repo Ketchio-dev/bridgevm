@@ -69,9 +69,6 @@ pub struct XhciSetupInputReportStats {
     pub queued_reports: u64,
     pub emitted_key_reports: u64,
     pub emitted_release_reports: u64,
-    pub empty_sequence_rejections: u64,
-    pub too_many_action_rejections: u64,
-    pub busy_rejections: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,27 +209,15 @@ impl BootKeyboardReportQueue {
 }
 
 impl XhciController {
-    pub fn queue_boot_keyboard_space(&mut self) -> bool {
-        self.queue_setup_input_actions(&[SetupInputAction::Space])
-            .is_ok()
-    }
-
     pub fn queue_setup_input_actions(
         &mut self,
         actions: &[SetupInputAction],
     ) -> Result<(), XhciSetupInputQueueError> {
-        match self.boot_keyboard_report_queue.queue_actions(actions) {
-            Ok(queued_reports) => {
-                self.setup_input_report_stats.queued_actions += actions.len() as u64;
-                self.setup_input_report_stats.queued_reports += queued_reports as u64;
-                xhci_trace!("setup input queued {actions:?}");
-                Ok(())
-            }
-            Err(error) => {
-                self.record_setup_input_queue_rejection(error);
-                Err(error)
-            }
-        }
+        let queued_reports = self.boot_keyboard_report_queue.queue_actions(actions)?;
+        self.setup_input_report_stats.queued_actions += actions.len() as u64;
+        self.setup_input_report_stats.queued_reports += queued_reports as u64;
+        xhci_trace!("setup input queued {actions:?}");
+        Ok(())
     }
 
     /// `KEY down:<key>` / `KEY up:<key>`: holds one key in every later report until its release.
@@ -242,18 +227,10 @@ impl XhciController {
         action: SetupInputAction,
         down: bool,
     ) -> Result<(), XhciSetupInputQueueError> {
-        match self.boot_keyboard_report_queue.queue_hold(action, down) {
-            Ok(queued_reports) => {
-                let stats = &mut self.setup_input_report_stats;
-                stats.queued_actions += 1;
-                stats.queued_reports += queued_reports as u64;
-                Ok(())
-            }
-            Err(error) => {
-                self.record_setup_input_queue_rejection(error);
-                Err(error)
-            }
-        }
+        let queued_reports = self.boot_keyboard_report_queue.queue_hold(action, down)?;
+        self.setup_input_report_stats.queued_actions += 1;
+        self.setup_input_report_stats.queued_reports += queued_reports as u64;
+        Ok(())
     }
 
     pub fn setup_input_report_stats(&self) -> XhciSetupInputReportStats {
@@ -283,16 +260,5 @@ impl XhciController {
             }
         }
         xhci_trace!("setup input emitted {report:x?}");
-    }
-
-    fn record_setup_input_queue_rejection(&mut self, error: XhciSetupInputQueueError) {
-        let stats = &mut self.setup_input_report_stats;
-        match error {
-            XhciSetupInputQueueError::EmptySequence => stats.empty_sequence_rejections += 1,
-            XhciSetupInputQueueError::TooManyActions { .. } => {
-                stats.too_many_action_rejections += 1
-            }
-            XhciSetupInputQueueError::Busy => stats.busy_rejections += 1,
-        }
     }
 }

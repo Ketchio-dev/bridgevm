@@ -14,7 +14,7 @@ final class HvfMediaImportOwnershipTests: XCTestCase {
         try Data([1, 2, 3]).write(to: disk)
         try Data().write(to: vars)
         let handle = try FileHandle(forWritingTo: vars)
-        try handle.truncate(atOffset: FirstRunImport.requiredVarsBytes); try handle.close()
+        try handle.truncate(atOffset: VMLibrary.windowsHVFVarsBytes); try handle.close()
         for source in [disk, vars] { try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: source.path) }
         let bundle = root.appendingPathComponent("bundle")
         try fm.createDirectory(at: bundle, withIntermediateDirectories: false)

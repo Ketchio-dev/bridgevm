@@ -81,7 +81,6 @@ parse_args() {
       --nvme-buffered-io) OPTION_ENV+=(BRIDGEVM_NVME_BUFFERED_IO=1); continue ;;
       --swtpm-key-stdin) SWTPM_KEY_STDIN=1; continue ;;
       --agent-clipboard-sync) OPTION_ENV+=(BRIDGEVM_VIRTIO_CONSOLE_CLIPSYNC=1); continue ;;
-      --no-guest-disk-harvest) continue ;; # Nothing mounts the guest disk any more; older callers still say so.
       -h|--help) usage; exit 0 ;;
     esac
     (( $# )) || { usage; echo "FAIL: unknown option or missing value: $option" >&2; exit 2; }
@@ -105,7 +104,6 @@ parse_args() {
       --virtio-gpu-device-id) GPU_DEVICE_ID="$1" ;;
       --performance-risk) PERFORMANCE_RISK="$1" ;;
       --gpu-trace) GPU_TRACE="$1" ;;
-      --gpu-trace-protocol) ;; # Venus is the only 3D protocol; the app still names it.
       --vtpm-state-dir) VTPM_STATE_DIR="$1" ;;
       --swtpm-bin) SWTPM_BIN="$1" ;;
       --agent-service-control) AGENT_CONTROL="$1" ;;
@@ -166,12 +164,12 @@ build_probe() {
 
 # The probe sees only these inherited BRIDGEVM_* variables, so an old shell cannot attach another
 # writable disk or switch guest commands on. Options win over them, except where noted below.
-FORWARDED=" DATA_DISKS SECOND_DISPLAY SUSPEND_STATE GUEST_RTC_EPOCH GUEST_RESOLUTION NET_FORWARD BOOT_MENU_WAIT_MS
+FORWARDED=" DATA_DISKS SECOND_DISPLAY SUSPEND_STATE GUEST_RTC_EPOCH GUEST_RESOLUTION NET_FORWARD
   HOST_DIAGNOSTIC_STOP_REQUEST VBLANK_HZ DISPLAY_REFRESH_HZ
-  RAMFB_DIRTY_WATCH NVME_FLUSH NVME_UNLOCKED_IO
+  NVME_FLUSH NVME_UNLOCKED_IO
   VIRTIO_CONSOLE_AGENT_UPDATE VIRTIO_CONSOLE_AGENT_UPDATE_MARKER VIRTIO_CONSOLE_AGENT_UPDATE_SESSION
   HDA HDA_PCM_OUT HDA_COREAUDIO HDA_MICROPHONE HDA_CAPTURE_TEST_WAV
-  VIRTIO_GPU VIRTIO_GPU_RES VIRTIO_GPU_TRACE_JSONL VIRTIO_GPU_TRACE_SUBMIT_PREFIX VIRTIO_GPU_HOSTMEM_MIB
+  VIRTIO_GPU VIRTIO_GPU_TRACE_JSONL VIRTIO_GPU_HOSTMEM_MIB
   VIRTIO_GPU_DIRECT_RENDERER
   TEST_SUSPEND_GAP_MS TEST_CLIP_PASTEBOARD HVF_FAKE_BATTERY KD_SERIAL_SOCKET
   TRACE_PL011 TRACE_MSIX TRACE_SPI TRACE_XHCI_BRINGUP "

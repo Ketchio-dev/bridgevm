@@ -13,7 +13,7 @@ use super::{
     event::{Interrupter, XHCI_INTERRUPTER_COUNT},
     hid_endpoint::HidEndpoint,
     ports::PortState,
-    PointerInputAction, PointerPosition, SetupInputAction, XhciController, XhciHidSemanticStats,
+    PointerInputAction, PointerPosition, SetupInputAction, XhciController,
 };
 use crate::checkpoint::{StateReader, StateWriter};
 
@@ -47,17 +47,11 @@ impl XhciController {
             hid_endpoints,
             slot1_ep0_dequeue,
             slot1_ep0_dcs,
-            slot1_dci3_dequeue,
-            slot1_dci3_dcs,
-            slot1_dci5_dequeue,
-            slot1_dci5_dcs,
             boot_keyboard_report_queue,
             hold_keyboard_reports: _, // set only during a guest access
             setup_input_report_stats: _,
             pointer_input_report_queue,
             pointer_input_report_stats: _,
-            event_lifecycle_stats: _,
-            hid_semantic_stats,
             usb_configuration,
         } = self;
 
@@ -85,24 +79,24 @@ impl XhciController {
         }
         out.write_u64(*slot1_ep0_dequeue);
         out.write_bool(*slot1_ep0_dcs);
-        out.write_u64(*slot1_dci3_dequeue);
+        let [keyboard, pointer] = hid_endpoints;
+        out.write_u64(keyboard.dequeue);
         // Older versions kept each ring's base, and more of the keyboard's, to
         // go back to completed transfers; restore skips them.
         out.write_u64(0);
-        out.write_bool(*slot1_dci3_dcs);
+        out.write_bool(keyboard.dcs);
         out.write_bool(false);
         out.write_u64(0);
         out.write_bool(false);
         out.write_u64(0);
         out.write_bool(false);
         out.write_bool(false);
-        out.write_u64(*slot1_dci5_dequeue);
+        out.write_u64(pointer.dequeue);
         out.write_u64(0);
-        out.write_bool(*slot1_dci5_dcs);
-        // The HID protocol the guest selected is kept with the counters.
-        out.write_u8(hid_semantic_stats.current_protocol);
-        for protocol in hid_semantic_stats.current_protocol_by_interface {
-            out.write_u8(protocol);
+        out.write_bool(pointer.dcs);
+        // Older versions kept the HID protocol the guest selected; nothing used it.
+        for _ in 0..3 {
+            out.write_u8(1);
         }
         out.write_u8(*usb_configuration);
 
@@ -148,37 +142,31 @@ impl XhciController {
             hid_endpoints: std::array::from_fn(|_| read_hid_endpoint(&mut input)),
             slot1_ep0_dequeue: input.read_u64(),
             slot1_ep0_dcs: input.read_bool(),
-            slot1_dci3_dequeue: input.read_u64(),
-            slot1_dci3_dcs: {
-                input.read_u64();
-                input.read_bool()
-            },
-            slot1_dci5_dequeue: {
-                input.read_bool();
-                input.read_u64();
-                input.read_bool();
-                input.read_u64();
-                input.read_bool();
-                input.read_bool();
-                input.read_u64()
-            },
-            slot1_dci5_dcs: {
-                input.read_u64();
-                input.read_bool()
-            },
             boot_keyboard_report_queue: Default::default(),
             hold_keyboard_reports: false,
             setup_input_report_stats: Default::default(),
             pointer_input_report_queue: Default::default(),
             pointer_input_report_stats: Default::default(),
-            event_lifecycle_stats: Default::default(),
-            hid_semantic_stats: XhciHidSemanticStats {
-                current_protocol: input.read_u8(),
-                current_protocol_by_interface: std::array::from_fn(|_| input.read_u8()),
-                ..Default::default()
-            },
-            usb_configuration: input.read_u8(),
+            usb_configuration: 0, // read below
         };
+
+        // What `snapshot_state` writes between the control ring and the reports.
+        self.hid_endpoints[0].dequeue = input.read_u64();
+        input.read_u64();
+        self.hid_endpoints[0].dcs = input.read_bool();
+        input.read_bool();
+        input.read_u64();
+        input.read_bool();
+        input.read_u64();
+        input.read_bool();
+        input.read_bool();
+        self.hid_endpoints[1].dequeue = input.read_u64();
+        input.read_u64();
+        self.hid_endpoints[1].dcs = input.read_bool();
+        for _ in 0..3 {
+            input.read_u8();
+        }
+        self.usb_configuration = input.read_u8();
 
         let reports: Vec<KeyboardReport> = read_reports(&mut input);
         let held: KeyboardReport = read_report(&mut input);
@@ -259,7 +247,7 @@ fn read_interrupter(input: &mut StateReader) -> Interrupter {
 }
 
 fn write_hid_endpoint(out: &mut StateWriter, endpoint: &HidEndpoint) {
-    let HidEndpoint { state, pending } = *endpoint;
+    let HidEndpoint { state, pending, .. } = *endpoint; // its ring is written after EP0's
     let (gpa, status) = pending.unwrap_or_default();
     out.write_u32(state);
     out.write_bool(pending.is_some());
@@ -274,5 +262,6 @@ fn read_hid_endpoint(input: &mut StateReader) -> HidEndpoint {
     HidEndpoint {
         state,
         pending: has_pending.then_some(pending),
+        ..Default::default()
     }
 }

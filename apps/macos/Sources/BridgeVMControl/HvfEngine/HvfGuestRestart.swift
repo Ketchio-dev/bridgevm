@@ -121,8 +121,11 @@ extension HvfEngineSession {
         // Close the gate before publishing the boot: App Windows leaves synchronously and must
         // not send commands to the previous guest. PONG can start a service without a fresh READY.
         serviceStarted = false
+        linuxAgentReady = false
+        if guestAsleep { guestAsleep = false }
         guestStartApps = false
         guestSecondDisplay = false
+        guestShowsPointer = false
         abandonDragOuts()
         lastHeartbeatDate = nil
         lastHeartbeatAge = nil

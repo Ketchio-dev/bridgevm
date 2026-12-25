@@ -6,6 +6,12 @@ use crate::virtio_queue::pending_entries;
 
 impl VirtioConsole {
     pub fn agent_send(&mut self, data: &[u8]) {
+        // Linux says when a program has the port open, and drops what comes
+        // before. Without this, a guest with no agent (an installer, the
+        // firmware) lets the bytes pile up here.
+        if self.port_name == QEMU_GUEST_AGENT_PORT_NAME && !self.ports[1].guest_open {
+            return;
+        }
         self.host_to_guest.extend(data.iter().copied());
         // Every host->guest send is also a retry heartbeat: if the channel has
         // not been confirmed yet, re-assert PORT_OPEN(host) so a driver whose

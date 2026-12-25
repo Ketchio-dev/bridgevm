@@ -44,7 +44,7 @@ extension HvfEngineConfig {
             durableDiskWrites: config.durableDiskWritesEnabled ?? false,
             rollback: config.rollbackEnabled ?? false,
             secondDisplay: config.secondDisplayEnabled ?? false,
-            microphoneEnabled: !linux && config.microphoneEnabled ?? false,
+            microphoneEnabled: config.microphoneEnabled ?? false,
             portForwards: HvfPortForwards.saved(config.portForwards),
             dataDisks: HvfDataDisks.names(config.dataDisks).map { HvfDataDisks.url($0, bundlePath: config.bundlePath).path },
             guestResolution: config.guestResolution,
@@ -66,7 +66,7 @@ extension HvfLibraryLaunchContext {
         var issues: [HvfWindowsReadinessIssue] = []
         if VMRelocationJournal.isPending(config, rootURL: rootURL) {
             issues.append(.init(code: "relocation-pending", scope: .launch,
-                summary: "This VM’s last move didn’t finish. Check both of its folders in Finder before you start it."))
+                summary: "This VM’s last move didn’t finish. Refresh the library to see its two folders and check them in Finder."))
         }
         return issues
     }

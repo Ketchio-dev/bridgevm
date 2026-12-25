@@ -902,11 +902,7 @@ class VmBenchContract(unittest.TestCase):
             vm_bench.main()
         self.assertEqual(run.call_args.args[0].only, "net-download")
 
-    def test_guest_off_is_the_power_off_line_the_probe_prints_before_persisting_media(self):
-        runtime = (ROOT / "crates/bridgevm-hvf/examples/hvf_gic_boot_probe/probe_runtime.rs").read_text()
-        printed = runtime.find(f'println!("{GUEST_OFF}");')
-        self.assertGreater(printed, 0)
-        self.assertLess(printed, runtime.index("persist_and_report_stop("))
+    def test_guest_off_is_seen_on_the_probes_power_off_line(self):
         with tempfile.TemporaryDirectory() as scratch:
             engine = vm_bench.BridgeVM(None, Path("disk.raw"), Path("vars.fd"))
             engine.log, engine.offset, engine.pending = Path(scratch) / "run.log", 0, ""

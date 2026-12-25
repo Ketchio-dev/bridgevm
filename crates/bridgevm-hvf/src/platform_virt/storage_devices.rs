@@ -1,39 +1,20 @@
-//! NVMe namespaces and virtio-blk boot media: attach, export, stats, and their BAR/PIO handlers.
+//! NVMe namespaces and virtio-blk boot media: attach, flush, and their BAR/PIO handlers.
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::machine;
 use crate::nvme::DiskFull;
 use crate::nvme::NvmeIo;
-use crate::virtio_blk::VirtioMmioBlock;
 use crate::virtio_blk::VirtioPciBlock;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NvmePcieLiveness {
-    pub nvme_advertised: bool,
-    pub nvme_ecam_touched: bool,
-    pub nvme_command_memory_enabled: bool,
-    pub nvme_command_bus_master_enabled: bool,
-    pub nvme_bar0_assigned: bool,
-    pub nvme_mmio_reached: bool,
-    pub nvme_cc_enabled: bool,
-    pub nvme_admin_doorbell_rung: bool,
-}
-
 impl VirtPlatform {
-    /// Replace the first NVMe disk image. The image is padded to full 512-byte
-    /// LBAs by the controller.
-    pub fn load_nvme_disk(&mut self, data: Vec<u8>) {
-        self.nvme.load_disk_image(data);
-    }
-
     /// Attach a host raw disk file as the first NVMe namespace without reading
     /// the whole image into memory. With `write_back = false`, guest writes stay
-    /// in a sparse overlay and are only visible through explicit export.
+    /// in a sparse overlay that ends with this process.
     pub fn attach_nvme_raw_file(
         &mut self,
         path: impl AsRef<Path>,
@@ -46,12 +27,6 @@ impl VirtPlatform {
     /// `BRIDGEVM_NVME_BUFFERED_IO=1` disables this for process-local A/B tests.
     pub fn nvme_direct_dma_enabled(&self) -> bool {
         self.nvme.direct_dma_enabled()
-    }
-
-    /// Attach a blank NSID-2 target namespace of `disk_bytes` in-memory storage,
-    /// so Windows sees a second empty disk to install onto.
-    pub fn attach_nvme_second_namespace(&mut self, disk_bytes: usize) {
-        self.nvme.attach_second_namespace(disk_bytes);
     }
 
     /// Attach a host raw file as the NSID-2 target namespace (sparse overlay when
@@ -73,16 +48,6 @@ impl VirtPlatform {
         self.nvme.flush_data_disks()
     }
 
-    /// Attach a read-only installer ISO to the final legacy virtio-mmio
-    /// transport slot (`0x0a003e00`).
-    pub fn attach_virtio_iso(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
-        if !self.devices.legacy_virtio_mmio_present {
-            return Ok(());
-        }
-        self.virtio_iso = Some(VirtioMmioBlock::open_read_only(path)?);
-        Ok(())
-    }
-
     /// The firmware starts the NVMe disk before the boot media, which it starts
     /// only while the disk has nothing to start. Not part of the device config:
     /// a suspended VM's file compares that text (the probe's suspend.rs).
@@ -97,21 +62,6 @@ impl VirtPlatform {
         }
         self.pci_boot_media = Some(VirtioPciBlock::open_read_only(path)?);
         Ok(())
-    }
-
-    /// Snapshot the first NVMe disk image, including guest writes processed so
-    /// far. Live probes use this to persist an explicitly writable image.
-    pub fn nvme_disk(&self) -> &[u8] {
-        self.nvme.disk_image()
-    }
-
-    /// In-memory snapshot of the first NVMe disk, if the media is memory-backed.
-    pub fn nvme_disk_if_memory(&self) -> Option<&[u8]> {
-        self.nvme.disk_image_if_memory()
-    }
-
-    pub fn nvme_second_namespace_disk_if_memory(&self) -> Option<&[u8]> {
-        self.nvme.second_namespace_disk_image_if_memory()
     }
 
     /// Flush write-through NVMe media.
@@ -130,20 +80,6 @@ impl VirtPlatform {
 
     pub fn nvme_second_namespace_disk_len(&self) -> Option<u64> {
         self.nvme.second_namespace_disk_len()
-    }
-
-    pub fn nvme_pcie_liveness(&self) -> NvmePcieLiveness {
-        let state = self.pcie.nvme_endpoint_state();
-        NvmePcieLiveness {
-            nvme_advertised: state.advertised,
-            nvme_ecam_touched: self.nvme_ecam_touched,
-            nvme_command_memory_enabled: state.command_memory_enabled,
-            nvme_command_bus_master_enabled: state.command_bus_master_enabled,
-            nvme_bar0_assigned: state.bar0_assigned,
-            nvme_mmio_reached: self.nvme_mmio_reached,
-            nvme_cc_enabled: self.nvme_cc_enabled,
-            nvme_admin_doorbell_rung: self.nvme_admin_doorbell_rung,
-        }
     }
 
     pub(crate) fn pci_boot_media_msix_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
@@ -328,13 +264,5 @@ impl VirtPlatform {
                 MmioOutcome::WriteAck
             }
         }
-    }
-
-    pub fn export_nvme_disk_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
-        self.nvme.export_disk_into(out)
-    }
-
-    pub fn export_nvme_second_namespace_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
-        self.nvme.export_second_namespace_into(out)
     }
 }

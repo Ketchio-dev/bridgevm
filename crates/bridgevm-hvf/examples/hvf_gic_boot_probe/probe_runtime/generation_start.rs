@@ -4,6 +4,7 @@
 use super::{
     input_control_wake, BootAutomation, BootGeneration, Probe,
 };
+use crate::agent_console::QemuGuestAgent;
 use crate::*;
 
 impl BootGeneration {
@@ -47,7 +48,6 @@ impl BootGeneration {
             automation,
             drain: InterruptDrain::default(),
             exits: 0,
-            terminal: None,
             pause_requested: false,
             suspend_requested: false,
             save_requested: None,
@@ -63,7 +63,7 @@ impl BootAutomation {
         pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
     ) -> Self {
         let vcpu = probe.vcpu;
-        let scripted_input = ScriptedInput::all_from_env();
+        let scripted_input = ScriptedInput::from_env();
         let ramfb_sample_loop = RamfbSampleLoop::from_env();
         let live_display_exporter = LiveDisplayExporter::from_env();
         let setup_input_host_wake = SetupInputHostWake::new();
@@ -74,7 +74,7 @@ impl BootAutomation {
             harness.share_agent_survives_battery(&services.agent_survives_battery);
             harness
         });
-        let gate = AutomationGate::new(!scripted_input.is_empty());
+        let gate = AutomationGate::new(scripted_input.is_some());
         // Host-driven vCPU0 work with no wake of its own: without a steady
         // waker the main loop sleeps in hv_vcpu_run while the desktop idles
         // (ServiceWake). So it does for a guest halted at a KD breakpoint,
@@ -86,11 +86,13 @@ impl BootAutomation {
         if let Some(interval) = interval {
             services.agent_service_wake.ensure_started(vcpu, interval);
         }
-        let agent_console = agent_harness.map(|harness| {
-            services
-                .agent_service_wake
-                .spawn_service(vcpu, harness, probe.platform)
-        });
+        let wake = &mut services.agent_service_wake;
+        let agent_console = if probe.config.qemu_guest_agent {
+            QemuGuestAgent::from_env(probe.config.suspended().is_some())
+                .map(|agent| wake.spawn_service(vcpu, agent, probe.platform))
+        } else {
+            agent_harness.map(|harness| wake.spawn_service(vcpu, harness, probe.platform))
+        };
         services.input_control_wake.ensure_started(vcpu);
         // A finished NVMe flush completes at the next pre-run drain: run one now.
         // (vCPU0's live handle; the call only asks it to leave hv_vcpu_run.)

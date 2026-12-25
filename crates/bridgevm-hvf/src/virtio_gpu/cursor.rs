@@ -9,9 +9,10 @@
 
 use super::cursor_file::{CursorFile, CURSOR_IMAGE_BYTES, CURSOR_SIZE};
 use super::{
-    read_le_u32, GpuResource, FORMAT_B8G8R8A8_UNORM, FORMAT_B8G8R8X8_UNORM,
+    read_le_u32, GpuResource, Rect, FORMAT_B8G8R8A8_UNORM, FORMAT_B8G8R8X8_UNORM,
     VIRTIO_GPU_CMD_MOVE_CURSOR,
 };
+use crate::checkpoint::{StateReader, StateWriter};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +36,8 @@ pub(crate) struct CursorState {
 pub(crate) struct GuestCursor {
     file: Option<CursorFile>,
     pub(crate) state: CursorState,
+    /// The last shape uploaded: its resource, and its width and height from the top left.
+    uploaded: Option<(u32, usize, usize)>,
     pub(crate) updates: u64,
     pub(crate) moves: u64,
     /// Times the sprite went from shown to hidden.
@@ -80,7 +83,48 @@ impl GuestCursor {
     /// A device reset takes the guest's driver, and its sprite, away.
     pub(crate) fn reset(&mut self) {
         self.set_visible(false);
+        self.state.shape_this_boot = false;
+        self.uploaded = None;
         self.publish(None);
+    }
+
+    /// Windows sends a shape only when it changes, so a saved VM keeps the one it had. The image is
+    /// the file's; without a file nobody shows it.
+    pub(crate) fn save(&self, out: &mut StateWriter) {
+        let state = &self.state;
+        let image = self.file.as_ref().filter(|_| state.shape_this_boot);
+        out.write_bool(state.visible);
+        for word in [state.x as u32, state.y as u32, state.hot_x, state.hot_y] {
+            out.write_u32(word);
+        }
+        out.write_blob(image.map_or(&[], CursorFile::image));
+    }
+
+    pub(crate) fn restore(&mut self, input: &mut StateReader<'_>) {
+        self.reset();
+        let visible = input.read_bool();
+        let [x, y, hot_x, hot_y] = std::array::from_fn(|_| input.read_u32());
+        let image = input.read_blob();
+        if image.len() != CURSOR_IMAGE_BYTES {
+            return;
+        }
+        self.state = CursorState {
+            serial: self.state.serial.wrapping_add(1),
+            visible,
+            shape_this_boot: true,
+            x: x as i32,
+            y: y as i32,
+            hot_x: hot_x.min(CURSOR_SIZE - 1),
+            hot_y: hot_y.min(CURSOR_SIZE - 1),
+        };
+        self.publish(Some(&image));
+    }
+
+    /// `rect` of `resource` was copied from the guest.
+    pub(crate) fn uploaded(&mut self, id: u32, resource: &GpuResource, rect: Rect) {
+        if is_cursor_image(resource) && (rect.x, rect.y) == (0, 0) {
+            self.uploaded = Some((id, rect.width as usize, rect.height as usize));
+        }
     }
 
     /// One UPDATE_CURSOR or MOVE_CURSOR. A short request, or one for a
@@ -98,7 +142,6 @@ impl GuestCursor {
         let (x, y, resource_id) = (word(28) as i32, word(32) as i32, word(40));
         let origin = x == 0 && y == 0;
         let mut image = None;
-        let mut straight;
         if typ == VIRTIO_GPU_CMD_MOVE_CURSOR {
             self.moves += 1;
             // viogpudo up to the pinned 0.1-299 build hides its sprite by
@@ -115,12 +158,12 @@ impl GuestCursor {
         } else {
             self.updates += 1;
             if let Some(resource) = resources.get(&resource_id).filter(|r| is_cursor_image(r)) {
-                image = Some(if resource.format == FORMAT_B8G8R8X8_UNORM {
+                let mut pixels = resource.host_pixels.clone();
+                if resource.format == FORMAT_B8G8R8X8_UNORM {
                     // Linux virtgpu uses an XRGB dumb buffer for its premultiplied
                     // ARGB cursor plane. BVCR expects straight BGRA. Never change
                     // the shared resource or reinterpret ordinary XRGB scanout.
-                    straight = resource.host_pixels.clone();
-                    for pixel in straight.chunks_exact_mut(4) {
+                    for pixel in pixels.chunks_exact_mut(4) {
                         let alpha = u16::from(pixel[3]);
                         if (1..255).contains(&alpha) {
                             for c in &mut pixel[..3] {
@@ -128,10 +171,20 @@ impl GuestCursor {
                             }
                         }
                     }
-                    straight.as_slice()
-                } else {
-                    resource.host_pixels.as_slice()
-                });
+                }
+                // viogpudo has one 64x64 resource and uploads only the new shape's own size, so the rest
+                // still holds the larger shape before it.
+                if let Some((_, width, height)) =
+                    self.uploaded.filter(|(id, ..)| *id == resource_id)
+                {
+                    for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+                        let side = CURSOR_SIZE as usize;
+                        if index % side >= width || index / side >= height {
+                            pixel.fill(0);
+                        }
+                    }
+                }
+                image = Some(pixels);
                 self.state.serial = self.state.serial.wrapping_add(1);
                 self.state.shape_this_boot = true;
                 self.state.hot_x = word(44).min(CURSOR_SIZE - 1);
@@ -145,7 +198,7 @@ impl GuestCursor {
             }
             self.set_visible(resource_id != 0);
         }
-        self.publish(image);
+        self.publish(image.as_deref());
     }
 
     /// Shown only with an image; counts each shown-to-hidden change.

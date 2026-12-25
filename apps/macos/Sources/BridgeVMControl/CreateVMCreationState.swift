@@ -24,7 +24,7 @@ struct CreateVMCreationState {
         case .refused(let message):
             return (false, "hvf-import-invalid", message)
         case nil:
-            return (false, "vm-materialization-failed", "Couldn’t create the VM or save it to the library.")
+            return (false, "vm-materialization-failed", WindowsFileFailureFeedback.publication)
         }
     }
 

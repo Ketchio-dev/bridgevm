@@ -10,20 +10,30 @@ extension HvfEngineSession {
     @discardableResult
     func copyDroppedFiles(_ items: [URL], open: Bool = false, at: HvfGuestPixel? = nil) -> Task<Void, Never>? {
         guard !items.isEmpty else { return nil }
-        if isLinuxGuest { fileDrops.refuse(HvfLinuxGuest.noFileDrops); return nil }
         switch connectionState {
         case .booting, .connected, .timedOut: break
         case .stopped, .stopping:
-            fileDrops.refuse(HvfFileDropQueue.notRunningText)
+            fileDrops.refuse(guestText(HvfFileDropQueue.notRunningText))
             return nil
         }
+        let linux = isLinuxGuest
+        if linux, !linuxAgentReady { fileDrops.refuse(HvfLinuxFileDrop.noAgent); return nil }
+        fileDrops.linux = linux
         let root = URL(fileURLWithPath: (config.ctlFilePath as NSString).deletingLastPathComponent)
             .appendingPathComponent("drops", isDirectory: true)
         let itemName = items.count == 1 ? items[0].lastPathComponent : nil
         let (id, staging) = fileDrops.begin(in: root, open: open, itemName: itemName, at: at)
         return Task { [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) {
-                Result(catching: { try HvfFileDropStaging.stage(items, into: staging) })
+                Result(catching: {
+                    guard linux else { return try HvfFileDropStaging.stage(items, into: staging) }
+                    let files = staging.appendingPathComponent("files")
+                    let summary = try HvfFileDropStaging.stage(items, into: files)
+                    if summary.bytes <= HvfLinuxFileDrop.maxBytes {
+                        try HvfLinuxFileDrop.pack(files, to: staging.appendingPathComponent("files.tar"))
+                    }
+                    return summary
+                })
             }.value
             self?.finishStaging(id: id, staging: staging, open: open, at: at, outcome: outcome)
         }
@@ -45,6 +55,11 @@ extension HvfEngineSession {
             append(.unknown("file drop \(id) staged: files=\(summary.files) folders=\(summary.folders) "
                 + "bytes=\(summary.bytes) cloned=\(summary.cloned) copied=\(summary.copied) skipped=\(summary.skipped) unreadable=\(summary.unreadable)"))
             guard summary.files + summary.folders > 0 else { return fileDrops.nothingToCopy(id, unreadable: summary.unreadable > 0) }
+            if isLinuxGuest {
+                guard linuxAgentReady else { return fileDrops.stagingFailed(id, HvfLinuxFileDrop.noAgent) }
+                guard summary.bytes <= HvfLinuxFileDrop.maxBytes else { return fileDrops.stagingFailed(id, HvfLinuxFileDrop.tooLarge) }
+                return fileDrops.staged(id, summary, sent: sendLinuxDrop(id, tar: staging.appendingPathComponent("files.tar")))
+            }
             // The runtime reads the control file only once the agent's service started.
             guard serviceStarted, case .connected = connectionState else { return fileDrops.waitForWindows(id, summary) }
             fileDrops.staged(id, summary, sent: sendDrop(id, staging: staging, open: open, at: at))

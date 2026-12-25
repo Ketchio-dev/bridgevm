@@ -39,7 +39,7 @@ pub(crate) use dataset_management::{fs_block_size, punch_hole};
 pub(crate) use disc::*;
 pub(crate) use disk::*;
 pub use disk_full::DiskFull;
-pub(crate) use disk_full::{host_failure, transfer_failure};
+pub(crate) use disk_full::{host_failure, transfer_failure, volume_of};
 pub use flush_mode::host_sync_label;
 pub(crate) use flush_worker::FlushWorker;
 pub use flush_worker::FLUSH_DONE_HOOK;

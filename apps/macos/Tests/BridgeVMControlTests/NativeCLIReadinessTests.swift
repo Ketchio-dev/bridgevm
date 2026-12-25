@@ -46,17 +46,13 @@ final class NativeCLIReadinessTests: XCTestCase {
         }
     }
 
-    func testHelpPreservesProtocolMarkerAndExplainsPrerequisiteLimit() throws {
+    func testHelpPreservesProtocolMarkerAndPlainWords() throws {
         let (root, _) = try fixture()
         let missing = root.appendingPathComponent("missing")
         let before = try contents(root)
         let options = try NativeCLIOptions.parse(arguments: ["readiness", "--help"], defaultLibrary: missing)
         XCTAssertTrue(options.showHelp)
         XCTAssertTrue(NativeCLI.help.contains("bridgevm-native-cli-v1"))
-        XCTAssertTrue(NativeCLI.help.contains("bridgevm.app-readiness.v1"))
-        XCTAssertTrue(NativeCLI.help.contains("Readiness runs the app's start checks without opening Keychain or starting\nWindows."))
-        // Examples use the documented command, not the bundle executable that is not on PATH.
-        XCTAssertTrue(NativeCLI.help.contains("\n  bridgevm app readiness dev-vm --json"))
         // Help speaks of Windows VMs and the VM BridgeVM started, not of internal parts.
         for term in ["own-HVF", "supervisor", "owned run", "retained runner", "backend", "helper", "unobserved",
                      "release gate", "cancelled"] {
@@ -76,7 +72,6 @@ final class NativeCLIReadinessTests: XCTestCase {
         XCTAssertFalse(result.launchReady)
         XCTAssertEqual(result.launchBlockers, app.launchBlockers.map(NativeCLIReadinessIssue.init))
         XCTAssertEqual(result.releaseBlockers, app.releaseBlockers.map(NativeCLIReadinessIssue.init))
-        XCTAssertEqual(result.productLimitations, app.productLimitations)
         XCTAssertTrue(result.launchBlockers.contains { $0.code == "target-disk-missing" })
         XCTAssertTrue(result.launchBlockers.contains { $0.code == "uefi-vars-missing" })
         XCTAssertTrue(result.releaseBlockers.allSatisfy { $0.scope == "release" })

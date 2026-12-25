@@ -30,7 +30,7 @@ final class NativeCLIOutputTests: XCTestCase {
             engineChecksPerformed: true, launchReady: false,
             launchBlockers: [.init(HvfWindowsReadinessIssue(code: value, scope: .launch, summary: value))],
             releaseBlockers: [.init(HvfWindowsReadinessIssue(code: value, scope: .release, summary: value))],
-            productLimitations: [value], recoveryObservations: [value])
+            recoveryObservations: [value])
     }
 
     private func assertLayout(_ text: String, lines: Int, tabs: Int,
@@ -95,13 +95,12 @@ final class NativeCLIOutputTests: XCTestCase {
         Launch prerequisites: blocked
         Can’t start: 개발 Windows 👩‍💻
         Product release gate [개발 Windows 👩‍💻]: 개발 Windows 👩‍💻
-        Limitation: 개발 Windows 👩‍💻
         Recovery: 개발 Windows 👩‍💻
 
         """)
     }
 
-    func testReadinessEscapesIDsIssuesRecoveryAndLimitations() {
+    func testReadinessEscapesIDsIssuesAndRecovery() {
         let text = NativeCLI.render(readiness(payload))
         XCTAssertEqual(text, """
         VM readiness: \(escaped)
@@ -109,11 +108,10 @@ final class NativeCLIOutputTests: XCTestCase {
         Launch prerequisites: blocked
         Can’t start: \(escaped)
         Product release gate [\(escaped)]: \(escaped)
-        Limitation: \(escaped)
         Recovery: \(escaped)
 
         """)
-        assertLayout(text, lines: 7, tabs: 0)
+        assertLayout(text, lines: 6, tabs: 0)
     }
 
     func testInventoryJSONPreservesOriginalValuesAcrossTextRendering() throws {
@@ -148,7 +146,7 @@ final class NativeCLIOutputTests: XCTestCase {
             XCTAssertEqual(issues.first?["code"], payload, key)
             XCTAssertEqual(issues.first?["summary"], payload, key)
         }
-        for key in ["productLimitations", "recoveryObservations"] {
+        for key in ["recoveryObservations"] {
             XCTAssertEqual(object[key] as? [String], [payload], key)
         }
     }
