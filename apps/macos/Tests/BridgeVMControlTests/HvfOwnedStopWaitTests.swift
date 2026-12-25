@@ -32,8 +32,9 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         XCTAssertEqual(ticket.observation.phase, .cancelling)
         XCTAssertEqual(ticket.observation.deadlineUptime, 442)
         XCTAssertNil(f.controller.forceStopTarget)
-        XCTAssertNil(f.controller.guestStopWait)
+        XCTAssertEqual(f.controller.guestStopWait, .turningOff)
         f.clock.value = 431; f.controller.tick() // Windows did not turn off: the runner is cancelled
+        XCTAssertEqual(f.controller.guestStopWait, .turningOff)
         XCTAssertEqual(ticket.observation.phase, .cancelling)
         XCTAssertEqual(ticket.observation.deadlineUptime, 442, "Cancelling never renews the deadline")
         f.controller.receive(.complete(failure: nil))
@@ -317,6 +318,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         let target = try XCTUnwrap(session.forceStopTarget)
         XCTAssertEqual(session.requestForceStop(target), .requested)
         session.poll()
+        XCTAssertEqual(session.stopWait, .turningOff, "The library and the VM window say so until the VM is off")
         XCTAssertFalse(session.guestCursorIsLive, "Force Stop ends the wait")
         session.displayViewResized(to: CGSize(width: 1280, height: 800), settled: true)
         XCTAssertFalse(input().contains("RESIZE 1280x800"), "Windows is being forced off: nothing more is sent")
