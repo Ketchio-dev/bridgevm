@@ -25,7 +25,7 @@ pub enum SyncAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkipReason {
-    /// Over `limit`, the size cap that applied (lower while the agent moves files whole).
+    /// Over `limit`, the size cap.
     TooLarge { size: u64, limit: u64 },
     WindowsAlias(Vec<String>),
 }
@@ -94,10 +94,6 @@ struct GuestFileStat {
 pub struct ShareSync {
     records: HashMap<String, FileRecord>,
     max_bytes: u64,
-    /// The largest file an agent without ranged transfers moves (whole in memory).
-    whole_file_limit: Option<u64>,
-    /// READY putmtime: this agent applies the timestamp supplied with PUT/LPUT.
-    guest_applies_put_mtime: bool,
     guest_skip_seen: HashSet<(String, String, SkipKey)>,
     pending_guest_mtime: HashMap<String, String>,
     pending_host_changed: HashSet<String>,
@@ -156,20 +152,9 @@ impl ShareSync {
         }
     }
 
-    /// The share's size cap, lowered to `whole_file_limit` while the agent moves files whole.
+    /// The share's size cap.
     pub fn max_bytes(&self) -> u64 {
-        self.whole_file_limit
-            .map_or(self.max_bytes, |limit| limit.min(self.max_bytes))
-    }
-
-    /// An agent without ranged transfers (READY without `bigfile`) gets files of at most `limit`.
-    pub fn set_whole_file_limit(&mut self, limit: Option<u64>) {
-        self.whole_file_limit = limit;
-    }
-
-    pub fn set_guest_applies_put_mtime(&mut self, applies: bool) {
-        self.pass_changed |= self.guest_applies_put_mtime != applies;
-        self.guest_applies_put_mtime = applies;
+        self.max_bytes
     }
 
     pub fn set_previous_unclean(&mut self, unclean: bool) { self.previous_unclean = unclean; }
@@ -291,13 +276,11 @@ impl ShareSync {
                 Some(record)
                     if record.awaiting_guest_stamp
                         && entry.size == record.size
-                        && (!self.guest_applies_put_mtime
-                            || record.host_mtime_ms.is_none_or(|expected| {
-                                share_mtime::matches_put_mtime(&entry.mtime, expected)
-                            })) =>
+                        && record.host_mtime_ms.is_none_or(|expected| {
+                            share_mtime::matches_put_mtime(&entry.mtime, expected)
+                        }) =>
                 {
                     // Only our expected size AND time identify a timed PUT landing.
-                    // Legacy agents do not promise to apply the time.
                     record.guest_mtime = Some(entry.mtime.clone());
                     record.awaiting_guest_stamp = false;
                     self.pass_changed = true;

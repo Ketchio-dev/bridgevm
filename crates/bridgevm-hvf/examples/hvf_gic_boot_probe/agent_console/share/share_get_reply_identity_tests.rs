@@ -12,7 +12,7 @@ fn start_changed_get(rig: &mut Rig, name: &str, bytes: &[u8]) -> String {
         .service_req_line(&request, rig.now)
         .unwrap()
         .to_owned();
-    let argument = wire.trim_end().strip_prefix("GET ").unwrap().to_owned();
+    let argument = wire.split(' ').nth(1).unwrap().to_owned();
     assert_eq!(
         String::from_utf8(base64_decode(&argument).unwrap()).unwrap(),
         format!("{ROOT}\\{name}")
@@ -25,7 +25,7 @@ fn start_changed_get(rig: &mut Rig, name: &str, bytes: &[u8]) -> String {
 
 fn reply(rig: &mut Rig, path: &str, bytes: &[u8]) {
     let packet = format!(
-        "GETBEG {path} {} 1\nGETCHUNK 0 {}\nGETEND 1\n",
+        "GETBEG {path} {0} 1 0 {0} m1\nGETCHUNK 0 {1}\nGETEND 1\n",
         bytes.len(),
         base64_encode(bytes)
     );
@@ -105,7 +105,7 @@ fn a_same_name_later_get_ignores_end_before_its_begin_and_then_recovers() {
     let first = start_changed_get(&mut rig, name, b"first version");
     // A failed request may have already delivered a full body without END.
     let failed = format!(
-        "GETBEG {first} 13 1\nGETCHUNK 0 {}\nERR GET interrupted\n",
+        "GETBEG {first} 13 1 0 13 m1\nGETCHUNK 0 {}\nERR GETRANGE interrupted\n",
         base64_encode(b"first version")
     );
     rig.h.inbound_scratch.extend_from_slice(failed.as_bytes());

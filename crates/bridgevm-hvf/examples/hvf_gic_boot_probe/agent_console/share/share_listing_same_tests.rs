@@ -1,5 +1,5 @@
 //! LSSAME (share_listing_same.rs): an unchanged guest folder is not sent again, the kept listing
-//! is applied again as the same line was, and an agent without the marker gets the plain LSR.
+//! is applied again as the same line was, and a restarted agent gets no gen.
 
 use super::*;
 
@@ -14,15 +14,8 @@ fn root() -> String {
 }
 
 #[test]
-fn only_an_agent_with_lssame_gets_a_gen_and_a_restarted_one_none() {
+fn the_agent_gets_the_kept_gen_and_a_restarted_one_none() {
     let mut rig = Rig::new("lsr-gen");
-    // An older agent decodes the whole argument as the folder's base64.
-    rig.h.note_agent_ready("GUEST v3-share2 putdata", rig.now);
-    assert_eq!(lsr(&mut rig), format!("LSR {}\n", root()));
-    rig.run(6);
-    assert_eq!(lsr(&mut rig), format!("LSR {}\n", root()));
-    assert_eq!(rig.guest.same_replies, 0);
-
     rig.h.note_agent_ready(LSSAME_READY, rig.now);
     assert_eq!(lsr(&mut rig), format!("LSR {} 0\n", root()));
     rig.run(6);

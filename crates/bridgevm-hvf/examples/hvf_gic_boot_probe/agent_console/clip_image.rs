@@ -534,8 +534,7 @@ impl AgentConsoleHarness {
         now: Instant,
         send: &mut dyn FnMut(&[u8]),
     ) {
-        // As a shared file's: PUTDATA chunks of 1 MiB for an agent that takes them.
-        let (put_data, chunk) = (self.put_data, self.share_put_chunk_bytes());
+        let chunk = SHARE_PUT_DATA_CHUNK_BYTES;
         let Some((ServiceReq::ClipImagePush(push), sent_at)) = self.in_flight.as_mut() else {
             return;
         };
@@ -573,7 +572,7 @@ impl AgentConsoleHarness {
                 let seq = push.next_chunk;
                 let start = seq * chunk;
                 let end = (start + chunk).min(push.png.bytes.len());
-                put_chunk_line_into(line_out, put_data, seq, &push.png.bytes[start..end]);
+                put_chunk_line_into(line_out, seq, &push.png.bytes[start..end]);
                 push.next_chunk += 1;
                 push.phase = ClipImagePhase::Chunk;
             }
@@ -678,7 +677,7 @@ impl AgentConsoleHarness {
 
     /// The wire line of a queued image request; false drops it (images off).
     pub(super) fn write_clip_image_line(&mut self, req: &ServiceReq) -> bool {
-        let chunk = self.share_put_chunk_bytes();
+        let chunk = SHARE_PUT_DATA_CHUNK_BYTES;
         let Some(images) = self.clip_images.as_ref() else {
             return false;
         };
