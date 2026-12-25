@@ -31,7 +31,7 @@ final class HvfOwnedRunController {
     private var holdsAfterGrace = false
     private(set) var graceExpired = false
     private var forceDeadline: TimeInterval?
-    private var forceRequested = false
+    private(set) var forceRequested = false
     private var cancelled = false
     private var serviceReady = false
     /// Windows got a microphone this run (HvfOwnedRuntimeSpawn.microphone).
