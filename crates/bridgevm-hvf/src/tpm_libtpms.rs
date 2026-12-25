@@ -56,7 +56,7 @@ fn result(done: Option<io::Result<()>>) -> u32 {
     match done {
         Some(Ok(())) => TPM_SUCCESS,
         Some(Err(error)) => {
-            eprintln!("TPM: its state could not be saved: {error}");
+            crate::host_log::err(format_args!("TPM: its state could not be saved: {error}"));
             TPM_FAIL
         }
         None => TPM_FAIL,
@@ -86,7 +86,7 @@ extern "C" fn load(data: *mut *mut u8, length: *mut u32, _: u32, name: *const c_
         }
         Some(Ok(None)) => TPM_RETRY,
         Some(Err(error)) => {
-            eprintln!("TPM: its state could not be read: {error}");
+            crate::host_log::err(format_args!("TPM: its state could not be read: {error}"));
             TPM_FAIL
         }
         None => TPM_FAIL,
@@ -259,7 +259,9 @@ impl LibTpms {
         }
         if self.running {
             if let Err(error) = Self::state(|state| state.sync(PERMANENT)) {
-                eprintln!("TPM: its state may not survive a power loss: {error}");
+                crate::host_log::err(format_args!(
+                    "TPM: its state may not survive a power loss: {error}"
+                ));
             }
         }
         self.running = false;

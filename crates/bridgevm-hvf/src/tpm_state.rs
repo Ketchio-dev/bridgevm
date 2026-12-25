@@ -83,7 +83,9 @@ impl StateDir {
         let stored = path.clone();
         let flusher = flusher(move || {
             if let Err(error) = sync(&stored, super::libtpms::PERMANENT) {
-                eprintln!("TPM: its state may not survive a power loss: {error}");
+                crate::host_log::err(format_args!(
+                    "TPM: its state may not survive a power loss: {error}"
+                ));
             }
         })?;
         Ok(Self {
