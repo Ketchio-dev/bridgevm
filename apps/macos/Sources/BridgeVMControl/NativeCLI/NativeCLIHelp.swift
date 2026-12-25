@@ -18,7 +18,9 @@ extension NativeCLI {
       pause ID             Keep the VM in memory.
       resume ID
       suspend ID           Save the VM to disk. start continues it.
-      stop ID              Shut the VM down and wait, up to 210 seconds. Save work first.
+      stop ID              Shut the VM down and wait, up to 3 minutes. If it is still shutting
+                           down then, it keeps running: exit code 3. Run stop to wait again.
+          --force          Turn the VM off now. Unsaved work and updates can be lost.
 
     Change a VM that is shut down.
       set ID NAME=VALUE    Save one setting for the next start. BridgeVM must be open.
@@ -44,7 +46,7 @@ extension NativeCLI {
       install-cancel ID
 
     Exit codes: 0 done, 1 refused, failed or not confirmed, 2 wrong arguments,
-    130 or 143 snapshot canceled. pause, resume, suspend and install return when BridgeVM
+    3 still shutting down, 130 or 143 snapshot canceled. pause, resume, suspend and install return when BridgeVM
     accepts them. If a result is unclear, check status or settings; don't repeat it blindly.
     Passwords and recovery keys are never accepted.
     """

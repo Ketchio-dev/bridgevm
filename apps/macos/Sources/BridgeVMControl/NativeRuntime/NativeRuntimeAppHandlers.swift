@@ -28,7 +28,7 @@ final class NativeRuntimeAppHandlers {
             return NativeRuntimeResponse(appInstanceID: appInstanceID, observedAt: Date().timeIntervalSince1970,
                 sessions: try model.runtimeObservations(slug: id, requestedConfigurationIdentity: digest))
         case let .start(id, operation, app): return start(id, operation, app)
-        case let .stop(id, run): return stop(id, run)
+        case let .stop(id, run, force): return stop(id, run, force: force)
         case let .pause(id, run, change): return try pause(id, run, change, admit: admit)
         case let .install(id, operation):
             guard let model = library() else {
@@ -75,8 +75,9 @@ final class NativeRuntimeAppHandlers {
         return .init(phase: .awaitingStartup, target: target)
     }
 
-    private func stop(_ vmID: String, _ run: NativeRuntimeProcessObservation) -> NativeRuntimeReply<NativeRuntimeStopObservation> {
+    private func stop(_ vmID: String, _ run: NativeRuntimeProcessObservation, force: Bool) -> NativeRuntimeReply<NativeRuntimeStopObservation> {
         if let known = stops[vmID], NativeRuntimeProcessObservation(known.target) == run {
+            library()?.runningSession(vmID: vmID, run: run)?.continueStop(force: force)
             return .init(observation: .init(known.observation))
         }
         let refused: NativeRuntimeStopRefused
@@ -84,6 +85,7 @@ final class NativeRuntimeAppHandlers {
             switch model.requestOwnedRuntimeStop(vmID: vmID, run: run) {
             case let .accepted(ticket)?, let .existing(ticket)?:
                 stops[vmID] = ticket
+                model.runningSession(vmID: vmID, run: run)?.continueStop(force: force)
                 return .init(observation: .init(ticket.observation))
             case .refused(.operationConflict)?: refused = .stopInProgress
             case .refused(.supervisionUnavailable)?: refused = .unsupportedRuntime

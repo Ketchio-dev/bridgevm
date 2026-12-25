@@ -2,14 +2,6 @@ import BridgeVMRuntimeIO
 import Darwin
 import Foundation
 
-/// What a guest-grace stop does when the grace ends and Windows is still running.
-enum HvfOwnedStopGraceEnd: Sendable {
-    /// The CLI's bounded stop: request runner cancellation (180 s, then 12 s to observe cleanup).
-    case cancelRunner
-    /// The app's Stop and quit: keep waiting; only an explicit Force Stop ends the run.
-    case offerForceStop
-}
-
 @MainActor
 final class HvfOwnedRunController {
     let identity: HvfOwnedRuntimeIdentity
@@ -28,7 +20,7 @@ final class HvfOwnedRunController {
     private let now: () -> TimeInterval
     private var eventTask: Task<Void, Never>?
     private var graceDeadline: TimeInterval?
-    private var holdsAfterGrace = false
+    private var waitsForGuest = false
     private(set) var graceExpired = false
     private var forceDeadline: TimeInterval?
     private var forceRequested = false
@@ -65,7 +57,6 @@ final class HvfOwnedRunController {
     }
 
     func requestStop(target: HvfOwnedRuntimeIdentity, operationID: UUID, allowGuestGrace: Bool = true,
-                     afterGrace: HvfOwnedStopGraceEnd = .cancelRunner,
                      pressPowerButton: (@MainActor () -> Bool)? = nil) -> HvfOwnedStopAdmission {
         guard target == identity else { return .refused(.targetMismatch) }
         if let operation { return .existing(operation) }
@@ -75,7 +66,7 @@ final class HvfOwnedRunController {
             deadline: time + (useGrace ? Self.guestGrace : 0) + Self.completionObservation,
             phase: useGrace ? .guestGrace : .cancelling)
         operation = ticket // Publish admission before invoking any effect or callback.
-        holdsAfterGrace = useGrace && afterGrace == .offerForceStop
+        waitsForGuest = useGrace
         if useGrace {
             graceDeadline = time + Self.guestGrace
             requestGuestIfReady()
@@ -94,14 +85,11 @@ final class HvfOwnedRunController {
         guard let operation, waitsForGuestShutdown else { return .refused(.notWaiting) }
         graceDeadline = nil; forceRequested = true
         if serviceReady {
-            let limit = now() + Self.forcedGuestWindow
-            let deadline = holdsAfterGrace ? limit
-                : min(limit, operation.observation.deadlineUptime - Self.completionObservation)
+            let deadline = now() + Self.forcedGuestWindow
             forceDeadline = deadline
-            if holdsAfterGrace { // the held Stop had no deadline; the escalation has one
-                operation.update(phase: .cancelling, deadline: deadline + Self.completionObservation,
-                                 exit: runnerExit, failure: failure)
-            }
+            // The Stop had no deadline while it waited for Windows; the escalation has one.
+            operation.update(phase: .cancelling, deadline: deadline + Self.completionObservation,
+                             exit: runnerExit, failure: failure)
             sendGuest(.forceShutdown)
         } else { cancelRunner() }
         tick()
@@ -144,12 +132,17 @@ final class HvfOwnedRunController {
         pressGuestPowerButton(pressPowerButton)
     }
 
+    /// `shutdown.exe` refuses while Windows is locked (error 1271), and Windows ignores the power button then.
+    /// Asking again soon works once the user has signed in.
+    func guestRefusedShutdown() {
+        if waitsForGuestShutdown { graceDeadline = now() + 10 }
+    }
+
     /// A Stop is waiting for Windows to shut itself down: Windows still runs and takes input, and the
     /// Stop may still be escalated. A held Stop stays so after its grace; Force Stop or cancellation ends it.
     var waitsForGuestShutdown: Bool {
-        guard let operation, operation.observation.phase == .guestGrace, let deadline = graceDeadline,
-              holdsAfterGrace || now() < deadline, !cancelled, failure == nil, completion == nil,
-              runnerExit == nil, process.isRunning else { return false }
+        guard let operation, operation.observation.phase == .guestGrace, graceDeadline != nil,
+              !cancelled, failure == nil, completion == nil, runnerExit == nil, process.isRunning else { return false }
         return true
     }
     var guestStopRequested: Bool { guestRequestSent || powerButtonPressed }
@@ -167,9 +160,7 @@ final class HvfOwnedRunController {
             runnerExit = HvfOwnedRuntimeExit(identity: identity, process: process)
         }
         let time = now()
-        if let deadline = graceDeadline, time >= deadline {
-            if holdsAfterGrace { graceExpired = true } else { cancelRunner() }
-        }
+        if let deadline = graceDeadline, time >= deadline { graceExpired = true }
         if let deadline = forceDeadline, time >= deadline { cancelRunner() }
         if let operation, !awaitsUserDecision, !teardownConfirmed, time >= operation.observation.deadlineUptime {
             recordFailure(.deadlineExceeded)
@@ -201,7 +192,7 @@ final class HvfOwnedRunController {
     }
 
     /// A held Stop has no deadline until the user escalates; Windows may be waiting on an app.
-    private var awaitsUserDecision: Bool { holdsAfterGrace && !forceRequested && !cancelled }
+    private var awaitsUserDecision: Bool { waitsForGuest && !forceRequested && !cancelled }
 
     /// Without the agent (login screen, early boot, signed out) Windows still honours its ACPI power button and shuts
     /// down as for `shutdown.exe /s`. The grace and Force Stop stay as they are, and the agent's request
@@ -223,8 +214,9 @@ final class HvfOwnedRunController {
             try HvfControlFileAppend.appendLine(command.line, to: config.ctlFilePath)
             onDiagnostic?("Guest \(command.line) sent; waiting for Windows to turn off")
         } catch {
-            onDiagnostic?("Guest control file unavailable; stopping the VM process")
-            cancelRunner()
+            onDiagnostic?("Guest control file unavailable")
+            // Only a Force Stop may end a VM whose Windows hasn't shut down.
+            if command == .forceShutdown { cancelRunner() } else { guestRequestSent = false }
         }
     }
 
@@ -232,7 +224,7 @@ final class HvfOwnedRunController {
         guard !cancelled, completion == nil, let operation else { return }
         let limit = now() + Self.completionObservation
         // A held Stop has had no deadline, so its cancellation gets one; a Force Stop already set its own.
-        let deadline = holdsAfterGrace && forceDeadline == nil ? limit
+        let deadline = waitsForGuest && forceDeadline == nil ? limit
             : min(operation.observation.deadlineUptime, limit)
         cancelled = true; graceDeadline = nil; forceDeadline = nil
         operation.update(phase: .cancelling, deadline: deadline, exit: runnerExit, failure: failure)

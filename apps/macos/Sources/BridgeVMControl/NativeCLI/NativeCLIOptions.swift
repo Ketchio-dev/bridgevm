@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -14,7 +14,7 @@ struct NativeCLIOptions: Equatable {
         if NativeCLICreateWindowsParser.selectsCommand(arguments) { return try NativeCLICreateWindowsParser.parse(arguments: arguments, defaultLibrary: defaultLibrary) }
         var positionals: [String] = []
         var library: URL?
-        var json = false
+        var json = false, force = false
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
@@ -28,6 +28,7 @@ struct NativeCLIOptions: Equatable {
             case "--json":
                 guard !json else { throw NativeCLIError.invalid("--json may appear only once.") }
                 json = true
+            case "--force" where !force && arguments.contains("stop"): force = true
             default:
                 guard !argument.hasPrefix("-") else {
                     throw NativeCLIError.invalid("Unknown option: \(argument). Run `bridgevm app --help`.")
@@ -36,13 +37,14 @@ struct NativeCLIOptions: Equatable {
             }
             index += 1
         }
-        return Self(command: try Command.parse(positionals: positionals),
+        return Self(command: try Command.parse(positionals: positionals, force: force),
                     libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
     }
 }
 
 extension NativeCLIOptions.Command {
-    static func parse(positionals: [String]) throws -> Self {
+    static func parse(positionals: [String], force: Bool = false) throws -> Self {
+        guard !force || positionals.first == "stop" else { throw NativeCLIError.invalid("--force is only for stop.") }
         if positionals == ["list"] { return .list }
         guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-create", "snapshot-restore", "snapshot-export"].contains(verb) else {
             throw NativeCLIError.invalid("Unknown command. Run `bridgevm app --help`.")
@@ -78,7 +80,7 @@ extension NativeCLIOptions.Command {
         case "pause": return .changePause(id, .pause)
         case "resume": return .changePause(id, .resume)
         case "suspend": return .changePause(id, .suspend)
-        case "stop": return .stop(id)
+        case "stop": return .stop(id, force: force)
         default: return .status(id)
         }
     }

@@ -53,6 +53,8 @@ SAVE_REFUSALS = {
 REASONS = {
     "ownerUnavailable": "BridgeVM isn't open. Ask the user to open it, then try again.",
     "modelUnavailable": "BridgeVM is still opening. Try again in a moment.",
+    "stillShuttingDown": "The VM is still shutting down and still runs; it may be installing updates. Use stop again to wait again. "
+                         "If Windows is locked, the user must sign in first; if an app blocks it, close the app.",
     "ownerBusy": "BridgeVM is busy. Try again in a moment.",
     "busy": "Another operation is using this VM. Try again when it finishes."}
 ABOUT = {"running": "status", "settings": "settings", "readiness": "readiness", "snapshots": "snapshot-list",
@@ -62,7 +64,7 @@ POWER = {
     "pause": "pause and resume keep it in memory.",
     "resume": "",
     "suspend": "suspend saves it to disk; start continues it.",
-    "stop": "stop shuts it down: save work first, after 180 seconds it may be forced off.",
+    "stop": "stop shuts it down: save work first. If it is still shutting down after 3 minutes it keeps running; stop again to wait again.",
 }
 GROUPS = ("lifecycle", "stop", "screen", "windows", "press-control", "input", "launch", "exec", "put-file", "get-file",
           "snapshot", *SETTINGS)
@@ -145,7 +147,9 @@ def tools(allow, vms):
     offered = {name: spec for name, spec in TOOLS.items() if set(spec[0]) <= set(allow)}
     actions = [action for action in POWER if ("stop" if action == "stop" else "lifecycle") in allow]
     if actions:
-        offered["power"] = (), " ".join(filter(None, map(POWER.get, actions))), {"action": {"type": "string", "enum": actions}}, {}
+        offered["power"] = (), " ".join(filter(None, map(POWER.get, actions))), {"action": {"type": "string", "enum": actions}}, (
+            {"force": {"type": "boolean", "description": "Only with stop, and only if the user agrees: turns the VM off now. "
+                       "Can lose unsaved work and break an update."}} if "stop" in actions else {})
     settings = {field: schema for group in SETTINGS if group in allow for field, (_, schema) in SETTINGS[group].items()}
     if settings:
         offered["change_setting"] = (), ("Save one setting for the next start (cpuCount and memoryMiB together). "
@@ -456,7 +460,9 @@ async def invoke(options, name, args, frames, changes):
             case "status":
                 return await native(options, ABOUT[args.get("about", "running")], vm)
             case "power":
-                return await native(options, args["action"], vm)
+                if args.get("force") and args["action"] != "stop":
+                    return failure("force is only for stop. Nothing was sent.")
+                return await native(options, args["action"], vm, *(["--force"] if args.get("force") else []))
             case "change_setting":
                 return await change_setting(options, vm, {key: value for key, value in args.items() if key != "vm"})
             case "screenshot":

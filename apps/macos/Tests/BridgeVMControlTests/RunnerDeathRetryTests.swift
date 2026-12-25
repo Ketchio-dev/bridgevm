@@ -37,9 +37,9 @@ final class RunnerDeathRetryTests: XCTestCase {
         defer { f.controller.onChange = nil }
         f.controller.receive(.ready)
         _ = try f.stop()
-        f.clock.value = 280; f.controller.tick()
+        XCTAssertEqual(f.controller.requestForceStop(try XCTUnwrap(f.controller.forceStopTarget)), .requested)
         XCTAssertNil(session.runtimeFailureText)
-        f.clock.value = 292; f.controller.tick()
+        f.clock.value += 12; f.controller.tick()
         XCTAssertEqual(session.connectionState, .timedOut)
         XCTAssertNil(f.controller.forceStopTarget)
         let text = "This VM hasn’t finished stopping. Wait a minute. If nothing changes, quit and reopen BridgeVM."

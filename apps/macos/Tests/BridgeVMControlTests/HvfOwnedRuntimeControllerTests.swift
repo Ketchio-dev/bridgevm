@@ -98,7 +98,7 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
         f.controller.receive(.ready)
         f.controller.guestServiceReady()
         guard case .accepted = f.controller.requestStop(target: f.controller.identity, operationID: UUID(),
-            afterGrace: .offerForceStop, pressPowerButton: { XCTFail("Guest Tools was ready"); return false })
+            pressPowerButton: { XCTFail("Guest Tools was ready"); return false })
         else { return XCTFail("stop refused") }
         f.controller.guestServiceLost() // the reset record: Windows restarted instead
         var presses = 0
@@ -155,10 +155,11 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
         let f = try Fixture(); defer { f.clean() }
         f.controller.receive(.ready)
         let ticket = try f.stop()
-        XCTAssertEqual(ticket.observation.deadlineUptime, 292)
-        f.clock.value = 280; f.controller.tick()
+        f.clock.value = 100_000; f.controller.tick()
+        XCTAssertEqual(ticket.observation.phase, .guestGrace, "Windows may be installing updates: only a Force Stop ends it")
+        XCTAssertEqual(f.controller.requestForceStop(try XCTUnwrap(f.controller.forceStopTarget)), .requested)
         XCTAssertEqual(ticket.observation.phase, .cancelling)
-        f.clock.value = 292; f.controller.tick()
+        f.clock.value = 100_012; f.controller.tick()
         XCTAssertEqual(ticket.observation.failure, .deadlineExceeded)
         f.controller.receive(.complete(failure: nil))
         try await f.exit(); f.controller.outputDidEnd()

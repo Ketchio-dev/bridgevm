@@ -11,7 +11,8 @@ enum NativeRuntimeCall: Codable, Sendable {
     /// A start names the app it was first sent to: one opened later cannot know whether it already ran.
     /// Answered with `NativeRuntimeReply<NativeRuntimeStartObservation>` and `<NativeRuntimeStopObservation>`.
     case start(vmID: String, operationID: UUID, appInstanceID: String)
-    case stop(vmID: String, run: NativeRuntimeProcessObservation)
+    /// `force` ends the VM; without it the app waits for the guest to shut down.
+    case stop(vmID: String, run: NativeRuntimeProcessObservation, force: Bool)
     /// Never repeated. Answered with `NativeRuntimeReply<Bool>`.
     case pause(vmID: String, run: NativeRuntimeProcessObservation, Pause)
     /// Answered with `NativeInstallResponse`.
@@ -22,7 +23,7 @@ enum NativeRuntimeCall: Codable, Sendable {
     /// It names a folder in the library.
     var vmID: String {
         switch self {
-        case let .status(id, _), let .start(id, _, _), let .stop(id, _), let .pause(id, _, _), let .install(id, _),
+        case let .status(id, _), let .start(id, _, _), let .stop(id, _, _), let .pause(id, _, _), let .install(id, _),
              let .set(id, _, _): return id
         }
     }

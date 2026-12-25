@@ -71,6 +71,8 @@ extension HvfEngineSession {
             }
         case .serviceStart:
             if !deferServiceUntilCaughtUp() { agentServiceStarted() }
+        case let .commandOutput(label, body) where label == HvfGuestStopCommand.shutdown.line && body.contains("(1271)"):
+            ownedController?.guestRefusedShutdown()
         case let .unknown(line) where HvfGuestResetRecord.matches(line):
             let recreated = line.trimmingCharacters(in: .newlines) == HvfGuestResetRecord.processRecreation
             if recreated {
