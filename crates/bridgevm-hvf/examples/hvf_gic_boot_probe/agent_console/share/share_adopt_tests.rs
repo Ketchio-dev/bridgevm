@@ -1120,3 +1120,22 @@ fn a_windows_edit_the_mac_never_saw_is_kept_beside_when_the_mac_file_changed_too
         assert_eq!(rig.host_names(), names, "{case}: another copy at the next start");
     }
 }
+
+/// With Discard changes on, Windows starts every time with the same old disk, and maybe no saved state.
+#[test]
+fn a_windows_file_kept_beside_once_is_not_kept_again_at_every_start() {
+    let v0 = now_ms() - HOUR_MS;
+    let (mut rig, _) = synced_from_guest("copy-once", v0, false);
+    std::fs::write(rig.dir.join("doc.bin"), b"an older file put here").unwrap();
+    let older = std::time::UNIX_EPOCH + Duration::from_millis((v0 - HOUR_MS) as u64);
+    std::fs::File::options().write(true).open(rig.dir.join("doc.bin")).unwrap().set_modified(older).unwrap();
+    for start in 0..3 {
+        rig.guest = NtfsGuest::default();
+        rig.guest.write("doc.bin", b"old version");
+        rig.guest.stamps.insert("DOC.BIN".into(), v0);
+        new_session(&mut rig, None);
+        rig.run(24);
+        assert_eq!(rig.host_names(), ["doc (Windows copy).bin", "doc.bin"], "start {start}");
+        assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"an older file put here"[..]));
+    }
+}

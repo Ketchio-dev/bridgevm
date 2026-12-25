@@ -244,3 +244,49 @@ fn a_new_folder_in_place_of_the_missing_one_does_not_empty_the_mac_folder() {
     rig.run(8);
     assert_eq!(rig.host("a.txt"), None);
 }
+
+#[test]
+fn a_folder_replaced_while_the_agent_restarts_does_not_empty_the_mac_folder() {
+    // A sign-out or a Guest Tools update: the new agent never saw the folder that went.
+    let mut rig = Rig::synced("folder-replaced-restart", "a.txt", b"one");
+    rig.guest.files.clear();
+    rig.h.handle_service_reply("READY GUEST v3-share2 putdata bigfile putmtime", None, None, rig.now);
+    assert!(matches!(rig.h.queue.iter().find(|req| is_share_req(req)), Some(ServiceReq::ShareLs)), "a listing goes first");
+    rig.run(24);
+    assert_eq!(rig.host("a.txt").as_deref(), Some(&b"one"[..]), "deleted on the Mac");
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"one"[..]));
+}
+
+#[test]
+fn a_backup_put_in_place_of_the_missing_folder_does_not_replace_the_mac_files() {
+    let mut rig = Rig::synced("folder-backup", "a.txt", b"current");
+    std::fs::write(rig.dir.join("same.txt"), b"same").unwrap();
+    rig.run(8);
+    rig.guest.root_missing = true;
+    rig.run(4);
+    rig.guest.root_missing = false;
+    rig.guest.write("a.txt", b"last year's");
+    rig.guest.stamps.insert("A.TXT".into(), 1_700_000_000_000);
+    // The same contents under another time are no other version.
+    rig.guest.write("same.txt", b"same");
+    rig.guest.stamps.insert("SAME.TXT".into(), 1_700_000_000_000);
+    rig.run(24);
+    assert_eq!(rig.host("a.txt").as_deref(), Some(&b"current"[..]), "the backup replaced the Mac file");
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"current"[..]));
+    assert_eq!(rig.host("a (Windows copy).txt").as_deref(), Some(&b"last year's"[..]));
+    assert_eq!(rig.host_names(), ["a (Windows copy).txt", "a.txt", "same.txt"]);
+    rig.assert_settled();
+}
+
+#[test]
+fn a_file_deleted_in_windows_goes_to_the_trash() {
+    let mut rig = Rig::synced("trashed", "a.txt", b"one");
+    let trash = rig.dir.with_extension("trash");
+    std::fs::create_dir_all(&trash).unwrap();
+    crate::agent_console::host_pasteboard::trash::TEST_TRASH.with(|dir| *dir.borrow_mut() = Some(trash.clone()));
+    rig.guest.files.clear();
+    rig.run(8);
+    assert_eq!(rig.host("a.txt"), None);
+    assert_eq!(std::fs::read(trash.join("a.txt")).unwrap(), b"one");
+    std::fs::remove_dir_all(&trash).unwrap();
+}

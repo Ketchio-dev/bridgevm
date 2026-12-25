@@ -2615,9 +2615,11 @@ $script:BvShareWatchSource = @'
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
 namespace BridgeVM {
     public static class BvShareWatch {
         static FileSystemWatcher watcher;
@@ -2646,6 +2648,28 @@ namespace BridgeVM {
             watcher = next;
             root = path;
             return true;
+        }
+
+        public static void Forget() { broken = true; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct FileInformation {
+            public uint Attributes; public long Created, Accessed, Written;
+            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+
+        // The folder itself, whatever its name: volume serial and file ID.
+        public static string Id(string path) {
+            // No access asked for, all sharing, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS (a folder).
+            using (SafeFileHandle folder = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+                FileInformation information;
+                if (folder.IsInvalid || !GetFileInformationByHandle(folder, out information)) { return null; }
+                return information.Volume + ":" + information.IndexHigh + ":" + information.IndexLow;
+            }
         }
 
         static void Bump(object sender, FileSystemEventArgs e) { Interlocked.Increment(ref changes); }
@@ -2754,6 +2778,12 @@ function Pin-ShareQuickAccess([string]$root) {
 }
 # <<< share quick access
 
+# `<root><id>` of the shared folder there now, $null without one (contract tests off Windows: its creation time).
+function Get-ShareRootId([string]$root) {
+    if (-not [System.IO.Directory]::Exists($root)) { return $null }
+    if ($script:BvShareWatchReady -and [System.IO.Path]::DirectorySeparatorChar -eq '\') { return $root + [BridgeVM.BvShareWatch]::Id($root) }
+    return $root + [System.IO.Directory]::GetCreationTimeUtc($root).Ticks
+}
 function Watch-ShareRoot([string]$root) {
     if ($null -eq $script:BvShareWatchReady) {
         try {
@@ -3858,6 +3888,16 @@ while ($true) {
                         Pin-ShareQuickAccess $rootFull
                         # Unchanged since the last listing (share watch): the same reply again.
                         $watched = Watch-ShareRoot $rootFull
+                        # Renamed, moved or deleted, and maybe another folder made in its place: the watcher
+                        # went with the old one. One failed listing tells the host, which then takes no
+                        # file the next one lacks for deleted.
+                        $was = $script:BvShareRootId
+                        $script:BvShareRootId = Get-ShareRootId $rootFull
+                        if ($was -and $was.StartsWith($rootFull) -and $was -cne $script:BvShareRootId) {
+                            $script:BvLsrChanges = [long]-1
+                            if ($script:BvShareWatchReady) { [BridgeVM.BvShareWatch]::Forget() }
+                            throw 'The shared folder was renamed, moved or deleted.'
+                        }
                         $changes = if ($watched) { [BridgeVM.BvShareWatch]::Changes } else { [long]-1 }
                         $now = [System.Diagnostics.Stopwatch]::GetTimestamp()
                         if ($watched -and $script:BvLsrRoot -eq $rootFull -and $script:BvLsrChanges -eq $changes -and ($now - $script:BvLsrAt) -lt $script:BvLsrMaxAgeTicks) {

@@ -131,6 +131,8 @@ All notable changes to BridgeVM are documented in this file.
     folder now gets the Mac's files. Needs the Guest Tools of this version.
   - A file changed on both sides while Windows was off kept only the Mac's version. The
     Windows version now stays next to it as "<name> (Windows copy)".
+  - A file deleted in Windows now goes to the Mac's Trash instead of being deleted for good.
+    Drives without a Trash, such as some network drives, still delete it.
 - Korean text copied on the Mac from a Finder name or a PDF no longer pastes
   in Windows as separate letters (ㅎㅏㄴ).
 - One folder that Windows can't open, or that a program deletes while the

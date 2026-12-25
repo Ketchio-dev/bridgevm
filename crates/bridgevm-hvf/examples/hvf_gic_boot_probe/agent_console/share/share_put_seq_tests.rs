@@ -75,6 +75,7 @@ fn a_late_putok_of_another_file_confirms_nothing() {
 fn an_agent_restart_lists_the_folder_before_the_put_goes_again() {
     let t0 = Instant::now();
     let mut h = chunk_zero_in_flight(t0);
+    h.share = Some(ShareState::new(ShareSync::new(1024), "/nonexistent".into(), "C:\\share".into(), Duration::from_secs(1)));
     h.handle_service_reply("READY GUEST v3-share2 putdata", None, None, t0);
     let share: Vec<_> = h.queue.iter().filter(|req| is_share_req(req)).collect();
     assert!(matches!(share[..], [ServiceReq::ShareLs, ServiceReq::SharePut { .. }]));

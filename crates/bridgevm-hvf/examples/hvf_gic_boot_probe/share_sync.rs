@@ -115,7 +115,7 @@ pub struct ShareSync {
     refused_names_seen: (usize, u64),
     fetched_over_cap: HashMap<String, String>,
     refused_writes: share_write_failures::RefusedWrites,
-    /// The Windows folder was missing: the next listing may be of another one.
+    /// The Windows folder was missing or the agent restarted: the next listing may be of another one.
     guest_root_lost: bool,
     /// This session has had a guest listing reply, even a refused one (share_adopt.rs).
     listed: bool,
@@ -181,6 +181,21 @@ impl ShareSync {
         self.pass_changed = true;
     }
 
+    /// The folder that came back need not be the one that went: a file it lacks was not deleted in
+    /// Windows, and one that differs is not an edit of the synced one. Both are unknown again: the
+    /// Mac's is sent, and a different Windows file stays beside it.
+    fn forget_files_not_as_synced(&mut self) {
+        let (listed, new_puts) = (&self.guest_file_entries_scratch, &mut self.new_puts);
+        self.records.retain(|name, record| {
+            let Some(entry) = listed.get(name) else { return false };
+            let same = entry.size == record.size && record.guest_mtime.as_deref() == Some(entry.mtime.as_str());
+            if !same {
+                new_puts.insert(name.clone());
+            }
+            same
+        });
+    }
+
     /// The size and time the last guest listing gave `name`.
     pub fn listed_file(&self, name: &str) -> Option<(u64, &str)> {
         let entry = self.guest_file_entries_scratch.get(name)?;
@@ -244,6 +259,9 @@ impl ShareSync {
         self.guest_file_entries_scratch = files;
         self.alias_guest_renames();
         self.prefer_changed_guest_copies();
+        if std::mem::take(&mut self.guest_root_lost) {
+            self.forget_files_not_as_synced();
+        }
         let held = self.pull_held_keys();
         self.drop_fetched_over_cap();
         self.drop_refused_writes();
@@ -300,12 +318,6 @@ impl ShareSync {
         }
         self.retain_guest_skips();
 
-        // The folder that came back need not be the one that went: files it lacks were not deleted in
-        // Windows. They are unknown again, and the next scan sends the Mac's.
-        if std::mem::take(&mut self.guest_root_lost) {
-            let present = &self.present_scratch;
-            self.records.retain(|name, _| present.contains(name));
-        }
         let mut flagged = false;
         for (name, record) in &self.records {
             flagged |= record.flagged();

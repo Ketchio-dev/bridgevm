@@ -29,10 +29,6 @@ impl AgentConsoleHarness {
             // never taken for a guest edit.
             Some((put @ ServiceReq::SharePut { .. }, _)) => {
                 self.queue.push_front(rewind_share_put_for_retransmit(put));
-                // First a listing, which tells the new agent the shared folder: a PUT makes any
-                // other missing folder, and the shared one may have been renamed meanwhile.
-                self.queue.retain(|req| !matches!(req, ServiceReq::ShareLs));
-                self.queue.push_front(ServiceReq::ShareLs);
             }
             // Like a text push: re-learn the guest, resend from the first PUTBEG
             // unless a newer copy waits.
@@ -80,6 +76,13 @@ impl AgentConsoleHarness {
         self.print_agent_restarted();
         self.get_accum = None;
         self.prune_fetch_guards();
+        // The shared folder may have been renamed or replaced while no agent looked. First a listing,
+        // which also tells the new agent the folder (a PUT makes any other missing one).
+        if let Some(share) = self.share.as_mut() {
+            share.engine.for_pass().note_guest_root_lost();
+            self.queue.retain(|req| !matches!(req, ServiceReq::ShareLs));
+            self.queue.push_front(ServiceReq::ShareLs);
+        }
         self.out_accum = None;
         self.note_agent_ready(hostname, now);
         // The new agent answers CLIPCAPS before any other request, and sends no

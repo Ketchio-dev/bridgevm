@@ -551,6 +551,20 @@ try {
     $arg = (& $b64 (Join-Path $root 'after.bin')) + ' ' + [Convert]::ToBase64String([byte[]](5))
     & $verbs['PUT']
     Assert ($script:sent -clike 'PUTOK *') "PUT once the folder is back: $script:sent"
+
+    # Another folder made in its place before a listing: the watcher followed the old one, and its
+    # listing came again. One failed listing tells the host, which then deletes nothing for it.
+    [void](List)
+    [IO.Directory]::Move($root, $moved)
+    [void][IO.Directory]::CreateDirectory($root)
+    $arg = & $b64 $root
+    & $lsr
+    Assert ($script:sent -clike 'ERR LSR *') "a replaced shared folder was listed: $script:sent"
+    & $lsr
+    Assert ($script:sent -ceq 'LSOK ') "the new folder is listed next: $script:sent"
+    [IO.Directory]::Delete($root)
+    [IO.Directory]::Move($moved, $root)
+    & $lsr  # says so again
     $cases++
 } finally {
     Remove-Item -LiteralPath (Get-IoPath $root $true) -Recurse -Force -ErrorAction SilentlyContinue
