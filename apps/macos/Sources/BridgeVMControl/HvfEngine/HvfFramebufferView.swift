@@ -68,7 +68,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// window's part of it (its visible frame, else its crop), not the whole Windows desktop behind an app window.
     private func describeShownSize() {
         let shown = guestSize.width > 0 && guestSize.height > 0 ? (visibleFrame ?? crop)?.size ?? guestSize : .zero
-        HvfDisplaySurfaceAccessibility.update(self, shownSize: shown)
+        HvfDisplaySurfaceAccessibility.update(self, shownSize: shown, linux: session?.isLinuxGuest == true)
     }
     private var pointerMoves = HvfPointerMoveMailbox()
     private let pointerCapture = HvfPointerCapture()
@@ -144,7 +144,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
         layer?.contentsGravity = .resizeAspect
-        HvfDisplaySurfaceAccessibility.configure(self)
+        HvfDisplaySurfaceAccessibility.configure(self, linux: session.isLinuxGuest)
         registerForDraggedTypes([.fileURL])
         frameSource.subscribe(self)
     }

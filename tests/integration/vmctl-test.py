@@ -667,6 +667,9 @@ class ControlTests(Run):
         self.answer = self.with_windows(lambda command: (0, "END complete"))  # An installer run as administrator.
         for args in ((), ("7:9",)):
             self.assertIn("administrator", self.result("windows", *args)["stateError"])
+        self.answer = self.with_windows(lambda command: (0, "END partial"))
+        for args in ((), ("7:9",)):
+            self.assertIn("too slow", self.result("windows", *args)["stateError"])
         for reply, message in (((0, "ERR timeout"), "too slow"), ((0, self.ROW + " private\nEND complete"), "Invalid control list"),
                                ((0, "ERR start 5"), "could not read")):
             self.answer = self.with_windows(lambda command: reply)

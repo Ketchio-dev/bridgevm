@@ -10,12 +10,15 @@
 # starting on battery and stops it when the machine goes on battery: a guest that sees the Mac's
 # battery would lose its agent whenever the Mac is unplugged.
 #
+# conhost --headless gives PowerShell a console without a window. -WindowStyle Hidden alone hides the window only
+# once PowerShell runs, and on a busy Mac it stayed on the desktop for minutes after sign-in.
+#
 # Registering replaces the whole definition (triggers, settings, principal and action), so
 # running Start-VerifiedGuestAgentTask again on a VM that already has the task brings it up to
 # date.
 function Get-GuestAgentTaskXml([string]$UserId, [string]$AgentPath) {
     $user = [System.Security.SecurityElement]::Escape($UserId)
-    $arguments = [System.Security.SecurityElement]::Escape('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $AgentPath + '"')
+    $arguments = [System.Security.SecurityElement]::Escape('--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $AgentPath + '"')
     $lines = @(
         "<?xml version='1.0' encoding='UTF-16'?>",
         "<Task version='1.2' xmlns='http://schemas.microsoft.com/windows/2004/02/mit/task'>",
@@ -52,7 +55,7 @@ function Get-GuestAgentTaskXml([string]$UserId, [string]$AgentPath) {
         "  </Settings>",
         "  <Actions Context='Author'>",
         "    <Exec>",
-        "      <Command>powershell.exe</Command>",
+        "      <Command>conhost.exe</Command>",
         "      <Arguments>$arguments</Arguments>",
         "    </Exec>",
         "  </Actions>",

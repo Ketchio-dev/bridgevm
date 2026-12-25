@@ -120,7 +120,7 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
     }
 
     /// The ISO installer stages the agent; an imported disk may still need the tools drive.
-    func testAnOldImportedVMWithoutAnAgentOffersToolsButISOFirstLogonDoesNot() throws {
+    func testAnOldImportedVMWithoutAnAgentOffersToolsButISOFirstLogonDoesNot() async throws {
         let clock = Clock()
         let session = try session(clock, agentSeen: false)
         let root = URL(fileURLWithPath: session.config.evidenceDir)
@@ -132,7 +132,7 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
         clock.value += 121
         try run(session)
         XCTAssertEqual(session.agentSilenceNotice.text,
-            "Choose Install Guest Tools to enable clipboard sharing and shared folders.")
+            "Choose Install Guest Tools to add network drivers, clipboard sharing, and shared folders.")
         XCTAssertNil(session.agentSilenceNotice.windowConnectionWarning, "The install action already explains missing Guest Tools.")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("metadata"), withIntermediateDirectories: true)
         for name in [HvfWindowsInstallRequest.fileName, HvfWindowsInstallRequest.doneFileName] {
@@ -178,6 +178,7 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
         // That agent had no way back: no Install button, and the drive was never attached again.
         XCTAssertTrue(session.offersGuestToolsInstall)
         session.prepareGuestTools()
+        while session.guestToolsPreparing { await Task.yield() }
         XCTAssertEqual(HvfGuestTools.attachment(session.config), image.path, "a reinstall attaches the drive at the next start")
     }
 

@@ -87,6 +87,8 @@ extension HvfEngineConfig {
 /// New VMs have a dedicated default; existing registrations are never migrated. A saved folder
 /// that is missing at launch is still the one shared once it appears; no other folder is substituted for it.
 extension HvfEngineSession {
+    var defaultShareGuestDir: String { isLinuxGuest ? HvfLinuxGuest.sharedFolderPath : "C:\\bridgevm-share" }
+
     /// vm.json's pair for a library VM after the attempt (the selection itself otherwise), plus any message.
     func applySharedFolderSelection(_ selection: HvfSharedFolderSelection?,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) })
@@ -111,7 +113,8 @@ extension HvfEngineSession {
             let exists = FileManager.default.fileExists(atPath: selection.hostPath, isDirectory: &isDirectory)
             guard selection.hostPath.hasPrefix("/"), !exists || isDirectory.boolValue,
                   !selection.guestPath.trimmingCharacters(in: .whitespaces).isEmpty else {
-                return "Enter the full path to a Mac folder and a destination path in Windows."
+                return isLinuxGuest ? "Enter the full path to a Mac folder."
+                    : "Enter the full path to a Mac folder and a destination path in Windows."
             }
         }
         // A folder in BridgeVM's own Shared Folders folder (a new VM's default, saved again after sharing

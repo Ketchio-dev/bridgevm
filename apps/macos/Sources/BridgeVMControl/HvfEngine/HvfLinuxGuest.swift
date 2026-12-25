@@ -2,7 +2,8 @@ import BridgeVMRuntimeIO
 import SwiftUI
 
 /// An experimental ARM64 Linux VM on the same engine, session and display as a Windows VM. BridgeVM's guest
-/// agent is not in it: no shared folders or app windows, and no TPM. Copied text goes through spice-vdagent. If Linux runs
+/// agent is not in it: no app windows, and no TPM. Linux mounts its shared folder itself, and copied text goes through
+/// spice-vdagent. If Linux runs
 /// qemu-guest-agent, that sets the clock after a suspend, takes dropped files and runs vmctl.py's commands.
 enum HvfLinuxGuest {
     static let bootMode = "linux-hvf"
@@ -49,6 +50,13 @@ enum HvfLinuxGuest {
         defer { try? handle.close() }
         try handle.truncate(atOffset: VMLibrary.windowsHVFVarsBytes)
     }
+}
+
+extension HvfLinuxGuest {
+    /// Where the VMM has Linux mount the folder (virtio_fs).
+    static let sharedFolderPath = "/media/Mac"
+    static let sharedFolderText = "Linux finds the folder at \(sharedFolderPath) from its next start. "
+        + "It can read and copy the files, but not change them."
 }
 
 extension VMConfig {

@@ -101,14 +101,14 @@ TOOLS = {
                {"about": {"type": "string", "enum": list(ABOUT)}}),
     "wait_guest": ((), "Wait until Guest Tools (Windows) or qemu-guest-agent (Linux) answers. Safe to call again.", {}, {}),
     "windows": (("windows",), "See Windows without a screenshot: its windows, front first, and the controls of controlsWindow: the "
-                "front one, or window, with their type, name, value and at [x, y, width, height]. Passwords are never shown. complete:false: "
-                "some controls are missing. No useful controls: use bridgevm_screenshot.", {}, {
+                "front one, or window, with their type, name, value and at [x, y, width, height]. Scroll to see more. Passwords are "
+                "never shown. complete:false: some controls are missing. No useful controls: use bridgevm_screenshot.", {}, {
                     "window": WINDOW,
                     "waitForTitle": text(256, minLength=1, description="First wait until a window title contains this"),
                     "waitForClosed": {**WINDOW, "description": "First wait until this window is gone"}}),
     "press_control": (("press-control",), "Press a button, checkbox, menu or list item from bridgevm_windows by exact type and name. "
                       "Returns the new state; a dialog that opened is the front window. A list or tree item may only be selected: "
-                      "then bridgevm_key enter opens it.", CONTROL, CONTROL_OPTIONS),
+                      "look again, then bridgevm_key enter opens it.", CONTROL, CONTROL_OPTIONS),
     "set_field": (("input", "windows"), "Replace the text of an edit, document or combobox from bridgevm_windows. Doesn't press Enter; "
                   "refuses password fields. Returns the new state.",
                   {**CONTROL, "type": {"type": "string", "enum": ["edit", "document", "combobox"]}, "text": text(4096)}, CONTROL_OPTIONS),

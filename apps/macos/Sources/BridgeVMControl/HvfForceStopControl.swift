@@ -46,7 +46,7 @@ struct HvfForceStopControl<Content: View>: View {
         .confirmationDialog(session.guestText("Force Windows to shut down now?"), isPresented: $confirming,
                             titleVisibility: .visible, presenting: capturedTarget) { target in
             Button("Force Stop", role: .destructive) {
-                resultMessage = session.guestText(session.requestForceStop(target).message)
+                resultMessage = session.requestForceStop(target).message.map(session.guestText)
                 capturedTarget = nil
             }
             .accessibilityIdentifier(identifier + ".confirm-force-stop")

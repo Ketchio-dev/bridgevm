@@ -14,6 +14,7 @@ extension HvfOwnedRunController {
 
     /// What the stop controls tell the user while Windows has not turned off yet.
     var guestStopWait: HvfGuestStopWait? {
+        if forceRequested, failure == nil, mayHaveOwnedWork { return .turningOff }
         guard waitsForGuestShutdown else { return nil }
         if graceExpired { return .windowsStillRunning }
         return guestStopRequested ? .windowsClosingApps : .waitingForGuestAgent

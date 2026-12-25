@@ -75,8 +75,8 @@ function Assert-AgentTask($Task, [string]$User, [string]$AgentPath, [string]$Lab
     Assert-Equal (Get-Text $Task "$settings/t:RestartOnFailure/t:Interval") 'PT1M' "$Label RestartInterval"
     Assert-Equal (Get-Text $Task "$settings/t:Enabled" 'true') 'true' "$Label Enabled"
     Assert-Equal (Get-Nodes $Task '/t:Task/t:Actions/t:Exec').Count 1 "$Label actions"
-    Assert-Equal (Get-Text $Task '/t:Task/t:Actions/t:Exec/t:Command') 'powershell.exe' "$Label Command"
-    Assert-Equal (Get-Text $Task '/t:Task/t:Actions/t:Exec/t:Arguments') ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $AgentPath + '"') "$Label Arguments"
+    Assert-Equal (Get-Text $Task '/t:Task/t:Actions/t:Exec/t:Command') 'conhost.exe' "$Label Command"
+    Assert-Equal (Get-Text $Task '/t:Task/t:Actions/t:Exec/t:Arguments') ('--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $AgentPath + '"') "$Label Arguments"
 }
 
 # The product definition, with a user and a path that need XML escaping.

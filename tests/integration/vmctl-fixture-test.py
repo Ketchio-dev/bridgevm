@@ -127,10 +127,12 @@ class FixtureTest(unittest.TestCase):
         self.assertGreater(int(seconds), 0)
         script.write_text("refused")
         self.assertIn("not run: disabled", self.cli("exec", "--file", script, success=False))
-        self.assertEqual(len(f.commands), 2)
+        script.write_text("slow")
+        self.assertIn("may still be running", self.cli("exec", "--file", script, success=False))
+        self.assertEqual(len(f.commands), 3)
         (f.library / f.vm / "state").write_text(json.dumps({"token": "fixture-run", "agent": False}))
         self.assertIn("Nothing was sent", self.cli("exec", "--file", script, success=False))
-        self.assertEqual(len(f.commands), 2)
+        self.assertEqual(len(f.commands), 3)
 
     def test_linux_files_go_through_the_agent_and_keep_out_of_the_way(self):
         f = self.fixture

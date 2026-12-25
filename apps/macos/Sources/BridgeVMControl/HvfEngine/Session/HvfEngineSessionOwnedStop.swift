@@ -45,13 +45,13 @@ extension HvfEngineSession {
     }
 
     func refreshForceStopTarget() {
-        let target: HvfForceStopTarget?
+        let target: HvfForceStopTarget?, wait: HvfGuestStopWait?
         if !runtimeStartupWorkerPending,
            let controller = ownedController, ownedProcessIdentity == controller.identity {
             target = controller.forceStopTarget
-        } else { target = nil }
+            wait = controller.guestStopWait
+        } else { target = nil; wait = nil }
         if forceStopTarget != target { forceStopTarget = target }
-        let wait = target == nil ? nil : ownedController?.guestStopWait
         if stopWait != wait { stopWait = wait }
     }
 }
