@@ -1,9 +1,8 @@
 @echo off
-rem BridgeVM WinPE scripted install — replaces setup.exe via winpeshl.ini.
+rem BridgeVM scripted install, run by Windows Setup from autounattend.xml before its first page.
 rem Applies install.wim from the NSID-1 installer disk onto the
 rem NSID-2 target, then writes a UEFI boot entry. Keyboard-free.
 echo BVINSTALL START
-wpeinit
 
 rem --- locate the installer disk: the FAT volume with the payload and the exFAT one with install.wim ---
 set SRC=
@@ -33,7 +32,7 @@ if not exist %PROVISION%\drivers\* (
 
 rem --- partition the target (NSID-2 = disk 1) ---
 echo BVINSTALL DISKPART
-diskpart /s %SYSTEMROOT%\System32\bvdiskpart.txt
+diskpart /s %~dp0bvdiskpart.txt
 if errorlevel 1 (
   echo BVINSTALL ERROR: diskpart failed
   goto :end
@@ -73,7 +72,7 @@ if errorlevel 1 (
   echo BVINSTALL ERROR: guest provisioning payload copy failed
   goto :end
 )
-bv-file-compare.exe %PROVISION%\payload-receipt.tsv W:\BridgeVM\provisioning\payload-receipt.tsv >nul
+"%~dp0bv-file-compare.exe" %PROVISION%\payload-receipt.tsv W:\BridgeVM\provisioning\payload-receipt.tsv >nul
 if errorlevel 1 (
   echo BVINSTALL ERROR: guest provisioning receipt copy mismatch
   goto :end

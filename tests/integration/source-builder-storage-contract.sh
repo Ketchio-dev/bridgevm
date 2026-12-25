@@ -5,7 +5,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/bridgevm-product-e2e.XXXXXX")"
 WORK="$TMP"; trap 'rm -rf "$WORK"' EXIT
 TMP="$TMP/space and apostrophe's"; mkdir "$TMP"; FAKE="$TMP/bin"; mkdir -p "$FAKE" "$TMP/assets"
 CATALOG_VERIFIER="$("$ROOT/tests/integration/build-windows-catalog-verifier-test-helper.sh" "$TMP")"
-cp "$ROOT/scripts/win-assets/"{winpeshl.ini,bvinstall.cmd,bvdiskpart.txt,unattend.xml,bvagent.ps1,bvagent-firstboot.ps1,bvagent-input.ps1,bvagent-unicode-input.cs,bvagent-key-input.cs,bvagent-pointer-input.cs,bvagent-text-packets.cs,bvagent-text-packets-arm64.dll,bvagent-window-inventory.ps1,bv-window-inventory.cs,bvagent-task.ps1,bvagent-update.ps1} "$TMP/assets/"
+cp "$ROOT/scripts/win-assets/"{autounattend.xml,bvinstall.cmd,bvdiskpart.txt,unattend.xml,bvagent.ps1,bvagent-firstboot.ps1,bvagent-input.ps1,bvagent-unicode-input.cs,bvagent-key-input.cs,bvagent-pointer-input.cs,bvagent-text-packets.cs,bvagent-text-packets-arm64.dll,bvagent-window-inventory.ps1,bv-window-inventory.cs,bvagent-task.ps1,bvagent-update.ps1} "$TMP/assets/"
 printf 'fake ISO\n' > "$TMP/windows.iso"
 python3 "$ROOT/tests/fixtures/make-synthetic-windows-guest-payload.py" "$TMP/payload" "$TMP/payload.tsv"
 cat > "$FAKE/hdiutil" <<'MOCK'
@@ -78,19 +78,10 @@ source_path="${@: -2:1}"; destination="${@: -1}"
 cp -R "$source_path/." "$destination/"
 rm -f "$destination/sources/install.wim"
 MOCK
-cat > "$FAKE/wimlib-imagex" <<'MOCK'
-#!/usr/bin/env bash
-case "$1" in
-  update) cat >/dev/null ;;
-  dir) printf '%s\n' winpeshl.ini bvinstall.cmd bvdiskpart.txt bv-file-compare.exe ;;
-  *) exit 2 ;;
-esac
-MOCK
 chmod 755 "$FAKE/"*; : > "$TMP/bv-file-compare.exe"
 build_source() {
 BRIDGEVM_TEST_OUTPUT="$TMP/output" BRIDGEVM_HDIUTIL_LOG="$TMP/$1.log" BRIDGEVM_FAIL_ATTACH="$2" \
 ISO="$TMP/windows.iso" ASSETS="$TMP/assets" OUT="$TMP/output/source.raw" \
-WIMLIB="$FAKE/wimlib-imagex" \
 WINDOWS_FILE_COMPARE="$TMP/bv-file-compare.exe" \
 WINDOWS_GUEST_PAYLOAD_DIR="$TMP/payload" WINDOWS_GUEST_PAYLOAD_MANIFEST="$TMP/payload.tsv" WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER="$CATALOG_VERIFIER" \
 TMPDIR="$TMP" PATH="$FAKE:/usr/bin:/bin:/usr/sbin:/sbin" \
