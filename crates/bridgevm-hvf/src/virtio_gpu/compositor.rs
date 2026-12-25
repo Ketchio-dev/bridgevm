@@ -93,22 +93,12 @@ impl GuestSurface {
             let at =
                 u64::from(self.offset) + u64::from(y) * u64::from(self.stride) + u64::from(x) * 4;
             pixels.resize(target.len(), 0);
-            // A row (even a single pixel) may span guest memory entries.
-            if read_from_backing_into_from(mem, &self.backing, at, &mut pixels, &mut cursor) {
+            let read =
+                read_from_backing_into_from(mem, &self.backing, at, &mut pixels, &mut cursor);
+            if read {
                 convert_row_to_xrgb(&pixels, target, self.format);
-                return true;
             }
-            // Part of the row is not there: show the rest.
-            let mut cursor = BackingReadCursor::default();
-            let mut any = false;
-            for (at, out) in (at..).step_by(4).zip(target.chunks_exact_mut(4)) {
-                let mut pixel = [0u8; 4];
-                if read_from_backing_into_from(mem, &self.backing, at, &mut pixel, &mut cursor) {
-                    convert_row_to_xrgb(&pixel, out, self.format);
-                    any = true;
-                }
-            }
-            any
+            read
         })
     }
 }

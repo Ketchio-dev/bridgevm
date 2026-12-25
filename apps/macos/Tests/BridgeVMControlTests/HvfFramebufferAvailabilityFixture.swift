@@ -5,18 +5,14 @@ import XCTest
 
 @MainActor
 enum HvfFramebufferAvailabilityFixture {
-    /// `surfaces: nil` shows frames as CGImages made by `factory`.
-    static func run(factory: HvfFramebufferImageFactory = .init(), surfaces: HvfFramebufferSurfaces? = .init(),
-                    _ body: (HvfRuntimeKeyboardDraftFixture, HvfEngineSession, FBLayerView, URL) throws -> Void) throws {
+    static func run(_ body: (HvfRuntimeKeyboardDraftFixture, HvfEngineSession, FBLayerView, URL) throws -> Void) throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
         try fixture.withSession { session in
             try fixture.negotiateOrderedInput(session)
             let path = fixture.evidence.appendingPathComponent("display.fb")
             try writeFrame(path)
-            session.frameSource.imageFactory = factory
             let view = FBLayerView(session: session)
-            view.frameSource.surfaces = surfaces
             view.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
             defer { view.teardown() }
             view.refreshFrame(at: 0)
@@ -56,17 +52,14 @@ enum HvfFramebufferAvailabilityFixture {
         XCTAssertTrue(view.hasMarkedText())
     }
 
-    /// The layer's contents, a CGImage or an IOSurface.
+    /// The layer's contents, an IOSurface.
     static func contents(_ view: FBLayerView) throws -> AnyObject {
         try XCTUnwrap(view.layer?.contents) as AnyObject
     }
 
-    /// The shown frame's pixel bytes, row after row, from either kind of contents.
+    /// The shown frame's pixel bytes, row after row.
     static func pixels(_ view: FBLayerView) throws -> Data {
         let contents = try XCTUnwrap(view.layer?.contents) as CFTypeRef
-        if CFGetTypeID(contents) == CGImage.typeID {
-            return try XCTUnwrap((contents as! CGImage).dataProvider?.data) as Data
-        }
         XCTAssertEqual(CFGetTypeID(contents), IOSurfaceGetTypeID())
         let surface = contents as! IOSurfaceRef
         IOSurfaceLock(surface, .readOnly, nil)
@@ -76,11 +69,5 @@ enum HvfFramebufferAvailabilityFixture {
         return (0 ..< IOSurfaceGetHeight(surface)).reduce(into: Data()) { data, row in
             data.append(Data(bytes: base + row * rowBytes, count: width * 4))
         }
-    }
-
-    static func image(_ view: FBLayerView) throws -> CGImage {
-        let contents = try XCTUnwrap(view.layer?.contents)
-        XCTAssertEqual(CFGetTypeID(contents as CFTypeRef), CGImage.typeID)
-        return contents as! CGImage
     }
 }

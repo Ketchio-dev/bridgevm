@@ -52,18 +52,11 @@ impl PcieEcam {
                 bar.value = input.read_u32();
             }
 
-            let capability_count = input.read_u32() as usize;
-            assert_eq!(
-                capability_count,
-                function.cap_bytes.len(),
-                "PCIe capability shape mismatch on restore"
-            );
-            for capability in &mut function.cap_bytes {
+            for _ in 0..input.read_u32() {
                 let offset = input.read_u16();
                 let value = input.read_u8();
                 assert_eq!(input.read_u8(), 0, "invalid PCIe snapshot");
-                assert_eq!(offset, capability.0, "PCIe capability offset mismatch");
-                capability.1 = value;
+                function.set_capability_byte(offset, value);
             }
         }
 

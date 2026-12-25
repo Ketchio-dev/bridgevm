@@ -90,8 +90,10 @@ final class HvfAppWindowsController {
     private var missedFront = false
     private var restoredKey = false
     private var wasListed = false
-    /// The windows whose icon was asked for: once each, as it is first minimized.
+    /// The windows whose icon was asked for, as they are first minimized, and did not fail to come.
     private var iconsAsked: Set<String> = []
+    /// How often, by window. The agent waits up to a second for each, so an icon that never comes is given up.
+    private var iconTries: [String: Int] = [:]
     private var pending: HvfWindowInventoryRequest?
     private var listAgain = false
     /// Windows maximizing or restoring the window that has the focus tells only that it moved (the watch hears no
@@ -277,7 +279,7 @@ final class HvfAppWindowsController {
         for window in macWindows.values { window.close() }
         macWindows = [:]
         wasListed = false
-        iconsAsked = []
+        iconsAsked = []; iconTries = [:]
         listed = []
         windows = []
         #if canImport(AppKit)
@@ -483,7 +485,7 @@ final class HvfAppWindowsController {
                 place(window)
             case let .close(id):
                 macWindows.removeValue(forKey: id)?.close()
-                iconsAsked.remove(id)
+                iconsAsked.remove(id); iconTries[id] = nil
             }
         }
         // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list. A popup
@@ -511,15 +513,21 @@ final class HvfAppWindowsController {
         }
         updateNotices()
         for window in next where window.minimized && iconsAsked.insert(window.id).inserted {
+            iconTries[window.id, default: 0] += 1
             session?.sendCtl(HvfAppWindows.iconVerb + window.id)
         }
     }
 
-    /// The agent's answer to a WINICON; without an icon (an older agent's error too) the Dock keeps its own picture.
+    /// The agent's answer to a WINICON. Without an icon the Dock keeps its own picture, and the next list asks again,
+    /// three times in all: Windows' shell can take longer than the agent waits for the first one.
     func iconReported(_ body: String, label: String) {
-        guard label.hasPrefix(HvfAppWindows.iconVerb), let window = macWindows[String(label.dropFirst(HvfAppWindows.iconVerb.count))],
-              let icon = HvfAppWindows.icon(body) else { return }
-        window.setIcon(icon)
+        guard label.hasPrefix(HvfAppWindows.iconVerb) else { return }
+        let id = String(label.dropFirst(HvfAppWindows.iconVerb.count))
+        if let icon = HvfAppWindows.icon(body) {
+            macWindows[id]?.setIcon(icon)
+        } else if iconTries[id, default: 0] < 3 {
+            iconsAsked.remove(id)
+        }
     }
 
     /// The window Windows has in front, unless that is a popup.

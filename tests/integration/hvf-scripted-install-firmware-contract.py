@@ -46,17 +46,19 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
             path.write_bytes(b"owned-synthetic-placeholder")
         self.evidence = self.base / "evidence"
         self.capture = self.base / "probe-firmware.txt"
-        self.verified = self.base / "target-verified.txt"
         self.shims = self.base / "host-fixtures"
         self.shims.mkdir()
         self.executable(self.shims / "codesign", "printf '<key>com.apple.security.hypervisor</key><true/>\\n'\n")
-        self.executable(self.scripts / "verify-hvf-windows-install-target.sh",
-                        'printf "verified\\n" > "$FIXTURE_VERIFIED"\n')
         for profile in ("debug", "release"):
             probe = self.runtime / "target" / profile / "examples/hvf_gic_boot_probe"
             probe.parent.mkdir(parents=True)
             self.executable(probe,
-                'printf "%s\\n" "${BRIDGEVM_AARCH64_UEFI_CODE-<absent>}" > "$FIXTURE_CAPTURE"\n')
+                # Without the writable target Windows goes to an overlay in memory and fails at 2 GiB.
+                '[[ "$BRIDGEVM_NVME_DISK2_WRITABLE" == 1 ]]\n'
+                'printf "%s\\n" "${BRIDGEVM_AARCH64_UEFI_CODE-<absent>}" > "$FIXTURE_CAPTURE"\n'
+                'printf "%s\\r\\n" "${FIXTURE_MARKER-bridgevm-windows-install-success-v1}" '
+                'payload-roles=storage,serial,network bcdboot=complete | '
+                'dd of="$BRIDGEVM_NVME_DISK2" conv=notrunc 2>/dev/null\n')
 
     @staticmethod
     def executable(path, body):
@@ -66,7 +68,7 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
     def invocation(self, extra_environment=None, extra_arguments=(), release=True):
         environment = {k: v for k, v in os.environ.items() if not k.startswith("BRIDGEVM_")}
         environment.update(PATH=f"{self.shims}:/usr/bin:/bin:/usr/sbin:/sbin",
-                           FIXTURE_CAPTURE=str(self.capture), FIXTURE_VERIFIED=str(self.verified))
+                           FIXTURE_CAPTURE=str(self.capture))
         environment.update(extra_environment or {})
         arguments = ["/bin/bash", str(self.runner), "--source", str(self.source),
                      "--target", str(self.target), "--vars", str(self.vars),
@@ -135,7 +137,7 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
         app.wait()
         app.stdout.close()  # the app's end of the output pipe goes with it
         self.assert_all_stopped([probe], seconds=5)
-        self.assertFalse(self.verified.exists(), "the orphaned runner verified the target")
+        self.assertFalse((self.evidence / "target-stat.txt").exists(), "the orphaned runner judged the target")
         self.assertIn("cleanup_status=", (self.evidence / "cleanup.txt").read_text())
 
     def test_cancel_still_stops_the_probe_and_leaves_nothing_running(self):
@@ -143,14 +145,13 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
         os.kill(runner, signal.SIGTERM)  # the app's Cancel: SIGTERM to the runner only
         app.wait(timeout=5)
         self.assert_all_stopped([probe], seconds=5)
-        self.assertFalse(self.verified.exists())
+        self.assertFalse((self.evidence / "target-stat.txt").exists())
 
     def assert_admitted(self, result, expected):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_all_stopped([], seconds=2)
         self.assertTrue(self.capture.is_file(), "fake probe did not execute")
         self.assertEqual(self.capture.read_text().strip(), str(expected))
-        self.assertTrue(self.verified.is_file(), "target verifier did not execute")
         preflight = (self.evidence / "preflight.txt").read_text()
         self.assertIn(f"BRIDGEVM_AARCH64_UEFI_CODE={expected}", preflight)
         self.assertIn("firmware_sha256=" + hashlib.sha256(PAYLOAD).hexdigest(), preflight)
@@ -162,6 +163,11 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
         self.assertFalse(self.evidence.exists(), "admission refusal created evidence")
         for path in (self.source, self.target, self.vars):
             self.assertEqual(path.read_bytes(), b"owned-synthetic-placeholder")
+
+    def test_a_disk_without_the_setup_marker_fails(self):
+        result = self.invoke({"FIXTURE_MARKER": "Setup stopped early"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Windows Setup did not finish", result.stdout)
 
     def test_packaged_firmware_survives_relocation(self):
         self.assert_admitted(self.invoke(), self.firmware)

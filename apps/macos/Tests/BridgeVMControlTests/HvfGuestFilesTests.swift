@@ -94,6 +94,21 @@ final class HvfGuestFilesTests: XCTestCase {
         XCTAssertEqual(revealed.map(\.lastPathComponent), ["run.command"], "a script is only shown")
         XCTAssertEqual(try String(contentsOf: downloads.appendingPathComponent("a.txt"), encoding: .utf8), "old")
 
+        // Two files of one name, both offered before either has come.
+        var ids: [String] = []
+        for (path, text) in [(#"C:\d\b.txt"#, "one"), (#"C:\e\B.txt"#, "two")] {
+            session.handle(.unknown(line(path, at: Date())))
+            let asked = try XCTUnwrap(session.dragOutAsked), name = String(path.suffix(5))
+            try files.createDirectory(at: asked.folder.appendingPathComponent("0"), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: asked.folder.appendingPathComponent("0/\(name)"))
+            try "f 0/\(name)\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+            session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=3")
+            ids.append(asked.id)
+        }
+        for id in ids { session.dragOutReported("BVAGENT DRAGOUT done \(id) files=1 bytes=3 t=1") }
+        for _ in 0..<100 where opener.opened.count < 3 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(Set(opener.opened.dropFirst().map(\.lastPathComponent)), ["b.txt", "B 2.txt"])
+
         session.handle(.unknown(line(#"C:\d\gone.txt"#, at: Date())))
         session.dragOutNotice = nil
         session.dragOutReported("BVAGENT DRAGOUT none \(try XCTUnwrap(session.dragOutAsked).id)")

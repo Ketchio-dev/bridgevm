@@ -12,7 +12,4 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-bridgevm-hvf = { path = "../bridgevm-hvf" }
 clap.workspace = true
-libc.workspace = true
-serde_json.workspace = true

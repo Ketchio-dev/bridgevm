@@ -70,50 +70,6 @@ fn restore_gives_back_the_original_disk_blocks_and_keeps_its_size() {
 }
 
 #[test]
-fn failed_publication_preserves_selected_pair() {
-    let (_s, disk, vars, snapshot) = fixture("managed-before");
-    let mut pair = LockedPair::open(&disk, &vars).unwrap();
-    let result = pair.restore_using(&snapshot, |_, _| {
-        Err(io::Error::other("injected before publish"))
-    });
-    assert!(result.is_err());
-    assert_eq!(
-        contents(&pair),
-        (b"old-disk".to_vec(), b"old-vars".to_vec())
-    );
-    pair.restore(&snapshot).unwrap();
-    let (d, v) = pair.paths().unwrap();
-    fs::write(d, b"guest-disk").unwrap();
-    fs::write(v, b"guest-vars").unwrap();
-    assert!(pair
-        .restore_using(&snapshot, |_, _| Err(io::Error::other("again")))
-        .is_err());
-    assert_eq!(
-        contents(&pair),
-        (b"guest-disk".to_vec(), b"guest-vars".to_vec())
-    );
-}
-
-#[test]
-fn error_after_publication_still_selects_one_complete_pair() {
-    let (_s, disk, vars, snapshot) = fixture("managed-after");
-    let mut pair = LockedPair::open(&disk, &vars).unwrap();
-    pair.restore(&snapshot).unwrap();
-    let (d, v) = pair.paths().unwrap();
-    fs::write(d, b"guest-disk").unwrap();
-    fs::write(v, b"guest-vars").unwrap();
-    let result = pair.restore_using(&snapshot, |staged, current| {
-        crate::snapshot_pair::publish::publish(staged, current)?;
-        Err(io::Error::other("injected after publish"))
-    });
-    assert!(result.is_err());
-    assert_eq!(
-        contents(&pair),
-        (b"new-disk".to_vec(), b"new-vars".to_vec())
-    );
-}
-
-#[test]
 fn corrupt_source_and_missing_selected_file_fail_closed() {
     let (_s, disk, vars, snapshot) = fixture("managed-corrupt");
     let mut pair = LockedPair::open(&disk, &vars).unwrap();
@@ -139,14 +95,10 @@ fn restore_hashes_only_its_staged_copy() {
     let share = s.write("vars.share-sync", b"synced");
     let mut pair = LockedPair::open(&disk, &vars).unwrap();
     let mut copied = Vec::new();
-    let result = pair.restore_copying(
-        &snapshot,
-        |src, dst| {
-            copied.push(src.file_name().unwrap().to_str().unwrap().to_owned());
-            copy_and_sync(src, dst)
-        },
-        |_, _| panic!("a corrupt copy reached publication"),
-    );
+    let result = pair.restore_using(&snapshot, |src, dst| {
+        copied.push(src.file_name().unwrap().to_str().unwrap().to_owned());
+        copy_and_sync(src, dst)
+    });
     assert_eq!(copied, ["disk.raw", "vars.fd", "manifest.json"]);
     assert!(
         matches!(&result, Err(SnapshotError::HashMismatch { file }) if file == "disk.raw"),
@@ -160,11 +112,69 @@ fn restore_hashes_only_its_staged_copy() {
     assert!(!pair.root.join("staging").exists());
 }
 
+/// A crash can leave a restore's partial copy, its whole copy or the pair it replaced in staging,
+/// and half a setup beside the root. The selected pair stays, and the next restore goes on.
+#[test]
+fn an_interrupted_restore_leaves_a_whole_pair_and_can_be_repeated() {
+    for restored_before in [false, true] {
+        let (_s, disk, vars, snapshot) = fixture("managed-interrupted");
+        let mut pair = LockedPair::open(&disk, &vars).unwrap();
+        if restored_before {
+            pair.restore(&snapshot).unwrap();
+        }
+        let selected = pair.paths().unwrap();
+        fs::write(&selected.0, b"guest-disk").unwrap();
+        fs::write(&selected.1, b"guest-vars").unwrap();
+        for files in [
+            &["disk.raw"] as &[&str],
+            &["disk.raw", "vars.fd", "manifest.json"],
+        ] {
+            let result = pair.restore_using(&snapshot, |from, to| {
+                assert!(from.ends_with("disk.raw"));
+                fs::write(to, b"part").unwrap();
+                Err(io::Error::from_raw_os_error(libc::ENOSPC))
+            });
+            assert!(result.is_err());
+            assert!(
+                !pair.root.join("staging").exists(),
+                "a full drive keeps no partial copy"
+            );
+            fs::create_dir(pair.root.join("staging")).unwrap();
+            for file in files {
+                fs::write(pair.root.join("staging").join(file), b"left").unwrap();
+            }
+            drop(pair);
+            pair = LockedPair::open(&disk, &vars).unwrap();
+            assert_eq!(contents(&pair).0, b"guest-disk");
+        }
+        pair.restore(&snapshot).unwrap();
+        assert_eq!(
+            contents(&pair),
+            (b"new-disk".to_vec(), b"new-vars".to_vec())
+        );
+        assert!(!pair.root.join("staging").exists());
+    }
+    let (s, disk, vars, snapshot) = fixture("managed-interrupted-setup");
+    let mut pair = LockedPair::open(&disk, &vars).unwrap();
+    let name = format!(
+        ".bridgevm-init-{}",
+        pair.root.file_name().unwrap().to_str().unwrap()
+    );
+    fs::create_dir(s.path(&name)).unwrap();
+    fs::write(s.path(&name).join("original"), b"").unwrap();
+    pair.restore(&snapshot).unwrap();
+    assert_eq!(contents(&pair).0, b"new-disk");
+    assert!(!s.path(&name).exists());
+}
+
 #[test]
 fn selected_directory_symlink_is_not_followed() {
     let (s, disk, vars, _) = fixture("managed-symlink");
     let pair = LockedPair::open(&disk, &vars).unwrap();
-    private_directory(&pair.root, true).unwrap();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&pair.root)
+        .unwrap();
     std::os::unix::fs::symlink(&s.0, pair.root.join("current")).unwrap();
     assert!(pair.paths().is_err());
 }
@@ -202,29 +212,6 @@ fn separate_disk_and_metadata_directories_use_one_selected_generation() {
     assert!(MediaLease::acquire([selected_vars.as_path()]).is_err());
     assert_eq!(fs::read(selected_disk).unwrap(), b"disk");
     assert_eq!(fs::read(selected_vars).unwrap(), b"vars");
-}
-
-#[test]
-fn overflowing_declared_pair_size_is_refused_without_publication() {
-    let s = Scratch::new("managed-api-overflow");
-    let disk = s.write("disk", b"disk");
-    let vars = s.write("vars", b"vars");
-    let snap = s.path("snapshot");
-    create_snapshot(&disk, &vars, &snap, "vm").unwrap();
-    let manifest_path = snap.join("manifest.json");
-    let manifest = fs::read_to_string(&manifest_path).unwrap();
-    let corrupt = manifest.replace("\"disk_bytes\": 4", "\"disk_bytes\": 18446744073709551615");
-    assert_ne!(corrupt, manifest);
-    fs::write(manifest_path, corrupt).unwrap();
-    assert!(restore_snapshot(&snap, &disk, &vars).is_err());
-    let pair = LockedPair::open(&disk, &vars).unwrap();
-    assert_eq!(
-        pair.paths().unwrap(),
-        (
-            fs::canonicalize(disk).unwrap(),
-            fs::canonicalize(vars).unwrap()
-        )
-    );
 }
 
 #[test]
@@ -312,73 +299,6 @@ fn repeated_restore_owns_new_inodes_and_releases_old_generations() {
         vars_alias.as_path(),
     ])
     .unwrap();
-}
-
-#[test]
-fn publication_keeps_staged_and_selected_aliases_owned() {
-    let (s, disk, vars, snapshot) = fixture("managed-publish-ownership");
-    let mut pair = LockedPair::open(&disk, &vars).unwrap();
-    for generation in 0..2 {
-        let old = pair.paths().unwrap();
-        pair.restore_using(&snapshot, |staged, current| {
-            let staged_alias = alias(
-                &s,
-                &staged.join("disk.raw"),
-                &format!("publishing-alias-{generation}"),
-            );
-            assert_owned(&old.0);
-            assert_owned(&old.1);
-            assert_owned(&staged.join("disk.raw"));
-            assert_owned(&staged.join("vars.fd"));
-            assert_owned(&staged_alias);
-            crate::snapshot_pair::publish::publish(staged, current)?;
-            assert_owned(&current.join("disk.raw"));
-            assert_owned(&current.join("vars.fd"));
-            assert_owned(&staged_alias);
-            Ok(())
-        })
-        .unwrap();
-    }
-}
-
-#[test]
-fn publication_errors_retain_old_and_new_inode_ownership() {
-    for already_managed in [false, true] {
-        for after_publish in [false, true] {
-            let (s, disk, vars, snapshot) = fixture("managed-error-ownership");
-            let mut pair = LockedPair::open(&disk, &vars).unwrap();
-            if already_managed {
-                pair.restore(&snapshot).unwrap();
-            }
-            let old = pair.paths().unwrap();
-            let old_alias = alias(&s, &old.0, "old-alias");
-            let staged_alias = s.path("staged-alias");
-            let result = pair.restore_using(&snapshot, |staged, current| {
-                fs::hard_link(staged.join("disk.raw"), &staged_alias)?;
-                if after_publish {
-                    crate::snapshot_pair::publish::publish(staged, current)?;
-                }
-                Err(io::Error::other("injected publication uncertainty"))
-            });
-            assert!(result.is_err());
-            let selected = pair.paths().unwrap();
-            for path in [&selected.0, &selected.1, &old_alias, &staged_alias] {
-                assert_owned(path);
-            }
-            pair.restore(&snapshot).unwrap();
-            MediaLease::acquire([staged_alias.as_path()]).unwrap();
-            if already_managed {
-                MediaLease::acquire([old_alias.as_path()]).unwrap();
-            } else {
-                assert_owned(&old_alias);
-            }
-            let recovered = pair.paths().unwrap();
-            assert_owned(&recovered.0);
-            assert_owned(&recovered.1);
-            drop(pair);
-            MediaLease::acquire([old_alias.as_path(), staged_alias.as_path()]).unwrap();
-        }
-    }
 }
 
 mod identity {
@@ -478,7 +398,10 @@ mod identity {
     #[test]
     fn simultaneous_old_and_new_roots_are_not_silently_prioritized() {
         let (_s, disk, vars) = fixture("identity-conflict");
-        private_directory(&legacy_root(&disk, &vars), true).unwrap();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(legacy_root(&disk, &vars))
+            .unwrap();
         assert!(LockedPair::open(&disk, &vars).is_err());
         assert_eq!(
             fs::read(stable_root(&disk, &vars).join("current/disk.raw")).unwrap(),

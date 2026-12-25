@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import XCTest
 @testable import BridgeVMControl
@@ -29,25 +28,18 @@ final class HvfOwnedStartCLITests: XCTestCase {
             XCTAssertEqual(started["started"] as? Bool, true)
             XCTAssertEqual(started["appInstanceID"] as? String, fixture.appInstanceID)
             let digest = try NativeRuntimeConfigurationIdentity.digest(config: runner.config)
-            XCTAssertNil(started["expectedSavedConfigurationDigest"], "CLI start sends only the VM ID")
-            let operationID = try XCTUnwrap(started["operationID"] as? String)
             let observation = try XCTUnwrap(started["observation"] as? [String: Any])
             XCTAssertEqual(observation["phase"] as? String, "started")
             let target = try XCTUnwrap(observation["target"] as? [String: Any])
-            let proof = try XCTUnwrap(observation["proof"] as? [String: Any])
             let token = try XCTUnwrap(target["token"] as? String)
             try await runner.awaitChildren()
             XCTAssertEqual(target["processID"] as? Int32, runner.effects.snapshot.child?.processIdentifier)
-            XCTAssertEqual(proof["helperPID"] as? Int32, runner.childIDs["helper"])
-            let manifest = try Data(contentsOf: URL(fileURLWithPath: runner.mapped.evidenceDir).appendingPathComponent("launch-manifest.json"))
-            XCTAssertEqual(proof["manifestSHA256"] as? String, SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined())
+            XCTAssertEqual(observation["helperPID"] as? Int32, runner.childIDs["helper"])
             XCTAssertEqual(runner.effects.snapshot.launches, 1)
             XCTAssertEqual(runner.effects.snapshot.keyIDs, [runner.config.slug])
             XCTAssertEqual(runner.witnesses.count, 1)
-            let retained = try await fixture.startStatus(operationID: operationID)
-            XCTAssertEqual(retained.observation?.phase, .started); XCTAssertEqual(retained.observation?.target?.token, token)
             let (statusExit, status) = try await fixture.command("status", pairedRust: !pairedStart)
-            XCTAssertEqual(statusExit, 0); XCTAssertEqual(status["schema"] as? String, NativeRuntimeCodec.responseSchema)
+            XCTAssertEqual(statusExit, 0); XCTAssertEqual(status["schema"] as? String, "bridgevm.app-runtime.v1")
             let sessions = try XCTUnwrap(status["sessions"] as? [[String: Any]])
             XCTAssertEqual(sessions.count, 1); XCTAssertEqual(sessions.first?["ownership"] as? String, "owned")
             XCTAssertEqual(sessions.first?["acceptedConfigurationDigest"] as? String, digest)
@@ -62,14 +54,9 @@ final class HvfOwnedStartCLITests: XCTestCase {
             XCTAssertNil(stopTarget["acceptedConfigurationDigest"], "CLI stop addresses the run, not a config digest")
             let stopObservation = try XCTUnwrap(stopped["observation"] as? [String: Any])
             XCTAssertEqual(stopObservation["phase"] as? String, "completed"); XCTAssertNotNil(stopObservation["runnerExit"])
-            let cleanup = try XCTUnwrap(stopObservation["supervisorComplete"] as? [String: Any])
-            XCTAssertEqual(cleanup["helperReapedCount"] as? Int, 1)
-            XCTAssertEqual(cleanup["mediaLeaseDisposition"] as? String, "releasedAfterReap")
             XCTAssertTrue(runner.witnesses.values.allSatisfy { $0.observe() })
             XCTAssertFalse(runner.effects.snapshot.child?.isRunning == true)
             XCTAssertFalse(runner.session?.mayHaveOwnedWork == true)
-            let historical = try await fixture.startStatus(operationID: operationID)
-            XCTAssertEqual(historical.observation?.phase, .started); XCTAssertEqual(historical.observation?.proof, retained.observation?.proof)
             await fixture.close()
         } catch { await fixture.close(); throw error }
     }

@@ -32,17 +32,15 @@ struct NativeCLISetPreference: Encodable {
         func result(_ reason: String? = nil, changed: Bool? = false) -> Self {
             Self(vmID: id.precomposedStringWithCanonicalMapping, setting: setting, changed: changed, unavailableReason: reason)
         }
-        let request: NativeRuntimeSettingsRequest
+        let target: NativeCLITarget
         do {
-            let target = try NativeCLITarget(rootURL: rootURL, id: id)
-            guard let digest = target.saved.digest else { return result("configurationUnavailable") }
-            request = .init(library: target.library.identity, appInstanceID: try target.status().appInstanceID,
-                            vmID: id, savedDigest: digest, setting: setting)
-        } catch {
-            return result(NativeCLITarget.reason(error))
-        }
+            target = try NativeCLITarget(rootURL: rootURL, id: id)
+            _ = try target.status()
+        } catch { return result(NativeCLITarget.reason(error)) }
+        guard let digest = target.saved.digest else { return result("configurationUnavailable") }
         // Never replay the mutation: after a lost response the owner may already have saved it.
-        guard let outcome = try? NativeRuntimeClient.query(rootURL: rootURL, request: request).outcome else {
+        guard let outcome = try? NativeRuntimeClient.query(library: target.library,
+            .set(vmID: id, savedDigest: digest, setting: setting), as: NativeRuntimeSettingOutcome.self) else {
             return result("unconfirmed", changed: nil)
         }
         switch outcome {

@@ -117,13 +117,13 @@ for windows, controls and apps are for Windows only.
 ## Create and install Windows
 
 ```sh
-bridgevm app create-windows "Dev VM" --iso "/absolute/path/Windows 11 ARM.iso" --fetch-drivers
+bridgevm app create-windows "Dev VM" --iso "/absolute/path/Windows 11 ARM.iso"
 bridgevm app install dev-vm
 bridgevm app install-status dev-vm
 ```
 
-The first command prints the ID. **Without `--fetch-drivers` the VM can't install Windows**, and
-drivers can't be added later. The ISO must be a file, not a link, and is copied into the VM. The
+The first command downloads the Microsoft-signed Windows drivers (about 95 MB, once) and prints the
+ID. The ISO must be a file, not a link, and is copied into the VM. The
 installation runs in the app and continues if you close the terminal. When it is done, start the
 VM and finish Windows setup in its window.
 

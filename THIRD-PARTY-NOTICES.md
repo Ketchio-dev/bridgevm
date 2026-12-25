@@ -18,7 +18,10 @@ NVMe and xHCI register interfaces, the QEMU `virt` guest platform contract that
 the current firmware expects, or Apple's framework APIs — protocol names and
 required byte values are kept for interoperability. BridgeVM-owned behavior is
 maintained from public specifications, declared contracts, tests and live
-receipts; other VMM source is outside that implementation boundary.
+receipts. Those who write BridgeVM code do not read the source of QEMU or other
+GPL-licensed VMMs; a separate reader may describe its behaviour to them in plain
+words, without code. Permissively licensed projects
+may be read to understand a design, and any code taken from one is listed below.
 
 This notice describes the current source and distribution boundary. It does not
 claim that wording alone proves historical code provenance. The repository's

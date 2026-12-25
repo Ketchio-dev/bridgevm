@@ -22,9 +22,6 @@ mod input_control_wake;
 mod stop;
 #[path = "probe_runtime/system_reset_failure.rs"]
 mod system_reset_failure;
-#[cfg(feature = "venus")]
-#[path = "probe_runtime/venus_work_wake.rs"]
-mod venus_work_wake;
 
 use super::*;
 use crate::agent_console::ServiceThread;
@@ -144,14 +141,7 @@ unsafe fn run_vm(
     install_gpu_shm_port(&mut platform, shm_page_size);
     // The 3D device keeps its copies locked until its queue thread starts.
     platform.set_virtio_gpu_unlocked_copy(true);
-    #[cfg(feature = "venus")]
-    let venus_work_wake = (matches!(shm_page_size, GpuShmPageSize::KiB4)
-        && config.direct_renderer)
-    .then(|| venus_work_wake::Worker::start(vcpu, &mut platform))
-    .flatten();
     let vm = Vm {
-        #[cfg(feature = "venus")]
-        venus_work_wake,
         vcpu,
         exit,
         ram,
@@ -177,8 +167,6 @@ fn reset_primary(vcpu: HvVcpuT) {
 /// vCPU0, guest RAM and the platform as `run_vm` made them, moved into the
 /// boot loop (`run_vm` keeps the HVF guards and the RAM backing).
 struct Vm {
-    #[cfg(feature = "venus")]
-    venus_work_wake: Option<venus_work_wake::Worker>,
     vcpu: HvVcpuT,
     exit: *mut HvVcpuExit,
     ram: *mut u8,
@@ -300,6 +288,7 @@ impl ProbeServices {
         // already consumed from an append-only control file, which can repeat
         // destructive guest actions such as a TPM-clear reboot request.
         let mut live_input = LiveInputController::from_env();
+        println!("BVINPUT open"); // the app inserts the disc again now (HvfDisc.swift)
         if config.qemu_guest_agent && config.suspended().is_none() {
             live_input.linux_starts(Instant::now());
         }
@@ -392,8 +381,6 @@ unsafe fn run_boots(
     media_lease: &Arc<Mutex<RuntimeLease>>,
 ) -> StopKind {
     let Vm {
-        #[cfg(feature = "venus")]
-        venus_work_wake,
         vcpu,
         exit,
         ram,
@@ -414,6 +401,11 @@ unsafe fn run_boots(
     let _ = bridgevm_hvf::virtio_gpu_3d::FENCE_DONE_HOOK.set(gpu_queue.fence_done_hook(vcpu));
     // Polls HDA DMA every 5 ms while the guest's stream runs; same lifetime.
     let hda_service_tick = HdaServiceTick::start(&platform, ram, ram_size);
+    // A resumed VM's stream already runs: no HDA tick (its first is due 5 ms after the start) or
+    // GPU queue pass before the GIC is back, which would forget their interrupts.
+    let mut until_resumed = resume
+        .is_some()
+        .then(|| (hda_service_tick.quiesce(), gpu_queue.quiesce()));
     // Saves the guest's UEFI variable changes during the run, across reboots.
     let vars_autosave = config
         .media
@@ -443,14 +435,10 @@ unsafe fn run_boots(
         };
         let mut generation = BootGeneration::start(&mut probe);
         let resumed = match resume.take() {
-            Some(resume) => {
-                // No HDA tick or GPU queue pass before the GIC is back.
-                let _hda_quiesced = hda_service_tick.quiesce();
-                let _gpu_quiesced = gpu_queue.quiesce();
-                resume.finish(vcpu, generation.secondary_vcpus.as_ref(), &platform)
-            }
+            Some(resume) => resume.finish(vcpu, generation.secondary_vcpus.as_ref(), &platform),
             None => Ok(()),
         };
+        drop(until_resumed.take());
         let stop = match resumed {
             Ok(()) => generation.run_cpu0(&mut probe),
             Err(error) => {
@@ -460,10 +448,6 @@ unsafe fn run_boots(
         };
         let mut stop = generation.stop_vcpus(supervision, stop);
         if stop.kind == StopKind::Reset {
-            #[cfg(feature = "venus")]
-            if let Some(wake) = &venus_work_wake {
-                wake.clear();
-            }
             match config.reboot_plan {
                 RebootPlan::Recreate => {
                     let reason = format!(
@@ -500,9 +484,8 @@ unsafe fn run_boots(
 
         // Terminal runs only; the export's stop record must precede the report footer.
         supervision.running.store(false, Ordering::SeqCst);
-        #[cfg(feature = "venus")]
-        drop(venus_work_wake);
         drop(ramfb_display);
+        drop(until_resumed);
         drop(gpu_queue);
         drop(hda_service_tick);
         // No background vars save overlaps the stop-time one, which always runs.

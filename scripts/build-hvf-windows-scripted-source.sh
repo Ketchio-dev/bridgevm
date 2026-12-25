@@ -8,7 +8,6 @@ ISO="${ISO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ISO/Win11_25H2_Engl
 ASSETS="${ASSETS:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/win-assets}"; WIMLIB="${WIMLIB:-}"
 FILE_COMPARE="${WINDOWS_FILE_COMPARE:-}"
 OUT="${OUT:-$HOME/BridgeVM/win-nvme-src.raw}"
-SIZE_BYTES="${SIZE_BYTES:-17179869184}" # 16 GiB
 SWM_SPLIT_MB="${SWM_SPLIT_MB:-3800}"     # keep each .swm < FAT32 4 GiB limit
 log() { printf '[build-src] %s\n' "$*"; }
 [[ -f "$ISO" ]] || { echo "FAIL: ISO not found: $ISO" >&2; exit 1; }
@@ -65,19 +64,29 @@ log "ISO mounted at $ISO_MNT"
 # line into its own sentence).
 find "$ISO_MNT/" -maxdepth 3 -ipath '*/efi/boot/bootaa64.efi' -print -quit | grep -q . \
   || { echo "FAIL: not-arm64-iso: the ISO has no efi/boot/bootaa64.efi, so it is not Windows for Arm" >&2; exit 1; }
-log "creating destination raw $OUT ($SIZE_BYTES bytes)"
+log "creating destination raw $OUT"
 rm -f "$OUT"
-mkfile -n "$SIZE_BYTES" "$OUT" 2>/dev/null || dd if=/dev/zero of="$OUT" bs=1 count=0 seek="$SIZE_BYTES"
+SIZE_MIB=$(( $(stat -f %z "$ISO") / 1048576 + 1024 ))  # the ISO's files plus 1 GiB
+mkfile -n "${SIZE_MIB}m" "$OUT"
+# An MBR with one FAT32 partition from 1 MiB to the end, as on a Windows setup stick. diskutil would do this through
+# storagekitd, which hangs for good once another disk's mount blocked it.
+sectors=$(( (SIZE_MIB - 1) * 2048 ))
+printf "$(printf '\\x%02x' 0 255 255 255 12 255 255 255 0 8 0 0 \
+  $((sectors & 255)) $((sectors >> 8 & 255)) $((sectors >> 16 & 255)) $((sectors >> 24 & 255)))" \
+  | dd of="$OUT" bs=1 seek=446 conv=notrunc 2>/dev/null
+printf '\x55\xaa' | dd of="$OUT" bs=1 seek=510 conv=notrunc 2>/dev/null
 DST_DEV="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$OUT" | awk 'NR==1{print $1}')"
 log "destination attached at $DST_DEV"
-diskutil partitionDisk "$DST_DEV" GPT FAT32 WINSETUP 100%
+# macOS 27 reads the whole FAT to mount a volume and gives up after 20 seconds, which the default 8 KiB clusters
+# exceed at this size; 64 KiB clusters keep the FAT small.
+newfs_msdos -F 32 -c 128 -v WINSETUP "${DST_DEV}s1"
 bridgevm_detach_image "$DST_DEV"
 DST_DEV=""
 DST_ATTACH="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -mountpoint "$DST_VOL" "$OUT")"
 DST_DEV="$(awk 'NR==1{print $1}' <<<"$DST_ATTACH")"
 [[ "$DST_DEV" == /dev/* && -d "$DST_VOL" ]] || { echo "FAIL: destination attach did not produce a device and mount" >&2; exit 1; }
-log "copying ISO tree (excluding install.wim)"
-rsync -a --exclude 'sources/install.wim' "$ISO_MNT"/ "$DST_VOL"/
+log "copying ISO tree (only what starts Windows PE)"
+rsync -a --include /sources/boot.wim --exclude '/sources/*' --exclude /support --exclude /setup.exe "$ISO_MNT"/ "$DST_VOL"/
 mkdir -p "$DST_VOL/bridgevm"
 cp -R "$PROVISION_STAGE" "$DST_VOL/bridgevm/provisioning"
 rm -rf "$PROVISION_STAGE"
@@ -100,9 +109,6 @@ bridgevm_detach_image "$DST_DEV"
 DST_DEV=""
 bridgevm_detach_image "$ISO_DEV"
 ISO_DEV=""
-SOURCE_SHA256="$(/usr/bin/openssl dgst -sha256 -r "$OUT" | cut -d' ' -f1)"
-printf '%s\n' "$SOURCE_SHA256" > "$OUT.sha256.tmp"
-mv "$OUT.sha256.tmp" "$OUT.sha256"
 
 log "DONE: scripted installer source at $OUT"
 log "next: scripts/run-hvf-windows-scripted-install.sh --source $OUT --target <NSID2.raw> --vars <vars.fd> ..."

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CreateVMCreationFooter: View {
     let working: Bool
+    var downloadPercent: Int? = nil
     let error: String
     let failureCode: String
     let canCreate: Bool
@@ -23,7 +24,7 @@ struct CreateVMCreationFooter: View {
             HStack(spacing: 10) {
                 if working {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text("Preparing VM files…").font(.caption).foregroundStyle(.secondary)
+                    Text(downloadPercent.map { "Downloading Windows drivers… \($0)%" } ?? "Preparing VM files…").monospacedDigit().font(.caption).foregroundStyle(.secondary)
                 } else if let hint {
                     Text(hint).font(.caption)
                         .accessibilityIdentifier("bridgevm.create.hint")
@@ -31,7 +32,7 @@ struct CreateVMCreationFooter: View {
                 Spacer()
                 Button("Cancel", action: cancel)
                     .keyboardShortcut(.cancelAction)
-                    .disabled(working)
+                    .disabled(working && downloadPercent == nil)
                     .accessibilityIdentifier("bridgevm.create.cancel")
                 primaryAction
             }

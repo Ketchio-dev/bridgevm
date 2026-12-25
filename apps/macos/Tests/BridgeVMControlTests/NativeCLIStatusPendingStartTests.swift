@@ -26,16 +26,8 @@ final class NativeCLIStatusPendingStartTests: XCTestCase {
             return value
         }, startsModelsAutomatically: false)
         model.reload()
-        let library = try NativeRuntimeLibraryHandle.open(rootURL: f.root, create: false)
-        let owner = try NativeRuntimeOwner(library: library)
+        let owner = try NativeRuntimeControlTestSupport.owner(model)
         defer { owner.close() }
-        let appInstanceID = UUID().uuidString
-        let handlers = NativeRuntimeAppRequestHandlers(appInstanceID: appInstanceID, library: library.identity,
-            validateOwner: { [owner] in try owner.validateCurrentOwnership() }, retainedModel: { [model] in model })
-        try handlers.serve(owner: owner) { [model, library] request in
-            try await NativeRuntimeAppObservation.response(request, library: library.identity,
-                appInstanceID: appInstanceID, retainedModel: model)
-        }
 
         guard case let .accepted(ticket, session) = model.requestCLIStart(vmID: config.slug) else {
             return XCTFail("CLI start was refused")
@@ -48,7 +40,7 @@ final class NativeCLIStatusPendingStartTests: XCTestCase {
         XCTAssertTrue(status.complete, "\(status)")
         XCTAssertTrue(status.text.contains("State: Preparing to start"), status.text)
         XCTAssertFalse(status.text.contains("Stopped"), status.text)
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: NativeRuntimeCodec.encode(status)) as? [String: Any])
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: NativeRuntimeSocket.encode(status)) as? [String: Any])
         XCTAssertNotEqual(json["runtimeState"] as? String, "unobserved", "\(json)")
         // Stop says to wait for the start instead of "nothing to stop", and leaves the start alone.
         let stop = await Task.detached { NativeCLIRuntimeStop.run(rootURL: root, id: id) }.value

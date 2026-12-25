@@ -16,13 +16,13 @@ final class LibraryStartupCoordinatorTests: XCTestCase {
         var acknowledged = false
         await Task { @MainActor in acknowledged = true }.value
         XCTAssertTrue(acknowledged)
-        XCTAssertNil(startup.model); XCTAssertNil(fixture.cache.retainedValue)
+        XCTAssertNil(startup.model); XCTAssertNil(fixture.model)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.recovery.files.installed.path))
         first.cancel()
         probe.release()
         await first.value; await second.value
         let model = try XCTUnwrap(startup.model)
-        XCTAssertTrue(model === fixture.cache.retainedValue)
+        XCTAssertTrue(model === fixture.model)
         XCTAssertEqual(fixture.publications, 1)
         XCTAssertEqual(probe.observations.threads, [false]); XCTAssertFalse(probe.observations.timedOut)
         XCTAssertNil(startup.failure); XCTAssertTrue(model.libraryIssues.isEmpty)
@@ -51,7 +51,7 @@ final class LibraryStartupCoordinatorTests: XCTestCase {
         }
         await startup.load()
         probe.release(); await waiter.value
-        XCTAssertNil(startup.model); XCTAssertNil(fixture.cache.retainedValue)
+        XCTAssertNil(startup.model); XCTAssertNil(fixture.model)
         XCTAssertEqual(fixture.publications, 0); XCTAssertEqual(fixture.closes, 1)
         XCTAssertEqual(probe.observations.threads, [false]); XCTAssertFalse(probe.observations.timedOut)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.recovery.files.installed.path))
@@ -66,7 +66,7 @@ final class LibraryStartupCoordinatorTests: XCTestCase {
     func testAnotherAppCannotTakeTheLibraryAfterMacOSCleansTmp() throws {
         let fixture = try LibraryStartupFixture()
         defer { fixture.clean() }
-        let directory = URL(fileURLWithPath: fixture.owner.endpoint.directoryPath)
+        let directory = URL(fileURLWithPath: try XCTUnwrap(fixture.folder).path)
         for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
         where try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
             try FileManager.default.removeItem(at: file)
@@ -87,7 +87,7 @@ final class LibraryStartupCoordinatorTests: XCTestCase {
             to: fixture.recovery.root.appendingPathComponent("original-library"))
         try FileManager.default.createDirectory(at: fixture.recovery.library, withIntermediateDirectories: true)
         probe.release(); await waiter.value
-        XCTAssertNil(startup.model); XCTAssertNil(fixture.cache.retainedValue)
+        XCTAssertNil(startup.model); XCTAssertNil(fixture.model)
         XCTAssertNotNil(startup.failure); XCTAssertEqual(fixture.publications, 0)
         await startup.load()
         XCTAssertEqual(probe.observations.threads, [false]); XCTAssertFalse(probe.observations.timedOut)

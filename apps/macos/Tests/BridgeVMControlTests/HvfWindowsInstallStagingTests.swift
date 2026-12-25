@@ -52,7 +52,7 @@ final class HvfWindowsInstallStagingTests: XCTestCase {
         XCTAssertEqual(status.st_mode & 0o077, 0, "the install target must not be group or world accessible")
         XCTAssertEqual(status.st_uid, geteuid())
         XCTAssertEqual(status.st_nlink, 1)
-        XCTAssertEqual(UInt64(status.st_size), f.plan.freshTargetSizeBytes)
+        XCTAssertEqual(UInt64(status.st_size), UInt64(f.plan.request.diskGiB) << 30)
     }
 
     func testPreparedMediaNeverWritesThroughPlantedLinks() throws {
@@ -135,7 +135,7 @@ final class HvfWindowsInstallStagingTests: XCTestCase {
         defer { queue.discard() }
         let process = HvfWindowsInstallStagingProcess()
         let session = HvfWindowsInstallSession(plan: f.plan, validate: { _ in nil }, schedule: queue.enqueue,
-            execution: HvfWindowsInstallExecution(process: process, verifySource: { _ in true }))
+            execution: HvfWindowsInstallExecution(process: process, ))
 
         let acknowledgment = try XCTUnwrap(session.start())
         await acknowledgment.value

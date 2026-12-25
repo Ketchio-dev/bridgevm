@@ -35,7 +35,6 @@ final class HvfShareRecoveredCopyTests: XCTestCase {
         notice.reset()
         XCTAssertNil(notice.lastRecoveredCopy)
         for event in stream.parse(["BVAGENT CMD sample exit=0", marker, "BVAGENT END sample",
-                                   "BVAGENT SHARE conflict windows-copy-not-kept=\(name) no space",
                                    "BVAGENT SHARE conflict kept-mac=doc.txt windows-copy=../../other.txt"]) {
             notice.consume(event)
         }

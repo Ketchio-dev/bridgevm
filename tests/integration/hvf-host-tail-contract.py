@@ -20,6 +20,7 @@ LIVE_GATES = ROOT / "scripts/live-gates"
 sys.path.insert(0, str(LIVE_GATES))
 from hvf_host_tail import bounded_host_shutdown_tail  # noqa: E402
 from hvf_terminal_report import system_off_offset  # noqa: E402
+from t17_audio_counters import STAT_FIELDS  # noqa: E402
 
 
 def load(name: str, path: Path):
@@ -30,7 +31,6 @@ def load(name: str, path: Path):
 
 
 READERS = load("hvf_stop_readers_contract", ROOT / "tests/integration/hvf-stop-readers-contract.py")
-B7 = load("audio_teardown_result", ROOT / "scripts/audio-teardown-result.py")
 POLL = "hda poll: polls=3 gap_le_10ms=2 max_gap_ms=250 msis_sent=1\n"
 CONTINUITY = "hda CoreAudio continuity: active_callbacks=412 gaps=4 callback_frames=480\n"
 DISPLAY = "ramfb display timing: ticks=4960 late_le_1ms=4100\n"
@@ -77,11 +77,11 @@ class HostTailContract(unittest.TestCase):
                         self.assertEqual(run.returncode, 0 if admitted else 1, (reader, run.stderr))
                     self.assertEqual(bounded_host_shutdown_tail(tail), admitted and VIRGL not in tail)
 
-    def test_b7_reads_the_stats_fields_the_sink_prints(self):
+    def test_t17_reads_the_stats_fields_the_sink_prints(self):
         probe = ROOT / "crates/bridgevm-hvf/examples/hvf_gic_boot_probe"
         [fields] = [found[1] for source in probe.glob("hda_coreaudio*.rs")
                     if (found := re.search(r'"hda CoreAudio stats: (frames_rendered=\{[^"]*)"', source.read_text(encoding="utf-8")))]
-        self.assertEqual(tuple(re.findall(r"([a-z_]+)=", fields)), B7.STAT_FIELDS)
+        self.assertEqual(tuple(re.findall(r"([a-z_]+)=", fields)), STAT_FIELDS)
 
 
 if __name__ == "__main__":

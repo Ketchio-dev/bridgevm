@@ -128,11 +128,6 @@ final class HvfGUIStartFixture {
     }
     var childrenObserved: Bool { witnesses.count == 1 }
     var childrenExited: Bool { childrenObserved && witnesses.values.allSatisfy { $0.observe() } }
-    private var confirmedChildrenExited: Bool {
-        guard let complete = session.ownedController?.ledger.complete else { return false }
-        let expected = [("helper", complete.helper)]
-        return expected.allSatisfy { role, summary in HvfOwnedRunnerReapedEvidence.confirmed(summary, role: role, witness: witnesses[role]) }
-    }
     func observeRuntime() {
         if session.guiStartOperation?.invalidationReason != nil { session.ownedController?.tick() } else { session.poll() }
     }
@@ -144,7 +139,7 @@ final class HvfGUIStartFixture {
             if effects.actualRunner { try? observeChildren() }
             observeRuntime()
             let child = effects.snapshot.child
-            let exited = child == nil || (child?.isRunning != true && confirmedChildrenExited)
+            let exited = child == nil || (child?.isRunning != true && witnesses.values.allSatisfy { $0.observe() })
             safe = !session.hasPendingGUIStart && !session.mayHaveOwnedWork && exited
             if safe { break }; try? await Task.sleep(nanoseconds: 10_000_000)
         } while ProcessInfo.processInfo.systemUptime < deadline

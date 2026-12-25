@@ -15,9 +15,9 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         defer { f.remove() }
         let builder = FailingInstaller(output: "BLOCKER[guest-payload-pe]: driver binary is not ARM64: storage/viostor.sys")
 
-        let result = try await runFreshAttempt(f.plan, builder, sourceVerified: false)
+        let result = try await runFreshAttempt(f.plan, builder)
 
-        XCTAssertEqual(result.stage, .failed("The driver files for this VM can’t be used (driver binary is not ARM64: storage/viostor.sys). Create a new VM and choose Download Drivers."))
+        XCTAssertEqual(result.stage, .failed("The driver files for this VM can’t be used (driver binary is not ARM64: storage/viostor.sys). Create a new VM and let BridgeVM download the drivers."))
         XCTAssertEqual(result.replacement, .drivers)
         XCTAssertNil(HvfWindowsInstallSession.unusableDrivers(["BLOCKER[guest-payload-signature-tool]: osslsigncode missing"]),
                      "BridgeVM's own tool is not the user's drivers")
@@ -55,7 +55,7 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.diskFullMessage))
         XCTAssertEqual(installer.cancels, 1, "the paused VM is stopped at once")
         let builder = FailingInstaller(output: "BLOCKER[guest-payload-copy]: No space left on device (28)")
-        let build = try await runFreshAttempt(f.plan, builder, sourceVerified: false)
+        let build = try await runFreshAttempt(f.plan, builder)
         XCTAssertEqual(build.stage, .failed(HvfWindowsInstallSession.diskFullMessage))
         XCTAssertNil(build.replacement, "Running out of space during a driver copy must still allow retry")
     }
@@ -70,18 +70,15 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.diskFullMessage))
     }
 
-    /// Only Try Again was offered for files sealed into the VM that are gone or changed, and it failed the same way.
-    func testLostSetupInputsOfferANewVM() async throws {
+    /// Only Try Again was offered for files of the VM that are gone, and it failed the same way.
+    func testALostISOOffersANewVM() async throws {
         let f = try Fixture(diskGiB: 1)
         defer { f.remove() }
-        for (failure, replacement, useless) in [
-            (HvfWindowsInstallPlan.isoUnreadable + " hint", HvfWindowsInstallSession.Replacement.installer, false),
-            (HvfWindowsInstallPlan.setupFilesChanged, .drivers, true)] {
-            let result = try await runFreshAttempt(f.plan, FailingInstaller(), invalid: failure)
-            XCTAssertEqual(result.stage, .failed(failure))
-            XCTAssertEqual(result.replacement, replacement)
-            XCTAssertEqual(HvfWindowsInstallSession.retryIsUseless(failure), useless)
-        }
+        let failure = HvfWindowsInstallPlan.isoUnreadable + " hint"
+        let result = try await runFreshAttempt(f.plan, FailingInstaller(), invalid: failure)
+        XCTAssertEqual(result.stage, .failed(failure))
+        XCTAssertEqual(result.replacement, .installer)
+        XCTAssertFalse(HvfWindowsInstallSession.retryIsUseless(failure))
     }
 
     func testBundleOrMetadataOthersCanWriteIsRefusedWithThePermissionCause() async throws {
@@ -107,7 +104,7 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         defer { f.remove() }
         let builder = FailingInstaller(output: "FAIL: not-arm64-iso: the ISO has no efi/boot/bootaa64.efi, so it is not Windows for Arm")
 
-        let result = try await runFreshAttempt(f.plan, builder, sourceVerified: false)
+        let result = try await runFreshAttempt(f.plan, builder)
 
         XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.notArm64ISO))
         XCTAssertEqual(result.replacement, .installer)
@@ -126,14 +123,14 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
     }
 
     private func runFreshAttempt(
-        _ plan: HvfWindowsInstallPlan, _ installer: FailingInstaller, sourceVerified: Bool = true,
+        _ plan: HvfWindowsInstallPlan, _ installer: FailingInstaller,
         invalid: String? = nil, prepare: ((HvfWindowsInstallPlan) async throws -> Void)? = nil,
         configure: (HvfWindowsInstallSession) -> (() -> Void) = { _ in {} }
     ) async throws -> (stage: HvfWindowsInstallStage, log: [String], replacement: HvfWindowsInstallSession.Replacement?) {
         let queue = HvfWindowsInstallPipelineQueue()
         defer { queue.discard() }
         let session = HvfWindowsInstallSession(plan: plan, validate: { _ in invalid }, schedule: queue.enqueue,
-            execution: HvfWindowsInstallExecution(process: installer, verifySource: { _ in sourceVerified }, prepareMedia: prepare))
+            execution: HvfWindowsInstallExecution(process: installer, prepareMedia: prepare))
         let whileRunning = configure(session)
         let acknowledgment = try XCTUnwrap(session.start())
         whileRunning()
@@ -157,6 +154,7 @@ private final class FailingInstaller: HvfWindowsInstallProcessRunning {
     func run(plan: HvfWindowsInstallPlan, arguments: [String], environment: [String: String],
              progressLog: URL?, output: @escaping (String) -> Void) async -> Bool {
         if let outputLine { output(outputLine); return false }
+        if arguments.last == "scripts/build-hvf-windows-scripted-source.sh" { return true }
         let value = { (flag: String) in arguments.firstIndex(of: flag).map { arguments[$0 + 1] } ?? "" }
         mediaPresentAtRun.append([value("--target"), value("--vars")].allSatisfy { FileManager.default.fileExists(atPath: $0) })
         try? Self.log.write(to: URL(fileURLWithPath: value("--evidence-dir")).appendingPathComponent("run.log"))

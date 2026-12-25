@@ -22,7 +22,7 @@ struct HvfWindowsInstallView: View {
                     Text("Install Windows").font(.title.bold())
                     Text(config.displayName).font(.headline).foregroundStyle(.secondary)
                 }
-                HvfWindowsInstallStatusCard(session: session, installerForNewVM: installerForNewVM)
+                HvfWindowsInstallStatusCard(session: session)
                 if case .failed = session.stage, !session.logLines.isEmpty {
                     logCard(showsLog ? "Hide error log" : "Show error log")
                     requestCard
@@ -39,29 +39,11 @@ struct HvfWindowsInstallView: View {
         .accessibilityIdentifier("bridgevm.windows.install.view")
     }
 
-    var installerForNewVM: URL? {
-        let request = session.plan.request
-        // A CLI install of the same VM fails on the missing drivers; a retry would fail again.
-        guard session.stage == .idle || session.stage == .failed(HvfWindowsInstallPlan.missingDriverFiles),
-              request.isoSHA256 != nil,
-              request.isoPath == config.bundlePath + "/" + WindowsHVFProductPolicy.installerISO,
-              request.guestPayloadDirectory == nil, request.guestPayloadManifest == nil,
-              request.guestPayloadIdentity == nil,
-              !session.plan.files.isInterrupted else { return nil }
-        return URL(fileURLWithPath: request.isoPath)
-    }
-
     private var requestCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Installation settings").font(.headline)
             row("ISO") { HvfWindowsInstallISOButton(path: session.plan.request.isoPath) }
             row("Disk") { Text("\(session.plan.request.diskGiB) GiB") }
-            row("Graphics") {
-                Text(session.plan.request.injectViogpu3d ? "3D acceleration is unavailable" : "Standard display · 3D off")
-            }
-            if session.plan.sourceImageCacheCandidateExists {
-                row("Install media") { Text("Cached media available. BridgeVM verifies it at startup.") }
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)

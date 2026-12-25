@@ -29,35 +29,7 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         }
     }
 
-    /// With an ISO but no drivers, Create was greyed out and nothing said why.
-    func testAnISOWithoutDriversSaysDriversAreNeeded() throws {
-        try withLibrary { library in
-            let footer = try footer(of: sheet(library, NewVMDraft(isoPath: "Windows.iso")))
-            XCTAssertFalse(footer.canCreate)
-            XCTAssertEqual(footer.hint, "Choose Download Drivers to continue.")
-        }
-    }
 
-    func testManualDriverHintsFollowTheMissingFileInsteadOfSendingUsersBackToDownload() throws {
-        try withLibrary { library in
-            var drivers = CreateVMDriverSelection()
-            @MainActor func currentFooter() throws -> CreateVMCreationFooter {
-                try footer(of: sheet(library, NewVMDraft(isoPath: "Windows.iso", drivers: drivers)))
-            }
-            drivers.choosePayload("drivers")
-            XCTAssertEqual(try currentFooter().hint, "Choose the SHA-256 manifest to continue.")
-            XCTAssertTrue(drivers.beginFetch())
-            XCTAssertNil(try currentFooter().hint, "Progress replaces the hint during a download")
-            drivers.finishFetch(.failure(HvfWindowsDriverPayloadFetch.Failure(message: "Offline")))
-            XCTAssertEqual(try currentFooter().hint, "Choose the SHA-256 manifest to continue.")
-            drivers = CreateVMDriverSelection()
-            drivers.chooseManifest("manifest.tsv")
-            XCTAssertEqual(try currentFooter().hint, "Choose the driver folder to continue.")
-            drivers.choosePayload("drivers")
-            XCTAssertNil(try currentFooter().hint)
-            XCTAssertTrue(try currentFooter().canCreate)
-        }
-    }
 
     /// The sheet asked for a Windows 11 Arm ISO and never said where to get one.
     func testInstallFieldsLinkToMicrosoftsWindowsISODownload() throws {
@@ -71,13 +43,12 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
 
     func testReadyMediaUsesAnEditableWindowsNameAndRequiresAReplacementWhenCleared() throws {
         try withLibrary { library in
-            var drivers = CreateVMDriverSelection()
-            drivers.choosePayload("drivers")
-            drivers.chooseManifest("manifest.tsv")
-            let install = sheet(library, NewVMDraft(isoPath: "Windows.iso", drivers: drivers))
+            let half = try footer(of: sheet(library, NewVMDraft(isoPath: "Windows.iso", driverFolder: "drivers")))
+            XCTAssertEqual(half.hint, "Choose the SHA-256 manifest to continue.")
+            let install = sheet(library, NewVMDraft(isoPath: "Windows.iso"))
             XCTAssertEqual(install.draft.name, "Windows 11")
             XCTAssertTrue(install.canCreate)
-            let cleared = try footer(of: sheet(library, NewVMDraft(name: "", isoPath: "Windows.iso", drivers: drivers)))
+            let cleared = try footer(of: sheet(library, NewVMDraft(name: "", isoPath: "Windows.iso")))
             XCTAssertEqual(cleared.hint, "Enter a name to create this VM.")
             XCTAssertFalse(cleared.canCreate)
 

@@ -32,9 +32,10 @@ the TPM any command, but not read its memory.
   authenticated with HMAC-SHA256, in swtpm's file format. State that does not
   open (a wrong key, a damaged file, a failed read) stops the start and is left
   as it is. A new TPM is made only when there is no permanent state file.
-- **Key.** One random key per VM, in the user's Keychain. The app checks the
-  VMM's signing team, then hands the key to `hvf-runner` over standard input,
-  which hands it to each VMM process the same way. It never enters arguments, the
+- **Key.** One random key per VM, in the user's Keychain. The app hands it
+  to `hvf-runner` over standard input. A release runner starts only the VMM inside
+  its own app, after `codesign` has verified the whole bundle, and hands the key
+  to each VMM process the same way. It never enters arguments, the
   environment or a file.
 - **Library.** In the app the VMM loads only `Contents/Frameworks/libtpms.0.dylib`.
 

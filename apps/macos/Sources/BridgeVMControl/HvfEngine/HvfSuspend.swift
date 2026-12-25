@@ -28,11 +28,12 @@ enum HvfSuspend {
     }
 
     /// `BVSUSPEND refused: <reason>`: nothing ran, and the saved state is still there.
-    /// `installer`: a Linux VM's ISO. The runtime leaves a missing one out, which reads as changed settings.
-    static func refusedText(_ reason: String, installer: String? = nil) -> String {
+    /// `files`: a Linux VM's ISO and the data disks. The runtime leaves a missing one out, which reads as changed settings.
+    static func refusedText(_ reason: String, files: [String] = []) -> String {
         var missing = reason.split(separator: "is missing: ", maxSplits: 1).dropFirst().first.map(String.init)
-        if missing == nil, reason.contains("settings changed"), let installer,
-           !FileManager.default.isReadableFile(atPath: installer) { missing = installer }
+        if missing == nil, reason.contains("settings changed") {
+            missing = files.first { !FileManager.default.isReadableFile(atPath: $0) }
+        }
         let cause = if let missing { "because it was using a file that is missing: \(missing). Put that file back" }
             else if reason.contains("settings changed") { "because the VM’s settings changed. Change them back" }
             else if reason.contains("disk changed") || reason.contains("variables changed") { "because the VM’s disk changed while it was suspended. Undo that change" }
@@ -50,7 +51,8 @@ extension HvfEngineSession {
     private var libraryBundlePath: String? { config.libraryContext?.config.bundlePath }
 
     var suspendAvailable: Bool {
-        libraryBundlePath != nil && !config.virtioGpu3d && pauseAvailable && (pause == .running || pause == .paused)
+        libraryBundlePath != nil && !config.virtioGpu3d && pauseAvailable && !preparingSnapshot
+            && (pause == .running || pause == .paused)
     }
 
     func requestSuspend(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
@@ -60,6 +62,7 @@ extension HvfEngineSession {
             return .refused("Couldn’t send the suspend request to the VM.")
         }
         pause = .suspending
+        suspendSentAt = ownedStartNow()
         pauseNotice = nil
         append(.unknown("suspend requested"))
         return .requested
@@ -67,11 +70,12 @@ extension HvfEngineSession {
 
     /// A `BVSUSPEND` line from run.log.
     func suspendReported(_ line: String) {
+        suspendSentAt = nil // the probe has the request
         if line.hasPrefix("BVSUSPEND failed: ") {
             pause = .running
             pauseNotice = HvfSuspend.failedNotice(line)
         } else if line.hasPrefix("BVSUSPEND refused: ") {
-            startRefusal = HvfSuspend.refusedText(line, installer: config.installerISO)
+            startRefusal = HvfSuspend.refusedText(line, files: [config.installerISO].compactMap(\.self) + config.dataDisks)
         } else if line.hasPrefix("BVSUSPEND saving") {
             pause = .suspending // also for a request this app didn't send
         } else if line.hasPrefix("BVSUSPEND resumed"), isLinuxGuest {

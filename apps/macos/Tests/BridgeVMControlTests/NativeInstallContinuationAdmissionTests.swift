@@ -10,6 +10,7 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
         func cancel() {}
         func run(plan: HvfWindowsInstallPlan, arguments: [String], environment: [String: String],
                  progressLog: URL?, output: @escaping (String) -> Void) async -> Bool {
+            if arguments.contains("scripts/build-hvf-windows-scripted-source.sh") { return true }
             launches += 1
             XCTAssertTrue(arguments.contains("scripts/run-hvf-windows-scripted-install.sh"))
             return false // Record launch only; no real process or publication.
@@ -31,15 +32,12 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
         var library: LibraryModel!
         library = LibraryModel(rootURL: f.root, migrateLegacy: false, installSessionFactory: { plan in
             let value = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
-                execution: .init(process: process, verifySource: { _ in true }, prepareMedia: { _ in
+                execution: .init(process: process, prepareMedia: { _ in
                     prepared += 1
                     XCTAssertEqual(library.vms.first { $0.slug == saved.slug }, saved,
                                    "media preparation must not mutate the admitted registration")
                     if conflict == "view" || conflict == "view-config" { await gate.hold() }
-                    if conflict == "cli" {
-                        let other = NativeInstallOperation(operationID: UUID())
-                        library.windowsInstallSessions.cliOperations.records[saved.slug] = other
-                    } else if conflict == "config" {
+                    if conflict == "config" {
                         var changed = saved; changed.memMiB = 8192
                         try f.save(changed); library.reload()
                     }
@@ -47,21 +45,11 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
             session = value
             return value
         })
-        let handle = try NativeRuntimeLibraryHandle.open(rootURL: f.root, create: false)
-        let request = NativeInstallControlRequest(schema: NativeInstallControlCodec.requestSchema, operation: .install,
-            requestID: UUID().uuidString, library: handle.identity, vmID: saved.slug,
-            appInstanceID: UUID().uuidString, operationID: UUID().uuidString)
-        let accepted = try library.requestOwnedInstall(request, validateOwner: {})
+        XCTAssertEqual(try library.requestOwnedInstall(vmID: saved.slug, .install).disposition, .accepted)
         for _ in 0..<500 where queue.jobs.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
         let active = try XCTUnwrap(session)
-        XCTAssertTrue(accepted.operation.reservesWork)
+        XCTAssertTrue(active.isRunning)
         XCTAssertEqual(queue.jobs.count, 1)
-        if conflict == "gui" {
-            // A view may exclude only the operation that actually owns its session.
-            let other = NativeInstallOperation(operationID: UUID())
-            library.windowsInstallSessions.cliOperations.records[saved.slug] = other
-            _ = library.bindWindowsInstallSession(active, slug: saved.slug)
-        }
         let pipeline = Task { await queue.runNext() }
         if conflict == "view" || conflict == "view-config" {
             let entered = await gate.waitForEntry()
@@ -84,8 +72,6 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
     }
 
     func testOwnedInstallContinuationExcludesItsOwnSessionAndOperation() async throws { try await run("") }
-    func testOwnedInstallContinuationRejectsDifferentCLIOperation() async throws { try await run("cli") }
-    func testGUIContinuationRejectsUnrelatedCLIOperationWithoutSession() async throws { try await run("gui") }
     func testDetailViewAdoptionDuringOwnedPreparationPreservesInstallerLaunch() async throws { try await run("view") }
     func testDetailViewAdoptionStillRejectsChangedRegistration() async throws { try await run("view-config") }
     func testOwnedInstallContinuationRejectsChangedRegistration() async throws { try await run("config") }

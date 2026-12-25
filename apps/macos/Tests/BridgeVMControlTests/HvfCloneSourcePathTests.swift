@@ -80,4 +80,19 @@ final class HvfCloneSourcePathTests: XCTestCase {
         try f.checkCopy(config, allowed: false)
         XCTAssertEqual(try Data(contentsOf: f.disk), f.bytes)
     }
+
+    /// The copy kept the link, and both VMs then wrote one file.
+    func testADataDiskThatIsALinkIsNotDuplicatedAndAMissingOneIsNoObstacle() throws {
+        let f = try HvfCloneSourceFixture()
+        var config = f.config()
+        config.dataDisks = ["data-1.raw"]
+        try f.checkCopy(config, allowed: true)
+        let outside = f.root.appendingPathComponent("outside.raw")
+        try Data("data".utf8).write(to: outside)
+        let disk = HvfDataDisks.url("data-1.raw", bundlePath: f.bundle.path)
+        try f.fm.createSymbolicLink(at: disk, withDestinationURL: outside)
+        try? f.fm.removeItem(at: f.library)
+        XCTAssertNotNil(HvfWindowsCloneSource.refusal(for: config, phase: .admission))
+        try f.checkCopy(config, allowed: false)
+    }
 }

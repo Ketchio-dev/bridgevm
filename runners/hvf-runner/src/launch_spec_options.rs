@@ -13,7 +13,7 @@ fn gpu_surface(args: &crate::Args, runner: &Path, dev_prefix: Option<&Path>) -> 
         return None;
     }
     let Some(stack) = VenusStack::find(runner, dev_prefix) else {
-        eprintln!("hvf-runner: this copy of BridgeVM doesn't include 3D graphics, so Windows starts with the standard display.");
+        bridgevm_hvf_runtime::report(format_args!("hvf-runner: this copy of BridgeVM doesn't include 3D graphics, so Windows starts with the standard display."));
         return None;
     };
     Some(GpuSurface {
@@ -27,7 +27,7 @@ fn dev_prefix() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| Path::new(&home).join("BridgeVM/3d/prefix"))
 }
 
-pub(super) fn build(args: &crate::Args, helper: &Path, state_key: Option<Vec<u8>>) -> HelperLaunch {
+pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
     let firmware = args
         .typed
         .helper_firmware
@@ -90,10 +90,8 @@ pub(super) fn build(args: &crate::Args, helper: &Path, state_key: Option<Vec<u8>
             installer_iso: args.typed.helper_installer_iso.clone(),
             host_diagnostic_stop: args.typed.helper_host_diagnostic_stop,
         }),
-        tpm: args.typed.helper_vtpm_state.clone().map(|dir| TpmState {
-            dir,
-            key: state_key,
-        }),
+        // The caller reads the key into it.
+        tpm: (args.typed.helper_vtpm_state.clone()).map(|dir| TpmState { dir, key: None }),
     }
 }
 
@@ -110,7 +108,7 @@ mod tests {
     }
 
     fn surfaces(flags: &[&str]) -> bridgevm_hvf_runtime::DeviceSurfaces {
-        super::build(&parse(flags).unwrap(), Path::new("p"), None)
+        super::build(&parse(flags).unwrap(), Path::new("p"))
             .surfaces
             .unwrap()
     }

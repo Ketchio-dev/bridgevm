@@ -32,7 +32,6 @@ Display and input:
   --guest-resolution WxH     Windows display resolution.
   --virtio-gpu               2D virtio-gpu display. --virtio-gpu-3d wins when both are given.
   --virtio-gpu-3d            3D (Venus) virtio-gpu.    --virtio-gpu-device-id 1050|10f7  (10f7)
-  --performance-risk MODE    aggressive turns on the direct renderer.
   --gpu-trace PATH           Write a JSONL trace of the 3D commands.
 
 Devices:
@@ -55,7 +54,7 @@ USAGE
 parse_args() {
   TARGET="" VARS="" EVIDENCE_DIR="" FIRMWARE_CODE="" BUILD_PROFILE=debug SKIP_BUILD=0 DAILY=0 PRINT_POLICY=0
   RAM_MIB="" SMP_CPUS="" WATCHDOG_MS="" ENABLE_XHCI=0 DISPLAY_EXPORT=0 DISPLAY_EXPORT_MS=500
-  VIRTIO_GPU=0 VIRTIO_GPU_3D=0 GPU_DEVICE_ID="" GPU_TRACE="" PERFORMANCE_RISK=balanced
+  VIRTIO_GPU=0 VIRTIO_GPU_3D=0 GPU_DEVICE_ID="" GPU_TRACE=""
   VTPM_STATE_DIR="" VTPM_KEY_STDIN=0
   AGENT_CONTROL="" AGENT_COMMAND=whoami SHARE_HOST="" SHARE_GUEST="" SHARE_MS=2000 SHARE_MAX_KB=8192
   OPTION_ENV=()
@@ -101,7 +100,6 @@ parse_args() {
       --ramfb-display-export-ms) OPTION_ENV+=("BRIDGEVM_RAMFB_DISPLAY_EXPORT_MS=$1") ;;
       --guest-resolution) OPTION_ENV+=("BRIDGEVM_GUEST_RESOLUTION=$1") ;;
       --virtio-gpu-device-id) GPU_DEVICE_ID="$1" ;;
-      --performance-risk) PERFORMANCE_RISK="$1" ;;
       --gpu-trace) GPU_TRACE="$1" ;;
       --vtpm-state-dir) VTPM_STATE_DIR="$1" ;;
       --agent-service-control) AGENT_CONTROL="$1" ;;
@@ -167,7 +165,6 @@ FORWARDED=" DATA_DISKS SECOND_DISPLAY SUSPEND_STATE GUEST_RTC_EPOCH GUEST_RESOLU
   VIRTIO_CONSOLE_AGENT_UPDATE VIRTIO_CONSOLE_AGENT_UPDATE_MARKER VIRTIO_CONSOLE_AGENT_UPDATE_SESSION
   HDA HDA_PCM_OUT HDA_COREAUDIO HDA_MICROPHONE HDA_CAPTURE_TEST_WAV
   VIRTIO_GPU VIRTIO_GPU_TRACE_JSONL VIRTIO_GPU_HOSTMEM_MIB
-  VIRTIO_GPU_DIRECT_RENDERER
   TEST_SUSPEND_GAP_MS TEST_CLIP_PASTEBOARD HVF_FAKE_BATTERY KD_SERIAL_SOCKET
   TRACE_PL011 TRACE_MSIX TRACE_SPI TRACE_XHCI_BRINGUP "
 
@@ -207,7 +204,6 @@ build_probe_env() {
     else
       PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU_3D_BIND_ID=1)
     fi
-    [[ "$PERFORMANCE_RISK" != aggressive ]] || PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER=1)
   elif [[ "$VIRTIO_GPU" == 1 ]]; then
     PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU=1)
   fi

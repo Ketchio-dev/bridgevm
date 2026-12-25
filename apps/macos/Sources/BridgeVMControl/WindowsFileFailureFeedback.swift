@@ -4,7 +4,6 @@ import Foundation
 /// Keep both the reflected error and Foundation's description in diagnostics.
 enum WindowsFileFailureFeedback {
     static let preparation = "BridgeVM couldn’t write the files for Windows Setup to this VM’s folder. Check that its drive is connected and that you can change the folder, then choose Try Again. If it fails again, reinstall BridgeVM."
-    static let source = "BridgeVM couldn’t open the prepared setup files. If another VM is installing Windows, wait until it finishes. Then choose Try Again."
     static let finalization = "Windows is installed, but BridgeVM couldn’t save it to this VM. Check that the VM’s drive is connected and has free space, then choose Try Again."
     static let recovery = "BridgeVM couldn’t finish saving an interrupted Windows installation. Don’t delete the VM’s files. Check that its drive is connected and that you can change its folder, then choose Try Again."
     static let importing = "BridgeVM couldn’t copy the disk. Check that its drive and the drive for the new VM are connected and that you can open the disk file, then import again."

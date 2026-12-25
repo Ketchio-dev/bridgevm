@@ -51,8 +51,7 @@ final class HvfWindowsInstallRequestLoadTests: XCTestCase {
         let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("install-request-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: bundle.appendingPathComponent("metadata"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: bundle) }
-        let request = HvfWindowsInstallRequest(isoPath: "/synthetic/windows.iso", diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil)
+        let request = HvfWindowsInstallRequest(isoPath: "/synthetic/windows.iso", diskGiB: 64)
         try body(bundle, bundle.appendingPathComponent(HvfWindowsInstallRequest.fileName), request)
     }
 }

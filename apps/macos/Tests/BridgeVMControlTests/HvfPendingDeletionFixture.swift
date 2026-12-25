@@ -19,7 +19,7 @@ final class HvfPendingDeletionFixture {
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         try Data("synthetic installer bytes".utf8).write(to: iso)
         _ = try XCTUnwrap(VMLibrary.createWindowsHVFInstall(name: "Pending", isoPath: iso.path,
-            diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil,
+            diskGiB: 64, drivers: .synthetic,
             storageDir: external ? root.appendingPathComponent("external") : nil,
             libraryRoot: library))
         config = try NativeLibraryReader.readConfig(rootURL: library, id: "pending")

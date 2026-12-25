@@ -206,7 +206,7 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
         session.ownedController = owned.controller
         let token = owned.controller.identity.token
         owned.controller.onChange = { [weak session] in session?.ownedRuntimeChanged(token: token) }
-        owned.controller.receive(.message(try owned.event("ready", sequence: 1)))
+        owned.controller.receive(.ready)
         owned.controller.guestServiceReady()
         HvfDisplayDriverFlag.record(session)
 
@@ -221,10 +221,10 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: ctl, encoding: .utf8), "shutdown.exe /s /t 0\n")
         XCTAssertNil(session.guiStartOperation, "Never start while Windows is shutting down")
         XCTAssertNil(session.restartForDisplayDriver(), "Do not queue another restart")
-        owned.controller.receive(.message(try owned.event("complete-not-admitted", sequence: 2, success: true)))
+        owned.controller.receive(.complete(failure: nil))
         try await owned.exit()
         XCTAssertNil(session.guiStartOperation, "Process exit alone is not full cleanup")
-        owned.controller.receive(.eof)
+        owned.controller.outputDidEnd()
         await restart.value
         let start = try XCTUnwrap(session.guiStartOperation)
         XCTAssertTrue(start.configuration.virtioGpu2d)
@@ -252,7 +252,7 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
         session.ownedController = owned.controller
         let token = owned.controller.identity.token
         owned.controller.onChange = { [weak session] in session?.ownedRuntimeChanged(token: token) }
-        owned.controller.receive(.message(try owned.event("ready", sequence: 1)))
+        owned.controller.receive(.ready)
         owned.controller.guestServiceReady()
         HvfDisplayDriverFlag.record(session)
         session.openSettingsSheets.insert(ObjectIdentifier(owned))
@@ -260,9 +260,9 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
         XCTAssertEqual(session.displayDriverRestartNote, "Close Settings, then choose Restart Now.")
         session.openSettingsSheets.removeAll()
         // Windows shut down from its Start menu: no Stop from the app.
-        owned.controller.receive(.message(try owned.event("complete-not-admitted", sequence: 2, success: true)))
+        owned.controller.receive(.complete(failure: nil))
         try await owned.exit()
-        owned.controller.receive(.eof)
+        owned.controller.outputDidEnd()
         XCTAssertEqual(session.connectionState, .stopped)
         XCTAssertNil(session.runtimeFailureText, "a shutdown is not a failure")
     }
@@ -282,7 +282,7 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
             session.ownedController = owned.controller
             let token = owned.controller.identity.token
             owned.controller.onChange = { [weak session] in session?.ownedRuntimeChanged(token: token) }
-            owned.controller.receive(.message(try owned.event("ready", sequence: 1)))
+            owned.controller.receive(.ready)
             owned.controller.guestServiceReady()
             HvfDisplayDriverFlag.record(session)
             let sheet = ObjectIdentifier(owned)
@@ -300,9 +300,9 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
             let deadline = Date().addingTimeInterval(2)
             while owned.controller.operation == nil, Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
             session.openSettingsSheets.insert(sheet)
-            owned.controller.receive(.message(try owned.event("complete-not-admitted", sequence: 2, success: true)))
+            owned.controller.receive(.complete(failure: nil))
             try await owned.exit()
-            owned.controller.receive(.eof)
+            owned.controller.outputDidEnd()
             await restart.value
             XCTAssertNil(session.guiStartOperation)
             let expected = "Windows shut down for the display driver but didn’t start again. Close Settings before starting Windows."

@@ -8,7 +8,6 @@ final class HvfOwnedRunnerCLIFixture {
     let runner: HvfOwnedRunnerFixture
     let model: LibraryModel
     let owner: NativeRuntimeOwner
-    let router: NativeRuntimeAppControlRouter
     let appInstanceID = UUID().uuidString
     let config: VMConfig
     private var cli: Process?
@@ -24,16 +23,7 @@ final class HvfOwnedRunnerCLIFixture {
         guard VMLibrary.save(config, rootURL: root) else { throw CocoaError(.fileWriteUnknown) }
         model = LibraryModel(rootURL: root, migrateLegacy: false,
             runtimeSessionFactory: { _ in runner.session }, startsModelsAutomatically: false)
-        let library = try NativeRuntimeLibraryHandle.open(rootURL: root, create: false)
-        owner = try NativeRuntimeOwner(library: library)
-        router = NativeRuntimeAppControlRouter(appInstanceID: appInstanceID, library: library.identity,
-            validateOwner: { [owner] in try owner.validateCurrentOwnership() }, retainedModel: { [model] in model })
-        try owner.start(controlHandler: { [router] request, context in
-            try await router.handle(request, context: context)
-        }, handler: { [model, appInstanceID] request in
-            try await NativeRuntimeAppObservation.response(request, library: library.identity,
-                appInstanceID: appInstanceID, retainedModel: model)
-        })
+        owner = try NativeRuntimeControlTestSupport.owner(model, app: appInstanceID)
         XCTAssertTrue(model.hvfRuntimeSession(for: config) === runner.session)
     }
 

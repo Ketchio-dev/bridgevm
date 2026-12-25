@@ -1,36 +1,24 @@
 import Foundation
-import CryptoKit
 
+/// A started runner, not yet adopted by a session.
 final class HvfOwnedRuntimeSpawn: @unchecked Sendable {
     let process: Process
     let channel: HvfOwnedRuntimeChannel
-    let guestShutdown: HvfOwnedGuestShutdown
     let identity: HvfOwnedRuntimeIdentity
     let config: HvfEngineConfig
-    let digest: String
-    var hello: Data
+    private(set) var key: Data?
     /// Windows got a microphone this run (macOS allowed it at the start).
     var microphone = false
-    init(process: Process, channel: HvfOwnedRuntimeChannel, guestShutdown: HvfOwnedGuestShutdown,
-         token: UUID, config: HvfEngineConfig, digest: String, hello: Data) {
-        self.process = process; self.channel = channel; self.guestShutdown = guestShutdown
-        identity = .init(token: token, processID: process.processIdentifier)
-        self.config = config; self.digest = digest; self.hello = hello
-    }
-    deinit { hello.resetBytes(in: hello.indices) }
-}
 
-enum HvfOwnedRuntimeLaunch {
-    static func spawn(config: HvfEngineConfig, repoRoot: URL, runner: URL, manifest: Data,
-                      key: Data?, launch: (Process) throws -> Void) throws -> HvfOwnedRuntimeSpawn {
-        let token = UUID()
-        let digest = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined()
-        var hello = try HvfOwnedRuntimeCodec.frame(HvfOwnedRuntimeHello(
-            runToken: token.uuidString.lowercased(), manifestSHA256: digest,
-            keyHex: key.map { $0.map { String(format: "%02x", $0) }.joined() }))
-        defer { hello.resetBytes(in: hello.indices) }
-        let channel = try HvfOwnedRuntimeChannel()
-        let guestShutdown = HvfOwnedGuestShutdown(path: config.ctlFilePath)
+    init(process: Process, channel: HvfOwnedRuntimeChannel, config: HvfEngineConfig, key: Data?, token: UUID = UUID()) {
+        self.process = process; self.channel = channel; self.config = config; self.key = key
+        identity = .init(token: token, processID: process.processIdentifier)
+    }
+
+    deinit { if let count = key?.count { key?.resetBytes(in: 0..<count) } }
+
+    static func launch(config: HvfEngineConfig, repoRoot: URL, runner: URL, key: Data?,
+                       launch: (Process) throws -> Void) throws -> HvfOwnedRuntimeSpawn {
         let process = Process(); process.executableURL = runner
         let firmware = repoRoot.appendingPathComponent("firmware/edk2-aarch64-secure-code.fd")
         let fallback = repoRoot.appendingPathComponent("crates/bridgevm-hvf/firmware/edk2-aarch64-secure-code.fd")
@@ -41,19 +29,10 @@ enum HvfOwnedRuntimeLaunch {
             agentAssetsDir: repoRoot.appendingPathComponent("scripts/win-assets").path)
         process.arguments = Array(arguments.dropFirst()); process.currentDirectoryURL = repoRoot
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("BRIDGEVM_") }
-        channel.attach(to: process)
-        do { try launch(process) }
-        catch { channel.close(); guestShutdown.close(); throw error }
-        let spawn = HvfOwnedRuntimeSpawn(process: process, channel: channel, guestShutdown: guestShutdown,
-            token: token, config: config, digest: digest, hello: hello)
+        let channel = HvfOwnedRuntimeChannel(attachedTo: process)
+        try launch(process)
+        let spawn = HvfOwnedRuntimeSpawn(process: process, channel: channel, config: config, key: key)
         spawn.microphone = arguments.contains("--helper-hda-microphone")
         return spawn
-    }
-    @MainActor
-    static func adopt(_ spawn: HvfOwnedRuntimeSpawn) -> (controller: HvfOwnedRunController, helloFrame: Data) {
-        let controller = HvfOwnedRunController(identity: spawn.identity, config: spawn.config,
-            process: spawn.process, manifestSHA256: spawn.digest, channel: spawn.channel, guestShutdown: spawn.guestShutdown)
-        controller.microphone = spawn.microphone
-        return (controller, spawn.hello)
     }
 }

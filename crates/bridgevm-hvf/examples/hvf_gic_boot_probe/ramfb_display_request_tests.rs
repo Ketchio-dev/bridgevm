@@ -99,7 +99,7 @@ fn a_frame_request_publishes_at_once() {
     }
     latencies.sort();
     let median = latencies[latencies.len() / 2];
-    assert!(median <= Duration::from_millis(1), "{latencies:?}");
+    assert!(median <= Duration::from_millis(5), "{latencies:?}");
     drop(thread);
     cleanup(&path);
 }

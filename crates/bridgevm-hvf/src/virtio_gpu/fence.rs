@@ -67,40 +67,13 @@ impl VirtioGpu {
     }
 
     pub fn drain_completed_fences(&mut self, mem: &mut dyn GuestMemoryMut) {
-        // Per-exit poll runs ~10k/s. With no fence awaiting a guest response
-        // there is nothing to deliver, and in direct renderer mode each poll
-        // is a renderer call on this vCPU.
+        // Every vCPU exit comes here, ~10k/s.
         if self.pending_fenced.is_empty() {
             return;
         }
-        self.drain_completed_fences_inner(mem, false);
-    }
-
-    pub(crate) fn drain_completed_fences_after_queue(&mut self, mem: &mut dyn GuestMemoryMut) {
-        self.drain_completed_fences_inner(mem, true);
-    }
-
-    pub(crate) fn drain_completed_fences_inner(
-        &mut self,
-        mem: &mut dyn GuestMemoryMut,
-        after_queue: bool,
-    ) {
         let mut completed = std::mem::take(&mut self.completed_fences_scratch);
         completed.clear();
-        if after_queue {
-            self.three_d
-                .drain_completed_fences_after_queue_into(&mut completed);
-        } else {
-            self.three_d.drain_completed_fences_into(&mut completed);
-        }
-        if completed.is_empty() || self.pending_fenced.is_empty() {
-            for fence in &completed {
-                self.trace_fence_complete(*fence);
-            }
-            completed.clear();
-            self.completed_fences_scratch = completed;
-            return;
-        }
+        self.three_d.drain_completed_fences_into(&mut completed);
         for fence in &completed {
             self.trace_fence_complete(*fence);
         }

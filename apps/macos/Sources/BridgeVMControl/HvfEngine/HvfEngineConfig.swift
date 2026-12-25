@@ -287,16 +287,6 @@ extension HvfEngineConfig {
             fileManager.isExecutableFile(atPath: release.appendingPathComponent($0).path)
         }) {
             launch("signed-runner-missing", reinstall)
-        } else if vtpmStateDir != nil, let rejection = HelperCodeSignature.validate(
-            helperPath: release.appendingPathComponent("examples/hvf_gic_boot_probe").path,
-            appTeam: HelperCodeSignature.readTeamIdentifier(ofBinaryAt: Bundle.main.executableURL?.path ?? ""),
-            fileManager: fileManager
-        ) {
-            // The VMM gets the key of the VM's TPM. A bundled path is not evidence: an app
-            // bundle is a directory the user can write to, so the VMM can be replaced after
-            // install. The signature is what cannot be.
-            NSLog("VMM signature check failed: %@", rejection.message)
-            launch("vmm-signature", reinstall)
         }
 
         issues.append(contentsOf: Self.permanentReleaseBlockers)

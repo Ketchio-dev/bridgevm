@@ -74,7 +74,7 @@ final class HvfFramebufferCropTests: XCTestCase, HvfLegacyPasteFixture {
     func testTwoViewsShowTheSameSurfaceFromOneCopy() throws {
         try withFrame { session, path in
             var made = 0
-            session.frameSource.surfaces?.make = { made += 1; return HvfFramebufferSurfaces.surface(width: $0, height: $1) }
+            session.frameSource.surfaces.make = { made += 1; return HvfFramebufferSurfaces.surface(width: $0, height: $1) }
             let window = FBLayerView(session: session)
             let app = FBLayerView(session: session, crop: CGRect(x: 100, y: 50, width: 100, height: 50))
             defer { window.teardown(); app.teardown() }
@@ -84,7 +84,7 @@ final class HvfFramebufferCropTests: XCTestCase, HvfLegacyPasteFixture {
             XCTAssertEqual(CFGetTypeID(surface), IOSurfaceGetTypeID())
             XCTAssertTrue(app.layer?.contents as AnyObject === surface)
             XCTAssertEqual(made, 1)
-            XCTAssertEqual(session.frameSource.surfaces?.copied, HvfFramebufferDamage.whole(width: 200, height: 100))
+            XCTAssertEqual(session.frameSource.surfaces.copied, HvfFramebufferDamage.whole(width: 200, height: 100))
             XCTAssertEqual(app.layer?.contentsRect, CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5))
             XCTAssertEqual(window.layer?.contentsRect, CGRect(x: 0, y: 0, width: 1, height: 1))
             XCTAssertTrue(app.guestInputAvailable)
