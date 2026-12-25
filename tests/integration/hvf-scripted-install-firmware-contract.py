@@ -56,6 +56,8 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
             probe = self.runtime / "target" / profile / "examples/hvf_gic_boot_probe"
             probe.parent.mkdir(parents=True)
             self.executable(probe,
+                # Without the writable target Windows goes to an overlay in memory and fails at 2 GiB.
+                '[[ "$BRIDGEVM_NVME_DISK2_WRITABLE" == 1 ]]\n'
                 'printf "%s\\n" "${BRIDGEVM_AARCH64_UEFI_CODE-<absent>}" > "$FIXTURE_CAPTURE"\n')
 
     @staticmethod
