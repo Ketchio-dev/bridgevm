@@ -90,7 +90,7 @@ final class HvfAppWindowsController {
     private var missedFront = false
     private var restoredKey = false
     private var wasListed = false
-    /// The windows whose icon was asked for: once each, as it is first minimized.
+    /// The windows whose icon was asked for, as they are first minimized, and did not fail to come.
     private var iconsAsked: Set<String> = []
     private var pending: HvfWindowInventoryRequest?
     private var listAgain = false
@@ -515,11 +515,12 @@ final class HvfAppWindowsController {
         }
     }
 
-    /// The agent's answer to a WINICON; without an icon (an older agent's error too) the Dock keeps its own picture.
+    /// The agent's answer to a WINICON. Without an icon the Dock keeps its own picture, and the next list asks again:
+    /// Windows' shell can take longer than the agent waits for the first one.
     func iconReported(_ body: String, label: String) {
-        guard label.hasPrefix(HvfAppWindows.iconVerb), let window = macWindows[String(label.dropFirst(HvfAppWindows.iconVerb.count))],
-              let icon = HvfAppWindows.icon(body) else { return }
-        window.setIcon(icon)
+        guard label.hasPrefix(HvfAppWindows.iconVerb) else { return }
+        let id = String(label.dropFirst(HvfAppWindows.iconVerb.count))
+        if let icon = HvfAppWindows.icon(body) { macWindows[id]?.setIcon(icon) } else { iconsAsked.remove(id) }
     }
 
     /// The window Windows has in front, unless that is a popup.

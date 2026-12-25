@@ -12,8 +12,6 @@ struct HvfFramebufferSurfaces: HvfFramebufferFrameDestination {
     var make: (Int, Int) -> IOSurfaceRef? = HvfFramebufferSurfaces.surface
     /// Whether another process (WindowServer) still uses a surface.
     var inUse: (IOSurfaceRef) -> Bool = { IOSurfaceIsInUse($0) }
-    /// A surface could not be made or locked: the view shows CGImages instead.
-    private(set) var failed = false
     /// The pixels the newest copy wrote.
     private(set) var copied: HvfFramebufferDamage?
 
@@ -37,10 +35,7 @@ struct HvfFramebufferSurfaces: HvfFramebufferFrameDestination {
         guard let index = writable() else { return false }
         let region = region(for: frame, holding: holds[index])
         holds[index] = nil
-        guard Self.copy(region, of: frame, into: surfaces[index]) else {
-            failed = true
-            return false
-        }
+        Self.copy(region, of: frame, into: surfaces[index])
         (pending, copied) = ((index, frame.sequence, frame.damage), region)
         return true
     }
@@ -76,17 +71,13 @@ struct HvfFramebufferSurfaces: HvfFramebufferFrameDestination {
     }
 
     /// A surface neither shown nor in use, the one with the newest frame first, or a new one while fewer than
-    /// `limit` exist. nil: none is free now, or none can be made (`failed`).
+    /// `limit` exist. nil: none is free now.
     private mutating func writable() -> Int? {
         let free = surfaces.indices.filter { $0 != front && !inUse(surfaces[$0]) }
         if let newest = free.max(by: { (holds[$0] ?? 0) < (holds[$1] ?? 0) }) {
             return newest
         }
-        guard surfaces.count < Self.limit else { return nil }
-        guard let surface = make(width, height) else {
-            failed = true
-            return nil
-        }
+        guard surfaces.count < Self.limit, let surface = make(width, height) else { return nil }
         surfaces.append(surface)
         holds.append(nil)
         return surfaces.count - 1
@@ -106,12 +97,12 @@ struct HvfFramebufferSurfaces: HvfFramebufferFrameDestination {
         return region
     }
 
-    /// Copies `region` of `frame` under the surface's lock, every pixel opaque: the CGImage this replaces
-    /// ignored the fourth byte (noneSkipFirst), which an IOSurface's BGRA format makes alpha.
+    /// Copies `region` of `frame` under the surface's lock, every pixel opaque: BVFB's fourth byte means
+    /// nothing, and an IOSurface's BGRA format makes it alpha.
     private static func copy(_ region: HvfFramebufferDamage, of frame: HvfFramebufferFrame,
-                             into surface: IOSurfaceRef) -> Bool {
-        guard !region.isEmpty else { return true }
-        guard IOSurfaceLock(surface, [], nil) == KERN_SUCCESS else { return false }
+                             into surface: IOSurfaceRef) {
+        guard !region.isEmpty else { return }
+        IOSurfaceLock(surface, [], nil)
         defer { IOSurfaceUnlock(surface, [], nil) }
         let base = IOSurfaceGetBaseAddress(surface), rowBytes = IOSurfaceGetBytesPerRow(surface)
         for row in region.y ..< region.y + region.height {
@@ -122,10 +113,9 @@ struct HvfFramebufferSurfaces: HvfFramebufferFrameDestination {
                 target[column] = source[column] | 0xff00_0000
             }
         }
-        return true
     }
 
-    /// BGRA, the byte order of the CGImage this replaces (byteOrder32Little | noneSkipFirst).
+    /// BGRA, BVFB's byte order.
     static func surface(width: Int, height: Int) -> IOSurfaceRef? {
         IOSurfaceCreate([
             kIOSurfaceWidth as String: width,
