@@ -203,19 +203,23 @@ extension VMLibrary {
     /// wrote its disk's whole size there. This copies with the holes kept, then removes the source,
     /// once the copy is on the drive itself: a drive
     /// pulled or a power loss just after the move left neither the source nor a whole copy.
+    /// The copy has its own name until it is whole: while that name exists, the source was not touched.
     static func relocateItem(at source: URL, to destination: URL, fileManager fm: FileManager,
                              acrossVolumes: Bool? = nil) throws {
         let across = acrossVolumes ?? isOnAnotherVolume(source, than: destination.deletingLastPathComponent())
         guard across else { return try fm.moveItem(at: source, to: destination) }
-        guard cloneOrCopyFile(from: source.path, to: destination.path) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
+        let copy = VMRelocationJournal.unfinishedCopy(of: destination.path)
+        guard cloneOrCopyFile(from: source.path, to: copy.path) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: copy.path])
         }
         do {
-            try syncTree(destination, fileManager: fm)
+            try syncTree(copy, fileManager: fm)
+            try fm.moveItem(at: copy, to: destination)
         } catch {
-            try? fm.removeItem(at: destination)
+            try? fm.removeItem(at: copy)
             throw error
         }
+        try DurableFile.sync(destination.deletingLastPathComponent())
         try fm.removeItem(at: source)
     }
 

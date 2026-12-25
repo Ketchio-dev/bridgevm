@@ -117,6 +117,23 @@ final class VMRelocationJournalTests: XCTestCase {
         XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
     }
 
+    /// The app died while it copied a VM to another drive: the VM was out of the library for good.
+    func testAnInterruptedCopyLeavesTheVMInTheLibraryAtTheNextStart() throws {
+        let f = try fixture()
+        var moved = f.config
+        moved.bundlePath = f.root.appendingPathComponent("drive/bundle.vmbridge").path
+        let copy = VMRelocationJournal.unfinishedCopy(of: moved.bundlePath)
+        _ = try VMRelocationJournal.begin(original: f.config, moved: moved, rootURL: f.library)
+        // The drive is not attached: the original may be half removed, so nothing is assumed.
+        XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).configs.isEmpty)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        let scan = LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false)
+        XCTAssertEqual(scan.configs.map(\.bundlePath), [f.config.bundlePath])
+        XCTAssertEqual(scan.issues.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).issues.isEmpty)
+    }
+
     /// Every bundle is named bundle.vmbridge, so a second VM moved into the same folder, or a VM moved to
     /// the folder it is in, is refused up front with its own sentence, not "could not confirm the move".
     func testAFolderThatAlreadyHoldsABundleIsNamed() throws {
