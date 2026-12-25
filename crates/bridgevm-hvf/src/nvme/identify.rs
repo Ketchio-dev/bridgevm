@@ -118,10 +118,10 @@ impl NvmeController {
         // FLBAS (26): formatted LBA size ⇒ format index 0.
         d[26] = 0;
         // NSATTR (99): write protected.
-        d[99] = self
-            .backend_for_nsid(nsid)
-            .is_some_and(DiskBackend::write_protected)
-            .into();
+        d[99] = u8::from(matches!(
+            self.backend_for_nsid(nsid),
+            Some(DiskBackend::Iso(_))
+        ));
         // NGUID (104..120) / EUI64 (120..128): stable non-zero namespace IDs.
         let (nguid, eui64, _uuid) = namespace_identifiers(nsid);
         d[104..120].copy_from_slice(&nguid);

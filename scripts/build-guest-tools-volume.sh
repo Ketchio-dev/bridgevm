@@ -21,11 +21,11 @@ if [[ -n "$drivers" ]]; then
   cp -RX "$drivers/serial" "$drivers/network" "$work/files/drivers/"
   cp -X "$(dirname "$0")/../docs/licenses/virtio-win-BSD-3-Clause.txt" "$work/files/drivers/LICENSE.txt"
 fi
-# Content-sized, rounded up for partition/filesystem overhead. exFAT: Windows hangs on a write-protected FAT drive.
+# Content-sized FAT media, rounded up for partition/filesystem overhead.
 kb=$(du -sk "$work/files" | awk '{print $1}')
 mb=$(( (kb + 1023) / 1024 + 1 ))
 (( mb >= 8 )) || mb=8
-hdiutil create -quiet -size "${mb}m" -fs ExFAT -layout MBRSPUD -volname BVTOOLS "$work/tools.dmg"
+hdiutil create -quiet -size "${mb}m" -fs 'MS-DOS FAT16' -layout MBRSPUD -volname BVTOOLS "$work/tools.dmg"
 hdiutil attach -nobrowse -mountpoint "$work/mount" "$work/tools.dmg" > "$work/attach"
 device=$(awk 'NR==1{print $1}' "$work/attach")
 cp -RX "$work/files/"* "$work/mount/"
@@ -36,7 +36,5 @@ hdiutil convert -quiet -format UDTO "$work/tools.dmg" -o "$work/raw"
 # Publish only a complete image even when output is on a different volume.
 pending=$(mktemp "${out}.XXXXXX")
 cp -X "$work/raw.cdr" "$pending"
-# Windows ignores a write-protected MBR disk without a signature, which it would have to write.
-printf 'BVGT' | dd of="$pending" bs=1 seek=440 conv=notrunc 2>/dev/null
 chmod 400 "$pending"
 mv "$pending" "$out"

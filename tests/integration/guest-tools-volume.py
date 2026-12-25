@@ -14,7 +14,6 @@ with tempfile.TemporaryDirectory(prefix='bv-tools-output-', dir=sys.argv[1] if l
         (drivers/name).parent.mkdir(parents=True); (drivers/name).write_text(name)
     result = subprocess.run(['bash', str(root/'scripts/build-guest-tools-volume.sh'), str(root/'scripts/win-assets'), str(output), str(drivers)], capture_output=True, text=True)
     assert result.returncode == 0, 'tools image must build: ' + result.stderr
-    assert output.read_bytes()[440:444] == b'BVGT', 'Windows ignores a write-protected disk without a signature'
     with tempfile.TemporaryDirectory(prefix='bv-tools-inspect-', dir='/private/tmp') as mount:
         mounted = subprocess.check_output(['hdiutil', 'attach', '-imagekey', 'diskimage-class=CRawDiskImage', '-readonly', '-nobrowse', '-mountpoint', mount, '-plist', str(output)])
         device = plistlib.loads(mounted)['system-entities'][0]['dev-entry']
