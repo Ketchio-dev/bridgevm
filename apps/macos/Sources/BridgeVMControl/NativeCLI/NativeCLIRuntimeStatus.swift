@@ -1,8 +1,8 @@
 import Foundation
 import Darwin
 struct NativeCLIRuntimeStatus: Encodable {
-    let schema = NativeRuntimeCodec.responseSchema
-    let scope = NativeRuntimeCodec.scope
+    let schema = NativeRuntimeResponse.schema
+    let scope = NativeRuntimeResponse.scope
     let vmID: String
     let libraryPath: String
     let savedConfiguration: NativeRuntimeSavedConfiguration

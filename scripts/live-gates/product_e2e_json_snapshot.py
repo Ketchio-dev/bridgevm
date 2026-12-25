@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from native_snapshot_restore_seal import read_bounded_regular
+from bounded_regular_file import read_bounded_regular
 from product_e2e_identity import is_sha256, unique
 
 

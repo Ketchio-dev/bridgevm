@@ -110,11 +110,12 @@ impl AgentConsoleHarness {
             return;
         }
         let destination = Destination::from_root(root, name, true);
-        // A preferred copy holding the very bytes of the Mac file it was preferred to (saved
-        // unchanged in Windows, say) is not published: it would
-        // only date the Mac file anew and mark it quarantined. Anything else goes on to the write.
-        if let (false, Some(stat), Ok(d)) = (recovery, preferred, &destination) {
-            if d.same_content(&bytes, stat) {
+        // A copy holding the very bytes of the Mac file it was preferred to, or of one this session
+        // does not know, is not published: it would only date the Mac file anew and mark it
+        // quarantined, or stay beside it. Anything else goes on to the write.
+        if let (false, Ok(d)) = (recovery, &destination) {
+            let unknown = || if matches!(mac, Some(None)) { d.stat() } else { None };
+            if let Some(stat) = preferred.or_else(unknown).filter(|stat| d.same_content(&bytes, *stat)) {
                 share.fetch_mac.remove(name);
                 share.engine.on_host_copy_same(name, stat);
                 println!("BVAGENT SHARE skip {name} same-as-mac");

@@ -10,7 +10,7 @@ final class RebootStopRegressionTests: XCTestCase {
             processIsRunning: { _ in false }, vtpmKeyProvider: f.base.keys)
         session.process = f.process; session.ownedProcessIdentity = f.controller.identity
         session.ownedController = f.controller
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         _ = try f.stop()
         session.handle(.serviceStart(tMs: 1))
         try await waitForLines(1, f)

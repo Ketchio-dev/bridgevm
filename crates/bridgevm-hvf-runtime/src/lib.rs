@@ -6,21 +6,29 @@
 //! owns the helper's and swtpm's processes until they are reaped. Device
 //! models stay in `bridgevm-hvf`; signal policy stays in the runner.
 
-mod controlled_run;
 mod error;
 mod manifest;
 mod owned_child;
-mod owned_control;
+mod run;
+#[cfg(test)]
+mod test_support;
 mod vm_builder;
 mod vm_process;
 mod vtpm;
 
 pub use error::RuntimeError;
 pub use manifest::LaunchManifest;
-pub use owned_control::*;
+pub use run::{run_prepared_vm, HelperEvent};
 pub use vm_builder::{prepare, PreparedVm};
 pub use vm_process::{
     helper_env, spawn_helper, AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch,
     ShareSurface, VenusStack,
 };
-pub use vtpm::{SwtpmProcess, VtpmConfig};
+pub use vtpm::{start_swtpm, SwtpmProcess, VtpmConfig};
+
+/// A line for the app's log. The app can be gone, and `eprintln!` would then panic, which skips
+/// Windows' shutdown and the final disk sync.
+pub fn report(line: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{line}");
+}

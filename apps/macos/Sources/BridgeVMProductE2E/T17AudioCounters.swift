@@ -1,7 +1,7 @@
 import Foundation
 
-/// T17's host audio check uses B7's proven counter semantics
-/// (scripts/audio-teardown-result.py): the exact ordered field set, every total
+/// T17's host audio check, the twin of
+/// scripts/live-gates/t17_audio_counters.py: the exact ordered field set, every total
 /// reconciled with its parts, and shutdown statuses the host types as expected
 /// counted rather than failed. Anything unexpected, dropped or unreconciled fails.
 enum T17AudioCounters {

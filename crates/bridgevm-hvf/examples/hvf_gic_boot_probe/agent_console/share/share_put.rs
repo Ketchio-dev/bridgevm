@@ -101,6 +101,10 @@ impl AgentConsoleHarness {
         }
 
         if let Some(rest) = line.strip_prefix("PUTOK ") {
+            // A PUT sent again after a stall is answered twice: the second reply is not the next file's.
+            if !self.putok_is_ours(rest) {
+                return;
+            }
             let Some((
                 ServiceReq::SharePut {
                     name, bytes, hash, mtime_ms, ..
@@ -111,12 +115,8 @@ impl AgentConsoleHarness {
                 return;
             };
             let len = bytes.len();
-            let written = rest
-                .split_once(' ')
-                .and_then(|(_, n)| n.parse::<u64>().ok())
-                .unwrap_or(len as u64);
             println!(
-                "BVAGENT SHARE host->guest {name} bytes={written} t={}",
+                "BVAGENT SHARE host->guest {name} bytes={len} t={}",
                 self.t_ms(now)
             );
             if let Some(share) = self.share.as_mut() {
@@ -135,6 +135,15 @@ impl AgentConsoleHarness {
                 share.engine.on_put_rejected(&name, now);
             }
         }
+    }
+    /// `<b64(path)> <bytes>` of the PUT in flight.
+    fn putok_is_ours(&mut self, rest: &str) -> bool {
+        let (Some((ServiceReq::SharePut { name, bytes, .. }, _)), Some(share)) = (self.in_flight.as_ref(), self.share.as_ref())
+        else {
+            return false;
+        };
+        write_share_guest_path_into(share, name, &mut self.share_guest_path_scratch);
+        rest == format!("{} {}", base64_encode(self.share_guest_path_scratch.as_bytes()), bytes.len())
     }
     pub(in crate::agent_console) fn send_next_share_put_chunk_with_sender(
         &mut self,

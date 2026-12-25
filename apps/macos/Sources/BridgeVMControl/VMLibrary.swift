@@ -200,7 +200,8 @@ extension VMLibrary {
     /// Within a volume a move is a rename. Across volumes FileManager copies every byte, so a sparse
     /// 2 GiB file holding 4 MiB of data arrived as 2 GiB (measured) and moving a VM to another drive
     /// wrote its disk's whole size there. This copies with the holes kept, then removes the source,
-    /// which is what FileManager does too, in that order.
+    /// once the copy is on the drive itself: a drive
+    /// pulled or a power loss just after the move left neither the source nor a whole copy.
     static func relocateItem(at source: URL, to destination: URL, fileManager fm: FileManager,
                              acrossVolumes: Bool? = nil) throws {
         let across = acrossVolumes ?? isOnAnotherVolume(source, than: destination.deletingLastPathComponent())
@@ -208,7 +209,24 @@ extension VMLibrary {
         guard cloneOrCopyFile(from: source.path, to: destination.path) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
         }
+        do {
+            try syncTree(destination, fileManager: fm)
+        } catch {
+            try? fm.removeItem(at: destination)
+            throw error
+        }
         try fm.removeItem(at: source)
+    }
+
+    /// Files first, then the folders that name them, then the folder that names the whole tree.
+    private static func syncTree(_ root: URL, fileManager fm: FileManager) throws {
+        let paths = [""] + (try fm.subpathsOfDirectory(atPath: root.path))
+        for path in paths.reversed() {
+            let item = path.isEmpty ? root : root.appendingPathComponent(path)
+            let type = try fm.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType
+            if type == .typeRegular || type == .typeDirectory { try DurableFile.sync(item) }
+        }
+        try DurableFile.sync(root.deletingLastPathComponent())
     }
 
     /// Unknown counts as the same volume: FileManager's move then decides, as before.

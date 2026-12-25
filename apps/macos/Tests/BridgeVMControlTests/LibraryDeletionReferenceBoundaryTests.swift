@@ -63,7 +63,7 @@ final class LibraryDeletionReferenceBoundaryTests: XCTestCase {
 
     private func createSibling(in f: HvfPendingDeletionFixture) throws -> VMConfig {
         _ = try XCTUnwrap(VMLibrary.createWindowsHVFInstall(name: "Sibling", isoPath: f.iso.path,
-            diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil, libraryRoot: f.library))
+            diskGiB: 64, drivers: .synthetic, libraryRoot: f.library))
         return try NativeLibraryReader.readConfig(rootURL: f.library, id: "sibling")
     }
 }

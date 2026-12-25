@@ -260,6 +260,10 @@ impl AgentConsoleHarness {
                 )
             {
                 self.queue.push_front(req);
+            } else if !self.queue.is_empty() {
+                // Done on the Mac alone (a deletion made in Windows): no reply will wake the service
+                // for the next request, so its next park returns at once.
+                std::thread::current().unpark();
             }
             return;
         }

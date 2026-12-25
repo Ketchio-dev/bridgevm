@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import XCTest
 @testable import BridgeVMControl
@@ -109,7 +110,7 @@ final class HvfLinuxGuestTests: XCTestCase {
         config.linuxGuest = true
         let session = HvfEngineSession(config: config, repoRoot: f.base.root) { _ in false }
         f.bind(session)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         session.beginOwnedInputBoot()
         return session
     }
@@ -122,6 +123,12 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertTrue(session.keyMapping.modifierChords, "no agent has to say it takes chords")
         XCTAssertTrue(session.sendKeyDown("ctrl+l", keyCode: 37, repeat: false))
         session.sendKeyUp(keyCode: 37)
+        let view = FBLayerView(session: session)
+        defer { view.teardown() }
+        for (code, again) in [(UInt16(0x68), false), (0x68, true), (0x66, false)] { // 한/영 held, then 한자
+            view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, characters: "\u{10}", charactersIgnoringModifiers: "\u{10}", isARepeat: again, keyCode: code)))
+        }
 
         let menu = HvfVirtualMachineMenuState(session: session)
         XCTAssertTrue(menu.sendsKeys && menu.pauses && menu.restarts && menu.stops && menu.linux)
@@ -134,7 +141,7 @@ final class HvfLinuxGuestTests: XCTestCase {
 
         XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
-        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY down:ctrl+l\nKEY up:ctrl+l\nPOWERBUTTON\n")
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY down:ctrl+l\nKEY up:ctrl+l\nKEY lang1\nKEY lang2\nPOWERBUTTON\n")
         XCTAssertEqual(session.stopWait?.message(linux: true),
             "BridgeVM presses the power button in Linux. While Linux is starting, that can take half a minute. "
             + "Answer any prompt in the VM window, or use Force Stop to stop the VM now.")

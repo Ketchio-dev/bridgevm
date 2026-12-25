@@ -101,7 +101,8 @@ pub struct ShareSync {
     guest_file_entries_scratch: HashMap<String, GuestFileStat>,
     host_files_scratch: HashMap<String, HostFileStat>,
     put_rejected: HashMap<String, share_put_outcome::RefusedPut>,
-    /// Names absent from Windows at their first PUT. A retry may see them listed.
+    /// Names whose PUT may replace no Windows file: absent from Windows at their first PUT (a retry
+    /// may see them listed), or listed first with a version the Mac never had (share_synced.rs).
     new_puts: HashSet<String>,
     host_unseen: HashSet<String>,
     /// Directory rows with size 1: the guest listed but did not enter a reparse point.
@@ -110,6 +111,8 @@ pub struct ShareSync {
     refused_names_seen: (usize, u64),
     fetched_over_cap: HashMap<String, String>,
     refused_writes: share_write_failures::RefusedWrites,
+    /// The Windows folder was missing or the agent restarted: the next listing may be of another one.
+    guest_root_lost: bool,
     /// This session has had a guest listing reply, even a refused one (share_adopt.rs).
     listed: bool,
     /// Guest listings applied this session; only the first one is adopted from.
@@ -157,6 +160,29 @@ impl ShareSync {
     pub fn set_previous_unclean(&mut self, unclean: bool) { self.previous_unclean = unclean; }
     pub fn recovery_copy(&self, name: &str) -> bool { self.recovery_copies.contains_key(name) }
     pub fn recovery_pending(&self) -> bool { !self.recovery_puts.is_empty() }
+
+    pub fn note_guest_root_lost(&mut self) {
+        self.guest_root_lost = true;
+        self.pass_changed = true;
+    }
+
+    /// The folder that came back need not be the one that went: a file it lacks was not deleted in
+    /// Windows, and an older one is not an edit of the synced one. Both are unknown again: the
+    /// Mac's is sent, and a different Windows file stays beside it. A newer one is an edit as ever.
+    fn forget_files_not_as_synced(&mut self) {
+        let (listed, new_puts) = (&self.guest_file_entries_scratch, &mut self.new_puts);
+        self.records.retain(|name, record| {
+            let Some(entry) = listed.get(name) else { return false };
+            let same = entry.size == record.size && record.guest_mtime.as_deref() == Some(entry.mtime.as_str());
+            // Both times are in .NET's fixed-width form, which sorts by time.
+            let synced = record.guest_mtime.clone().or_else(|| share_mtime::put_mtime(record.host_mtime_ms?));
+            let known = same || synced.is_some_and(|synced| entry.mtime > synced);
+            if !known {
+                new_puts.insert(name.clone());
+            }
+            known
+        });
+    }
 
     /// The size and time the last guest listing gave `name`.
     pub fn listed_file(&self, name: &str) -> Option<(u64, &str)> {
@@ -221,6 +247,9 @@ impl ShareSync {
         self.guest_file_entries_scratch = files;
         self.alias_guest_renames();
         self.prefer_changed_guest_copies();
+        if std::mem::take(&mut self.guest_root_lost) {
+            self.forget_files_not_as_synced();
+        }
         let held = self.pull_held_keys();
         self.drop_fetched_over_cap();
         self.drop_refused_writes();

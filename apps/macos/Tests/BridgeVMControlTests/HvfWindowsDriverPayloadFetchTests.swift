@@ -40,12 +40,11 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
 
         """
         for path in payloadFiles {
-            let digest = try XCTUnwrap(HvfWindowsInstallCacheIdentity.sha256File(payload.appendingPathComponent(path).path))
+            let digest = try XCTUnwrap(FileSHA256.hex(payload.appendingPathComponent(path).path))
             expected += "file\t\(path)\t\(digest)\n"
         }
         XCTAssertEqual(try String(contentsOfFile: prepared.manifestPath, encoding: .utf8), expected)
-        XCTAssertNil(HvfWindowsGuestPayloadIdentity.inspect(
-            payloadDirectory: prepared.payloadDirectory, manifestPath: prepared.manifestPath).error)
+        XCTAssertNil(HvfWindowsOwnDrivers.problem(prepared))
 
         // A second click rebuilds from the kept archive without downloading again.
         try FileManager.default.removeItem(at: fixture.archive)
@@ -55,27 +54,20 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
     }
 
     @MainActor
-    func testCLICreateWithFetchedDriversSealsThemForInstall() throws {
+    func testCLICreateCopiesTheDownloadedDriversIntoTheVM() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let iso = fixture.root.appendingPathComponent("synthetic.iso")
         try Data("synthetic iso".utf8).write(to: iso)
         let library = fixture.root.appendingPathComponent("library", isDirectory: true)
-        var options = NativeCLICreateWindowsOptions(name: "Fetched", isoPath: iso.path, diskGiB: 64,
-            memoryMiB: 6144, cpuCount: 2, resolution: .init(width: 1280, height: 800),
-            networkEnabled: false, fetchDrivers: true)
-        options.guestPayload = try HvfWindowsDriverPayloadFetch.prepare(source: fixture.source(), root: fixture.cache)
-        let result = try NativeCLICreateWindows.create(options, libraryRoot: library)
-        let config = try NativeLibraryReader.readConfig(rootURL: library, id: result.id)
-        let request = try XCTUnwrap(HvfWindowsInstallRequest.load(bundlePath: config.bundlePath))
-        XCTAssertEqual(request.guestPayloadDirectory, config.bundlePath + "/metadata/windows-guest-payload")
-        XCTAssertNotNil(request.guestPayloadIdentity)
-        let plan = HvfWindowsInstallPlan(repoRoot: fixture.root, libraryRoot: library,
-            bundlePath: config.bundlePath, slug: config.slug, request: request)
-        let model = LibraryModel(rootURL: library, migrateLegacy: false, startsModelsAutomatically: false)
-        XCTAssertNil(HvfWindowsInstallView(config: config, library: model, session: .init(plan: plan)).installerForNewVM)
-        XCTAssertTrue(result.guestDriversSealed)
-        XCTAssertTrue(result.text.contains("Next: bridgevm app install \(result.id)"))
+        let options = NativeCLICreateWindowsOptions(name: "Fetched", isoPath: iso.path, diskGiB: 64,
+            memoryMiB: 6144, cpuCount: 2, resolution: .init(width: 1280, height: 800), networkEnabled: false)
+        let drivers = try HvfWindowsDriverPayloadFetch.prepare(source: fixture.source(), root: fixture.cache)
+        let result = try NativeCLICreateWindows.create(options, drivers: drivers, libraryRoot: library)
+        let files = HvfWindowsInstallFiles(bundlePath: try NativeLibraryReader.readConfig(rootURL: library, id: result.id).bundlePath)
+        XCTAssertEqual(try Data(contentsOf: files.driverManifest), try Data(contentsOf: URL(fileURLWithPath: drivers.manifestPath)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files.drivers.appendingPathComponent("network/netkvm.sys").path))
+        XCTAssertTrue(result.text.contains("bridgevm app install \(result.id)"))
     }
 
     func testRefusesAnArchiveThatDoesNotMatchThePinnedSHA256() throws {
@@ -164,8 +156,7 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
         let finished = await waitOffCooperativePool(secondDone, seconds: 10)
         XCTAssertTrue(finished)
         let prepared = try XCTUnwrap(second.result).get()
-        XCTAssertNil(HvfWindowsGuestPayloadIdentity.inspect(
-            payloadDirectory: prepared.payloadDirectory, manifestPath: prepared.manifestPath).error)
+        XCTAssertNil(HvfWindowsOwnDrivers.problem(prepared))
     }
 
     private final class SecondFetch: @unchecked Sendable {
@@ -221,7 +212,7 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
 
         func source() throws -> HvfWindowsDriverPayloadFetch.Source {
             let size = try XCTUnwrap(archive.resourceValues(forKeys: [.fileSizeKey]).fileSize)
-            let digest = try XCTUnwrap(HvfWindowsInstallCacheIdentity.sha256File(archive.path))
+            let digest = try XCTUnwrap(FileSHA256.hex(archive.path))
             return .init(url: archive.absoluteString, bytes: size, sha256: digest, folder: "Win11/ARM64/")
         }
 

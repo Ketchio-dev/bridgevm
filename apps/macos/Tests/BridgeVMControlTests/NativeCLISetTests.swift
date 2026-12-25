@@ -31,10 +31,8 @@ final class NativeCLISetTests: XCTestCase {
     }
 
     private func send(_ setting: NativeRuntimeSetting, _ vm: VMConfig, _ model: LibraryModel)
-        throws -> NativeRuntimeSettingsResponse.Outcome {
-        model.setPreference(.init(library: try NativeRuntimeLibraryHandle.open(rootURL: f.root, create: false).identity,
-            appInstanceID: "", vmID: vm.slug, savedDigest: try NativeRuntimeConfigurationIdentity.digest(config: vm),
-            setting: setting))
+        throws -> NativeRuntimeSettingOutcome {
+        model.setPreference(vmID: vm.slug, savedDigest: try NativeRuntimeConfigurationIdentity.digest(config: vm), setting)
     }
 
     func testSetTakesOneVMAndOneSetting() throws {
@@ -77,17 +75,11 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertEqual(closed.exitStatus, 1)
         XCTAssertEqual(closed.unavailableReason, "ownerUnavailable")
 
-        let library = try NativeRuntimeLibraryHandle.open(rootURL: root, create: false)
-        let owner = try NativeRuntimeOwner(library: library)
-        defer { owner.close() }
-        let model = f.library(probe: probe), app = UUID().uuidString
+        let model = f.library(probe: probe)
         let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: vm))
         session.guiStartWorker = { _ in XCTFail("Unexpected start"); return .init(result: .refused("No launches")) }
-        try NativeRuntimeAppRequestHandlers(appInstanceID: app, library: library.identity,
-            validateOwner: owner.validateCurrentOwnership, retainedModel: { model }).serve(owner: owner) { request in
-                try await NativeRuntimeAppObservation.response(request, library: library.identity,
-                    appInstanceID: app, retainedModel: model)
-            }
+        let owner = try NativeRuntimeControlTestSupport.owner(model)
+        defer { owner.close() }
 
         // Setting, and what vm.json holds afterwards; nil when nothing is written.
         typealias Row = (NativeRuntimeSetting, (key: String, value: Any?)?)
@@ -151,7 +143,7 @@ final class NativeCLISetTests: XCTestCase {
         let pending = try installedVM("pending") { $0.installPending = true }
         let model = f.library(probe: probe), session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: vm))
         // On is a no-op here; even that must not be reported while the VM may be in use.
-        func check(_ outcome: NativeRuntimeSettingsResponse.Outcome, line: UInt = #line) throws {
+        func check(_ outcome: NativeRuntimeSettingOutcome, line: UInt = #line) throws {
             for on in [true, false] { XCTAssertEqual(try send(.toggle(.network, on), vm, model), outcome, line: line) }
             XCTAssertEqual(try Data(contentsOf: file), before, line: line)
         }

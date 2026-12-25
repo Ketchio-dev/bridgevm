@@ -123,6 +123,25 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Shared folders no longer lose files in these cases:
+  - With **Discard changes at shutdown** on, a file that changed several times came back
+    on the Mac in its old version at the next start.
+  - Renaming the shared folder in Windows and then making a new one with that name, or saving a
+    file over 8 MB on the Mac just then, deleted the other files on the Mac. The new
+    folder now gets the Mac's files. Needs the Guest Tools of this version.
+  - A file changed on both sides while Windows was off kept only the Mac's version. The
+    Windows version now stays next to it as "<name> (Windows copy)".
+  - A file deleted in Windows now goes to the Mac's Trash instead of being deleted for good.
+    Drives without a Trash, such as some network drives, still delete it, and apps' temporary files
+    ("~$…" and ".tmp") don't go there either.
+- Installing Windows from an ISO works on macOS 27. Every installation stopped at "couldn't
+  prepare the setup files from the Windows ISO", because macOS took too long to mount
+  the setup disk. v0.1.2 has the same defect.
+- Creating a Windows VM needs only the ISO: **Create** downloads the drivers and starts the
+  installation. `bridgevm app create-windows` always gets the drivers; `--fetch-drivers`
+  is no longer needed.
+- A finished Windows installation no longer leaves about 15 GB behind: the copy of the ISO in
+  the VM and a hidden setup disk in the library folder. Setup disks of earlier versions are removed.
 - Korean text copied on the Mac from a Finder name or a PDF no longer pastes
   in Windows as separate letters (ㅎㅏㄴ).
 - One folder that Windows can't open, or that a program deletes while the
@@ -242,6 +261,10 @@ All notable changes to BridgeVM are documented in this file.
   realtime scheduling.
 - If the Mac's sound output stops asking for sound during playback, BridgeVM now
   reopens it after 2 to 3 seconds instead of staying silent.
+
+### Removed
+
+- `bridgevm hvf`, two developer reports for the experimental 3D graphics.
 
 ## [0.1.3] - 2026-12-07
 

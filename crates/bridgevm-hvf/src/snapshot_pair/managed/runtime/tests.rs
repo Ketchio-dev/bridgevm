@@ -1,8 +1,9 @@
 use super::*;
 use crate::media::WritableMedia;
-use crate::snapshot_pair::managed::{private_directory, stable_root};
+use crate::snapshot_pair::managed::stable_root;
 use crate::snapshot_pair::tests::Scratch;
 use crate::snapshot_pair::{create_snapshot, restore_snapshot};
+use std::os::unix::fs::DirBuilderExt;
 use std::process::Command;
 
 fn fixture(tag: &str) -> (Scratch, VirtBootMediaConfig, PathBuf) {
@@ -76,7 +77,10 @@ fn incomplete_store_initialization_fails_closed() {
     let (_s, mut media, _) = fixture("managed-runtime-incomplete");
     let disk = fs::canonicalize(&media.nvme_disk.as_ref().unwrap().path).unwrap();
     let vars = fs::canonicalize(&media.flash_vars.path).unwrap();
-    private_directory(&stable_root(&disk, &vars), true).unwrap();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(stable_root(&disk, &vars))
+        .unwrap();
     assert!(acquire(&mut media).is_err());
 }
 
@@ -252,6 +256,7 @@ fn a_rollback_session_writes_only_its_clones() {
         .unwrap()
         .restore(&snapshot)
         .unwrap();
+    let own_state = s.write("vars.share-sync", b"as the disk was");
     media.rollback_dir = Some(s.path("rollback"));
     restarted.rollback_dir = media.rollback_dir.clone();
 
@@ -259,6 +264,10 @@ fn a_rollback_session_writes_only_its_clones() {
     let session_disk = &media.nvme_disk.as_ref().unwrap().path;
     assert_eq!(fs::read(session_disk).unwrap(), b"new-disk");
     fs::write(session_disk, b"changed!").unwrap();
+    // The shared folder's state goes with the disk it describes (share_sync_file.rs).
+    let session_state = s.path("rollback").join("vars.fd.share-sync");
+    assert_eq!(fs::read(&session_state).unwrap(), b"as the disk was");
+    fs::write(&session_state, b"changed!").unwrap();
     guard.persist_vars(b"changed!").unwrap();
     assert!(LockedPair::open(&disk, &vars).is_err(), "the VM is in use");
     drop(guard);
@@ -267,6 +276,8 @@ fn a_rollback_session_writes_only_its_clones() {
     let session_disk = &restarted.nvme_disk.as_ref().unwrap().path;
     assert_eq!(fs::read(session_disk).unwrap(), b"changed!");
     assert_eq!(restarted.flash_vars.read_bounded(128).unwrap(), b"changed!");
+    assert_eq!(fs::read(&session_state).unwrap(), b"changed!");
+    assert_eq!(fs::read(&own_state).unwrap(), b"as the disk was");
     drop(guard);
 
     let (disk, vars) = LockedPair::open(&disk, &vars).unwrap().paths().unwrap();

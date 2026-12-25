@@ -16,14 +16,12 @@ final class HvfAudioNoticeTests: XCTestCase {
             bundlePath: f.base.root.path, runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "",
             sshUser: "", leasesPath: "", guestName: "", displayWidth: 1280, displayHeight: 800)
         XCTAssertTrue(library.hvfRuntimeSessions.session(for: vm, libraryRoot: f.base.root) === session)
-        let request = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
-            requestID: UUID().uuidString, library: .init(canonicalPath: f.base.root.path, device: 1, inode: 2, uid: 3),
-            vmID: vm.slug, savedConfiguration: .init(state: .missing, digest: nil))
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { library })
         func startup(replacementFailed: Bool = false) throws -> String? {
-            let status = try NativeRuntimeAppObservation.response(request, library: request.library,
-                appInstanceID: UUID().uuidString, retainedModel: library)
-            let bytes = try NativeRuntimeCodec.encode(status)
-            let decoded = try NativeRuntimeCodec.decode(NativeRuntimeResponse.self, from: bytes, limit: 8192)
+            let status = try XCTUnwrap(try handlers.answer(.status(vmID: vm.slug, savedDigest: nil), expires: .infinity)
+                as? NativeRuntimeResponse)
+            let bytes = try NativeRuntimeSocket.encode(status)
+            let decoded = try JSONDecoder().decode(NativeRuntimeResponse.self, from: bytes)
             XCTAssertEqual(decoded, status)
             XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("private diagnostic"))
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
@@ -35,18 +33,16 @@ final class HvfAudioNoticeTests: XCTestCase {
         session.process = f.process
         session.ownedProcessIdentity = f.controller.identity
         session.ownedController = f.controller
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
-        f.controller.receive(.message(try f.event("helper-started", sequence: 2)))
+        f.controller.receive(.ready)
+        f.controller.receive(.helperStarted(pid: 1235, generation: 0))
         XCTAssertEqual(try startup(), "not-requested")
 
         var launch = session.config; launch.audioEnabled = true // the editable session still says false
-        let controller = HvfOwnedRunController(identity: f.controller.identity, config: launch, process: f.process,
-            manifestSHA256: String(repeating: "a", count: 64), channel: f.channel,
-            guestShutdown: HvfOwnedGuestShutdown(path: launch.ctlFilePath))
+        let controller = HvfOwnedRunController(f.spawn(launch))
         session.ownedController = controller
-        controller.receive(.message(try f.event("ready", sequence: 1)))
+        controller.receive(.ready)
         XCTAssertNil(try startup(), "The runner has not started a helper yet")
-        controller.receive(.message(try f.event("helper-started", sequence: 2)))
+        controller.receive(.helperStarted(pid: 1235, generation: 0))
         XCTAssertEqual(try startup(), "requested")
         let enabled = "HDA CoreAudio output: s16le 48000 Hz stereo, enabled"
         let off = "HDA CoreAudio output: off for this run, private diagnostic"
@@ -77,10 +73,9 @@ final class HvfAudioNoticeTests: XCTestCase {
         XCTAssertNil(try startup())
         session.attachedToExistingProcess = false
         session.ownedProcessIdentity = controller.identity
-        controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
+        controller.receive(.helperReaped)
         XCTAssertNil(try startup())
-        controller.receive(.message(try f.decoded("childStarted", sequence: 4,
-            "\"child\":{\"generation\":1,\"pid\":1236,\"role\":\"helper\"}")))
+        controller.receive(.helperStarted(pid: 1236, generation: 1))
         XCTAssertNil(try startup(), "The log has not caught up to the replacement helper")
         read(HvfGuestResetRecord.processRecreation)
         XCTAssertFalse(session.audioNotice.soundNotMoved, "Replacement warnings belong to one helper")

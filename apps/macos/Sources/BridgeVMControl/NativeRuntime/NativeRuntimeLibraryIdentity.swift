@@ -2,6 +2,24 @@ import CryptoKit
 import Darwin
 import Foundation
 
+struct NativeRuntimeLibraryIdentity: Equatable, Sendable {
+    let canonicalPath: String
+    let device: UInt64
+    let inode: UInt64
+    let uid: UInt32
+}
+
+struct NativeRuntimeFileIdentity: Equatable, Sendable {
+    let device: dev_t
+    let inode: ino_t
+
+    init?(directoryAt path: String) {
+        var value = stat()
+        guard lstat(path, &value) == 0, value.st_mode & S_IFMT == S_IFDIR else { return nil }
+        device = value.st_dev; inode = value.st_ino
+    }
+}
+
 final class NativeRuntimeLibraryHandle: @unchecked Sendable {
     let identity: NativeRuntimeLibraryIdentity
     let descriptor: Int32

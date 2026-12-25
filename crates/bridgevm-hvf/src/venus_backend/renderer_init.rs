@@ -79,7 +79,7 @@ extern "C" fn write_fence(_cookie: *mut c_void, _fence: u32) {}
 
 /// Runs on the renderer's per-context sync threads for Venus and Neptune
 /// fences, and inside virgl_renderer_poll() for VirGL ones. The renderer owner
-/// drains `completed` and keeps the outstanding-fence accounting.
+/// drains `completed`.
 pub(crate) extern "C" fn write_context_fence(
     cookie: *mut c_void,
     ctx_id: u32,
@@ -193,7 +193,6 @@ pub(crate) mod host_gl {
     const K_CGL_OGLP_VERSION_3_2_CORE: c_int = 0x3200;
 
     static FIRST_SHARED_CONTEXT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-    static LAST_CURRENT_CONTEXT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
     unsafe extern "C" {
         fn CGLChoosePixelFormat(
@@ -219,22 +218,6 @@ pub(crate) mod host_gl {
             (4, minor) => minor <= 1,
             (3, minor) => minor >= 2,
             _ => false,
-        }
-    }
-
-    /// CGL's current context is thread-local. The virtio-gpu device is already
-    /// serialized by the platform lock, but consecutive MMIO exits can run on
-    /// different vCPU host threads. Rebind the renderer's last logical context
-    /// before entering virglrenderer so a same-context fast path cannot inherit
-    /// a null or stale thread-local CGL binding.
-    pub fn rebind_last_context() {
-        let context = LAST_CURRENT_CONTEXT.load(Ordering::Acquire);
-        if context.is_null() {
-            return;
-        }
-        let ret = unsafe { CGLSetCurrentContext(context) };
-        if ret != 0 {
-            eprintln!("virgl: rebind current cgl failed ret={ret} ctx={context:p}");
         }
     }
 
@@ -315,12 +298,6 @@ pub(crate) mod host_gl {
             Ordering::SeqCst,
             Ordering::SeqCst,
         );
-        let _ = LAST_CURRENT_CONTEXT.compare_exchange(
-            context,
-            ptr::null_mut(),
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        );
         unsafe {
             CGLSetCurrentContext(ptr::null_mut());
             CGLDestroyContext(context);
@@ -335,8 +312,6 @@ pub(crate) mod host_gl {
         let ret = unsafe { CGLSetCurrentContext(ctx.cast::<c_void>()) };
         if ret != 0 {
             eprintln!("virgl: make_current cgl failed ret={ret} ctx={ctx:p}");
-        } else {
-            LAST_CURRENT_CONTEXT.store(ctx.cast::<c_void>(), Ordering::Release);
         }
         ret
     }
@@ -364,8 +339,6 @@ pub(crate) mod host_gl {
     ) -> c_int {
         -1
     }
-
-    pub fn rebind_last_context() {}
 }
 
 /// Development defaults for a launcher that names no Vulkan ICD: Homebrew's

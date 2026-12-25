@@ -85,7 +85,7 @@ v0.1.2 there are two, **Install Windows** and **Import an existing disk**.
 
 | Starting point | What you provide |
 | --- | --- |
-| **Install Windows** | Choose your licensed Windows 11 Arm ISO ([download from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64); an x64 ISO is refused). Use **Download Drivers** to fetch and verify the signed Red Hat storage, serial and network drivers (about 95 MB), or open **Use drivers you already have** and choose your own signed Arm64 driver folder and SHA-256 manifest. Choose **Create**, then **Start Installation** in the VM detail view, and leave the Mac awake until installation finishes. When it does, choose **Start** and finish Windows setup in the VM window. |
+| **Install Windows** | Choose your licensed Windows 11 Arm ISO ([download from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64); an x64 ISO is refused). Choose **Create**: BridgeVM fetches and verifies the signed Red Hat storage, serial and network drivers (about 95 MB, once) and starts the installation. Leave the Mac awake until installation finishes. When it does, choose **Start** and finish Windows setup in the VM window. |
 | **Import a Disk** | Choose your installed Windows 11 Arm disk, select **Create**, then choose **Start** in the library. Import accepts RAW, QCOW2, Hyper-V VHDX, fixed-size VHD and Parallels `.hdd` disks, and you can drop a file or a Parallels `.pvm` on the disk field. Disk import needs no driver payload, but Windows on that disk must already have the VirtIO Serial driver (for the guest tools) and the NetKVM driver (for networking). After the first start, choose **Install Guest Tools**, shut down Windows and start it again, then run **install.cmd** from the **BVTOOLS** drive in Windows to enable clipboard sharing and shared folders. |
 | **Linux (Experimental)** | Choose an ARM64 Linux installer ISO, or a RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. [What works in Linux](docs/install.md#install-or-import-linux-experimental). |
 
@@ -237,7 +237,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) for toolchains and focused checks,
 | Hypervisor.framework VMM and devices | [`crates/bridgevm-hvf/`](crates/bridgevm-hvf/) |
 | Windows HVF runtime lifecycle | [`crates/bridgevm-hvf-runtime/`](crates/bridgevm-hvf-runtime/), [`runners/hvf-runner/`](runners/hvf-runner/) |
 | Disk and vars media leases | [`crates/bridgevm-media/`](crates/bridgevm-media/) |
-| `bridgevm` CLI (`app …` commands, `hvf` reports) | [`crates/bridgevm-cli/`](crates/bridgevm-cli/) |
+| `bridgevm` CLI (`app …` commands) | [`crates/bridgevm-cli/`](crates/bridgevm-cli/) |
 | Mac app and helper boundaries | [`apps/macos/`](apps/macos/) |
 | Packaging and release verification | [`apps/macos/scripts/package-hvf-control-app.sh`](apps/macos/scripts/package-hvf-control-app.sh), [`release.yml`](.github/workflows/release.yml) |
 | Deterministic checks and live tests | [`scripts/`](scripts/), [`tests/integration/`](tests/integration/) |

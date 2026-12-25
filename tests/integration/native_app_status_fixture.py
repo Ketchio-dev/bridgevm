@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import shutil
 import socket
-import struct
 import threading
 import uuid
 
@@ -27,7 +26,6 @@ class StatusFixture:
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(self.directory / "status.sock"))
-        os.chmod(self.directory / "status.sock", 0o600)
         self.server.listen(4)
         self.server.settimeout(0.1)
         self.requests = []
@@ -36,15 +34,6 @@ class StatusFixture:
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
-
-    @staticmethod
-    def read(peer, count):
-        chunks = bytearray()
-        while len(chunks) < count:
-            chunk = peer.recv(count - len(chunks))
-            assert chunk, "CLI closed before completing request"
-            chunks.extend(chunk)
-        return bytes(chunks)
 
     def serve(self):
         while not self.stopped.is_set():
@@ -55,23 +44,16 @@ class StatusFixture:
             try:
                 with peer:
                     peer.settimeout(3)
-                    size = struct.unpack(">I", self.read(peer, 4))[0]
-                    assert 0 < size <= 8192
-                    request = json.loads(self.read(peer, size))
-                    assert request["operation"] == "status"
+                    request = json.loads(b"".join(iter(lambda: peer.recv(8192), b"")))["status"]
                     self.requests.append(request)
-                    digest = request["savedConfiguration"].get("digest")
+                    digest = request.get("savedDigest")
                     session = {"ownership": "owned", "connectionState": "booting",
                                "configurationMatch": "same" if digest else "unknown",
                                "ownedProcess": {"token": self.instance, "processID": os.getpid()}}
                     if digest:
                         session["acceptedConfigurationDigest"] = digest
-                    response = {"schema": "bridgevm.app-runtime.v1", "requestID": request["requestID"],
-                                "library": request["library"], "vmID": request["vmID"],
-                                "appInstanceID": self.instance, "observedAt": 1789500000,
-                                "scope": "app-observation", "sessions": [session]}
-                    payload = json.dumps(response, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-                    peer.sendall(struct.pack(">I", len(payload)) + payload)
+                    peer.sendall(json.dumps({"appInstanceID": self.instance, "observedAt": 1789500000,
+                                             "sessions": [session]}).encode())
             except Exception as error:
                 self.errors.append(repr(error))
 

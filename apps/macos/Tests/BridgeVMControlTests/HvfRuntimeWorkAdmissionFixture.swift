@@ -86,8 +86,7 @@ final class HvfRuntimeWorkAdmissionFixture {
     }
     func registration(_ config: VMConfig) -> URL { root.appendingPathComponent(config.slug + "/vm.json") }
     func request(_ config: VMConfig, diskGiB: Int = 64) -> HvfWindowsInstallRequest {
-        HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path,
-            isoSHA256: String(repeating: "a", count: 64), diskGiB: diskGiB, injectViogpu3d: false)
+        HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path, diskGiB: diskGiB)
     }
     func saveRequest(_ config: VMConfig, diskGiB: Int = 64) {
         XCTAssertTrue(request(config, diskGiB: diskGiB).save(bundlePath: config.bundlePath))

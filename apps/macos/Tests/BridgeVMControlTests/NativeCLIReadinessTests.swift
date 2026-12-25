@@ -52,7 +52,6 @@ final class NativeCLIReadinessTests: XCTestCase {
         let before = try contents(root)
         let options = try NativeCLIOptions.parse(arguments: ["readiness", "--help"], defaultLibrary: missing)
         XCTAssertTrue(options.showHelp)
-        XCTAssertTrue(NativeCLI.help.contains("bridgevm-native-cli-v1"))
         // Help speaks of Windows VMs and the VM BridgeVM started, not of internal parts.
         for term in ["own-HVF", "supervisor", "owned run", "retained runner", "backend", "helper", "unobserved",
                      "release gate", "cancelled"] {

@@ -20,10 +20,8 @@ extension HvfEngineSession {
         if guiStartFailureText == nil, let runEndedText { return runEndedText }
         guard !runnerDiedWithoutCleanup, let controller = ownedController, controller.failure != nil,
               !controller.teardownConfirmed else { return nil }
-        // Without Force Stop (its deadline passed, say) the controls are all off; quitting still ends the run.
-        return controller.supervisionLost && controller.forceStopTarget != nil
-            ? "BridgeVM lost contact with Windows, so choose Force Stop to stop the VM."
-            : "This VM hasn’t finished stopping. Wait a minute. If nothing changes, quit and reopen BridgeVM."
+        // The controls are all off by now; quitting still ends the run.
+        return "This VM hasn’t finished stopping. Wait a minute. If nothing changes, quit and reopen BridgeVM."
     }
 
     /// A run that ended by itself with a failure: the VM process crashed or was killed, a restart
@@ -33,7 +31,7 @@ extension HvfEngineSession {
         if !hasPendingRuntimeStart, connectionState == .stopped, let startRefusal { return startRefusal }
         guard !hasPendingRuntimeStart, let controller = ownedController, controller.operation == nil,
               controller.teardownConfirmed else { return nil }
-        switch controller.ledger.complete?.failureCode {
+        switch controller.completion?.failure {
         case "mediaAdmissionFailed":
             return "Windows couldn’t start because another process is still using this VM’s disk. Wait a minute, then start it again."
         case "helperFailed": return "Windows stopped unexpectedly. You can start it again."

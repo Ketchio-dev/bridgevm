@@ -1,10 +1,10 @@
 #if canImport(AppKit)
 import AppKit
+import IOSurface
 import QuartzCore
 
 /// One session's guest frames for every view that shows them: the VM window's and each app window's crop of it
-/// (FBLayerView.crop). It maps display.fb, copies each new frame once into its IOSurfaces (CGImages once they
-/// cannot be made), asks the writer for frames, and gives every subscribed view the same contents. The display tick of one view whose link runs, the `driver`, does that work; another
+/// (FBLayerView.crop). It maps display.fb, copies each new frame once into its IOSurfaces, asks the writer for frames, and gives every subscribed view the same contents. The display tick of one view whose link runs, the `driver`, does that work; another
 /// view's tick only sends its own pointer and updates its cursor. With every view's window covered no link runs
 /// and nothing is read, as with the one VM window.
 @MainActor
@@ -13,14 +13,13 @@ final class HvfFramebufferFrameSource {
     var framebufferMapping: HvfFramebufferMapping?
     var lastProcessedSeq: UInt64 = .max
     var freshFrameWait = HvfFramebufferFreshFrameWait()
-    var imageFactory = HvfFramebufferImageFactory()
     var frameReader = HvfFramebufferFrameReader()
-    /// Where 2D frames are copied and shown from; nil once IOSurfaces cannot be made (then CGImages).
-    var surfaces: HvfFramebufferSurfaces? = HvfFramebufferSurfaces()
+    /// Where frames are copied and shown from.
+    var surfaces = HvfFramebufferSurfaces()
     var frameRequester = HvfFramebufferFrameRequester()
     private var lastDisplayPauseGeneration: UInt64 = 0
-    /// What the views show: an IOSurface or a CGImage, and its size in guest pixels.
-    private var frame: (contents: Any, size: CGSize)?
+    /// What the views show, and its size in guest pixels.
+    private var frame: (contents: IOSurfaceRef, size: CGSize)?
     private let views = NSHashTable<FBLayerView>.weakObjects()
     /// The VM window's own view, not an app window's.
     var vmView: FBLayerView? { views.allObjects.first { $0.crop == nil } }
@@ -63,7 +62,7 @@ final class HvfFramebufferFrameSource {
         }
         guard remaining.isEmpty else { return }
         resetMapping()
-        surfaces?.reset()
+        surfaces.reset()
         frame = nil
     }
 
@@ -159,7 +158,7 @@ final class HvfFramebufferFrameSource {
     var guestCursorPath: String? { displayFiles?.cursor }
 
     /// Every view shows `contents`: one copy of the frame, however many windows show it.
-    private func publish(_ contents: Any, size: CGSize) {
+    private func publish(_ contents: IOSurfaceRef, size: CGSize) {
         frame = (contents, size)
         for view in views.allObjects { view.show(contents, guestSize: size) }
     }
@@ -170,26 +169,18 @@ final class HvfFramebufferFrameSource {
         for view in views.allObjects { view.invalidateDisplay() }
     }
 
-    /// Reads the newest frame into the display's IOSurfaces, or into a CGImage when unavailable.
-    private func readFrame(_ mapping: HvfFramebufferMapping) -> (HvfFramebufferFrameReader.Outcome, Any?) {
-        if surfaces != nil {
-            let read = frameReader.read(mapping.pointer, length: mapping.length, shown: lastProcessedSeq,
-                                        into: &surfaces!)
-            if case .frame = read { return (read, surfaces!.present()) }
-            if surfaces!.failed {
-                surfaces = nil
-                NSLog("BridgeVM display: no IOSurface for the frame; showing it as an image instead")
-            }
-            // The stopped display link has no next tick to wait for a free surface. Take the
-            // retained frame as an image now, without extending a busy writer's read budget.
-            guard case .destinationBusy = read, session?.connectionState == .stopped else { return (read, nil) }
-            surfaces?.reset() // The image won't be part of the surfaces' damage history.
+    /// Reads the newest frame into one of the display's IOSurfaces.
+    private func readFrame(_ mapping: HvfFramebufferMapping) -> (HvfFramebufferFrameReader.Outcome, IOSurfaceRef?) {
+        func read() -> HvfFramebufferFrameReader.Outcome {
+            frameReader.read(mapping.pointer, length: mapping.length, shown: lastProcessedSeq, into: &surfaces)
         }
-        var copy = HvfFramebufferImageCopy()
-        let read = frameReader.read(mapping.pointer, length: mapping.length, shown: lastProcessedSeq, into: &copy)
-        guard case let .frame(width, height, _, _) = read, let buffer = copy.buffer else { return (read, nil) }
-        return (read, imageFactory.make(buffer: buffer, byteCount: copy.byteCount,
-                                        width: width, height: height, stride: copy.stride))
+        var outcome = read()
+        // The stopped display link has no next tick to wait for a free surface: take the retained frame in a new one.
+        if case .destinationBusy = outcome, session?.connectionState == .stopped {
+            surfaces.reset()
+            outcome = read()
+        }
+        return (outcome, surfaces.present())
     }
 
     /// The display files of the session's evidence folder, made again only when that folder changes (a start or

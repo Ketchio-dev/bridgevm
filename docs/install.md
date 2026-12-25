@@ -119,12 +119,10 @@ images, discarding changes, Parallels import, dragging files out of Windows and
 1. Choose **Install Windows**, then drop your Windows 11 Arm ISO on **Windows 11
    Arm ISO** or click **Choose or Drop File…**. If you do not have one yet,
    **Download from Microsoft** opens Microsoft’s Windows 11 Arm64 download page.
-2. Keep the name “Windows 11” in **Name (required)** or type another. Choose
-   **Download Drivers**, or open **Use drivers you already have** and select
-   your own driver folder and its manifest.
-3. Choose **Create**. In the new VM’s detail view, choose **Start Installation**.
-   The view shows the elapsed time and the steps **Check files**, **Prepare
-   media**, **Install Windows** and **Save VM**.
+2. Keep the name “Windows 11” in **Name (required)** or type another.
+3. Choose **Create**. BridgeVM downloads the Windows drivers the first time, copies the
+   ISO into the new VM and starts the installation. The VM’s view shows the elapsed time
+   and the steps **Check files**, **Prepare media**, **Install Windows** and **Save VM**.
 4. Leave the Mac awake until installation finishes. **Keep Mac awake while
    a VM is running or installing** (on by default, in any VM’s **Settings**
    under **All VMs**) prevents idle sleep during installation.
@@ -135,31 +133,24 @@ images, discarding changes, Parallels import, dragging files out of Windows and
   [Windows 11 Arm64 download page](https://www.microsoft.com/en-us/software-download/windows11arm64).
   An x64 ISO is refused. The app does not fetch Windows media; it asks you to
   choose the ISO file.
-- Signed ARM64 storage, serial and network drivers. Either:
-  - Click **Download Drivers** in the Create window, or pass `--fetch-drivers`
-    to `bridgevm app create-windows` (see
-    [Installing the command](cli.md#installing-the-command) for its full path).
-    BridgeVM downloads the pinned Red Hat virtio-win 0.1-299 archive (about
-    95 MB, Microsoft-signed) from the official fedorapeople.org source, refuses it unless its length and SHA-256 match the
-    pins, keeps it under `~/Library/Application Support/BridgeVM/driver-payloads`,
-    and writes the `Win11/ARM64` viostor, vioser and netkvm (with `netkvmp.exe`)
-    files plus their manifest there; or
-  - choose your own payload folder containing exactly the storage, serial and
-    network roles, plus an external manifest derived from
-    [`windows-guest-payload-v1.example.tsv`](../scripts/win-assets/windows-guest-payload-v1.example.tsv).
-    Its manifest must list every file and exact SHA-256.
+- Signed ARM64 storage, serial and network drivers. BridgeVM downloads the pinned Red Hat
+  virtio-win 0.1-299 archive (about 95 MB, Microsoft-signed) from the official
+  fedorapeople.org source, refuses it unless its length and SHA-256 match the pins, and
+  keeps it under `~/Library/Application Support/BridgeVM/driver-payloads`. To use your own
+  instead, open **Use drivers you already have** and choose a folder with exactly the
+  storage, serial and network roles, plus an external manifest derived from
+  [`windows-guest-payload-v1.example.tsv`](../scripts/win-assets/windows-guest-payload-v1.example.tsv)
+  that lists every file and exact SHA-256.
 
-  BridgeVM itself does not redistribute these drivers. Either way the app copies
-  and seals the payload and manifest in the VM bundle before installation.
+  BridgeVM itself does not redistribute these drivers. The app copies them into the VM bundle.
 - Free disk space for the VM. Its disk is 64 GiB by default, the smallest size
   offered. Memory is 6 GiB by default (4 GiB on an 8 GiB Mac).
 
-BridgeVM copies the selected ISO into the VM bundle. When the ISO is
+BridgeVM copies the selected ISO into the VM bundle until installation finishes. When the ISO is
 on another drive, that copy needs the ISO’s size plus 1 GiB free on the VM’s
-drive. If the installer reports a missing or changed ISO, choose **New VM…** there, or click the ISO
-filename in the VM detail view to open its location in Finder, restore the ISO used to create that VM as
-`disks/installer.iso` in its bundle, and click **Try Again**. BridgeVM checks the
-restored file against its original SHA-256 before preparing Windows.
+drive. If the installer reports a missing ISO, choose **New VM…** there, or put the ISO back as
+`disks/installer.iso` in the VM’s bundle and click **Try Again**. Put a copy there, not your
+only ISO: BridgeVM deletes `disks/installer.iso` when installation finishes.
 
 ### Import an installed Windows disk
 
@@ -333,7 +324,9 @@ Every new VM, installed or imported, shares the Mac folder
 `~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows. VMs
 created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
-down Windows and change it in the VM's **Settings** under **Sharing**. Files you
+down Windows and change it in the VM's **Settings** under **Sharing**. A file you
+delete from it in Windows moves to the Mac's Trash; on a drive without a Trash,
+such as some network drives, it is deleted. Files you
 drop on the VM window are copied into Windows: on a folder window they move into
 that folder, apps that accept drops can open them, and anywhere else they stay
 on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the

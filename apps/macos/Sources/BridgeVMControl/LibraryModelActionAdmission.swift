@@ -23,12 +23,12 @@ extension LibraryModel {
     /// operation's own reservation pass its own check.
     func busyReason(
         slug: String, excluding reservation: (HvfEngineSession, UUID)? = nil,
-        excludingInstall: NativeInstallOperation? = nil, excludingWindowsInstall: HvfWindowsInstallSession? = nil
+        excludingWindowsInstall: HvfWindowsInstallSession? = nil
     ) -> String? {
         if deletingSlugs.contains(slug) || cloningSlugs.contains(slug) || movingSlugs.contains(slug) {
             return LibraryBusy.fileAction
         }
-        if (windowsInstallSessions.isActive(slug: slug) && windowsInstallSessions.record(for: slug)?.session !== excludingWindowsInstall) || windowsInstallSessions.cliOperations.isActive(vmID: slug, excluding: excludingInstall) || retainedControlStore.records.contains(where: {
+        if (windowsInstallSessions.isActive(slug: slug) && windowsInstallSessions.record(for: slug)?.session !== excludingWindowsInstall) || retainedControlStore.records.contains(where: {
             if case let .install(config, session) = $0.descriptor { return config.slug == slug && session.isRunning && session !== excludingWindowsInstall }
             return false
         }) {
@@ -51,11 +51,13 @@ extension LibraryModel {
     func libraryActionRefusal(for cfg: VMConfig) -> String? {
         guard vms.first(where: { $0.slug == cfg.slug }) == cfg else { return LibraryBusy.unregistered }
         if let busy = busyReason(slug: cfg.slug) { return busy }
+        // A running VM's snapshot is still being written after the VM stops.
+        if runtimeRecords(slug: cfg.slug).contains(where: \.session.preparingSnapshot) { return LibraryBusy.snapshot }
         return hasMismatchedCachedControlConfiguration(for: cfg) ? LibraryBusy.staleControl : nil
     }
 
     func libraryWorkRefusal(
-        slug: String, excluding reservation: (HvfEngineSession, UUID)? = nil, excludingInstall: NativeInstallOperation? = nil,
+        slug: String, excluding reservation: (HvfEngineSession, UUID)? = nil,
         excludingWindowsInstall: HvfWindowsInstallSession? = nil,
         owns: @MainActor (LibraryModel, VMConfig) -> Bool
     ) -> String? {
@@ -64,6 +66,6 @@ extension LibraryModel {
             return "The selected VM changed. Press Command-K in the library window and choose Refresh Library, then reopen its window."
         }
         return busyReason(slug: slug, excluding: reservation,
-            excludingInstall: excludingInstall, excludingWindowsInstall: excludingWindowsInstall)
+            excludingWindowsInstall: excludingWindowsInstall)
     }
 }

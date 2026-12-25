@@ -8,6 +8,7 @@ use super::{resolve_root, LockedPair};
 use crate::media::VirtBootMediaConfig;
 use crate::media_lease::MediaLease;
 use crate::snapshot_pair::files::clone_file;
+use crate::snapshot_pair::{DISK_NAME, SHARE_STATE_SUFFIXES, VARS_NAME};
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -17,9 +18,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Point `[disk, vars]` at their clones in `directory`. Clones that are there
 /// belong to this session: Windows restarted, or continues from a suspend.
-fn run_on_clones(directory: &Path, paths: [&mut PathBuf; 2]) -> io::Result<()> {
+/// The shared folder's state beside `own_vars` describes the disk, so the
+/// session goes on with a copy of it too: left beside the VM's own files, it
+/// would take the disk's old files for new Windows edits at the next start.
+fn run_on_clones(directory: &Path, own_vars: &Path, paths: [&mut PathBuf; 2]) -> io::Result<()> {
     fs::create_dir_all(directory)?;
-    for (path, name) in paths.into_iter().zip(["disk.raw", "vars.fd"]) {
+    if !directory.join(VARS_NAME).try_exists()? {
+        for suffix in SHARE_STATE_SUFFIXES {
+            let beside = |vars: &Path| PathBuf::from(format!("{}{suffix}", vars.display()));
+            let clone = beside(&directory.join(VARS_NAME));
+            let _ = fs::remove_file(&clone);
+            // Without one every file is compared anew.
+            clone_file(&beside(own_vars), &clone);
+        }
+    }
+    for (path, name) in paths.into_iter().zip([DISK_NAME, VARS_NAME]) {
         let clone = directory.join(name);
         if !clone.try_exists()? {
             clone_file(path, &clone)
@@ -78,11 +91,12 @@ fn acquire_boot_media(media: &mut VirtBootMediaConfig) -> io::Result<RuntimeLeas
         (Some(disk), None) | (None, Some(disk)) => {
             let owned = LockedPair::open(&disk.path, vars)?;
             retained.extend([owned.disk.clone(), owned.vars.clone()]);
+            let own_vars = vars.clone();
             (disk.path, *vars) = owned.paths()?;
             if let Some(directory) = &media.rollback_dir {
                 // Refused rather than run on the real disk, which would keep
                 // what the user asked to discard.
-                run_on_clones(directory, [&mut disk.path, vars])
+                run_on_clones(directory, &own_vars, [&mut disk.path, vars])
                     .inspect_err(|error| println!("BVROLLBACK failed: {error}"))?;
             }
             retained.extend([fs::canonicalize(&disk.path)?, fs::canonicalize(&*vars)?]);

@@ -1,8 +1,8 @@
 //! The share's synced state on disk (share_synced.rs), beside the VM's own UEFI vars:
 //! `<vars>.share-sync` holds each name's last and previous synced version and the marks as of a
 //! sequence number; `<vars>.share-sync-puts` holds the marks as of every later number.
-//! Versions header 2 adds `session unclean` (durably set before share mutations) or `session clean`
-//! (only observed guest SYSTEM_OFF after the share state finishes). Header 1 still loads, but
+//! The versions carry `session unclean` (durably set before share mutations) or `session clean`
+//! (only observed guest SYSTEM_OFF after the share state finishes). A
 //! missing/old/unreadable state is unclean. Every running-session rewrite keeps `unclean`.
 //! This share-only fact cannot detect a Windows crash in a run with sharing switched off.
 //!
@@ -30,7 +30,9 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 
-const VERSIONS_HEADER: &str = "bridgevm-share-sync 1";
+/// 3: an earlier state may describe a disk that Discard changes threw away since (it was kept beside
+/// the VM's own vars), and its old files would go over the Mac's. It is ignored, once.
+const VERSIONS_HEADER: &str = "bridgevm-share-sync 3";
 const MARKS_HEADER: &str = "bridgevm-share-puts 1";
 /// The versions are written at most this often.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
@@ -251,7 +253,7 @@ impl SyncStateFile {
 
     fn write_session(&self, clean: bool, files: &HashMap<String, SyncedFile>) -> std::io::Result<()> {
         let held = self.lock();
-        let mut text = format!("bridgevm-share-sync 2\nroot {}\nseq {}\nsession {}\n", self.root, held.seq, if clean { "clean" } else { "unclean" });
+        let mut text = format!("{VERSIONS_HEADER}\nroot {}\nseq {}\nsession {}\n", self.root, held.seq, if clean { "clean" } else { "unclean" });
         push_marks(&mut text, held.names.iter());
         push_files(&mut text, files);
         let file = write_replace(&self.versions, text.as_bytes())?;
@@ -492,7 +494,7 @@ fn run(versions: &Path, marks: &MarksFile, root: &str, mut files: HashMap<String
                 None => files.remove(&name),
             };
         }
-        let mut text = format!("bridgevm-share-sync 2\nroot {root}\nseq {seq}\nsession unclean\n");
+        let mut text = format!("{VERSIONS_HEADER}\nroot {root}\nseq {seq}\nsession unclean\n");
         push_marks(&mut text, marked.iter());
         push_files(&mut text, &files);
         #[cfg(test)]
@@ -551,7 +553,7 @@ fn write_replace(path: &Path, bytes: &[u8]) -> std::io::Result<std::fs::File> {
 fn parse(text: &str, header: &str, root: &str) -> Option<Loaded> {
     let mut lines = text.lines();
     let found = lines.next()?;
-    if found != header && !(header == VERSIONS_HEADER && found == "bridgevm-share-sync 2") {
+    if found != header {
         return None;
     }
     // A state written before the key named the Windows folder (the Mac folder only) is still

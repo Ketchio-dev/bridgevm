@@ -40,15 +40,16 @@ final class HvfWindowsInstallCancellationGate {
 @MainActor
 final class HvfWindowsInstallCancellationProcess: HvfWindowsInstallProcessRunning {
     let gate: HvfWindowsInstallCancellationGate
-    let holdProcess: Bool
+    /// Which command to hold: 1 builds the setup disk, 2 installs.
+    let heldRequest: Int
     var requests = 0
     var cancellations = 0
     var resets = 0
     private var cancelled = false
 
-    init(gate: HvfWindowsInstallCancellationGate, holdProcess: Bool) {
+    init(gate: HvfWindowsInstallCancellationGate, heldRequest: Int) {
         self.gate = gate
-        self.holdProcess = holdProcess
+        self.heldRequest = heldRequest
     }
     func reset() { resets += 1; cancelled = false }
     func cancel() { cancellations += 1; cancelled = true }
@@ -56,7 +57,7 @@ final class HvfWindowsInstallCancellationProcess: HvfWindowsInstallProcessRunnin
         progressLog: URL?, output: @escaping (String) -> Void) async -> Bool {
         requests += 1
         guard !cancelled else { return false }
-        if holdProcess && requests == 1 { await gate.hold() }
+        if requests == heldRequest { await gate.hold() }
         // Model a child that exited successfully just before cancellation was
         // requested, while its awaiting session has not yet resumed.
         return true
@@ -65,26 +66,22 @@ final class HvfWindowsInstallCancellationProcess: HvfWindowsInstallProcessRunnin
 
 @MainActor
 final class HvfWindowsInstallCancellationFixture {
-    enum Boundary { case cache, source, install }
+    enum Boundary { case media, source, install }
     let plan = HvfWindowsInstallTestSupport.plan()
     let gate = HvfWindowsInstallCancellationGate()
     let queue = HvfWindowsInstallPipelineQueue()
     let boundary: Boundary
-    let cacheVerified: Bool
     let sentinel = Data("owned-before-cancellation".utf8)
-    lazy var process = HvfWindowsInstallCancellationProcess(gate: gate, holdProcess: boundary != .cache)
+    lazy var process = HvfWindowsInstallCancellationProcess(gate: gate, heldRequest: boundary == .source ? 1 : boundary == .install ? 2 : 0)
     private(set) var prepares = 0
     private(set) var finalizations = 0
     private(set) var completions = 0
     lazy var session: HvfWindowsInstallSession = {
         let execution = HvfWindowsInstallExecution(process: process,
-            verifySource: { [weak self] _ in
-                guard let self else { return false }
-                if self.boundary == .cache { await self.gate.hold() }
-                return self.cacheVerified
-            }, prepareMedia: { [weak self] plan in
+            prepareMedia: { [weak self] plan in
                 guard let self else { throw CocoaError(.fileWriteUnknown) }
                 self.prepares += 1
+                if self.boundary == .media { await self.gate.hold() }
                 try Data("owned-prepared-vars".utf8).write(to: URL(fileURLWithPath: plan.stagingVarsPath))
             }, finalize: { [weak self] _ in self?.finalizations += 1 })
         let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil },
@@ -93,13 +90,12 @@ final class HvfWindowsInstallCancellationFixture {
         return session
     }()
 
-    init(boundary: Boundary, cacheVerified: Bool) throws {
+    init(boundary: Boundary) throws {
         self.boundary = boundary
-        self.cacheVerified = cacheVerified
-        let source = URL(fileURLWithPath: plan.sourceImagePath)
+        let source = plan.files.setupDisk
         try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: plan.stagingDirectory, withIntermediateDirectories: true)
-        for path in [plan.sourceImagePath, plan.stagingTargetPath, plan.stagingVarsPath] {
+        for path in [plan.files.setupDisk.path, plan.stagingTargetPath, plan.stagingVarsPath] {
             try sentinel.write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
         }
     }

@@ -110,16 +110,6 @@ fn kill_without_finish_keeps_unclean() {
 }
 
 #[test]
-fn old_format_loads_versions_but_is_unclean() {
-    let (mut rig,vars)=synced_from_guest("old-state",now_ms()-2*HOUR_MS,true);settle(&mut rig);rig.h.share=None;
-    let text=std::fs::read_to_string(state_path(&vars)).unwrap().replace("bridgevm-share-sync 2","bridgevm-share-sync 1");
-    let text=text.lines().filter(|l|!l.starts_with("session ")).collect::<Vec<_>>().join("\n")+"\n";
-    std::fs::write(state_path(&vars),text).unwrap();
-    let (file,files,_,error)=sync_file::SyncStateFile::open(&vars,&rig.dir,ROOT);
-    assert!(error.is_none());assert!(file.previous_unclean);assert!(files.contains_key("doc.bin"));
-}
-
-#[test]
 fn a_state_is_taken_only_for_the_windows_folder_it_was_kept_for() {
     let (mut rig,vars)=synced_from_guest("guest-folder-key",now_ms()-2*HOUR_MS,true);settle(&mut rig);rig.h.share=None;
     // Written before the key named the Windows folder: "root <Mac folder>" only.

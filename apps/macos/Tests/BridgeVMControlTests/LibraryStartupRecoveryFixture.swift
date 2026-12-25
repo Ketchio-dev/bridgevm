@@ -23,7 +23,7 @@ struct LibraryStartupRecoveryFixture {
             guestName: "fixture", displayWidth: 1280, displayHeight: 720, installPending: true,
             memMiB: 4096, cpuCount: 4, networkEnabled: false, experimental3DAllowed: false)
         let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("never-opened.iso").path,
-            diskGiB: 64, injectViogpu3d: false)
+            diskGiB: 64)
         plan = HvfWindowsInstallPlan(repoRoot: root, libraryRoot: library, bundlePath: bundle.path,
             slug: config.slug, request: request)
         try FileManager.default.createDirectory(atPath: plan.stagingDirectory, withIntermediateDirectories: true)

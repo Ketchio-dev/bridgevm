@@ -57,12 +57,10 @@ final class WindowsHVFUnattendPolicyTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: bundle) }
         let seoul = try XCTUnwrap(TimeZone(identifier: "Asia/Seoul"))
 
-        let staged = try XCTUnwrap(WindowsHVFUnattendPolicy.stageHostRegion(
-            in: bundle.path, timeZone: seoul, locale: Locale(identifier: "ko_KR"), repoRoot: repoRoot))
-
-        XCTAssertEqual(staged.path, bundle.path + "/metadata/windows-install-unattend.xml")
-        XCTAssertEqual(staged.sha256, HvfWindowsInstallCacheIdentity.sha256File(staged.path))
-        let answer = try String(contentsOfFile: staged.path, encoding: .utf8)
+        let staged = bundle.appendingPathComponent("answer.xml")
+        WindowsHVFUnattendPolicy.stageHostRegion(
+            at: staged, timeZone: seoul, locale: Locale(identifier: "ko_KR"), repoRoot: repoRoot)
+        let answer = try String(contentsOf: staged, encoding: .utf8)
         let template = try String(
             contentsOf: repoRoot.appendingPathComponent("scripts/win-assets/unattend.xml"),
             encoding: .utf8)
@@ -79,33 +77,6 @@ final class WindowsHVFUnattendPolicyTests: XCTestCase {
                        .replacingOccurrences(of: "ko-KR", with: "en-US"), template)
         XCTAssertEqual(answer.components(separatedBy: "\r\n").count,
                        answer.components(separatedBy: "\n").count, "CRLF kept")
-
-        XCTAssertNil(WindowsHVFUnattendPolicy.stageHostRegion(
-            in: bundle.path, timeZone: seoul, repoRoot: bundle))
-    }
-
-    func testTheRegionIsPartOfTheAnswerFileHashThatKeysTheInstallCache() throws {
-        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
-        var hashes: [String: String] = [:]
-        for mac in ["en_US", "ko_KR", "en_AQ"] {
-            let bundle = try makeTemp()
-            defer { try? FileManager.default.removeItem(at: bundle) }
-            let staged = try XCTUnwrap(WindowsHVFUnattendPolicy.stageHostRegion(
-                in: bundle.path, timeZone: utc, locale: Locale(identifier: mac), repoRoot: repoRoot))
-            hashes[mac] = staged.sha256
-            if mac != "ko_KR" {
-                XCTAssertEqual(try String(contentsOfFile: staged.path, encoding: .utf8), try String(
-                    contentsOf: repoRoot.appendingPathComponent("scripts/win-assets/unattend.xml"),
-                    encoding: .utf8), "\(mac) keeps the en-US template")
-            }
-        }
-        XCTAssertEqual(hashes["en_US"], hashes["en_AQ"])
-        XCTAssertNotEqual(hashes["en_US"], hashes["ko_KR"])
-        XCTAssertNotEqual(
-            HvfWindowsInstallCacheIdentity.key(
-                isoSHA256: "iso", unattendedIdentity: try XCTUnwrap(hashes["en_US"]), repoRoot: repoRoot),
-            HvfWindowsInstallCacheIdentity.key(
-                isoSHA256: "iso", unattendedIdentity: try XCTUnwrap(hashes["ko_KR"]), repoRoot: repoRoot))
     }
 
     func testCreatedInstallUsesTheGeneratedAnswerFile() throws {
@@ -118,14 +89,12 @@ final class WindowsHVFUnattendPolicyTests: XCTestCase {
 
         guard case .created(let config)? = VMLibrary.createWindowsHVFInstall(
             name: "Local Clock", isoPath: iso.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil, storageDir: library,
+            drivers: .synthetic, storageDir: library,
             libraryRoot: library, repoRoot: repoRoot, persist: false
         ) else { return XCTFail("expected created") }
 
         let request = try XCTUnwrap(HvfWindowsInstallRequest.load(bundlePath: config.bundlePath))
         let answer = config.bundlePath + "/metadata/windows-install-unattend.xml"
-        XCTAssertEqual(request.unattendedPath, answer)
-        XCTAssertEqual(request.unattendedIdentity, HvfWindowsInstallCacheIdentity.sha256File(answer))
         let zone = WindowsHVFUnattendPolicy.windowsTimeZone(for: TimeZone.current.identifier)
         let locale = WindowsHVFUnattendPolicy.windowsLocale(for: .current)
         let text = try String(contentsOfFile: answer, encoding: .utf8)
@@ -136,43 +105,18 @@ final class WindowsHVFUnattendPolicyTests: XCTestCase {
             repoRoot: repoRoot, libraryRoot: library,
             bundlePath: config.bundlePath, slug: config.slug, request: request)
         XCTAssertEqual(plan.sourceBuildCommand().environment["WINDOWS_UNATTEND_PATH"], answer)
-        XCTAssertEqual(plan.sealedUnattendedIdentity, request.unattendedIdentity)
     }
 
-    func testE2EAnswerFileIsManagedAndBoundIntoTheSourceIdentity() throws {
-        let temp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("bridgevm-unattend-\(UUID())", isDirectory: true)
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+    func testE2EAnswerFileIsCopiedIntoTheVM() throws {
+        let temp = try makeTemp()
         defer { try? FileManager.default.removeItem(at: temp) }
         let iso = temp.appendingPathComponent("selected.iso")
         let answer = temp.appendingPathComponent("e2e-unattend.xml")
         try Data("iso".utf8).write(to: iso)
         try Data("<unattend nonce='a'/>".utf8).write(to: answer)
-        let library = temp.appendingPathComponent("library", isDirectory: true)
-        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
-
         guard case .created(let config)? = VMLibrary.createWindowsHVFInstall(
-            name: "E2E Answer", isoPath: iso.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil,
-            e2eUnattendedPath: answer.path, storageDir: library,
-            libraryRoot: library, persist: false) else { return XCTFail("expected created") }
-        let request = try XCTUnwrap(HvfWindowsInstallRequest.load(bundlePath: config.bundlePath))
-        XCTAssertEqual(request.unattendedPath,
-                       config.bundlePath + "/metadata/windows-install-unattend.xml")
-        XCTAssertEqual(request.unattendedIdentity,
-                       HvfWindowsInstallCacheIdentity.sha256File(try XCTUnwrap(request.unattendedPath)))
-        try FileManager.default.removeItem(at: answer)
-        XCTAssertNotNil(HvfWindowsInstallCacheIdentity.sha256File(try XCTUnwrap(request.unattendedPath)))
-
-        XCTAssertNotEqual(
-            HvfWindowsInstallCacheIdentity.key(
-                isoSHA256: "iso", unattendedIdentity: "answer-a", repoRoot: temp),
-            HvfWindowsInstallCacheIdentity.key(
-                isoSHA256: "iso", unattendedIdentity: "answer-b", repoRoot: temp))
-        let plan = HvfWindowsInstallPlan(
-            repoRoot: temp, libraryRoot: library,
-            bundlePath: config.bundlePath, slug: config.slug, request: request)
-        XCTAssertEqual(plan.sourceBuildCommand().environment["WINDOWS_UNATTEND_PATH"],
-                       request.unattendedPath)
+            name: "E2E Answer", isoPath: iso.path, diskGiB: 64, drivers: .synthetic, e2eUnattendedPath: answer.path,
+            libraryRoot: temp.appendingPathComponent("library"), persist: false) else { return XCTFail("expected created") }
+        XCTAssertEqual(try Data(contentsOf: HvfWindowsInstallFiles(bundlePath: config.bundlePath).answerFile), try Data(contentsOf: answer))
     }
 }

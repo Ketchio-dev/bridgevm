@@ -10,7 +10,7 @@ final class HvfForceStopTests: XCTestCase {
 
     func testExactWaitingOperationEscalatesOnceWithoutReleasingOwnership() throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         let ticket = try f.stop()
         let target = try XCTUnwrap(f.controller.forceStopTarget)
         let accepted = ticket.observation.acceptedUptime
@@ -25,7 +25,6 @@ final class HvfForceStopTests: XCTestCase {
         XCTAssertEqual(ticket.observation.deadlineUptime, 117)
         XCTAssertTrue(f.controller.mayHaveOwnedWork)
         XCTAssertFalse(ticket.observation.isComplete)
-        XCTAssertNil(ticket.observation.supervisorComplete)
         XCTAssertNil(ticket.observation.runnerExit)
         XCTAssertNil(f.controller.forceStopTarget)
 
@@ -37,7 +36,7 @@ final class HvfForceStopTests: XCTestCase {
 
     func testWrongTargetOrOperationAndNonwaitingPhasesAreRefused() async throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         let runningTarget = HvfForceStopTarget(identity: f.controller.identity, operationID: UUID())
         XCTAssertNil(f.controller.forceStopTarget)
         XCTAssertEqual(f.controller.requestForceStop(runningTarget), .refused(.operationChanged))
@@ -56,12 +55,12 @@ final class HvfForceStopTests: XCTestCase {
             XCTAssertEqual(f.controller.forceStopTarget, target)
         }
 
-        f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 2, success: true)))
+        f.controller.receive(.complete(failure: nil))
         XCTAssertEqual(ticket.observation.phase, .awaitingRunnerExit)
         XCTAssertNil(f.controller.forceStopTarget)
         XCTAssertEqual(f.controller.requestForceStop(target), .refused(.notWaiting))
         try await f.exit()
-        f.controller.receive(.eof)
+        f.controller.outputDidEnd()
         XCTAssertEqual(ticket.observation.phase, .completed)
         XCTAssertEqual(f.controller.requestForceStop(target), .refused(.notWaiting))
     }
@@ -75,7 +74,7 @@ final class HvfForceStopTests: XCTestCase {
         let targetObserver = session.$forceStopTarget.dropFirst().sink { targets.append($0) }
         let stateObserver = session.$connectionState.dropFirst().sink { _ in stateChanges += 1 }
         defer { targetObserver.cancel(); stateObserver.cancel() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         XCTAssertNil(session.forceStopTarget)
 
         let ticket = try f.stop()
@@ -96,12 +95,12 @@ final class HvfForceStopTests: XCTestCase {
         let replacement = try Fixture(); defer { replacement.clean() }
         let session = bind(old)
         session.connectionState = .stopping
-        old.controller.receive(.message(try old.event("ready", sequence: 1)))
+        old.controller.receive(.ready)
         let oldTicket = try old.stop()
         let captured = try XCTUnwrap(session.forceStopTarget)
 
         attach(replacement, to: session)
-        replacement.controller.receive(.message(try replacement.event("ready", sequence: 1)))
+        replacement.controller.receive(.ready)
         let replacementTicket = try replacement.stop()
         let current = try XCTUnwrap(session.forceStopTarget)
         XCTAssertNotEqual(captured, current)

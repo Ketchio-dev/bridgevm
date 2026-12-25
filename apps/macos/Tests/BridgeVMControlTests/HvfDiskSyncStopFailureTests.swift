@@ -9,19 +9,11 @@ final class HvfDiskSyncStopFailureTests: XCTestCase {
         defer { f.clean() }
         let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root) { _ in false }
         session.ownedController = f.controller
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         let ticket = try f.stop()
-        let complete = try f.event("complete-not-admitted", sequence: 2, success: true)
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(complete)) as? [String: Any])
-        var payload = try XCTUnwrap(object["complete"] as? [String: Any])
-        payload["outcome"] = "failed"
-        payload["failureCode"] = "helperFailed"
-        object["complete"] = payload
-        let failed = try JSONDecoder().decode(HvfOwnedRuntimeEvent.self,
-            from: JSONSerialization.data(withJSONObject: object))
-        f.controller.receive(.message(failed))
+        f.controller.receive(.complete(failure: "helperFailed"))
         try await f.exit()
-        f.controller.receive(.eof)
+        f.controller.outputDidEnd()
         XCTAssertEqual(ticket.observation.failure, .cleanupFailed)
         XCTAssertFalse(ticket.observation.isComplete)
         XCTAssertNil(session.runtimeSupervisionFailureText,
@@ -54,16 +46,10 @@ final class HvfDiskSyncStopFailureTests: XCTestCase {
             defer { f.clean() }
             let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root) { _ in false }
             session.ownedController = f.controller
-            f.controller.receive(.message(try f.event("ready", sequence: 1)))
-            let finished = try f.event("complete-not-admitted", sequence: 2, success: true)
-            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(finished)) as? [String: Any])
-            var payload = try XCTUnwrap(object["complete"] as? [String: Any])
-            if let code { payload["outcome"] = "failed"; payload["failureCode"] = code }
-            object["complete"] = payload
-            f.controller.receive(.message(try JSONDecoder().decode(HvfOwnedRuntimeEvent.self,
-                from: JSONSerialization.data(withJSONObject: object))))
+            f.controller.receive(.ready)
+            f.controller.receive(.complete(failure: code))
             try await f.exit()
-            f.controller.receive(.eof)
+            f.controller.outputDidEnd()
             XCTAssertTrue(f.controller.teardownConfirmed)
             XCTAssertEqual(session.runtimeFailureText, text, code ?? "a normal end")
         }
@@ -75,11 +61,11 @@ final class HvfDiskSyncStopFailureTests: XCTestCase {
         defer { f.clean() }
         let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root) { _ in false }
         session.ownedController = f.controller
-        f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 1)))
+        f.controller.receive(.complete(failure: "mediaAdmissionFailed"))
         let start = HvfGUIStartOperation(configuration: f.base.config)
         start.finish(.failed(.processLaunch, "disk in use"))
         session.guiStartOperation = start
-        XCTAssertNotNil(f.controller.ledger.complete?.failureCode)
+        XCTAssertNotNil(f.controller.completion?.failure)
         XCTAssertNil(session.runtimeSupervisionFailureText)
         let startText = try XCTUnwrap(session.guiStartFailureText)
         XCTAssertTrue(startText.contains("disk in use"))

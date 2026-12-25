@@ -78,26 +78,12 @@ private extension HvfRuntimeObservation {
         case .stopping: state = "stopping"
         case .timedOut: state = "timedOut"
         }
-        let exit = lastOwnedExit.map { value in
-            let reason: String
-            switch value.reason {
-            case .exit: reason = "exit"
-            case .uncaughtSignal: reason = "uncaughtSignal"
-            case .unknown: reason = "unknown"
-            }
-            return NativeRuntimeExitObservation(process: value.identity.nativeStatus, reason: reason, status: value.status)
-        }
+        let exit = lastOwnedExit.map(NativeRuntimeExitObservation.init)
         let graphics: NativeRuntimeSessionObservation.GraphicsMode? = ownership == .owned ? acceptedGraphics : (ownership == .attachedObservation ? .unverified : nil)
         return NativeRuntimeSessionObservation(ownership: ownership,
             connectionState: ownership == .notObserved ? nil : state,
             acceptedConfigurationDigest: acceptedDigest, configurationMatch: match,
-            ownedProcess: ownedProcessIdentity?.nativeStatus, lastOwnedExit: exit, graphicsMode: graphics)
-    }
-}
-
-private extension HvfOwnedRuntimeIdentity {
-    var nativeStatus: NativeRuntimeProcessObservation {
-        NativeRuntimeProcessObservation(token: token.uuidString, processID: processID)
+            ownedProcess: ownedProcessIdentity.map(NativeRuntimeProcessObservation.init), lastOwnedExit: exit, graphicsMode: graphics)
     }
 }
 

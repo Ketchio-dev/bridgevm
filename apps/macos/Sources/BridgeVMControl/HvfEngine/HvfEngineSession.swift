@@ -69,8 +69,15 @@ final class HvfEngineSession: ObservableObject {
     var mutationReservation: HvfRuntimeMutationReservation?
     /// Snapshot work that needs no reservation: a delete, and a create while Windows runs (HvfLiveSnapshot).
     var snapshotDeletions = 0
+    /// When `SUSPEND` was sent, until the probe says anything about it.
+    var suspendSentAt: TimeInterval?
+    /// False from a Windows restart, or the start of a suspended VM, until the new VM process reads input.ctl:
+    /// a restart's process never sees what was written before that.
+    var vmmListening = true
+    /// Where the VMM's mouse was last put on the first display.
+    var lastLegacyPlace = "0x0"
     var liveSaveReply: CheckedContinuation<String, Never>?
-    var liveSaveTimeout: Task<Void, Never>?
+    var liveSaveWatch: Task<Void, Never>?
     var ownedStartNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     let workAdmissionGate = HvfRuntimeWorkAdmissionGate()
     /// Keyboard and mouse are basic (input.ctl only) until an agent restart or guest reset (HvfSessionInputDriver);
@@ -139,6 +146,7 @@ final class HvfEngineSession: ObservableObject {
     var guestLinksOffSent = false
     var guestFilesOffSent = false
     var guestFilesWaiting: [String] = [] // paths Windows asked the Mac to open (HvfGuestFiles)
+    var guestFilesComing: Set<String> = [] // the places in it that files still coming have
     var guestFilesFolder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     var revealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     var lastGuestLinkOpen: Date?
@@ -175,7 +183,9 @@ final class HvfEngineSession: ObservableObject {
     var guestShowsPointer = false
     var dragOutAsked: (id: String, folder: URL, answer: (HvfDragOutOffer?) -> Void)?
     var dragOuts: [String: HvfDragOutOffer] = [:]
-    var chosenDisc: String? // the one the user inserted here, for the next Windows restart
+    var dragOutsDone: [String: HvfDragOutOffer] = [:] // every file has come; the Mac may still be taking them
+    var askedDiscs: Set<String> = [] // what the user asked for here in this run
+    var chosenDisc: String? // the last of them that went in, for the next Windows restart
     var legacyPaste = HvfLegacyPasteState() // a pending clipboard paste and display input held behind it
     weak var submittedKeyboardDraft: HvfTextDraftDelivery?
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
@@ -381,6 +391,7 @@ final class HvfEngineSession: ObservableObject {
         resetObservedInput()
         runLog = HvfSessionRunLog()
         helperLogGeneration = 0
+        vmmListening = !isSuspended
         deviceShape = HvfDeviceShape()
         displayDriverUnboundDismissed = false
         displayDriverUnbound = false
@@ -397,6 +408,7 @@ final class HvfEngineSession: ObservableObject {
         discNotice = nil
         dragOutNotice = nil
         chosenDisc = nil
+        askedDiscs = []
         attachedDataDisks = [:]
         bootFailureNotice.reset()
         agentUpdateNotice.reset()
@@ -431,7 +443,7 @@ final class HvfEngineSession: ObservableObject {
         case .booting, .connected: break
         case .stopped, .stopping, .timedOut: return false
         }
-        return !guiStartCleanupOnly && inputDriver.router.binding == inputBinding
+        return vmmListening && !guiStartCleanupOnly && inputDriver.router.binding == inputBinding
     }
 
     /// `RESIZE` and `RESET` are requests to the VMM, not guest input: they bypass the ordered input

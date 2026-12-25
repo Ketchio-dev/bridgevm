@@ -48,23 +48,10 @@ pub trait VirtioGpu3dBackend: Send {
     }
     fn capset_info(&mut self, capset_index: u32) -> Option<CapsetInfo>;
     fn capset(&mut self, capset_id: u32, version: u32) -> Option<Vec<u8>>;
-    fn capset_into(&mut self, capset_id: u32, version: u32, out: &mut Vec<u8>) -> bool {
-        let Some(capset) = self.capset(capset_id, version) else {
-            return false;
-        };
-        out.extend_from_slice(&capset);
-        true
-    }
     fn ctx_create(&mut self, ctx_id: u32, context_init: u32, name: &[u8]) -> bool;
     fn ctx_destroy(&mut self, ctx_id: u32);
     fn ctx_attach_resource(&mut self, ctx_id: u32, resource_id: u32);
     fn ctx_detach_resource(&mut self, ctx_id: u32, resource_id: u32);
-    /// Whether legacy VirGL RESOURCE_CREATE_3D objects can be created in this
-    /// renderer instance. A Venus-only backend may return false; the Windows
-    /// Venus WDDM stack additionally needs a VirGL shadow renderer for present.
-    fn supports_legacy_3d_resources(&self) -> bool {
-        true
-    }
     fn create_3d(&mut self, _args: Create3dArgs) -> bool {
         false
     }
@@ -102,11 +89,6 @@ pub trait VirtioGpu3dBackend: Send {
     }
     fn destroy_resource(&mut self, resource_id: u32);
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool;
-    fn poll_fences(&mut self);
-    /// Poll after one complete virtqueue notification batch.
-    fn poll_fences_after_queue(&mut self) {
-        self.poll_fences();
-    }
     fn drain_completed_fences_into(&mut self, out: &mut Vec<CompletedFence>);
     fn drain_completed_fences(&mut self) -> Vec<CompletedFence> {
         let mut completed = Vec::new();

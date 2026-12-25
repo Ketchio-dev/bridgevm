@@ -29,12 +29,10 @@ final class ViewerDisplay {
         }
         guard let mapping,
               HvfFramebufferFrameReader.readUInt32(mapping.pointer, at: 20) == 0x34325258 else { return nil }
-        var copy = HvfFramebufferImageCopy()
-        guard case let .frame(width, height, sequence, _) = reader.read(
+        var copy = ViewerImageCopy()
+        guard case let .frame(_, _, sequence, _) = reader.read(
             mapping.pointer, length: mapping.length, shown: shown, into: &copy),
-              let buffer = copy.buffer,
-              let image = HvfFramebufferImageFactory().make(buffer: buffer, byteCount: copy.byteCount,
-                  width: width, height: height, stride: copy.stride) else { return nil }
+              let image = copy.image() else { return nil }
         shown = sequence
         return image
     }
@@ -183,7 +181,8 @@ final class ViewerInput {
 // The app's presentation policy also depends on its Windows session. Give the shared
 // presenter only the native pointer decision here; never draw a second, detached sprite.
 struct HvfGuestCursorPresentation {
-    let macCursor: Bool
+    enum Pointer { case arrow, guestImage, drawnByGuest, hidden }
+    let pointer: Pointer
     let sprite: CGRect? = nil
 }
 
@@ -217,7 +216,7 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
         let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         let state = guestCursor.state
         let show = state?.visible == true && state?.shapeThisBoot == true && fit.shows(pointer)
-        guestCursor.apply(HvfGuestCursorPresentation(macCursor: show), fit: fit, in: nil)
+        guestCursor.apply(HvfGuestCursorPresentation(pointer: show ? .guestImage : .arrow), fit: fit, in: nil)
     }
 
     override func draw(_ dirtyRect: NSRect) {

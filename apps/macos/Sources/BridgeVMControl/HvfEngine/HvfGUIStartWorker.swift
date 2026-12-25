@@ -39,8 +39,7 @@ enum HvfGUIStartWorker {
                 return .init(result: .failed(stage, detail), diagnostics: diagnostics)
             }
             try await checkAdmission(input)
-            let manifest: Data
-            do { manifest = try HvfRuntimePreparation.prepare(config: config) }
+            do { try HvfRuntimePreparation.prepare(config: config) }
             catch { return .init(result: .failed(.preparation, error.localizedDescription)) }
             // What a crash or a force quit during a live snapshot left (all of Windows' memory and a disk clone), or
             // during a snapshot's delete.
@@ -67,8 +66,8 @@ enum HvfGUIStartWorker {
                 return .init(result: .failed(stage, error.localizedDescription))
             }
             try await checkAdmission(input)
-            let spawn = try HvfOwnedRuntimeLaunch.spawn(config: config, repoRoot: input.repoRoot,
-                runner: runner, manifest: manifest, key: key) { process in
+            let spawn = try HvfOwnedRuntimeSpawn.launch(config: config, repoRoot: input.repoRoot,
+                runner: runner, key: key) { process in
                     try checkEffect(input)
                     try input.launch(process)
                 }

@@ -11,8 +11,8 @@ final class RunnerDeathRetryTests: XCTestCase {
         session.ownedController = f.controller
         f.controller.onChange = { [weak session] in session?.ownedRuntimeChanged(token: f.controller.identity.token) }
         defer { f.controller.onChange = nil }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
-        try await f.exit(); f.controller.receive(.eof)
+        f.controller.receive(.ready)
+        try await f.exit(); f.controller.outputDidEnd()
         XCTAssertEqual(session.connectionState, .timedOut, "Never claim a clean stop without a receipt")
         XCTAssertEqual(session.guiStartFailureText, "Windows stopped unexpectedly, so wait a moment before starting it again.")
         XCTAssertTrue(session.hasActiveRuntimeWork, "Unconfirmed cleanup still blocks unrelated mutations")
@@ -35,7 +35,7 @@ final class RunnerDeathRetryTests: XCTestCase {
         session.ownedController = f.controller
         f.controller.onChange = { [weak session] in session?.ownedRuntimeChanged(token: f.controller.identity.token) }
         defer { f.controller.onChange = nil }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         _ = try f.stop()
         f.clock.value = 280; f.controller.tick()
         XCTAssertNil(session.runtimeFailureText)
@@ -45,6 +45,6 @@ final class RunnerDeathRetryTests: XCTestCase {
         let text = "This VM hasn’t finished stopping. Wait a minute. If nothing changes, quit and reopen BridgeVM."
         XCTAssertEqual(session.runtimeFailureText, text)
         XCTAssertEqual(session.displayRunFailureText, text, "over the VM window too")
-        try await f.exit(); f.controller.receive(.eof)
+        try await f.exit(); f.controller.outputDidEnd()
     }
 }

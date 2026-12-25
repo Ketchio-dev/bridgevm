@@ -21,26 +21,6 @@ final class HvfFramebufferCachedFrameTests: XCTestCase {
         }
     }
 
-    func testProviderFailureKeepsCachedFrameAndRetriesSameSequence() throws {
-        let defaults = HvfFramebufferImageFactory()
-        var factory = defaults, calls = 0
-        factory.provider = { bytes, count in
-            calls += 1
-            return calls == 2 ? nil : defaults.provider(bytes, count)
-        }
-        try Frame.run(factory: factory, surfaces: nil) { _, session, view, path in
-            let image = try Frame.image(view), target = session.textInputTarget
-            try Frame.update(UInt64(4), offset: 24, path: path)
-            view.refreshFrame(at: 1)
-            XCTAssertTrue(try Frame.image(view) === image)
-            XCTAssertTrue(view.guestInputAvailable)
-            XCTAssertEqual(session.textInputTarget, target)
-            view.refreshFrame(at: 2)
-            XCTAssertEqual(calls, 3)
-            XCTAssertFalse(try Frame.image(view) === image)
-        }
-    }
-
     func testReplacementWithSameSequenceRequiresNewValidatedFrame() throws {
         try Frame.run { _, session, view, path in
             let target = session.textInputTarget

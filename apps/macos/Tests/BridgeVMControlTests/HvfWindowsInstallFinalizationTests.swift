@@ -12,6 +12,8 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
         addTeardownBlock { f.remove() }
         try f.register()
         _ = try f.writeInstallerOutputs(log: Data(log.utf8))
+        try FileManager.default.createDirectory(at: f.plan.files.iso.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("iso".utf8).write(to: f.plan.files.iso)
         return f
     }
 
@@ -27,7 +29,7 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
         for url in [files.receipt, files.doneRequest, files.control] {
             XCTAssertNotNil(Fixture.status(url), "\(label) \(url.lastPathComponent)")
         }
-        for url in [files.staging, files.pendingRequest] {
+        for url in [files.staging, files.pendingRequest, files.iso] {
             XCTAssertNil(Fixture.status(url), "\(label) \(url.lastPathComponent)")
         }
     }
@@ -105,10 +107,10 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
     func testTryAgainSavesTheInstalledWindowsWithoutInstallingAgain() async throws {
         let f = try installed()
         let queue = HvfWindowsInstallPipelineQueue()
-        let process = HvfWindowsInstallCancellationProcess(gate: .init(), holdProcess: false)
+        let process = HvfWindowsInstallCancellationProcess(gate: .init(), heldRequest: 0)
         var saves = 0, prepares = 0
         let session = HvfWindowsInstallSession(plan: f.plan, validate: { _ in nil }, schedule: queue.enqueue,
-            execution: .init(process: process, verifySource: { _ in true }, prepareMedia: { _ in prepares += 1 },
+            execution: .init(process: process, prepareMedia: { _ in prepares += 1 },
                              finalize: { _ in saves += 1; try f.finalize(crashingAt: saves == 1 ? 1 : nil) }))
         await session.start()?.value
         await queue.runNext()
@@ -117,7 +119,7 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
         XCTAssertEqual(session.stage, .recovering)
         await queue.runNext()
         XCTAssertEqual(session.stage, .done)
-        XCTAssertEqual([process.requests, prepares, saves], [1, 1, 2])
+        XCTAssertEqual([process.requests, prepares, saves], [2, 1, 2])
         try assertSaved(f)
     }
 }

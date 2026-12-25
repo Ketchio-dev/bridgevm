@@ -2,7 +2,7 @@ import Foundation
 
 struct NativeCLIRuntimeStop: Encodable {
     let schema = "bridgevm.app-stop.v2"
-    let scope = NativeRuntimeControlCodec.scope
+    let scope = "app-owned-runtime-control"
     let vmID: String
     let libraryPath: String
     let target: NativeRuntimeStopTarget?
@@ -12,28 +12,25 @@ struct NativeCLIRuntimeStop: Encodable {
     let unavailableReason: String?
 
     static func run(rootURL: URL, id: String) -> Self {
-        let deadline = NativeRuntimeTransport.now + 210
-        var target: NativeRuntimeStopTarget?, operationID: String?
+        var libraryPath = rootURL.path, target: NativeRuntimeStopTarget?
+        var observation: NativeRuntimeStopObservation?, failure: String?
         do {
-            let cli = try NativeCLITarget(rootURL: rootURL, id: id), status = try cli.status()
-            let accepted = try selectTarget(status)
-            let requestedOperation = UUID().uuidString
-            target = accepted; operationID = requestedOperation
-            let stop = NativeRuntimeControlRequest(schema: NativeRuntimeControlCodec.requestSchema,
-                operation: .stop, requestID: UUID().uuidString, library: cli.library.identity, vmID: id,
-                operationID: requestedOperation, target: accepted)
-            let result = NativeCLIStopWaiter.wait(request: stop, deadline: deadline) {
-                try NativeRuntimeClient.query(rootURL: rootURL, request: $0)
-            }
-            return Self(vmID: id, libraryPath: cli.library.identity.canonicalPath, target: accepted,
-                operationID: result.operationID, complete: result.complete,
-                observation: result.response?.observation, unavailableReason: result.failure)
-        } catch {
-            return Self(vmID: id, libraryPath: rootURL.path, target: target, operationID: operationID,
-                complete: false, observation: nil,
-                unavailableReason: (error as? NativeRuntimeStopRefused)?.reason
-                    ?? NativeCLITarget.reason(error))
-        }
+            let cli = try NativeCLITarget(rootURL: rootURL, id: id)
+            libraryPath = cli.library.identity.canonicalPath
+            let run = try selectTarget(cli.status())
+            target = run
+            (observation, failure) = NativeCLIWaiter.wait(seconds: 210, query: {
+                try NativeRuntimeClient.query(library: cli.library, .stop(vmID: id, run: .init(token: run.runToken, processID: run.processID)))
+            }, ended: { observation in
+                switch observation.phase {
+                case .completed: return .success(())
+                case .unconfirmed: return .failure(.init(reason: observation.failure?.rawValue ?? "cleanupFailed"))
+                case .guestGrace, .cancelling, .awaitingRunnerExit: return nil
+                }
+            })
+        } catch { failure = (error as? NativeRuntimeStopRefused)?.reason ?? NativeCLITarget.reason(error) }
+        return Self(vmID: id, libraryPath: libraryPath, target: target, operationID: observation?.operationID,
+                    complete: failure == nil, observation: observation, unavailableReason: failure)
     }
 
     static func selectTarget(_ status: NativeRuntimeResponse) throws -> NativeRuntimeStopTarget {

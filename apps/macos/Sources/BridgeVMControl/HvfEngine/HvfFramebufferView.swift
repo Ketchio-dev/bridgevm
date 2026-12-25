@@ -96,6 +96,10 @@ final class FBLayerView: HvfFramebufferTextInput {
     // A drag out of Windows (HvfDragOut.swift): asked once per press, with the press's latest event.
     var dragOutTried = false
     var dragOutEvent: NSEvent?
+    /// Changes when the left button goes down or up: a late answer belongs to the press that asked.
+    var dragOutPress = 0
+    /// Tests replace it so that no drag starts on the Mac.
+    lazy var beginMacDrag: ([NSDraggingItem], NSEvent) -> Void = { [unowned self] in beginDraggingSession(with: $0, event: $1, source: self) }
     /// Whose display a drag is over (HvfSecondDisplay.otherDisplay).
     private weak var dragView: FBLayerView?
     /// Where a drag from an app window is while Windows has two displays (HvfAppWindowsController.pointer).
@@ -289,7 +293,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         return frameSource.refresh(for: self, at: timestamp, target: target)
     }
 
-    /// A frame of the session's frame source: the same IOSurface or image in each of its views.
+    /// A frame of the session's frame source: the same IOSurface in each of its views.
     func show(_ contents: Any, guestSize size: CGSize) {
         layer?.contents = contents
         guestSize = size
@@ -381,6 +385,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         window?.makeFirstResponder(self)
         pointerMoves.reset()
         dragOutTried = false
+        dragOutPress += 1
 
         guard let session, hasGuestSize else {
             return notePress(session == nil ? "no-session" : "no-guest-size")
@@ -414,6 +419,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func mouseUp(with event: NSEvent) {
+        dragOutPress += 1
         releasePointer(with: event, button: 0)
     }
 
@@ -570,6 +576,11 @@ final class FBLayerView: HvfFramebufferTextInput {
     private var holdsPhysicalKeys: Bool { crop == nil && session?.holdsPhysicalKeys == true }
 
     override func keyDown(with event: NSEvent) {
+        // 한/영 or かな, and 한자 or 英数: Linux composes text with its own input method, which these switch.
+        if session?.isLinuxGuest == true, let key = [0x68: "lang1", 0x66: "lang2"][event.keyCode] {
+            if !event.isARepeat { _ = session?.sendDisplayInput(.key(key)) }
+            return
+        }
         guard holdsPhysicalKeys, !event.modifierFlags.contains(.command),
               let action = HvfModifierChord.physicalName(keyCode: event.keyCode) else { return super.keyDown(with: event) }
         session?.holdPhysicalKey(action, keyCode: event.keyCode)

@@ -6,14 +6,14 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 engine=$here/../../apps/macos/Sources/BridgeVMControl/HvfEngine
 out=${1:?expected output executable path}
-args=("$here/viewer.swift")
+args=("$here/viewer.swift" "$here/viewer-image.swift")
 case ${2:-} in
     --test) args+=(-D VIEWER_TEST "$here/test-viewer.swift") ;;
     '') ;;
     *) echo 'expected --test or no second argument' >&2; exit 2 ;;
 esac
 xcrun swiftc -O -o "$out" "${args[@]}" \
-    "$engine"/HvfFramebuffer{Mapping,MappedRegion,FileIdentity,FrameReader,HeaderFields,Damage,ImageFactory}.swift \
+    "$engine"/HvfFramebuffer{Mapping,MappedRegion,FileIdentity,FrameReader,HeaderFields,Damage}.swift \
     "$engine"/HvfGuestCursor{File,Presenter}.swift \
     "$engine"/Hvf{DisplayCoordinates,ControlChordKeys,ModifierChord}.swift
 if [[ ${2:-} == --test ]]; then
