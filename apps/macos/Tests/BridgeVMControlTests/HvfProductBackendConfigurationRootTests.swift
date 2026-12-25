@@ -41,8 +41,8 @@ final class HvfProductBackendConfigurationRootTests: XCTestCase {
         let context = try XCTUnwrap(backend.makeHvfEngineConfig().libraryContext)
         XCTAssertEqual(context.rootURL, fixture.rootA)
         XCTAssertEqual(context.config, expected)
-        XCTAssertEqual(backend.resources().memMiB, expected.memMiB)
-        XCTAssertEqual(backend.resources().cpu, expected.cpuCount)
+        XCTAssertEqual(backend.makeHvfEngineConfig().ramMiB, expected.memMiB)
+        XCTAssertEqual(backend.makeHvfEngineConfig().smpCpus, expected.cpuCount)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.config(in: fixture.rootA).bundlePath))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.config(in: fixture.rootB).bundlePath))
     }
