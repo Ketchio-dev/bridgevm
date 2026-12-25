@@ -25,6 +25,9 @@ pub fn run_prepared_vm(
     observe: &dyn Fn(HelperEvent),
 ) -> Result<(), RuntimeError> {
     let io = |context| move |source| RuntimeError::Io { context, source };
+    if let Some(tpm) = &launch.tpm {
+        crate::swtpm_leftover::stop_orphaned_holder(&tpm.dir);
+    }
     let mut generation = 0;
     while !cancelled() {
         let child =

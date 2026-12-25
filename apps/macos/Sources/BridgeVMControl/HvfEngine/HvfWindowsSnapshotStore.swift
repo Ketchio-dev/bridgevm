@@ -97,6 +97,12 @@ enum HvfWindowsSnapshotStore {
         return target
     }
 
+    /// Without a name the snapshot appears under its date.
+    static func rename(_ target: URL, to name: String, bundle: URL) throws {
+        let file = nameFile(try validatedTarget(target, bundle: bundle))
+        try name.trimmingCharacters(in: .whitespacesAndNewlines).write(to: file, atomically: true, encoding: .utf8)
+    }
+
     /// The rename takes the snapshot out of the list whole; removing its files can be interrupted.
     static func delete(_ target: URL, bundle: URL) throws {
         let target = try validatedTarget(target, bundle: bundle), files = FileManager.default

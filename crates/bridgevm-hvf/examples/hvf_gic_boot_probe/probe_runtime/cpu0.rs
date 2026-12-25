@@ -165,7 +165,8 @@ impl BootGeneration {
     /// disk and UEFI variables, into `directory`; then the VM runs on.
     unsafe fn save_running(&mut self, probe: &mut Probe<'_>, directory: &Path) {
         let saved = self.with_vm_stopped(probe, true, |boot, probe| {
-            crate::suspend::copy_disks(&probe.config.media, directory, || {
+            let tpm = probe.config.tpm_state_dir.as_deref();
+            crate::suspend::copy_disks(&probe.config.media, tpm, directory, || {
                 boot.save_stopped(probe, &directory.join("suspend.state"))
             })
         });

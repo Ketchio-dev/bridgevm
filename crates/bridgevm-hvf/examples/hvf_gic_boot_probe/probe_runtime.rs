@@ -53,10 +53,11 @@ fn prepare() -> Option<(ProbeConfig, RuntimeLease, Tpm)> {
             eprintln!("media ownership/selection refused before VM creation: {error}")
         })
         .ok()?;
-    let restoring = config.suspended().is_some();
-    let data = config.swtpm_data_socket.as_deref();
-    let tpm = generation_tpm(data, config.swtpm_control_socket.as_deref(), restoring)
-        .map_err(|stop| println!("{stop}"))
+    let tpm = generation_tpm(&config)
+        .map_err(|error| match config.suspended() {
+            Some(_) => println!("BVSUSPEND refused: the TPM did not open: {error}"),
+            None => println!("BVTPM failed: {error}"),
+        })
         .ok()?;
     Some((config, lease, tpm))
 }
@@ -352,6 +353,8 @@ struct BootAutomation {
     /// Joined on drop, when the guest reboots or after the stop report:
     /// always before the next generation's from_env.
     agent_console: Option<ServiceThread>,
+    /// A Linux guest's (spice_clipboard.rs).
+    clipboard: Option<ServiceThread>,
 }
 
 impl BootGeneration {

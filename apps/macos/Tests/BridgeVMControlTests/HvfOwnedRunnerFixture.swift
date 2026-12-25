@@ -21,7 +21,6 @@ final class HvfOwnedRunnerFixture {
             let runner = base.root.appendingPathComponent("target/release/hvf-runner")
             try FileManager.default.copyItem(atPath: path, toPath: runner.path)
             try installChild(role: "helper", at: base.root.appendingPathComponent("target/release/examples/hvf_gic_boot_probe"))
-            try installChild(role: "swtpm", at: URL(fileURLWithPath: base.config.swtpmBin))
             session = HvfEngineSession(config: base.config, repoRoot: base.root,
                 processLaunch: { [base] process in
                     base.launches += 1; base.child = process
@@ -57,18 +56,18 @@ final class HvfOwnedRunnerFixture {
 
     func awaitChildren() async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
-        while witnesses.count != 2, ProcessInfo.processInfo.systemUptime < deadline {
+        while witnesses.count != 1, ProcessInfo.processInfo.systemUptime < deadline {
             try adoptChildren()
             session.poll()
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertEqual(witnesses.count, 2, "Both expected owned children must identify themselves")
-        guard witnesses.count == 2 else { throw CocoaError(.fileReadUnknown) }
+        XCTAssertEqual(witnesses.count, 1, "The VMM must identify itself")
+        guard witnesses.count == 1 else { throw CocoaError(.fileReadUnknown) }
         XCTAssertEqual(base.keys.requests, 1)
     }
 
     private func adoptChildren() throws {
-        for role in ["helper", "swtpm"] where witnesses[role] == nil {
+        for role in ["helper"] where witnesses[role] == nil {
             let path = base.root.appendingPathComponent(role + ".started")
             guard FileManager.default.fileExists(atPath: path.path) else { continue }
             let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: path))
@@ -78,7 +77,7 @@ final class HvfOwnedRunnerFixture {
                   row["parent"] as? Int32 == base.child?.processIdentifier else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            XCTAssertEqual(row["keyBytesRead"] as? Int, role == "swtpm" ? 32 : 0)
+            XCTAssertEqual(row["keyBytesRead"] as? Int, 32)
             witnesses[role] = try HvfOwnedRunnerExitWitness(pid: pid)
         }
     }
@@ -110,10 +109,10 @@ final class HvfOwnedRunnerFixture {
         while ProcessInfo.processInfo.systemUptime < deadline {
             try? adoptChildren()
             session?.poll()
-            if base.child?.isRunning != true && witnesses.count == 2 && witnesses.values.allSatisfy({ $0.observe() }) { break }
+            if base.child?.isRunning != true && witnesses.count == 1 && witnesses.values.allSatisfy({ $0.observe() }) { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        let safe = base.child?.isRunning != true && witnesses.count == 2 && witnesses.values.allSatisfy { $0.observe() }
+        let safe = base.child?.isRunning != true && witnesses.count == 1 && witnesses.values.allSatisfy { $0.observe() }
         XCTAssertTrue(safe, "Preserving fixture because complete owned exit evidence is absent: \(base.root.path)")
         if safe { try? FileManager.default.removeItem(at: base.root) }
     }

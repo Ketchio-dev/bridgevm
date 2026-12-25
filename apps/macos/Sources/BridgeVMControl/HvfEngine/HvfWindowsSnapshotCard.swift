@@ -9,6 +9,8 @@ struct HvfWindowsSnapshotCard: View {
     @ObservedObject private var model: HvfWindowsSnapshotModel
     @State private var confirmation: HvfWindowsSnapshotModel.Confirmation?
     @State private var name = ""
+    @State private var renaming: HvfWindowsSnapshotStore.Entry?
+    @State private var newName = ""
 
     init(config: HvfEngineConfig, session: HvfEngineSession) {
         self.config = config
@@ -83,6 +85,9 @@ struct HvfWindowsSnapshotCard: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(identifier("date", entry, entries))
                     Spacer()
+                    Button("Rename…") { newName = entry.name ?? ""; renaming = entry }
+                        .accessibilityLabel("Rename \(label)")
+                        .accessibilityIdentifier(identifier("rename", entry, entries))
                     Button("Restore…") { request(.restore, entry) }
                         .accessibilityLabel("Restore \(label)")
                         .accessibilityIdentifier(identifier("restore", entry, entries))
@@ -104,6 +109,14 @@ struct HvfWindowsSnapshotCard: View {
         }
         .onChange(of: controlActiveState) { _, state in
             if state == .key { model.requestListRefresh() }
+        }
+        .alert("Rename snapshot", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+               presenting: renaming) { entry in
+            TextField("Snapshot name", text: $newName)
+            Button("Rename") {
+                if let bundle = HvfDiskGrow.bundle(config: config) { model.rename(entry.url, to: newName, bundle: bundle) }
+            }
+            Button("Cancel", role: .cancel) {}
         }
         .confirmationDialog(confirmation?.title ?? "", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }

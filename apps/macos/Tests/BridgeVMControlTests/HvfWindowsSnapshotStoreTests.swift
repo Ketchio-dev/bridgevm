@@ -74,6 +74,16 @@ final class HvfWindowsSnapshotStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: moved.appendingPathComponent("latest.snapshot").path))
     }
 
+    /// A name could be given only at creation.
+    func testRenameChangesTheNameAndAnEmptyOneBringsTheDateBack() throws {
+        let bundle = temporaryBundle(); defer { try? FileManager.default.removeItem(at: bundle) }
+        let snapshot = try entry(bundle, "20261112-120000.snapshot", date: 0)
+        try Store.rename(snapshot, to: " Before the update ", bundle: bundle)
+        XCTAssertEqual(Store.list(bundle: bundle).first?.name, "Before the update")
+        try Store.rename(snapshot, to: "", bundle: bundle)
+        XCTAssertNil(Store.list(bundle: bundle).first?.name)
+    }
+
     /// A name of spaces only (an accidental space) lists under the date, not as a blank title.
     func testWhitespaceOnlyNameIsListedUnderItsDate() throws {
         let bundle = temporaryBundle(); defer { try? FileManager.default.removeItem(at: bundle) }

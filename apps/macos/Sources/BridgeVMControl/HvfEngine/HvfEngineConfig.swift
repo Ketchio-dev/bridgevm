@@ -58,10 +58,9 @@ struct HvfEngineConfig: Equatable {
     /// How the live display maps the Command key (HvfHostKeyChord.swift); host-side only.
     var commandKeyMode: HvfCommandKeyMode = .mac
     var ctlFilePath: String
-    /// Product vTPM state stays in the VM bundle but is encrypted by swtpm with
+    /// Product vTPM state stays in the VM bundle but is encrypted with
     /// a device-local Keychain key delivered over an inherited file descriptor.
     var vtpmStateDir: String? = nil
-    var swtpmBin: String = VTPMStateSecurity.defaultSwtpmCommand()
     var vtpmKeyID: String? = nil
     var libraryContext: HvfLibraryLaunchContext? = nil
     /// An experimental Linux VM (HvfLinuxGuest): no guest agent, on one virtio display.
@@ -150,10 +149,7 @@ struct HvfEngineConfig: Equatable {
             ])
         }
         if let vtpmStateDir {
-            args.append(contentsOf: [
-                "--helper-vtpm-state", vtpmStateDir,
-                "--helper-swtpm-bin", swtpmBin
-            ])
+            args.append(contentsOf: ["--helper-vtpm-state", vtpmStateDir])
         }
         args.append("--owned-runtime-stdio")
         if libraryContext?.e2eHostDiagnosticStopAdmitted == true { args.append("--helper-host-diagnostic-stop") }
@@ -291,23 +287,6 @@ extension HvfEngineConfig {
             fileManager.isExecutableFile(atPath: release.appendingPathComponent($0).path)
         }) {
             launch("signed-runner-missing", reinstall)
-        }
-        if vtpmStateDir != nil {
-            if !VTPMStateSecurity.executableAvailable(swtpmBin, fileManager: fileManager) {
-                launch("swtpm-missing", reinstall)
-            } else if let rejection = HelperCodeSignature.validate(
-                helperPath: swtpmBin,
-                appTeam: HelperCodeSignature.readTeamIdentifier(
-                    ofBinaryAt: Bundle.main.executableURL?.path ?? ""
-                ),
-                fileManager: fileManager
-            ) {
-                // A bundled path is not evidence: an app bundle is a directory
-                // the user can write to, so the helper can be replaced after
-                // install. The signature is what cannot be.
-                NSLog("TPM component signature check failed: %@", rejection.message)
-                launch("swtpm-signature", reinstall)
-            }
         }
 
         issues.append(contentsOf: Self.permanentReleaseBlockers)

@@ -186,6 +186,10 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
     fn pci_mut(&mut self) -> &mut VirtioPciState<C, N>;
     /// Feature word `select` the device offers.
     fn offered_features_word(&self, select: u32) -> u32;
+    /// Queues the driver sees, up to `N`.
+    fn queue_count(&self) -> usize {
+        N
+    }
     /// Device reset after the driver writes status 0.
     fn reset_device(&mut self);
     /// Queue doorbell from the notify window or the MMIO alias.
@@ -416,7 +420,7 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
                 2,
                 u64::from(pci.config_msix_vector),
             ),
-            (COMMON_NUM_QUEUES, 2, N as u64),
+            (COMMON_NUM_QUEUES, 2, self.queue_count() as u64),
             (COMMON_DEVICE_STATUS, 1, u64::from(pci.status & 0xff)),
             (COMMON_CONFIG_GENERATION, 1, 0),
             (COMMON_QUEUE_SELECT, 2, u64::from(pci.queue_sel as u16)),

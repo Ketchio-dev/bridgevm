@@ -33,7 +33,7 @@ fn the_environment_is_the_manifest_and_only_the_manifest() {
         watchdog_ms: Some(600_000),
         agent_control: None,
         surfaces: None,
-        swtpm_sockets: None,
+        tpm: None,
     };
     let env = helper_env(&manifest, &launch);
     // Every value traces to the manifest or the launch facts.
@@ -85,7 +85,7 @@ fn spawn_gets_a_cleared_environment_and_the_generation() {
         watchdog_ms: Some(1000),
         agent_control: None,
         surfaces: None,
-        swtpm_sockets: None,
+        tpm: None,
     };
     let mut child = spawn_helper(&manifest, &launch, 7).expect("spawn");
     assert!(child.wait().expect("wait").success());
@@ -113,7 +113,7 @@ fn a_linux_guest_gets_the_console_for_its_own_agent() {
         watchdog_ms: None,
         agent_control: Some("/run/agent.ctl".into()),
         surfaces: Some(super::surfaces::tests::surfaces()),
-        swtpm_sockets: None,
+        tpm: None,
     };
     let names = |launch: &HelperLaunch| -> Vec<_> {
         let env = helper_env(&manifest_for(&disk, &vars), launch);
@@ -142,7 +142,7 @@ fn the_agent_console_surface_appears_only_when_asked_for() {
         watchdog_ms: Some(700_000),
         agent_control: Some("/run/agent.ctl".into()),
         surfaces: None,
-        swtpm_sockets: None,
+        tpm: None,
     };
     let env = helper_env(&manifest, &launch);
     let get = |k: &str| {
@@ -204,7 +204,7 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             installer_iso: None,
             host_diagnostic_stop: false,
         }),
-        swtpm_sockets: None,
+        tpm: None,
     };
     let env = helper_env(&manifest, &launch);
     let get = |k: &str| {
@@ -290,7 +290,7 @@ fn surfaced_spawns_append_to_the_run_log_across_generations() {
             linux_guest: false,
             installer_iso: None,
         }),
-        swtpm_sockets: None,
+        tpm: None,
     };
     // Each generation echoes its number; both lines must survive in order
     // (append, not truncate) because the app tails this file across resets.
@@ -315,7 +315,7 @@ fn no_watchdog_is_the_app_mode_and_disables_rather_than_zeroes() {
         watchdog_ms: None,
         agent_control: Some("/run/agent.ctl".into()),
         surfaces: None,
-        swtpm_sockets: None,
+        tpm: None,
     };
     let env = helper_env(&manifest, &launch);
     let get = |k: &str| {
@@ -376,7 +376,7 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
         watchdog_ms: None,
         agent_control: None,
         surfaces: Some(surfaces),
-        swtpm_sockets: None,
+        tpm: None,
     };
     let env = helper_env(&manifest, &launch(surfaces));
     let get = |k: &str| {

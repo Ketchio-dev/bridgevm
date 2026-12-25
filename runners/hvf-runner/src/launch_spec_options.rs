@@ -1,6 +1,7 @@
 //! Builds the helper's launch configuration from the runner's arguments.
 use bridgevm_hvf_runtime::{
-    AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch, ShareSurface, VenusStack,
+    AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch, ShareSurface, TpmState,
+    VenusStack,
 };
 use std::path::{Path, PathBuf};
 
@@ -89,7 +90,8 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             installer_iso: args.typed.helper_installer_iso.clone(),
             host_diagnostic_stop: args.typed.helper_host_diagnostic_stop,
         }),
-        swtpm_sockets: None,
+        // The caller reads the key into it.
+        tpm: (args.typed.helper_vtpm_state.clone()).map(|dir| TpmState { dir, key: None }),
     }
 }
 

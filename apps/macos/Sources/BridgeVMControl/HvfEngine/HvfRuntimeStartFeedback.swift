@@ -54,6 +54,8 @@ extension HvfEngineSession {
 }
 
 extension HvfRuntimeStartOutcome {
+    /// The VMM's `BVTPM failed: <reason>`: nothing ran, and the TPM's files are as they were.
+    static let tpmFailed = "BridgeVM couldn’t open this VM’s TPM, so Windows didn’t start. Nothing in the TPM was changed. Restart your Mac and start Windows again. If that doesn’t help, restore the TPM from its recovery package in Advanced Controls."
     static let didNotStart = "BridgeVM couldn’t start Windows. Start it again. If that doesn’t help, restart your Mac."
 
     /// The one sentence the app and the CLI show for a start that did not launch: what happened, then what to do.
@@ -110,6 +112,7 @@ extension HvfEngineSession {
     var startRemedy: HvfStartRemedy? {
         if case let .failed(stage, _)? = guiStartOperation?.outcome { return HvfStartRemedy(stage) }
         // Refused with nothing suspended: the disk copy for Discard changes at shutdown (HvfRollback).
+        if startRefusal == HvfRuntimeStartOutcome.tpmFailed { return .advanced }
         return startRefusal != nil && !isSuspended ? .settings : nil
     }
 }

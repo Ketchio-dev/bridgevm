@@ -186,7 +186,7 @@ final class VTPMStateSecurityTests: XCTestCase {
             watchdogMs: nil, ramMiB: 4096, smpCpus: 4, clipboardSync: false,
             shareHostDir: nil, shareGuestDir: nil, virtioNet: false,
             virtioGpu3d: false, nvmeBufferedIO: false, ctlFilePath: "control",
-            vtpmStateDir: "state", swtpmBin: "swtpm", vtpmKeyID: "stable-vm"
+            vtpmStateDir: "state", vtpmKeyID: "stable-vm"
         )
         let input = try XCTUnwrap(processInput(
             for: config,
@@ -214,7 +214,7 @@ final class VTPMStateSecurityTests: XCTestCase {
             watchdogMs: nil, ramMiB: 4096, smpCpus: 4, clipboardSync: false,
             shareHostDir: nil, shareGuestDir: nil, virtioNet: false,
             virtioGpu3d: false, nvmeBufferedIO: false, ctlFilePath: "control",
-            vtpmStateDir: "state", swtpmBin: "swtpm", vtpmKeyID: "stable-vm"
+            vtpmStateDir: "state", vtpmKeyID: "stable-vm"
         )
 
         XCTAssertThrowsError(try processInput(
@@ -241,7 +241,7 @@ final class VTPMStateSecurityTests: XCTestCase {
             watchdogMs: nil, ramMiB: 4096, smpCpus: 4, clipboardSync: false,
             shareHostDir: nil, shareGuestDir: nil, virtioNet: false,
             virtioGpu3d: false, nvmeBufferedIO: false, ctlFilePath: "control",
-            vtpmStateDir: temp.path, swtpmBin: "swtpm", vtpmKeyID: "stable-vm"
+            vtpmStateDir: temp.path, vtpmKeyID: "stable-vm"
         )
 
         XCTAssertThrowsError(try processInput(for: config, provider: provider))
@@ -258,7 +258,7 @@ final class VTPMStateSecurityTests: XCTestCase {
             watchdogMs: nil, ramMiB: 4096, smpCpus: 4, clipboardSync: false,
             shareHostDir: nil, shareGuestDir: nil, virtioNet: false,
             virtioGpu3d: false, nvmeBufferedIO: false, ctlFilePath: "control",
-            vtpmStateDir: temp.path, swtpmBin: "swtpm", vtpmKeyID: "stable-vm"
+            vtpmStateDir: temp.path, vtpmKeyID: "stable-vm"
         )
 
         XCTAssertThrowsError(try processInput(for: config, provider: provider))
@@ -277,22 +277,12 @@ final class VTPMStateSecurityTests: XCTestCase {
             watchdogMs: nil, ramMiB: 4096, smpCpus: 4, clipboardSync: false,
             shareHostDir: nil, shareGuestDir: nil, virtioNet: false,
             virtioGpu3d: false, nvmeBufferedIO: false, ctlFilePath: "control",
-            vtpmStateDir: temp.path, swtpmBin: "swtpm", vtpmKeyID: "stable-vm"
+            vtpmStateDir: temp.path, vtpmKeyID: "stable-vm"
         )
 
         _ = try processInput(for: config, provider: provider)
 
         XCTAssertEqual(provider.allowCreation, false)
-    }
-
-    func testSwtpmOverrideIsExplicitAndReadinessFailsClosedWhenMissing() {
-        XCTAssertEqual(
-            VTPMStateSecurity.defaultSwtpmCommand(environment: ["BRIDGEVM_SWTPM_BIN": "/custom/swtpm"]),
-            "/custom/swtpm"
-        )
-        XCTAssertFalse(VTPMStateSecurity.executableAvailable(
-            "missing-swtpm", environment: ["PATH": "/definitely/missing"]
-        ))
     }
 }
 
@@ -602,7 +592,6 @@ final class HvfEngineSessionPathTests: XCTestCase {
                                   nvmeBufferedIO: true,
                                   ctlFilePath: "/tmp/evidence/ctl")
         cfg.vtpmStateDir = "/vm/vtpm"
-        cfg.swtpmBin = "/opt/homebrew/bin/swtpm"
         cfg.vtpmKeyID = "vm-slug"
         let args = cfg.runnerArguments(
             manifestPath: "/tmp/evidence/launch-manifest.json",
@@ -627,7 +616,6 @@ final class HvfEngineSessionPathTests: XCTestCase {
             "--agent-share-ms", "2000",
             "--agent-share-max-kb", "16777216",
             "--helper-vtpm-state", "/vm/vtpm",
-            "--helper-swtpm-bin", "/opt/homebrew/bin/swtpm",
             "--owned-runtime-stdio"
         ])
         // App mode: no watchdog flag at all -- hvf-runner treats absence as

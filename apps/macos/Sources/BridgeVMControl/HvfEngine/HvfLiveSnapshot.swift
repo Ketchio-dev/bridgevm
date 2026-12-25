@@ -1,8 +1,8 @@
 import Foundation
 
 /// A snapshot taken while Windows runs. input.ctl `SAVE <folder>` stops the VM for the seconds it takes to write
-/// its memory and devices to the folder (`suspend.state`) and clone the disk and UEFI variables beside them (the
-/// probe's suspend.rs); Windows then runs on while the snapshot helper makes a normal snapshot of the clones.
+/// its memory and devices to the folder (`suspend.state`), the TPM's part of that (`tpm`) and clones of the disk and
+/// UEFI variables (the probe's suspend.rs); Windows then runs on while the snapshot helper makes a normal snapshot of the clones.
 /// The memory, and the TPM's part of it, sit beside the snapshot as its name does. Restoring puts them where a
 /// suspend does, so the next start continues Windows from that moment.
 enum HvfLiveSnapshot {
@@ -11,7 +11,7 @@ enum HvfLiveSnapshot {
     static func stagingURL(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/live-snapshot", isDirectory: true) }
     static func stateFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("state") }
     static func tpmFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("tpm") }
-    /// swtpm's own name for the state that `SAVE` had it write.
+    /// Where the VMM looks for the TPM state of the Windows it continues (tpm_libtpms.rs).
     static func savedTPM(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/vtpm/tpm2-00.volatilestate") }
 
     /// Why the VM can't be saved while it runs, from `BVSAVE failed: <reason>`.
@@ -29,8 +29,6 @@ enum HvfLiveSnapshot {
         let files = FileManager.default, staging = stagingURL(bundle: plan.bundle)
         defer { try? files.removeItem(at: staging) }
         let tpm = staging.appendingPathComponent("tpm")
-        // First: a Windows restart would use it up.
-        if hasTPM { try files.moveItem(at: savedTPM(bundle: plan.bundle), to: tpm) }
         let copies = HvfWindowsSnapshotCommand.Plan(
             executable: plan.executable, disk: staging.appendingPathComponent("disk.raw"),
             vars: staging.appendingPathComponent("vars.fd"), snapshot: plan.snapshot, vmID: plan.vmID, name: plan.name)

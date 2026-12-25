@@ -32,6 +32,12 @@ impl VirtioConsole {
             QUEUE_AGENT_TX => {
                 self.process_agent_tx_queue(mem);
             }
+            QUEUE_CLIPBOARD_RX if self.clipboard_port => {
+                self.deliver_clipboard_rx(mem);
+            }
+            QUEUE_CLIPBOARD_TX if self.clipboard_port => {
+                self.process_port_tx_queue(QUEUE_CLIPBOARD_TX, mem);
+            }
             _ => {}
         }
     }

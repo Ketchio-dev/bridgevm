@@ -26,21 +26,18 @@ final class HvfOwnedStartFixtureEffects: VTPMStateKeyProviding, @unchecked Senda
 
 @MainActor
 final class HvfOwnedStartRunnerFixture {
-    private static var environmentInUse = false
     private static var unresolved: [HvfOwnedStartRunnerFixture] = []
     let root: URL
     let libraryRoot: URL
     let config: VMConfig
     let effects = HvfOwnedStartFixtureEffects()
     let nonce = UUID().uuidString
-    private let previousOverride: String?
     private(set) var mapped: HvfEngineConfig!
     private(set) var session: HvfEngineSession?
     private(set) var witnesses: [String: HvfOwnedRunnerExitWitness] = [:]
     private(set) var childIDs: [String: Int32] = [:]
 
     init() throws {
-        guard !Self.environmentInUse else { throw CocoaError(.fileLocking) }
         root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("owned-start-" + UUID().uuidString)
         libraryRoot = root.appendingPathComponent("library")
         config = VMConfig(id: "owned-start", name: "owned-start", displayName: "Owned start fixture",
@@ -48,9 +45,6 @@ final class HvfOwnedStartRunnerFixture {
             runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
             guestName: "fixture", displayWidth: 1280, displayHeight: 720, installPending: false,
             memMiB: 1024, cpuCount: 1, networkEnabled: false, experimental3DAllowed: false)
-        previousOverride = getenv("BRIDGEVM_SWTPM_BIN").map { String(cString: $0) }
-        Self.environmentInUse = true
-        setenv("BRIDGEVM_SWTPM_BIN", root.appendingPathComponent("swtpm-fixture").path, 1)
         do {
             mapped = try XCTUnwrap(HvfEngineConfig.libraryVM(config, rootURL: libraryRoot))
             let runnerPath = try XCTUnwrap(ProcessInfo.processInfo.environment["BRIDGEVM_TEST_OWNED_RUNNER"])
@@ -69,9 +63,8 @@ final class HvfOwnedStartRunnerFixture {
             try Data("fixture readiness marker; never executed\n".utf8).write(to: wrapper)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
             try installChild(role: "helper", at: root.appendingPathComponent("target/release/examples/hvf_gic_boot_probe"))
-            try installChild(role: "swtpm", at: URL(fileURLWithPath: mapped.swtpmBin))
             guard VMLibrary.save(config, rootURL: libraryRoot) else { throw CocoaError(.fileWriteUnknown) }
-        } catch { restoreEnvironment(); try? FileManager.default.removeItem(at: root); throw error }
+        } catch { try? FileManager.default.removeItem(at: root); throw error }
     }
 
     func makeSession(_ configuration: HvfEngineConfig) -> HvfEngineSession {
@@ -98,25 +91,25 @@ final class HvfOwnedStartRunnerFixture {
     }
 
     func adoptChildren() throws {
-        for role in ["helper", "swtpm"] where witnesses[role] == nil {
+        for role in ["helper"] where witnesses[role] == nil {
             let path = root.appendingPathComponent(role + ".started")
             guard FileManager.default.fileExists(atPath: path.path) else { continue }
             let row = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
             let pid = try XCTUnwrap(row["pid"] as? Int32)
             guard row["role"] as? String == role, row["nonce"] as? String == nonce,
                   row["parent"] as? Int32 == effects.snapshot.child?.processIdentifier else { throw CocoaError(.fileReadCorruptFile) }
-            XCTAssertEqual(row["keyBytesRead"] as? Int, role == "swtpm" ? 32 : 0)
+            XCTAssertEqual(row["keyBytesRead"] as? Int, 32)
             witnesses[role] = try HvfOwnedRunnerExitWitness(pid: pid); childIDs[role] = pid
         }
     }
 
     func awaitChildren() async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
-        while witnesses.count < 2, ProcessInfo.processInfo.systemUptime < deadline {
+        while witnesses.count < 1, ProcessInfo.processInfo.systemUptime < deadline {
             try adoptChildren(); session?.poll()
-            if witnesses.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+            if witnesses.count < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
         }
-        guard witnesses.count == 2 else { throw CocoaError(.fileReadUnknown) }
+        guard witnesses.count == 1 else { throw CocoaError(.fileReadUnknown) }
     }
 
     func clean() async {
@@ -128,18 +121,13 @@ final class HvfOwnedStartRunnerFixture {
             let child = effects.snapshot.child
             let noWorker = session?.hasPendingRuntimeStart != true
             let noRuntime = session?.mayHaveOwnedWork != true
-            let exited = child == nil || (child?.isRunning != true && witnesses.count == 2 && witnesses.values.allSatisfy { $0.observe() })
+            let exited = child == nil || (child?.isRunning != true && witnesses.count == 1 && witnesses.values.allSatisfy { $0.observe() })
             safe = noWorker && noRuntime && exited
             if safe { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
         } while ProcessInfo.processInfo.systemUptime < deadline
         XCTAssertTrue(safe, "Retaining unresolved owned start fixture at \(root.path)")
-        if safe { restoreEnvironment(); try? FileManager.default.removeItem(at: root) }
+        if safe { try? FileManager.default.removeItem(at: root) }
         else if !Self.unresolved.contains(where: { $0 === self }) { Self.unresolved.append(self) }
-    }
-
-    private func restoreEnvironment() {
-        if let previousOverride { setenv("BRIDGEVM_SWTPM_BIN", previousOverride, 1) } else { unsetenv("BRIDGEVM_SWTPM_BIN") }
-        Self.environmentInUse = false
     }
 }

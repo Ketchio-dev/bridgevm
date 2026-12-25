@@ -15,7 +15,7 @@ impl Tpm2Backend for FailingResetTpm {
 
     fn reset(&mut self) -> Result<(), TpmBackendError> {
         Err(TpmBackendError::Protocol(
-            "swtpm CMD_INIT returned control result 0x00000001".into(),
+            "libtpms start failed (0x9)".into(),
         ))
     }
 }
@@ -40,7 +40,10 @@ fn tpm_reset_failure_is_returned_before_any_device_is_reset() {
         .reset()
         .expect_err("a TPM backend reset failure is returned, not a panic");
 
-    assert!(error.to_string().contains("CMD_INIT"), "{error}");
+    assert!(
+        error.to_string().contains("libtpms start failed"),
+        "{error}"
+    );
     // The caller stops the run; its final report still sees the generation
     // that requested the reset, because no device was reset.
     assert_eq!(p.uart_output(), b"X");
