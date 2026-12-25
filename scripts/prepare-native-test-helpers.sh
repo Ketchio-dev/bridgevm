@@ -14,43 +14,9 @@ BRIDGEVM_TEST_SNAPSHOT_HELPER="$helper_dir/examples/snapshot_pair_cli"
 BRIDGEVM_TEST_OWNED_RUNNER="$helper_dir/hvf-runner"
 BRIDGEVM_TEST_RUST_CLI="$helper_dir/bridgevm"
 unset helper_dir
-if [[ -z "${BRIDGEVM_TEST_NATIVE_CLI:-}" || ! -f "$BRIDGEVM_TEST_NATIVE_CLI" || ! -x "$BRIDGEVM_TEST_NATIVE_CLI" ]]; then
-    _prepare_swift_build_args() {
-        swift_build_args=()
-        while [[ $# -gt 0 ]]; do
-            case "$1" in
-                -c|--configuration|--scratch-path|-Xswiftc|--sanitize)
-                    if [[ $# -ge 2 ]]; then
-                        swift_build_args+=("$1" "$2")
-                        shift 2
-                    else
-                        shift
-                    fi
-                    ;;
-                --configuration=*|--scratch-path=*|-Xswiftc=*|--sanitize=*)
-                    swift_build_args+=("$1")
-                    shift
-                    ;;
-                --filter|--skip)
-                    if [[ $# -ge 2 ]]; then
-                        shift 2
-                    else
-                        shift
-                    fi
-                    ;;
-                --)
-                    break
-                    ;;
-                *)
-                    shift
-                    ;;
-            esac
-        done
-    }
-    _prepare_swift_build_args "$@"
-    unset -f _prepare_swift_build_args
-    swift build --package-path "$ROOT/apps/macos" ${swift_build_args[@]+"${swift_build_args[@]}"} --product BridgeVMControl >&2
-    BRIDGEVM_TEST_NATIVE_CLI="$(swift build --package-path "$ROOT/apps/macos" ${swift_build_args[@]+"${swift_build_args[@]}"} --show-bin-path)/BridgeVMControl"
-    unset swift_build_args
+# `swift test` also builds the app, so a caller can name that copy instead of building another.
+if [[ -z "${BRIDGEVM_TEST_NATIVE_CLI:-}" ]]; then
+    swift build --package-path "$ROOT/apps/macos" --product BridgeVMControl >&2
+    BRIDGEVM_TEST_NATIVE_CLI="$(swift build --package-path "$ROOT/apps/macos" --show-bin-path)/BridgeVMControl"
 fi
 export BRIDGEVM_TEST_SNAPSHOT_HELPER BRIDGEVM_TEST_OWNED_RUNNER BRIDGEVM_TEST_NATIVE_CLI BRIDGEVM_TEST_RUST_CLI
