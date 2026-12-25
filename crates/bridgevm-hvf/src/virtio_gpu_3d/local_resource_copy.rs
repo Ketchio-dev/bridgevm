@@ -294,12 +294,12 @@ impl VirtioGpu3d {
 
 /// PIPE_RESOURCE_SET_TYPE of a one-plane blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TypedBlob {
-    format: u32,
-    width: u32,
-    height: u32,
-    stride: u32,
-    offset: u32,
+pub struct TypedBlob {
+    pub(crate) format: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) stride: u32,
+    pub(crate) offset: u32,
 }
 
 const SET_TYPE_ONE_PLANE: u32 = 49 | 10 << 16;
@@ -313,6 +313,17 @@ pub(crate) enum RowConversion {
     TenBit,
     /// R16G16B16A16 half floats: linear light, which Windows shows sRGB-encoded.
     HalfFloat,
+}
+
+/// The RGB formats a window's buffer comes in (virgl_hw.h). `None`: not one.
+fn window_bytes_per_pixel(format: u32) -> Option<u32> {
+    match format {
+        // 8 bits a channel, UNORM and sRGB, then 10 bits.
+        1 | 2 | 67 | 134 | 100 | 101 | 104 | 230 | 8 | 131 | 233 | 308 => Some(4),
+        // 16 bits a channel, UNORM and FLOAT.
+        51 | 234 | 94 | 236 => Some(8),
+        _ => None,
+    }
 }
 
 /// `None`: not handled.
@@ -418,7 +429,7 @@ impl VirtioGpu3d {
             stride: word(9)?,
             offset: word(10)?,
         };
-        let bytes = row_conversion(typed.format, 2)?.source_bytes_per_pixel();
+        let bytes = window_bytes_per_pixel(typed.format)?;
         let row = u64::from(typed.width) * u64::from(bytes);
         // Guest values: only this sum can exceed u64.
         let end = (u64::from(typed.height.checked_sub(1)?) * u64::from(typed.stride))
@@ -426,7 +437,11 @@ impl VirtioGpu3d {
         if row > u64::from(typed.stride) || end > blob.size {
             return None;
         }
+        let size = blob.size;
         self.typed_blobs.insert(id, typed);
+        if let Some(backend) = self.backend.as_mut() {
+            backend.import_blob(ctx_id, id, typed, size);
+        }
         Some(())
     }
 

@@ -417,7 +417,8 @@ fn an_overflowing_blob_layout_is_left_to_the_renderer() {
     // Four bytes per pixel would not overflow here; eight do.
     assert!(!set_type(94, max >> 1, max, max, max));
     // The blob holds the frame at four bytes per pixel, half of it at eight.
-    for (format, bytes, rows) in [(8, 4, H), (94, 8, H / 2)] {
+    // 236 is the buffer of a Vulkan window in GNOME.
+    for (format, bytes, rows) in [(8, 4, H), (94, 8, H / 2), (236, 8, H / 2)] {
         assert!(set_type(format, W, rows, W * bytes, 0));
         assert!(!set_type(format, W, rows, W * bytes, 1));
         assert!(!set_type(format, W, rows + 1, W * bytes, 0));
