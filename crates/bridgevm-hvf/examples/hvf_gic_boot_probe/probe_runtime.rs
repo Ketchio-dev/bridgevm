@@ -402,6 +402,11 @@ unsafe fn run_boots(
     let _ = bridgevm_hvf::virtio_gpu_3d::FENCE_DONE_HOOK.set(gpu_queue.fence_done_hook(vcpu));
     // Polls HDA DMA every 5 ms while the guest's stream runs; same lifetime.
     let hda_service_tick = HdaServiceTick::start(&platform, ram, ram_size);
+    // A resumed VM's stream already runs: no HDA tick (its first is due 5 ms after the start) or
+    // GPU queue pass before the GIC is back, which would forget their interrupts.
+    let mut until_resumed = resume
+        .is_some()
+        .then(|| (hda_service_tick.quiesce(), gpu_queue.quiesce()));
     // Saves the guest's UEFI variable changes during the run, across reboots.
     let vars_autosave = config
         .media
@@ -431,14 +436,10 @@ unsafe fn run_boots(
         };
         let mut generation = BootGeneration::start(&mut probe);
         let resumed = match resume.take() {
-            Some(resume) => {
-                // No HDA tick or GPU queue pass before the GIC is back.
-                let _hda_quiesced = hda_service_tick.quiesce();
-                let _gpu_quiesced = gpu_queue.quiesce();
-                resume.finish(vcpu, generation.secondary_vcpus.as_ref(), &platform)
-            }
+            Some(resume) => resume.finish(vcpu, generation.secondary_vcpus.as_ref(), &platform),
             None => Ok(()),
         };
+        drop(until_resumed.take());
         let stop = match resumed {
             Ok(()) => generation.run_cpu0(&mut probe),
             Err(error) => {
@@ -485,6 +486,7 @@ unsafe fn run_boots(
         // Terminal runs only; the export's stop record must precede the report footer.
         supervision.running.store(false, Ordering::SeqCst);
         drop(ramfb_display);
+        drop(until_resumed);
         drop(gpu_queue);
         drop(hda_service_tick);
         // No background vars save overlaps the stop-time one, which always runs.
