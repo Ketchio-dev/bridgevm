@@ -39,10 +39,10 @@ impl PendingControlMessage {
 
     /// An 8-byte control header, then the name (no trailing NUL: the guest
     /// takes the length from the used ring, per virtio 1.2 5.3).
-    pub(crate) fn port_name(name: &[u8]) -> Self {
+    pub(crate) fn port_name(port: u32, name: &[u8]) -> Self {
         let mut out = [0u8; MAX_CONTROL_MESSAGE_LEN];
         out[..CONTROL_LEN]
-            .copy_from_slice(&Control::new(AGENT_PORT_ID, VIRTIO_CONSOLE_PORT_NAME, 0).bytes());
+            .copy_from_slice(&Control::new(port, VIRTIO_CONSOLE_PORT_NAME, 0).bytes());
         let len = CONTROL_LEN + name.len();
         out[CONTROL_LEN..len].copy_from_slice(name);
         Self { len, bytes: out }

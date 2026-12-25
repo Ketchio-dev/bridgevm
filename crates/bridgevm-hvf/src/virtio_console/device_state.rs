@@ -6,6 +6,10 @@ use std::collections::VecDeque;
 #[derive(Debug)]
 pub struct VirtioConsole {
     pub(crate) port_name: &'static [u8],
+    /// The guest has spice-vdagent's port too (clipboard_port.rs).
+    pub(crate) clipboard_port: bool,
+    pub(crate) clipboard_to_guest: VecDeque<u8>,
+    pub(crate) clipboard_inbound: Vec<u8>,
     pub(crate) pci: VirtioPciState<QueueCounters, QUEUE_COUNT>,
     pub(crate) emerg_wr: u32,
     pub(crate) ports: [PortState; PORT_COUNT],
@@ -115,9 +119,12 @@ impl VirtioConsole {
     pub fn new() -> Self {
         Self {
             port_name: AGENT_PORT_NAME,
+            clipboard_port: false,
+            clipboard_to_guest: VecDeque::new(),
+            clipboard_inbound: Vec::new(),
             pci: VirtioPciState::new(),
             emerg_wr: 0,
-            ports: [PortState::new(), PortState::new()],
+            ports: [PortState::new(); PORT_COUNT],
             pending_control: VecDeque::new(),
             host_to_guest: VecDeque::new(),
             host_inbound: Vec::new(),
@@ -163,6 +170,14 @@ impl VirtioConsole {
         stats
     }
 
+    pub(crate) fn port_count(&self) -> usize {
+        if self.clipboard_port {
+            PORT_COUNT
+        } else {
+            PORT_COUNT - 1
+        }
+    }
+
     pub fn interrupt_line_level(&self) -> bool {
         self.pci.interrupt_status != 0
     }
@@ -170,7 +185,12 @@ impl VirtioConsole {
     pub fn reset_runtime_state(&mut self) {
         self.pci.reset();
         self.emerg_wr = 0;
-        self.ports = [PortState::new(), PortState::new()];
+        self.ports = [PortState::new(); PORT_COUNT];
+        self.clipboard_to_guest.clear();
+        self.clipboard_inbound.clear();
+        if self.clipboard_port {
+            self.clipboard_port_closed();
+        }
         self.pending_control.clear();
         self.host_to_guest.clear();
         self.host_inbound.clear();

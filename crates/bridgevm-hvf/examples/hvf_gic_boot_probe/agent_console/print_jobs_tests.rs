@@ -250,24 +250,14 @@ fn jobs_wait_for_the_apps_printwatch_a_print_folder_and_an_agent_that_has_it() {
     rig.settle();
     assert!(rig.take_wire().is_empty() && take_print_lines().is_empty());
 
-    // An agent without `print` is not asked; the update's agent is, and so is a restarted one.
-    let mut rig = Rig::new("oldagent", false);
-    rig.h.note_agent_ready("GUEST v3-share2 putdata bigfile lssame", rig.now);
+    // A restarted agent is asked again.
+    let mut rig = Rig::new("restarted", false);
     rig.h.queue.push_back(ServiceReq::Ctl(PRINT_WATCH_VERB.to_owned()));
     rig.settle();
-    assert!(rig.take_wire().is_empty(), "held for an agent that has it");
-    rig.h.handle_service_reply_with_sender(&format!("READY {READY}"), rig.now, &mut |_| {});
-    rig.settle();
-    assert!(rig.take_wire().contains(&"PRINTWATCH".to_owned()));
+    assert_eq!(rig.take_wire(), ["PRINTWATCH"]);
     rig.h.handle_service_reply_with_sender(&format!("READY {READY}"), rig.now, &mut |_| {});
     rig.settle();
     assert!(rig.take_wire().contains(&"PRINTWATCH".to_owned()), "a restarted agent is asked again");
-    rig.h.handle_service_reply_with_sender("READY GUEST v3-share2 putdata bigfile", rig.now, &mut |_| {});
-    rig.settle();
-    assert!(!rig.take_wire().contains(&"PRINTWATCH".to_owned()), "not an agent without it");
-    rig.h.handle_service_reply_with_sender(&format!("READY {READY}"), rig.now, &mut |_| {});
-    rig.settle();
-    rig.take_wire();
     rig.job(&guest_path(1), pdf(1000, 0));
     rig.settle();
     assert_eq!(rig.take_wire(), ["GETRANGE 0", "DEL"]);
@@ -466,14 +456,11 @@ fn a_restarted_probe_keeps_the_jobs_an_earlier_one_published_and_removes_only_it
 }
 
 #[test]
-fn printwatch_goes_raw_and_the_ready_marker_says_who_has_it() {
+fn printwatch_goes_raw() {
     assert!(is_raw_verb(PRINT_WATCH_VERB));
     assert_eq!(command_wire_line("PRINTWATCH"), "PRINTWATCH\n");
     assert_eq!(command_wire_line("PRINTWATCH off"), "PRINTWATCH off\n");
     assert_eq!(print_watch_command("PRINTWATCH"), Some(true));
     assert_eq!(print_watch_command("PRINTWATCH off"), Some(false));
     assert_eq!(print_watch_command("PRINTWATCHER"), None);
-    assert!(ready_has_print(READY));
-    assert!(!ready_has_print("GUEST v3-share2 putdata bigfile lssame startapps"));
-    assert!(!ready_has_print("GUEST printer"));
 }

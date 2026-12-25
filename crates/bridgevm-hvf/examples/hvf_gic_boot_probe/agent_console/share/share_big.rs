@@ -1,5 +1,4 @@
-//! Shared-folder files larger than one range (`SHARE_RANGE_BYTES`) move in pieces, for an agent
-//! whose READY carries `bigfile`.
+//! Shared-folder files larger than one range (`SHARE_RANGE_BYTES`) move in pieces.
 //!
 //! Windows to Mac: `GETRANGE <b64(path)> <offset> <length>` answers GETBEG with the file's size
 //! and time as they were after the read, then GETCHUNKs and GETEND. Each range is its own

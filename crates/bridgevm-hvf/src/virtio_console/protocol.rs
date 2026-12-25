@@ -16,18 +16,28 @@ pub const QUEUE_AGENT_RX: usize = 4;
 
 pub const QUEUE_AGENT_TX: usize = 5;
 
-pub(crate) const QUEUE_COUNT: usize = 6;
+/// The clipboard port's queues, which only Linux guests have.
+pub(crate) const QUEUE_CLIPBOARD_RX: usize = 6;
+
+pub(crate) const QUEUE_CLIPBOARD_TX: usize = 7;
+
+pub(crate) const QUEUE_COUNT: usize = 8;
 
 pub(crate) const QUEUE_MAX: u16 = 64;
 
-pub(crate) const PORT_COUNT: usize = 2;
+pub(crate) const PORT_COUNT: usize = 3;
 
 pub(crate) const AGENT_PORT_ID: u32 = 1;
+
+pub(crate) const CLIPBOARD_PORT_ID: u32 = 2;
 
 pub const AGENT_PORT_NAME: &[u8] = b"org.bridgevm.agent.0";
 
 /// A Linux guest's agent port: udev starts qemu-guest-agent when it appears.
 pub(crate) const QEMU_GUEST_AGENT_PORT_NAME: &[u8] = b"org.qemu.guest_agent.0";
+
+/// udev starts spice-vdagentd in a Linux guest when this port appears.
+pub(crate) const SPICE_PORT_NAME: &[u8] = b"com.redhat.spice.0";
 
 pub(crate) const VIRTIO_CONSOLE_DEVICE_READY: u16 = 0;
 

@@ -74,8 +74,6 @@ pub(super) fn init_share_from_env() -> Option<ShareState> {
     if let Some(vars) = copies.or_else(|| path("BRIDGEVM_AARCH64_UEFI_VARS")) {
         share.attach_sync_state(&vars);
     }
-    // Until a READY says the agent moves files in ranges (share_big.rs).
-    share.engine.set_whole_file_limit(Some(harness_protocol::MAX_AGENT_GET_BYTES as u64));
     Some(share)
 }
 
@@ -247,13 +245,11 @@ impl AgentConsoleHarness {
             self.share_guest_path_scratch.as_bytes(),
             &mut self.service_line_scratch,
         );
-        if self.delete_if_unchanged {
-            if let Some((size, stamp)) = share.engine.synced_guest_stat(name) {
-                use std::fmt::Write as _;
-                let _ = write!(self.service_line_scratch, " {size} {stamp}");
-            } else {
-                println!("BVAGENT SHARE del-unchecked {name} guest-version-unknown");
-            }
+        if let Some((size, stamp)) = share.engine.synced_guest_stat(name) {
+            use std::fmt::Write as _;
+            let _ = write!(self.service_line_scratch, " {size} {stamp}");
+        } else {
+            println!("BVAGENT SHARE del-unchecked {name} guest-version-unknown");
         }
         self.service_line_scratch.push('\n');
         true

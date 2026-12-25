@@ -77,26 +77,6 @@ pub(super) fn ready_update_pending(rest: &str) -> bool {
     rest.split(' ').any(|token| token == "update=pending")
 }
 
-/// Whether the READY agent takes PUTDATA, a chunk whose payload is its own line.
-pub(super) fn ready_has_put_data(rest: &str) -> bool {
-    rest.split(' ').any(|token| token == "putdata")
-}
-
-/// Whether the READY agent moves large shared-folder files in pieces (GETRANGE, LPUT*).
-pub(super) fn ready_has_big_files(rest: &str) -> bool {
-    rest.split(' ').any(|token| token == "bigfile")
-}
-
-/// Whether the READY agent answers an unchanged shared folder with LSSAME (share_listing_same.rs).
-pub(super) fn ready_has_listing_same(rest: &str) -> bool {
-    rest.split(' ').any(|token| token == "lssame")
-}
-
-/// Whether the READY agent has the chunked file verbs (PUTBEG/PUTCHUNK/PUTEND).
-pub(super) fn ready_has_file_verbs(rest: &str) -> bool {
-    rest.split(' ').any(|token| token == "v3-share2")
-}
-
 pub(super) struct AgentFile {
     pub(super) name: &'static str,
     pub(super) bytes: Vec<u8>,
@@ -272,8 +252,8 @@ pub(super) struct AgentUpdate {
     pub(super) marker: Option<PathBuf>,
     pub(super) session: String,
     pub(super) phase: UpdatePhase,
-    /// The last READY: its agent ID (None for an older agent) and file verbs.
-    pub(super) guest: Option<(Option<String>, bool)>,
+    /// The last READY's agent ID (None for an older agent).
+    pub(super) guest: Option<Option<String>>,
     /// The agent being replaced, for the log and the marker.
     pub(super) from: String,
     pub(super) service_since: Option<Instant>,
@@ -455,19 +435,11 @@ impl AgentConsoleHarness {
     /// READY or re-READY: an Armed update learns whether the new agent came up.
     pub(super) fn note_agent_ready(&mut self, rest: &str, now: Instant) {
         self.ready_survives_battery = rest.split(' ').any(|token| token == SURVIVES_BATTERY_MARKER);
-        self.put_data = ready_has_put_data(rest);
-        self.share_big = ready_has_big_files(rest);
-        self.delete_if_unchanged = rest.split(' ').any(|token| token == "delcheck");
-        self.drops.agent_opens = rest.split(' ').any(|token| token == "openfile");
-        self.file_out.agent = rest.split(' ').any(|token| token == "dragout");
-        self.print.agent = ready_has_print(rest);
         // A new agent process may have the display verbs (an update brings them).
         self.display_verbs_refused = false;
         if let Some(share) = self.share.as_mut() {
-            let limit = (!self.share_big).then_some(harness_protocol::MAX_AGENT_GET_BYTES as u64);
-            share.engine.set_whole_file_limit(limit);
-            share.engine.set_guest_applies_put_mtime(rest.split(' ').any(|token| token == "putmtime"));
-            share.listing_same.ready(ready_has_listing_same(rest));
+            // A new agent process knows no listing.
+            share.listing_same.forget();
         }
         let t = self.t_ms(now);
         let Some(update) = self.agent_update.as_mut() else {
@@ -481,7 +453,7 @@ impl AgentConsoleHarness {
         // the guard, an unwritable marker or a new session while the guard
         // waits all end in a confirmed update instead of a silent rollback.
         let pending = bundled && ready_update_pending(rest);
-        update.guest = Some((id.clone(), ready_has_file_verbs(rest)));
+        update.guest = Some(id.clone());
         match update.phase {
             UpdatePhase::Armed { .. } if !bundled => {
                 let to = id.as_deref().unwrap_or("none");
@@ -573,7 +545,7 @@ impl AgentConsoleHarness {
         match update.phase {
             UpdatePhase::Idle if now.duration_since(since) >= SETTLE => {
                 // No READY (a PONG-only handshake): the agent is unknown.
-                let Some((id, file_verbs)) = update.guest.clone() else {
+                let Some(id) = update.guest.clone() else {
                     return;
                 };
                 if gate.is_some_and(|gate| gate != "stop") {
@@ -584,9 +556,7 @@ impl AgentConsoleHarness {
                     println!("BVAGENT UPDATE current agent={} t={t}", update.bundled.id);
                     return;
                 }
-                let skipped = if !file_verbs {
-                    Some("agent-too-old")
-                } else if update.attempted() {
+                let skipped = if update.attempted() {
                     Some("attempted")
                 } else if let Some(reason) = update.skipped_for_this_version() {
                     Some(reason)

@@ -5,6 +5,7 @@ mod tests;
 
 mod agent_data_path;
 mod agent_inbound;
+mod clipboard_port;
 mod control_message;
 mod control_plane;
 mod device_state;
@@ -26,6 +27,7 @@ use crate::virtio_queue::Descriptor;
 use crate::virtio_queue::DESC_F_WRITE;
 #[cfg(test)]
 use crate::virtio_queue::{DESC_F_NEXT, DESC_SIZE};
+pub(crate) use agent_inbound::notify_inbound;
 pub use agent_inbound::{AGENT_INBOUND_HOOK, AGENT_PORT_CLOSED, MAX_HOST_INBOUND_LEN};
 pub(crate) use control_plane::*;
 pub use device_state::*;

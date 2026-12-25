@@ -16,6 +16,16 @@ final class LibraryDashboardRuntimeIdentifierTests: XCTestCase {
         }
     }
 
+    /// A snapshot of a stopped VM showed Open Display, and Shut Down, Restart and Pause in grey, as if Windows ran.
+    func testAStoppedVMsSnapshotOffersNoRuntimeButtons() async throws {
+        let elements = try await Self.renderRunningControls {
+            $0.connectionState = .stopped
+            XCTAssertNotNil($0.reserveRuntimeMutation(kind: .snapshot))
+        }
+        XCTAssertEqual(elements.first { $0.identifier == "bridgevm.dashboard.primary" }?.label, "Working…")
+        XCTAssertFalse(elements.contains { $0.identifier?.hasPrefix("bridgevm.dashboard.runtime.") == true }, "\(elements)")
+    }
+
     /// While Windows shuts down, the wait sentence sat in the Shut Down icon's column: a narrow block
     /// beside Open Display that pushed Restart and Pause aside. It now starts under Open Display.
     func testTheShutDownWaitSitsUnderTheActions() async throws {

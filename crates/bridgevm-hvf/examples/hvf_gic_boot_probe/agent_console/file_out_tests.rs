@@ -33,13 +33,12 @@ fn range(path: &str, offset: u64, size: u64, bytes: &[u8]) -> Vec<String> {
     ]
 }
 
-fn service(agent: bool) -> (AgentConsoleHarness, PathBuf, String) {
+fn service() -> (AgentConsoleHarness, PathBuf, String) {
     let mut h = harness();
     h.state = AgentConsoleState::Service;
     h.service = true;
     // No heartbeat between the steps.
     h.last_send = Some(Instant::now());
-    h.file_out.agent = agent;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("bridgevm-drag-out-{}-{id}/one", std::process::id()));
@@ -49,7 +48,7 @@ fn service(agent: bool) -> (AgentConsoleHarness, PathBuf, String) {
 
 #[test]
 fn a_dragged_folder_and_file_come_over_and_a_cancel_removes_them() {
-    let (mut h, folder, request) = service(true);
+    let (mut h, folder, request) = service();
     h.submit_file_out(&request);
     let offered = list(&[(1, 1, 0, r"C:\d"), (0, 0, 3, r"C:\d\in.txt"), (0, 1, 5, r"C:\é.txt")]);
     assert_eq!(step(&mut h, &[format!("OK DRAGOUT {offered}")]), "DRAGOUT\n");
@@ -80,16 +79,15 @@ fn a_dragged_folder_and_file_come_over_and_a_cancel_removes_them() {
 }
 
 #[test]
-fn a_path_out_of_the_folder_no_files_and_an_old_agent_leave_nothing() {
-    for (agent, reply, sent) in [
-        (true, format!("OK DRAGOUT {}", list(&[(0, 1, 1, r"C:\..")])), "DRAGOUT\n"),
-        (true, "OK DRAGOUT 0 -".into(), "DRAGOUT\n"),
-        (true, "ERR DRAGOUT failed".into(), "DRAGOUT\n"),
-        (false, String::new(), ""),
+fn a_path_out_of_the_folder_and_no_files_leave_nothing() {
+    for reply in [
+        format!("OK DRAGOUT {}", list(&[(0, 1, 1, r"C:\..")])),
+        "OK DRAGOUT 0 -".into(),
+        "ERR DRAGOUT failed".into(),
     ] {
-        let (mut h, folder, request) = service(agent);
+        let (mut h, folder, request) = service();
         h.submit_file_out(&request);
-        assert_eq!(step(&mut h, &[reply]), sent);
+        assert_eq!(step(&mut h, &[reply]), "DRAGOUT\n");
         assert!(!h.file_out_running() && !folder.exists());
         let _ = std::fs::remove_dir_all(folder.parent().unwrap());
     }
