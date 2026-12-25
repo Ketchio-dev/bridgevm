@@ -47,6 +47,17 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         return Confirmation(operation: operation, label: label ?? Self.dateText(snapshotDate), live: live, run: run)
     }
 
+    func rename(_ snapshot: URL, to name: String, bundle: URL) {
+        do {
+            try HvfWindowsSnapshotStore.rename(snapshot, to: name, bundle: bundle)
+            status = nil; failed = false
+        } catch {
+            status = "The snapshot couldn’t be renamed. Check that the drive that holds the VM is connected and has free space."
+            failed = true
+        }
+        requestListRefresh()
+    }
+
     func clearResult() {
         guard !busy else { return }
         status = nil; failed = false
