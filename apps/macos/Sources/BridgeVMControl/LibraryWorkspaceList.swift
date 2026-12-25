@@ -67,7 +67,7 @@ struct LibraryWorkspaceList: View {
                 headerRow(compact: true)
             }
             if !library.libraryIssues.isEmpty {
-                LibraryIssuesSection(issues: library.libraryIssues, compact: true)
+                LibraryIssuesSection(issues: library.libraryIssues)
             }
         }
         .padding(22)
