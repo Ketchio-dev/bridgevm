@@ -50,7 +50,7 @@ const LINUX_ESTALE: i32 = 116;
 type Reply = Result<Vec<u8>, i32>;
 
 /// Device and inode: another file at the same path is another file.
-type Identity = (i32, u64);
+type Identity = (libc::dev_t, u64);
 
 #[derive(Debug)]
 struct Node {
@@ -295,8 +295,7 @@ impl FolderServer {
 
     fn open_path(&self, path: &CStr, flags: i32) -> Result<OwnedFd, i32> {
         // O_NONBLOCK: a FIFO put there meanwhile must not hold up the VM.
-        let flags =
-            flags | libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOFOLLOW_ANY;
+        let flags = flags | libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK | O_NOFOLLOW_ANY;
         // SAFETY: `path` is NUL-terminated; a success hands over the fd.
         unsafe {
             let fd = check(libc::openat(self.root()?, path.as_ptr(), flags))?;
@@ -485,7 +484,7 @@ impl FolderServer {
 
     /// The number macOS gives the folder's drive until it is unplugged or the
     /// Mac restarts.
-    fn device(&self) -> i32 {
+    fn device(&self) -> libc::dev_t {
         let root = self.root().and_then(stat_open);
         root.map_or(0, |root| root.st_dev)
     }
@@ -499,10 +498,10 @@ impl FolderServer {
         self.reset();
         self.nodes.clear();
         self.next = input.read_u64();
-        let (before, now) = (input.read_u32() as i32, self.device());
+        let (before, now) = (input.read_u32() as libc::dev_t, self.device());
         for _ in 0..input.read_u32() {
             let (id, lookups) = (input.read_u64(), input.read_u64());
-            let (device, inode) = (input.read_u32() as i32, input.read_u64());
+            let (device, inode) = (input.read_u32() as libc::dev_t, input.read_u64());
             let device = if device == before { now } else { device };
             let path = CString::new(input.read_blob()).expect("a path in a snapshot");
             self.add_node(id, path, (device, inode), lookups);
@@ -633,7 +632,7 @@ fn attributes(stat: &libc::stat, out: &mut Vec<u8>) {
         stat.st_mtime_nsec as u32,
         stat.st_ctime_nsec as u32,
         mode,
-        u32::from(stat.st_nlink),
+        stat.st_nlink as u32,
         0,
         0,
         0,
@@ -681,9 +680,9 @@ fn entries(folder: OwnedFd, mut room: usize) -> Result<Vec<Entry>, i32> {
         }
         let result = loop {
             // NULL is the end, or an error: a drive pulled out meanwhile.
-            *libc::__error() = 0;
+            *errno() = 0;
             let Some(entry) = libc::readdir(dir).as_ref() else {
-                break match *libc::__error() {
+                break match *errno() {
                     0 => Ok(entries),
                     _ => Err(linux(&io::Error::last_os_error())),
                 };
@@ -741,3 +740,9 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
 }
+
+// CI also builds this library on Linux, where no VM runs.
+#[cfg(not(target_os = "macos"))]
+use libc::{__errno_location as errno, O_NOFOLLOW as O_NOFOLLOW_ANY};
+#[cfg(target_os = "macos")]
+use libc::{__error as errno, O_NOFOLLOW_ANY};
