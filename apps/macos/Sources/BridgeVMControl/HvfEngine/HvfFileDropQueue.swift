@@ -113,6 +113,12 @@ final class HvfFileDropQueue: ObservableObject {
     }
 
     func consume(_ event: BvAgentEvent) {
+        if linux, let ended = HvfLinuxFileDrop.ended(event),
+           let index = jobs.firstIndex(where: { $0.id == ended.id && $0.sent }) {
+            let job = jobs[index]
+            let done = HvfLinuxFileDrop.result(job.id, exit: ended.exit, amount: amount(job.files.total, job.bytes.total))
+            return finish(index, Notice(text: done.text + left(job), failed: done.failed || job.unreadable > 0))
+        }
         guard case let .unknown(raw) = event else { return }
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         if HvfGuestResetRecord.matches(line) {
@@ -125,12 +131,6 @@ final class HvfFileDropQueue: ObservableObject {
                 try? await Task.sleep(nanoseconds: UInt64(linuxLostSeconds * 1_000_000_000))
                 if !Task.isCancelled { self?.abandon(HvfLinuxFileDrop.unconfirmed) }
             }
-        }
-        if linux, let ended = HvfLinuxFileDrop.ended(line),
-           let index = jobs.firstIndex(where: { $0.id == ended.id && $0.sent }) {
-            let job = jobs[index]
-            let done = HvfLinuxFileDrop.result(job.id, exit: ended.exit, amount: amount(job.files.total, job.bytes.total))
-            return finish(index, Notice(text: done.text + left(job), failed: done.failed || job.unreadable > 0))
         }
         let fields = line.split(separator: " ").map(String.init)
         guard fields.count >= 4, fields[0] == "BVAGENT", fields[1] == "DROP",
