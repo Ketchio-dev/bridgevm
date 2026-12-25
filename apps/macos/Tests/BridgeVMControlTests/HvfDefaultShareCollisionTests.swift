@@ -7,7 +7,7 @@ final class HvfDefaultShareCollisionTests: XCTestCase {
         let iso = root.appendingPathComponent("test.iso")
         if !FileManager.default.fileExists(atPath: iso.path) { try Data([1]).write(to: iso) }
         guard case let .created(config)? = VMLibrary.createWindowsHVFInstall(name: name,
-            isoPath: iso.path, diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil,
+            isoPath: iso.path, diskGiB: 64, drivers: .synthetic,
             libraryRoot: root) else { throw NSError(domain: "creation", code: 1) }
         return try JSONDecoder().decode(VMConfig.self, from: Data(contentsOf: root.appendingPathComponent(config.slug + "/vm.json")))
     }

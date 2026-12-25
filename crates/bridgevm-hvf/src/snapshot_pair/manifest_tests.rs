@@ -269,11 +269,9 @@ fn unsafe_disk_and_vars_members_refuse_without_blocking_or_changing_live_media()
             let worker = std::thread::spawn(move || {
                 let verified = verify_snapshot(&worker_snapshot);
                 let mut pair = LockedPair::open(&worker_disk, &worker_vars).unwrap();
-                let restored = pair.restore_copying(
-                    &worker_snapshot,
-                    |_, _| panic!("unsafe source reached restore copy"),
-                    |_, _| panic!("unsafe source reached publication"),
-                );
+                let restored = pair.restore_using(&worker_snapshot, |_, _| {
+                    panic!("unsafe source reached restore copy")
+                });
                 send.send((verified, restored)).unwrap();
             });
             let (verified, restored) = receive
@@ -330,11 +328,8 @@ fn mismatched_sparse_member_size_is_refused_before_hashing_or_staging() {
         let mut pair = LockedPair::open(&disk, &vars).unwrap();
         let before = pair.paths().unwrap();
         let worker = std::thread::spawn(move || {
-            let result = pair.restore_copying(
-                &snapshot,
-                |_, _| panic!("wrong-size source reached copy"),
-                |_, _| panic!("wrong-size source reached publication"),
-            );
+            let result =
+                pair.restore_using(&snapshot, |_, _| panic!("wrong-size source reached copy"));
             send.send((result, pair.paths().unwrap())).unwrap();
         });
         let (result, after) = receive

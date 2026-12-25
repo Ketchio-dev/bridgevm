@@ -20,7 +20,6 @@ final class NativeCLICreateWindowsParserTests: XCTestCase {
         XCTAssertEqual(request.cpuCount, 6)
         XCTAssertEqual(request.resolution.text, "1920x1080")
         XCTAssertFalse(request.networkEnabled)
-        XCTAssertTrue(request.fetchDrivers)
         XCTAssertEqual(parsed.libraryRoot, fixture.library)
         XCTAssertTrue(parsed.json)
     }
@@ -42,7 +41,6 @@ final class NativeCLICreateWindowsParserTests: XCTestCase {
         XCTAssertEqual(request.cpuCount, 4)
         XCTAssertEqual(request.resolution.text, "1440x900")
         XCTAssertTrue(request.networkEnabled)
-        XCTAssertFalse(request.fetchDrivers)
     }
 
     func testRejectsDuplicateUnsafeMissingAndHostInvalidInputs() throws {

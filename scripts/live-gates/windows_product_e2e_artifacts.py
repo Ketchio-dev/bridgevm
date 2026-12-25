@@ -99,12 +99,8 @@ def authenticate(request: dict, result: dict, ordinal: int) -> None:
     probe = Path(request["share_path"]) / f"t17-{request['nonce'][:12]}.txt"
     if not probe.is_file() or probe.is_symlink() or probe.read_text(encoding="utf-8") != f"bridgevm-t17-share-v1\n{request['nonce']}\n":
         raise ValueError(f"lane {ordinal} share is not nonce-bound")
-    source = Path(result["installer_source_path"]); source_root = library / "Derived/WindowsInstallSources"
-    if source.parent != source_root or not re.fullmatch(r"win11-[0-9a-f]{64}\.raw", source.name) or not source.is_file() or source.is_symlink():
-        raise ValueError(f"lane {ordinal} installer source is outside the product cache")
-    source_receipt = Path(str(source) + ".sha256"); source_hash = digest(source)
-    if not source_receipt.is_file() or source_receipt.is_symlink() or source_receipt.read_text(encoding="ascii") != source_hash + "\n" or result["installer_source_sha256"] != source_hash or source_hash == digest(Path(request["iso_path"])):
-        raise ValueError(f"lane {ordinal} installer source cache receipt is invalid")
+    if Path(result["installer_source_path"]) != bundle / "metadata/hvf-install-staging/setup.raw":
+        raise ValueError(f"lane {ordinal} installer source is outside the product VM")
     actual = {**dict(zip(("final_disk_sha256", "final_vars_sha256"), SELECTED.selected_digests(request))), **{field: digest(Path(request[path])) for field, path in (("secure_boot_receipt_sha256", "secure_boot_receipt_path"), ("guest_evidence_sha256", "guest_evidence_path"))}}  # final media: the pair the product boots next
     for hash_field, value in actual.items():
         if value != result[hash_field]:
@@ -116,7 +112,7 @@ def authenticate(request: dict, result: dict, ordinal: int) -> None:
     vtpm_entries = list(Path(request["vtpm_state_path"]).rglob("*"))
     if not vtpm_entries or any(item.is_symlink() or (not item.is_file() and not item.is_dir()) for item in vtpm_entries):
         raise ValueError(f"lane {ordinal} vTPM state is missing or unsafe")
-    state_files = [source, source_receipt, probe, library / vm_slug / "vm.json", *[Path(request[field]) for field in ("disk_path", "vars_path", "secure_boot_receipt_path")], snapshot_disk, snapshot_vars, snapshot_receipt, *private_observations, *[item for item in vtpm_entries if item.is_file()]]
+    state_files = [probe, library / vm_slug / "vm.json", *[Path(request[field]) for field in ("disk_path", "vars_path", "secure_boot_receipt_path")], snapshot_disk, snapshot_vars, snapshot_receipt, *private_observations, *[item for item in vtpm_entries if item.is_file()]]
     input_files = [Path(request[field]) for field in ("runner_path", "firmware_path", "secure_boot_policy_path", "iso_path", "bundled_vars_seed_path", "guest_payload_manifest_path")]
     input_files.extend(item for root_path in (Path(request["app_bundle_path"]), Path(request["guest_payload_path"])) for item in root_path.rglob("*") if item.is_file())
     if len({(item.stat().st_dev, item.stat().st_ino) for item in state_files}) != len(state_files) or any(output.samefile(source_file) for output in state_files for source_file in input_files):

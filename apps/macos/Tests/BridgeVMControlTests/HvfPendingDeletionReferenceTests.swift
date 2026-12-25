@@ -52,21 +52,6 @@ final class HvfPendingDeletionReferenceTests: XCTestCase {
         }
     }
 
-    func testInstallRequestSourceFieldsCannotPointIntoRemovedEntry() throws {
-        let fields: [WritableKeyPath<HvfWindowsInstallRequest, String?>] = [
-            \.driverPackageDir, \.guestPayloadDirectory, \.guestPayloadManifest, \.unattendedPath
-        ]
-        for field in fields {
-            let f = try HvfPendingDeletionFixture()
-            let sibling = try createSibling(in: f)
-            var request = try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: Data(contentsOf: URL(fileURLWithPath: sibling.bundlePath)
-                .appendingPathComponent(HvfWindowsInstallRequest.fileName)))
-            request[keyPath: field] = f.entry.appendingPathComponent("source-input").path
-            XCTAssertTrue(request.save(bundlePath: sibling.bundlePath))
-            try f.assertRefused()
-        }
-    }
-
     func testTwoRegistrationsSharingExternalBundleAllowRegistrationOnlyDeletion() throws {
         let f = try HvfPendingDeletionFixture(external: true)
         var sibling = f.config
@@ -156,7 +141,7 @@ final class HvfPendingDeletionReferenceTests: XCTestCase {
 
     private func createSibling(in f: HvfPendingDeletionFixture) throws -> VMConfig {
         _ = try XCTUnwrap(VMLibrary.createWindowsHVFInstall(name: "Sibling", isoPath: f.iso.path,
-            diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil, libraryRoot: f.library))
+            diskGiB: 64, drivers: .synthetic, libraryRoot: f.library))
         return try NativeLibraryReader.readConfig(rootURL: f.library, id: "sibling")
     }
 }

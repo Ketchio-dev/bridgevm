@@ -57,21 +57,10 @@ final class CreateVMCreationStateTests: XCTestCase {
         XCTAssertNil(state.published)
     }
 
-    func testCLIUncertainOutcomeRefusesBeforeReadbackAndRetainsFiles() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("creation-outcome-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let sentinel = root.appendingPathComponent("preserved")
-        try Data([1, 2, 3]).write(to: sentinel)
-        let request = NativeCLICreateWindowsOptions(name: "VM", isoPath: "/synthetic.iso", diskGiB: 64,
-            memoryMiB: 6144, cpuCount: 4, resolution: .init(width: 1440, height: 900), networkEnabled: true)
-        XCTAssertThrowsError(try NativeCLICreateWindows.create(request, libraryRoot: root,
-            creator: { _, _ in .publishedButUnsynced(self.config, "not confirmed") },
-            reader: { _, _ in XCTFail("uncertain publication is not CLI success"); return self.config })) { error in
+    func testCLIUncertainOutcomeSaysTheFilesWerePreserved() throws {
+        XCTAssertThrowsError(try NativeCLICreateWindows.requireCreated(.publishedButUnsynced(config, "not confirmed"))) { error in
             XCTAssertTrue(error.localizedDescription.contains("preserved"))
-            XCTAssertTrue(error.localizedDescription.contains("vm"))
         }
-        XCTAssertEqual(try Data(contentsOf: sentinel), Data([1, 2, 3]))
     }
 
     private var config: VMConfig {

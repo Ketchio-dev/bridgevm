@@ -12,7 +12,7 @@ fn gpu_surface(args: &crate::Args, runner: &Path, dev_prefix: Option<&Path>) -> 
         return None;
     }
     let Some(stack) = VenusStack::find(runner, dev_prefix) else {
-        eprintln!("hvf-runner: this copy of BridgeVM doesn't include 3D graphics, so Windows starts with the standard display.");
+        bridgevm_hvf_runtime::report(format_args!("hvf-runner: this copy of BridgeVM doesn't include 3D graphics, so Windows starts with the standard display."));
         return None;
     };
     Some(GpuSurface {

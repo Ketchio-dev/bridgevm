@@ -303,9 +303,9 @@ jobs:
         run: bash scripts/check-window-inventory-restart.sh
 
   swift-release:
-    # Apart from the suites, which are the longest job; last, so it takes the runner the shorter ones free.
+    # Wait for macos-contracts to free a macOS runner slot instead of relying on YAML order.
     name: macOS app release build (${{ matrix.os }})
-    needs: [changes, test]
+    needs: [changes, test, macos-contracts]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native == 'true') }}
     strategy:
       fail-fast: false
@@ -355,7 +355,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: synthetic-paste-commands
           path: generated

@@ -20,10 +20,8 @@ for field,data in {"disk_path":b"disk", "vars_path":b"vars"}.items():
 if "alias" in r["job_id"] or ("crosslane" in r["job_id"] and r["lane"] > 1): target=pathlib.Path(r["vars_path"] if "alias" in r["job_id"] else r["disk_path"]); source=pathlib.Path(r["disk_path"]) if "alias" in r["job_id"] else next((pathlib.Path(r["lane_root"]).parent/"lane-1/library").glob("*/bundle.vmbridge/disks/hvf-target.raw")); target.unlink(); os.link(source,target)
 if "guest-alias" in r["job_id"]: pathlib.Path(r["disk_path"]).unlink(); os.link(pathlib.Path(r["guest_payload_path"])/"agent.bin",r["disk_path"])
 vtpm=pathlib.Path(r["vtpm_state_path"]); vtpm.mkdir(); (vtpm/"state.bin").write_bytes(b"vtpm")
-source=pathlib.Path(r["library_root_path"])/"Derived/WindowsInstallSources"/("win11-"+"1"*64+".raw")
-source.parent.mkdir(parents=True); source.write_bytes(b"prepared source")
-source_hash=hashlib.sha256(source.read_bytes()).hexdigest(); pathlib.Path(str(source)+".sha256").write_text(source_hash+"\n")
-if "bad-source-receipt" in r["job_id"]: pathlib.Path(str(source)+".sha256").write_text("0"*64+"\n")
+source=vmroot/"bundle.vmbridge/metadata/hvf-install-staging/setup.raw"; source_hash=hashlib.sha256(b"prepared source").hexdigest()
+if "bad-source" in r["job_id"]: source=vmroot/"other.raw"
 policy=json.load(open(r["secure_boot_policy_path"])); secure={"schemaVersion":1,"policy":policy["policy"],"sourceTag":policy["source"]["tag"],"sourceCommit":policy["source"]["commit"],"sourceAssetSha256":policy["source"]["assetSha256"],"firmwareFileName":policy["firmware"]["fileName"],"firmwareSha256":policy["firmware"]["sha256"],"firmwareEdk2Commit":policy["firmware"]["edk2Commit"],"provisionedAt":"2026-09-01T00:00:00Z","variables":[{"name":v["name"],"vendorGuid":v["vendorGuid"],"attributes":v["attributes"],"payloadSha256":v["sha256"]} for v in policy["variables"]]}
 secure_path=pathlib.Path(r["secure_boot_receipt_path"]); secure_path.write_text(json.dumps(secure)+"\n")
 if "bad-secure" in r["job_id"]: secure["policy"]="invented"; secure_path.write_text(json.dumps(secure)+"\n")

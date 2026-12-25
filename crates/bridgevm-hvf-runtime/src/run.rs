@@ -80,7 +80,9 @@ fn sync_media(prepared: &PreparedVm) -> std::io::Result<()> {
         Err(error) => {
             // F_FULLFSYNC flushes the drive's cache, which settles what the
             // helper's barrier syncs left there on that drive.
-            eprintln!("selected VM media not resolved ({error}); syncing the logical files");
+            crate::report(format_args!(
+                "selected VM media not resolved ({error}); syncing the logical files"
+            ));
             logical
         }
     };
@@ -88,7 +90,9 @@ fn sync_media(prepared: &PreparedVm) -> std::io::Result<()> {
     for path in paths {
         if let Err(error) = File::open(path).and_then(|file| file.sync_all()) {
             let path = path.display();
-            eprintln!("flush storage after the VM helper stopped: {path}: {error}");
+            crate::report(format_args!(
+                "flush storage after the VM helper stopped: {path}: {error}"
+            ));
             result = Err(error);
         }
     }
@@ -101,7 +105,7 @@ fn sync_media(prepared: &PreparedVm) -> std::io::Result<()> {
 fn report_final_save_failed(launch: &HelperLaunch) {
     const LINE: &str = "BVSTORAGE final-save-failed";
     let Some(surfaces) = &launch.surfaces else {
-        eprintln!("{LINE}");
+        crate::report(LINE);
         return;
     };
     let written = OpenOptions::new()
@@ -109,7 +113,7 @@ fn report_final_save_failed(launch: &HelperLaunch) {
         .open(surfaces.evidence_dir.join("run.log"))
         .and_then(|mut log| writeln!(log, "\n{LINE}"));
     if let Err(error) = written {
-        eprintln!("{LINE} (run.log: {error})");
+        crate::report(format_args!("{LINE} (run.log: {error})"));
     }
 }
 
