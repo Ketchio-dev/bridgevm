@@ -20,7 +20,7 @@ final class HvfSavedDisplayRestoreTests: XCTestCase {
             session.poll()
             XCTAssertEqual(try fixture.bytes(fixture.input), Data(resize.utf8), "one request per boot")
 
-            try append(HvfGuestResetRecord.processRecreation + "\nBVAGENT READY host=test t=3\n", fixture)
+            try append(HvfGuestResetRecord.processRecreation + "\nBVINPUT open\nBVAGENT READY host=test t=3\n", fixture)
             session.poll()
             XCTAssertEqual(try fixture.bytes(fixture.input), Data(resize.utf8), "wait for the recreated helper's service")
             try append("BVAGENT SERVICE start t=4\n", fixture)
