@@ -372,7 +372,7 @@ namespace BridgeVM {
                 }
                 layout += "/" + ChangeDisplaySettingsExW(null, null, IntPtr.Zero, 0, IntPtr.Zero);
             }
-            string result = SetSize(first, width, height);
+            string result = SetSize(first, width, height, second);
             return "BVDISPLAY target=" + width + "x" + height + " virtio=found before=" + before + " after=" + Size(first) +
                 " primary=" + first + " layout=" + layout + " second=" + second + " result=" + result;
         }
@@ -386,7 +386,7 @@ namespace BridgeVM {
         }
         public static string SetMode(int width, int height) {
             if (Present() && Place() == null) Attach(Name());
-            string result = SetSize(Name(), width, height);
+            string result = SetSize(Name(), width, height, null);
             int[] at = Place();
             return "BVDISPLAY2 target=" + width + "x" + height + " result=" + result + " at=" +
                 (at == null ? "none" : at[0] + "," + at[1] + "," + at[2] + "x" + at[3]);
@@ -424,8 +424,9 @@ namespace BridgeVM {
             }
             return line + " result=no_display";
         }
-        // Until Windows lists the size, have it read the modes again, for up to 10 s.
-        static string SetSize(string device, int width, int height) {
+        // Until Windows lists the size, have it read the modes again, for up to 10 s. A display right of or below the
+        // first one moves along with its edge: where the first one grew over it, Windows put it above.
+        static string SetSize(string device, int width, int height, string beside) {
             string result = "none";
             DateTime end = DateTime.Now.AddSeconds(10);
             while (device != null) {
@@ -433,7 +434,18 @@ namespace BridgeVM {
                 for (int i = 0; wanted == null && (mode = Mode(device, i)) != null; i++)
                     if (Side(mode, 172) == width && Side(mode, 176) == height) wanted = mode;
                 if (wanted != null) Put(wanted, 72, 0x180000); // width and height; the position stays
-                result = wanted == null ? "not_listed" : "" + ChangeDisplaySettingsExW(device, wanted, IntPtr.Zero, 1, IntPtr.Zero);
+                byte[] was = Mode(device, -1), place = beside == null ? null : Mode(beside, -1);
+                if (wanted == null) result = "not_listed";
+                else if (place == null || was == null) result = "" + ChangeDisplaySettingsExW(device, wanted, IntPtr.Zero, 1, IntPtr.Zero);
+                else {
+                    if (Side(place, 76) >= Side(was, 172)) Put(place, 76, Side(place, 76) + width - Side(was, 172));
+                    else if (Side(place, 80) >= Side(was, 176)) Put(place, 80, Side(place, 80) + height - Side(was, 176));
+                    Put(place, 72, 0x20);
+                    // UPDATEREGISTRY | NORESET twice; the last call applies them together.
+                    result = "" + ChangeDisplaySettingsExW(device, wanted, IntPtr.Zero, 0x10000001, IntPtr.Zero);
+                    ChangeDisplaySettingsExW(beside, place, IntPtr.Zero, 0x10000001, IntPtr.Zero);
+                    if (result == "0") result = "" + ChangeDisplaySettingsExW(null, null, IntPtr.Zero, 0, IntPtr.Zero);
+                }
                 if (result == "0" || DateTime.Now > end) break;
                 int paths = 16, modes = 32;
                 byte[] path = new byte[paths * 72], all = new byte[modes * 64];
