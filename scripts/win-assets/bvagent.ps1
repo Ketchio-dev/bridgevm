@@ -2652,7 +2652,8 @@ namespace BridgeVM {
 
         public static void Forget() { broken = true; }
 
-        [StructLayout(LayoutKind.Sequential)]
+        // BY_HANDLE_FILE_INFORMATION: its times are FILETIMEs, aligned to 4 bytes.
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
         struct FileInformation {
             public uint Attributes; public long Created, Accessed, Written;
             public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;

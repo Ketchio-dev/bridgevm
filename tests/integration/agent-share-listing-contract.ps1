@@ -565,6 +565,14 @@ try {
     [IO.Directory]::Delete($root)
     [IO.Directory]::Move($moved, $root)
     & $lsr  # says so again
+    if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+        # Volume serial and file ID, as Windows itself gives them.
+        $volume, $high, $low = [BridgeVM.BvShareWatch]::Id($root).Split(':')
+        Assert ([uint32]$volume -ne 0) 'the shared folder has no volume serial'
+        $id = '{0:x8}{1:x8}' -f [uint32]$high, [uint32]$low
+        $said = [string](& fsutil file queryfileid $root)
+        Assert ($said -match '0x([0-9a-f]+)' -and $Matches[1].TrimStart('0') -ceq $id.TrimStart('0')) "folder ID ${id}: $said"
+    }
     $cases++
 } finally {
     Remove-Item -LiteralPath (Get-IoPath $root $true) -Recurse -Force -ErrorAction SilentlyContinue

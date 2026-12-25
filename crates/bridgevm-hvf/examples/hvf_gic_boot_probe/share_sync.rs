@@ -182,17 +182,20 @@ impl ShareSync {
     }
 
     /// The folder that came back need not be the one that went: a file it lacks was not deleted in
-    /// Windows, and one that differs is not an edit of the synced one. Both are unknown again: the
-    /// Mac's is sent, and a different Windows file stays beside it.
+    /// Windows, and an older one is not an edit of the synced one. Both are unknown again: the
+    /// Mac's is sent, and a different Windows file stays beside it. A newer one is an edit as ever.
     fn forget_files_not_as_synced(&mut self) {
         let (listed, new_puts) = (&self.guest_file_entries_scratch, &mut self.new_puts);
         self.records.retain(|name, record| {
             let Some(entry) = listed.get(name) else { return false };
             let same = entry.size == record.size && record.guest_mtime.as_deref() == Some(entry.mtime.as_str());
-            if !same {
+            // Both times are in .NET's fixed-width form, which sorts by time.
+            let synced = record.guest_mtime.clone().or_else(|| share_mtime::put_mtime(record.host_mtime_ms?));
+            let known = same || synced.is_some_and(|synced| entry.mtime > synced);
+            if !known {
                 new_puts.insert(name.clone());
             }
-            same
+            known
         });
     }
 

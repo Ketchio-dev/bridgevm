@@ -284,9 +284,44 @@ fn a_file_deleted_in_windows_goes_to_the_trash() {
     let trash = rig.dir.with_extension("trash");
     std::fs::create_dir_all(&trash).unwrap();
     crate::agent_console::host_pasteboard::trash::TEST_TRASH.with(|dir| *dir.borrow_mut() = Some(trash.clone()));
+    // What Office and other apps make and delete all the time is not worth keeping.
+    std::fs::write(rig.dir.join("~$report.docx"), b"lock").unwrap();
+    std::fs::write(rig.dir.join("A1B2.TMP"), b"temporary").unwrap();
+    rig.run(8);
     rig.guest.files.clear();
     rig.run(8);
-    assert_eq!(rig.host("a.txt"), None);
+    assert_eq!(rig.host_names(), [] as [String; 0]);
     assert_eq!(std::fs::read(trash.join("a.txt")).unwrap(), b"one");
+    assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 1);
     std::fs::remove_dir_all(&trash).unwrap();
+}
+
+#[test]
+fn a_windows_save_just_before_an_agent_restart_reaches_the_mac_under_its_name() {
+    let mut rig = Rig::synced("save-then-restart", "a.txt", b"one");
+    rig.guest.write("a.txt", b"saved, then signed out");
+    rig.guest.stamps.insert("A.TXT".into(), file_mtime_ms(&rig.dir.join("a.txt")).unwrap() + 60_000);
+    rig.h.handle_service_reply("READY GUEST v3-share2 putdata putmtime", None, None, rig.now);
+    rig.run(16);
+    assert_eq!(rig.host("a.txt").as_deref(), Some(&b"saved, then signed out"[..]));
+    assert_eq!(rig.host_names(), ["a.txt"]);
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"saved, then signed out"[..]));
+    rig.assert_settled();
+}
+
+#[test]
+fn nothing_planned_from_a_listing_before_an_agent_restart_runs_after_it() {
+    let mut rig = Rig::synced("planned-then-restart", "a.txt", b"one");
+    let share = rig.h.share.as_mut().unwrap();
+    share.fetch_mac.insert("a.txt".into(), None);
+    share.host_actions.push_back(SyncAction::DeleteGuest { name: "c.txt".into() });
+    let del = |name: &str, direction| ServiceReq::ShareDel { name: name.into(), direction };
+    rig.h.queue.push_back(ServiceReq::ShareGet { name: "a.txt".into() });
+    rig.h.queue.push_back(del("a.txt", ShareDelDirection::GuestToHost));
+    rig.h.queue.push_back(del("b.txt", ShareDelDirection::HostToGuest));
+    rig.h.handle_service_reply("READY GUEST v3-share2 putdata bigfile putmtime", None, None, rig.now);
+    let left: Vec<_> = rig.h.queue.iter().filter(|req| is_share_req(req)).collect();
+    assert!(matches!(left[..], [ServiceReq::ShareLs]), "{} requests", left.len());
+    let share = rig.h.share.as_ref().unwrap();
+    assert!(share.fetch_mac.is_empty() && share.host_actions.is_empty());
 }

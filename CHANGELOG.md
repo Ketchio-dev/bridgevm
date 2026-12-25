@@ -132,7 +132,8 @@ All notable changes to BridgeVM are documented in this file.
   - A file changed on both sides while Windows was off kept only the Mac's version. The
     Windows version now stays next to it as "<name> (Windows copy)".
   - A file deleted in Windows now goes to the Mac's Trash instead of being deleted for good.
-    Drives without a Trash, such as some network drives, still delete it.
+    Drives without a Trash, such as some network drives, still delete it, and so do apps' temporary
+    files ("~$…" and ".tmp").
 - Installing Windows from an ISO works on macOS 27. Every installation stopped at "couldn't
   prepare the setup files from the Windows ISO", because macOS took too long to mount
   the setup disk. v0.1.2 has the same defect.

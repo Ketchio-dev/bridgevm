@@ -406,9 +406,13 @@ impl Destination {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         // A deletion in Windows, or one BridgeVM took for that, can be undone in the Mac's Trash.
-        match crate::agent_console::host_pasteboard::trash::move_to_trash(&self.path()?) {
-            Err(e) if e.kind() == io::ErrorKind::Unsupported => {} // a volume without one
-            done => return done,
+        // Not of apps' temporary files: Office deletes its "~$" file each time a document closes.
+        let leaf = self.leaf.to_bytes();
+        if !leaf.starts_with(b"~$") && !leaf.to_ascii_lowercase().ends_with(b".tmp") {
+            match crate::agent_console::host_pasteboard::trash::move_to_trash(&self.path()?) {
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {} // a volume without one
+                done => return done,
+            }
         }
         // SAFETY: pinned parent, one validated name, and no recursive directory deletion.
         if unsafe { libc::unlinkat(self.parent.as_raw_fd(), self.leaf.as_ptr(), 0) } < 0 {
