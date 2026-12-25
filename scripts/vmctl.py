@@ -476,7 +476,7 @@ def screen_state(guest, rows=None, title=None):
             if state["controls"]:
                 break
         else:
-            state["stateError"] = NO_CONTROLS
+            state["stateError"] = NO_CONTROLS if state["complete"] else CONTROL_ERRORS["timeout"]
     except OPERATION_ERRORS as error:
         state["stateError"] = str(error) if isinstance(error, ControlError) else "Could not read the windows and controls."
     return state
@@ -511,7 +511,7 @@ def list_windows(guest, options):
             return report(options, 1, error=str(error), windows=rows)
         state = dict(windows=rows, controlsWindow=options.target, controls=found, complete=complete)
         if not found:
-            state["stateError"] = NO_CONTROLS
+            state["stateError"] = NO_CONTROLS if complete else CONTROL_ERRORS["timeout"]
     else:
         state = screen_state(guest, rows, title)
     lines = state_lines(state)
