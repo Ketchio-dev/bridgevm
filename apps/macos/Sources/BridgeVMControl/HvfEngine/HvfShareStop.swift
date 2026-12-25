@@ -75,11 +75,6 @@ extension HvfShareRootNotice {
                         "BridgeVM tries again. Close the file if a Windows app has it open, or free up space in Windows.")
             }
             if let aliased { return HvfShareAlias.displayed(aliased) }
-            if let windowsCopyLost {
-                let file = windowsCopyLost.name.map { "“\($0)”" } ?? "a file"
-                return ("BridgeVM couldn’t keep the Windows version of \(file) next to the Mac version, so the Mac version replaces it in Windows.",
-                        "Check your Mac’s free space so BridgeVM can keep both versions next time.")
-            }
             guard let tooLarge else { return nil }
             let shareLimit = HvfEngineConfig.shareMaxKiB * 1024, limit = tooLarge.limit ?? shareLimit
             let text = "Sharing skipped “\(tooLarge.last)” because the per-file limit is \(HvfShareTooLarge.sizeText(limit))."
@@ -306,22 +301,6 @@ enum HvfShareAlias {
             guard scalars.popFirst() == ",", scalars.popFirst() == " " else { return nil }
         }
         return nil
-    }
-}
-
-/// The Windows version of a file changed on both sides, which the Mac couldn't keep beside the
-/// newer Mac version (`BVAGENT SHARE conflict windows-copy-not-kept <error> kept-mac=<name>`,
-/// host_destination.rs): the Mac version goes over it in Windows. Not for a recovery copy, which is
-/// retried as a refused write. The error is the Mac's own and never holds the marker; the name,
-/// which may, runs to the end. `name` is nil when it can't be shown as it is.
-struct HvfShareWindowsCopyLost: Equatable {
-    let name: String?
-
-    init?(line: String) {
-        guard line.hasPrefix("BVAGENT SHARE conflict windows-copy-not-kept "),
-              let marker = line.range(of: " kept-mac=") else { return nil }
-        let name = line[marker.upperBound...]
-        self.name = !name.isEmpty && hvfShareShowable(name) ? String(name) : nil
     }
 }
 
