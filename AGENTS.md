@@ -8,18 +8,15 @@ These rules replace the earlier gate-heavy process (operator decision,
 2026-11-02). When a rule here and a habit of the old process disagree, this
 file wins.
 
-## 1. Autonomy
+## 1. What needs the operator
 
-Work without asking for approval: pick the most valuable next thing,
-implement it, test what matters, open a PR, merge it when its required
-checks are green, and fix or revert a red `main` before anything else.
-Before stopping, leave the state and the next step in the wiki (section 8).
+Pick the most valuable next thing, implement it and test what matters. Fix or
+revert a red `main` before anything else.
 
-Ask the operator only for what an agent cannot or must not do: spending
-money or creating accounts; passwords, keys and certificates; physical
-presence (console unlock, reboot, OS install); macOS privacy or security
-settings (TCC); legal or licensing calls; publishing a release; touching the
-operator's own data, images or VMs.
+Some things only the operator does: spending money or creating accounts;
+passwords, keys and certificates; physical presence (console unlock, reboot,
+OS install); macOS privacy or security settings (TCC); legal or licensing
+calls; publishing a release; touching the operator's own data, images or VMs.
 
 ## 2. Keep it simple — the main rule
 
@@ -73,20 +70,14 @@ operator's own data, images or VMs.
 - Never boot or modify canonical images or the operator's VMs directly. Test
   runs use `cp -c` APFS clones with their own vars file and delete the
   clones (and any vTPM key they created) afterwards.
-- Clean up after yourself; disks filled up once (2026-12-15: 58 GiB left on
-  the internal SSD, 160 GiB of it forgotten test runs). The internal SSD keeps
-  only `~/.bvm-perf-internal/canonical.raw` and its vars; everything else goes
-  under `../../scratch/` on the external SSD. A run deletes its disk clones
-  when it ends, pass or fail, and keeps only text results. Before you stop,
-  delete the disk images, seeds and `target/` dirs your work left behind, and
-  check `df -h` for both disks. If you keep an image on purpose, say why in
-  the wiki.
+- Clean up after yourself: a run deletes its disk clones when it ends, pass or
+  fail, and keeps only text results. Before you stop, delete the disk images,
+  seeds and `target/` directories your work left behind.
 - Guest flushes are ordered by default: acknowledged after `F_BARRIERFSYNC`
   and made durable with `F_FULLFSYNC` within about a second, so a host power
   loss can drop the last second of writes but never leaves the guest disk
   inconsistent. A per-VM setting makes every flush durable before it is
-  acknowledged, and a clean guest shutdown always ends with `F_FULLFSYNC`
-  (operator delegation, 2026-11-03).
+  acknowledged, and a clean guest shutdown always ends with `F_FULLFSYNC`.
 
 ## 6. Pull requests and CI
 
@@ -102,6 +93,8 @@ operator's own data, images or VMs.
 - CI runs on GitHub-hosted runners only; never attach a self-hosted runner to
   this public repository. VM runs that need a real Mac happen locally or on
   the physical-Mac live queue, never in public CI.
+- Never merge pull requests opened by Google Stitch Loop without operator
+  approval.
 
 ## 7. Practical conventions
 
@@ -118,6 +111,4 @@ operator's own data, images or VMs.
 
 ## 8. Operator dev wiki
 
-If `../../wiki` exists, read its `index.md` first, and record decisions and
-run results there (`decisions.md`, a thread page). Nothing private from the
-wiki goes into this repository.
+If the operator's wiki exists at `../../wiki`, read its `index.md` first.

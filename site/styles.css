@@ -206,8 +206,6 @@ button { color: inherit; font: inherit; cursor: pointer; }
   text-decoration: none;
 }
 #download-details { font-size: 0.9rem; margin: 16px 0 0; }
-#download-details a { text-decoration-color: transparent; }
-#download-details a:hover { text-decoration-color: currentColor; }
 .send { display: none; }
 @media (hover: none) and (pointer: coarse) {
   .send { display: inline-flex; }
@@ -296,14 +294,12 @@ h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
     background-image: var(--mobile-landscape, url("images/strait-small.webp"));
     background-position: 23% bottom;
   }
-  .bar { column-gap: 12px; }
+  .bar { gap: 6px 12px; }
   .evening { --mobile-landscape: url("images/dusk-small.webp"); }
-  .bar nav { column-gap: 14px; }
+  .bar nav { gap: 4px 14px; }
   .pitch-actions { flex-direction: column; gap: 6px; }
   .preview { font-size: 1rem; border: 0; padding: 12px; }
   #download-details { margin-top: 5px; }
-  .bar a[href="#setup"] { display: none; }
-  .bar a[href="#features"], .bar a[href="#limits"] { display: none; }
   .pitch { margin-top: 38px; }
   .pitch h1 { font-size: min(16vw, clamp(3rem, 10vw + 1.1rem, 4.4rem)); max-width: 7em; margin: auto; }
   .pitch p { max-width: 21em; font-size: 1.115rem; }
@@ -317,7 +313,7 @@ h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
 @media (max-width: 360px) {
   .bar { width: 92%; }
   .bar .brand { font-size: 1.18rem; }
-  .bar nav { column-gap: 12px; font-size: 0.88rem; }
+  .bar nav { gap: 4px 12px; font-size: 0.88rem; }
 }
 /* Narrow viewports in text ems include enlarged mobile type. */
 @media (max-width: 22em) {

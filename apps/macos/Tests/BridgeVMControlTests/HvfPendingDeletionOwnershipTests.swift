@@ -4,11 +4,11 @@ import XCTest
 
 final class HvfPendingDeletionOwnershipTests: XCTestCase {
     func testStateIsRevalidatedAfterReady() throws {
-        for path in ["disks/hvf-target.raw", "metadata/hvf-vars.fd", "metadata/hvf-install-staging",
+        for path in ["disks/hvf-target.raw", "metadata/hvf-vars.fd", "metadata/hvf-install-staging/installed",
                      "metadata/hvf-install-finalization", "metadata/hvf-install-done.json",
                      "metadata/secure-boot-provisioning.json", "disks/.bridgevm-pair-new", "metadata/vtpm"] {
             let f = try HvfPendingDeletionFixture()
-            XCTAssertFalse(try f.delete(beforeReady: "mkdir '\(f.bundle.path)/\(path)'"))
+            XCTAssertFalse(try f.delete(beforeReady: "mkdir -p '\(f.bundle.path)/\(path)'"))
             XCTAssertTrue(f.fm.fileExists(atPath: f.entry.path))
             XCTAssertTrue(f.fm.fileExists(atPath: f.command.path))
         }
