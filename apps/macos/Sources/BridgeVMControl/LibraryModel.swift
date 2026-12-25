@@ -336,36 +336,6 @@ extension LibraryModel {
 }
 
 extension LibraryModel {
-    /// A fresh stop ID may join a retained record only while its run is still the VM's current owned state.
-    /// A pending start, live replacement or attachment means an older completed run must not answer for the VM.
-    func retainsOwnedStopTarget(_ request: NativeRuntimeControlRequest) -> Bool {
-        guard let token = UUID(uuidString: request.target.runToken) else { return false }
-        let records = runtimeRecords(slug: request.vmID)
-        let identity = HvfOwnedRuntimeIdentity(token: token, processID: request.target.processID)
-        let sessions = records.map { ($0.session.runtimeObservation(), $0.session.hasPendingRuntimeStart) }
-        if sessions.contains(where: { $0.0.ownedProcessIdentity == identity }) { return true }
-        guard !sessions.contains(where: { $0.1 || $0.0.ownedProcessIdentity != nil || $0.0.hasRetainedAttachment }) else {
-            return false
-        }
-        return sessions.contains { $0.0.lastOwnedExit?.identity == identity }
-    }
-}
-
-extension LibraryModel {
-    func requestOwnedRuntimeStop(_ request: NativeRuntimeControlRequest) throws -> HvfOwnedStopAdmission {
-        guard let token = UUID(uuidString: request.target.runToken),
-              let operationID = UUID(uuidString: request.operationID) else { throw NativeRuntimeError.invalidMessage }
-        let identity = HvfOwnedRuntimeIdentity(token: token, processID: request.target.processID)
-        let matches = runtimeRecords(slug: request.vmID).filter {
-            $0.session.runtimeObservation().ownedProcessIdentity == identity
-        }
-        guard !matches.isEmpty else { throw NativeRuntimeStopRefused.targetUnavailable }
-        guard matches.count == 1, let record = matches.first else { throw NativeRuntimeStopRefused.ambiguousTarget }
-        return record.session.requestOwnedStop(target: identity, operationID: operationID)
-    }
-}
-
-extension LibraryModel {
     @discardableResult
     func dismissRetainedControl(_ token: String) -> Bool {
         guard retainedControlStore.dismiss(token) else { return false }
@@ -439,21 +409,6 @@ extension LibraryModel {
         if hvfRuntimeSession(for: saved) !== session {
             showsSettingsReloadNotice = true
         }
-    }
-}
-
-extension LibraryModel {
-    /// The VM's saved configuration as read from disk now; it must be the loaded library entry.
-    func validatedInstallConfiguration(vmID: String, library: NativeRuntimeLibraryHandle) throws -> VMConfig {
-        try library.validateCurrentIdentity()
-        guard let current = vms.first(where: { $0.slug == vmID }) else { throw NativeInstallControlRefusal.targetUnavailable }
-        guard let saved = try? NativeCLIStatusConfigReader.read(library: library, id: vmID), current == saved else {
-            throw NativeInstallControlRefusal.configurationChanged
-        }
-        guard saved.engineKind == .hvfEngine, saved.installPending == true else {
-            throw NativeInstallControlRefusal.unsupportedTarget
-        }
-        return saved
     }
 }
 
@@ -692,65 +647,60 @@ extension LibraryModel {
 }
 
 extension LibraryModel {
-    private func startOwnedInstall(_ saved: VMConfig, operation: NativeInstallOperation) {
-        guard canShowWindowsInstall(for: saved) else { operation.fail(Self.unreadableInstallRequest); return }
-        guard operation.start(windowsInstallSession(for: saved)) else {
-            operation.fail("Windows installation couldn’t start. Check the VM in the library and try again."); return
+    /// `bridgevm app install`, `install-status` and `install-cancel`: the install window's own session.
+    func requestOwnedInstall(vmID: String, _ operation: NativeRuntimeCall.Install) throws -> NativeInstallResponse {
+        // The CLI or another tool may have saved vm.json after this app last read it, or published a
+        // new VM: read the library once, as the manual refresh does, and use what is saved.
+        let onDisk = try? NativeCLIStatusConfigReader.read(library: .open(rootURL: rootURL, create: false), id: vmID)
+        if vms.first(where: { $0.slug == vmID }) != onDisk { reload() }
+        let saved = vms.first { $0.slug == vmID }
+        let current = windowsInstallSessions.sessionToFollow(slug: vmID, saved)
+        guard operation == .install else {
+            guard let current else { throw NativeInstallRefusal.targetUnavailable }
+            guard operation == .installCancel else { return .init(disposition: .status, observation: .init(current)) }
+            guard current.canCancel else { throw NativeInstallRefusal.cancellationUnavailable }
+            current.cancel()
+            return .init(disposition: .cancelAccepted, observation: .init(current))
         }
+        guard let saved else { throw NativeInstallRefusal.targetUnavailable }
+        guard saved == onDisk else { throw NativeInstallRefusal.configurationChanged }
+        guard saved.engineKind == .hvfEngine, saved.installPending == true else { throw NativeInstallRefusal.unsupportedTarget }
+        if let current, current.isRunning { return .init(disposition: .existing, observation: .init(current)) }
+        guard libraryWorkRefusal(slug: vmID, owns: { _, config in config == saved }) == nil else { throw NativeInstallRefusal.busy }
+        guard canShowWindowsInstall(for: saved) else {
+            return .init(disposition: .accepted, observation: .init(notStarted: Self.unreadableInstallRequest))
+        }
+        let session = windowsInstallSession(for: saved)
+        guard session.start() != nil else {
+            return .init(disposition: .accepted, observation: .init(
+                notStarted: "Windows installation couldn’t start. Check the VM in the library and try again."))
+        }
+        return .init(disposition: .accepted, observation: .init(session))
     }
 }
 
-extension LibraryModel {
-    func requestOwnedInstall(_ request: NativeInstallControlRequest,
-                             validateOwner: () throws -> Void) throws -> NativeInstallModelResult {
-        try validateOwner()
-        let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
-        guard library.identity == request.library else { throw NativeInstallControlRefusal.configurationChanged }
-        // The CLI or another tool may have saved vm.json after this app last read it, or published a
-        // new VM: read the library once, as the manual refresh does, and use what is saved.
-        if vms.first(where: { $0.slug == request.vmID })
-            != (try? NativeCLIStatusConfigReader.read(library: library, id: request.vmID)) { reload() }
-        let store = windowsInstallSessions.cliOperations
-        // An unchanged vm.json does not prove the bundle at that path is still the same directory.
-        store.discardStaleCompletion(vmID: request.vmID, config: vms.first { $0.slug == request.vmID })
-        if let session = windowsInstallSessions.record(for: request.vmID)?.session {
-            store.adopt(vmID: request.vmID, session: session)
-        }
-        switch request.operation {
-        case .install:
-            // Status and cancel name an operation this app already holds: a finished install has saved
-            // installPending = false, which only a new install must refuse.
-            let saved = try validatedInstallConfiguration(vmID: request.vmID, library: library)
-            guard let id = request.operationID.flatMap(UUID.init(uuidString:)) else {
-                throw NativeRuntimeError.invalidMessage
-            }
-            switch store.reserve(vmID: saved.slug, operationID: id) {
-            case let .accepted(operation):
-                guard libraryWorkRefusal(slug: saved.slug, excludingInstall: operation,
-                    owns: { _, current in current == saved }) == nil else {
-                    operation.fail("Another operation is using this VM. Try again when it finishes.")
-                    throw NativeInstallControlRefusal.busy
-                }
-                startOwnedInstall(saved, operation: operation)
-                return .init(disposition: .accepted, operation: operation)
-            case let .existing(operation): return .init(disposition: .existing, operation: operation)
-            case let .refused(refusal): throw refusal
-            }
-        case .installStatus:
-            return try existingInstallResult(store, request: request, disposition: .status)
-        case .installCancel:
-            let result = try existingInstallResult(store, request: request, disposition: .cancelAccepted)
-            guard result.operation.cancel() else { throw NativeInstallControlRefusal.cancellationUnavailable }
-            return result
-        }
+private extension NativeInstallObservation {
+    init(notStarted failure: String) {
+        self.init(operationID: UUID().uuidString, phase: .failed, sessionRunning: false, canCancel: false,
+                  logTail: [], failure: failure)
     }
 
-    private func existingInstallResult(_ store: NativeInstallOperationStore,
-        request: NativeInstallControlRequest, disposition: NativeInstallControlResponse.Disposition
-    ) throws -> NativeInstallModelResult {
-        switch store.operation(vmID: request.vmID) {
-        case let .success(operation): return .init(disposition: disposition, operation: operation)
-        case let .failure(refusal): throw refusal
+    @MainActor init(_ session: HvfWindowsInstallSession) {
+        var failure: String?
+        let phase: Phase
+        switch session.stage {
+        case .idle, .validating: phase = .validating
+        case .preparingSource: phase = .preparingSource
+        case .installing: phase = .installing
+        case .finalizing: phase = .finalizing
+        case .recovering: phase = .recovering
+        case .cancelling: phase = .cancelling
+        case .cancelled: phase = .cancelled
+        case .done: phase = .done
+        case let .failed(message): phase = .failed; failure = message
         }
+        self.init(operationID: session.id.uuidString, phase: phase, sessionRunning: session.isRunning,
+                  canCancel: session.canCancel, logTail: session.logLines.suffix(64).map { String($0.prefix(1_024)) },
+                  failure: failure)
     }
 }

@@ -84,7 +84,7 @@ final class HvfFramebufferGrowthTests: XCTestCase {
     }
 
     func testTornGeometryRetriesUnderTheSeqlockWithoutRemapping() throws {
-        try Frame.run(surfaces: nil) { _, session, view, path in
+        try Frame.run { _, session, view, path in
             let source = view.frameSource, target = session.textInputTarget
             let original = try XCTUnwrap(source.framebufferMapping)
             try Frame.update(UInt64(4), offset: 24, path: path)

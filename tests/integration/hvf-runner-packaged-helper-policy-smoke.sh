@@ -68,7 +68,7 @@ mkdir -p "$store/tpm"
 expect_refused 'signed bundled swtpm' 'read launch manifest' \
   "$bundle_runner" --launch-spec "$store/absent.json" --helper "$probe" "${owned[@]}" \
     --helper-vtpm-state "$store/tpm" --helper-swtpm-bin "$swtpm"
-expect_refused 'missing bundled swtpm' 'requires explicit packaged --helper-swtpm-bin' \
+expect_refused 'missing bundled swtpm' 'required arguments were not provided' \
   "$bundle_runner" --launch-spec "$store/launch.json" --helper "$probe" "${owned[@]}" \
     --helper-vtpm-state "$store/tpm"
 expect_refused 'arbitrary absolute swtpm' 'release --helper-swtpm-bin must use the packaged app executable' \

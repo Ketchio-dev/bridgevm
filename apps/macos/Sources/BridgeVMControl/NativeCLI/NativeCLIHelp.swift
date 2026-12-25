@@ -1,6 +1,6 @@
 extension NativeCLI {
     static let help = """
-    BridgeVM native app CLI (bridgevm-native-cli-v1)
+    BridgeVM native app CLI
 
     Usage: bridgevm app COMMAND [--json] [--library ABSOLUTE_PATH]
 

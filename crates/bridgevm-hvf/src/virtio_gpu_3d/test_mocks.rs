@@ -18,7 +18,6 @@ pub(crate) fn mock_submit_3d(
 pub struct MockBackend {
     pub capset_info: Option<CapsetInfo>,
     pub capset: Vec<u8>,
-    pub capset_calls: u32,
     pub created: Vec<(u32, u32, Vec<u8>)>,
     pub destroyed: Vec<u32>,
     pub attached: Vec<(u32, u32)>,
@@ -42,7 +41,6 @@ pub struct MockBackend {
     pub fences: Vec<CompletedFence>,
     pub completed: Vec<CompletedFence>,
     pub reject_fence_ring: Option<u8>,
-    pub reject_legacy_3d: bool,
     /// Withhold answers until [`Self::finish_scanout_reads`], as a renderer
     /// thread that is still working does.
     pub stall_scanout_reads: bool,
@@ -94,19 +92,9 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
     }
 
     fn capset(&mut self, capset_id: u32, _version: u32) -> Option<Vec<u8>> {
-        let mut inner = self.lock().unwrap();
-        inner.capset_calls += 1;
+        let inner = self.lock().unwrap();
         (inner.capset_info.map(|info| info.capset_id) == Some(capset_id))
             .then(|| inner.capset.clone())
-    }
-
-    fn capset_into(&mut self, capset_id: u32, _version: u32, out: &mut Vec<u8>) -> bool {
-        let inner = self.lock().unwrap();
-        if inner.capset_info.map(|info| info.capset_id) != Some(capset_id) {
-            return false;
-        }
-        out.extend_from_slice(&inner.capset);
-        true
     }
 
     fn ctx_create(&mut self, ctx_id: u32, context_init: u32, name: &[u8]) -> bool {
@@ -127,10 +115,6 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
 
     fn ctx_detach_resource(&mut self, ctx_id: u32, resource_id: u32) {
         self.lock().unwrap().detached.push((ctx_id, resource_id));
-    }
-
-    fn supports_legacy_3d_resources(&self) -> bool {
-        !self.lock().unwrap().reject_legacy_3d
     }
 
     fn create_3d(&mut self, args: Create3dArgs) -> bool {

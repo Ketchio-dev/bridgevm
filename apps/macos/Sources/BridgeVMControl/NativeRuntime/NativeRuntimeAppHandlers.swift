@@ -1,0 +1,135 @@
+import Foundation
+
+/// The app's side of `bridgevm app`: each call acts on the open library as the same control in a window does.
+@MainActor
+final class NativeRuntimeAppHandlers {
+    private let appInstanceID: String
+    private let validateOwner: () throws -> Void
+    private let library: () -> LibraryModel?
+    /// Each VM's last CLI start, which the CLI follows by asking again.
+    private var starts: [String: (id: UUID, ticket: HvfGUIStartOperation, session: HvfEngineSession)] = [:]
+    private var usedStarts: Set<UUID> = []
+    /// Each VM's last CLI stop. It outlives the library's record of the run.
+    private var stops: [String: HvfOwnedStopOperation] = [:]
+
+    init(appInstanceID: String, validateOwner: @escaping () throws -> Void, library: @escaping () -> LibraryModel?) {
+        self.appInstanceID = appInstanceID; self.validateOwner = validateOwner; self.library = library
+    }
+
+    func answer(_ call: NativeRuntimeCall, expires: TimeInterval) throws -> any Encodable {
+        let admit = { [validateOwner] in
+            try validateOwner()
+            guard ProcessInfo.processInfo.systemUptime < expires else { throw NativeRuntimeError.timedOut }
+        }
+        try admit()
+        switch call {
+        case let .status(id, digest):
+            guard let model = library() else { throw NativeRuntimeError.snapshotUnavailable }
+            return NativeRuntimeResponse(appInstanceID: appInstanceID, observedAt: Date().timeIntervalSince1970,
+                sessions: try model.runtimeObservations(slug: id, requestedConfigurationIdentity: digest))
+        case let .start(id, operation, app): return start(id, operation, app)
+        case let .stop(id, run): return stop(id, run)
+        case let .pause(id, run, change): return try pause(id, run, change, admit: admit)
+        case let .install(id, operation):
+            guard let model = library() else {
+                return NativeInstallResponse(disposition: .refused, refusal: .modelUnavailable)
+            }
+            do { return try model.requestOwnedInstall(vmID: id, operation) }
+            catch let refusal as NativeInstallRefusal { return NativeInstallResponse(disposition: .refused, refusal: refusal) }
+        case let .set(id, digest, setting):
+            return library()?.setPreference(vmID: id, savedDigest: digest, setting) ?? .modelUnavailable
+        }
+    }
+
+    private func start(_ vmID: String, _ operation: UUID, _ app: String) -> NativeRuntimeReply<NativeRuntimeStartObservation> {
+        if let known = starts[vmID], known.id == operation { return .init(observation: observe(known.ticket, known.session)) }
+        // The VM may have been stopped since, so a repeat never starts it again.
+        guard app == appInstanceID, !usedStarts.contains(operation) else { return .init(reason: Self.startReplaced) }
+        guard let model = library() else { return .init(reason: "Open the VM library in BridgeVM, then try again.") }
+        switch model.requestCLIStart(vmID: vmID) {
+        case let .refused(reason): return .init(reason: reason)
+        case let .accepted(ticket, session):
+            starts[vmID] = (operation, ticket, session); usedStarts.insert(operation)
+            return .init(observation: observe(ticket, session))
+        }
+    }
+
+    static let startReplaced = "BridgeVM was reopened or got another start of this VM. Check `bridgevm app status`, then try again."
+
+    private func observe(_ ticket: HvfGUIStartOperation, _ session: HvfEngineSession) -> NativeRuntimeStartObservation {
+        guard let outcome = ticket.outcome else { return .init(phase: .preparing) }
+        guard case let .ownedLaunchAccepted(identity) = outcome else {
+            return .init(phase: .failed, failure: outcome.failureText.map(session.guestText) ?? "The VM is already running.")
+        }
+        let target = NativeRuntimeProcessObservation(identity)
+        let stopped = "Windows stopped before BridgeVM could confirm startup. Try starting it again."
+        guard let controller = session.ownedController, controller.identity == identity else {
+            return .init(phase: .failed, target: target, failure: stopped)
+        }
+        if controller.ready, let helper = controller.firstHelperPID {
+            return .init(phase: .started, target: target, helperPID: helper)
+        }
+        if controller.failure != nil || controller.runnerExit != nil || controller.completion != nil {
+            return .init(phase: .failed, target: target, failure: session.guiStartFailureText ?? stopped)
+        }
+        return .init(phase: .awaitingStartup, target: target)
+    }
+
+    private func stop(_ vmID: String, _ run: NativeRuntimeProcessObservation) -> NativeRuntimeReply<NativeRuntimeStopObservation> {
+        if let known = stops[vmID], NativeRuntimeProcessObservation(known.target) == run {
+            return .init(observation: .init(known.observation))
+        }
+        let refused: NativeRuntimeStopRefused
+        if let model = library() {
+            switch model.requestOwnedRuntimeStop(vmID: vmID, run: run) {
+            case let .accepted(ticket)?, let .existing(ticket)?:
+                stops[vmID] = ticket
+                return .init(observation: .init(ticket.observation))
+            case .refused(.operationConflict)?: refused = .stopInProgress
+            case .refused(.supervisionUnavailable)?: refused = .unsupportedRuntime
+            case .refused?: refused = .notOwned
+            case nil: refused = .targetUnavailable
+            }
+        } else { refused = .modelUnavailable }
+        return .init(reason: refused.reason)
+    }
+
+    /// One request on the run's own input channel. Only the probe's later BVPAUSE record confirms the change.
+    private func pause(_ vmID: String, _ run: NativeRuntimeProcessObservation, _ change: NativeRuntimeCall.Pause,
+                       admit: @escaping () throws -> Void) throws -> NativeRuntimeReply<Bool> {
+        guard let model = library() else { return .init(reason: NativeRuntimeStopRefused.modelUnavailable.reason) }
+        guard let session = model.runningSession(vmID: vmID, run: run), session.lastOwnedExit?.identity != session.ownedProcessIdentity,
+              session.process?.isRunning == true else { return .init(reason: NativeRuntimeStopRefused.notOwned.reason) }
+        guard session.pauseAvailable, session.ownedController?.operation == nil,
+              session.ownedController.map({ $0.liveHelperGeneration != nil }) != false else {
+            return .init(reason: "Wait until the VM is running in BridgeVM, then try again.")
+        }
+        let outcome = switch change {
+        case .pause: session.requestPause(admit: admit)
+        case .suspend: session.requestSuspend(admit: admit)
+        case .resume: session.requestResume(admit: admit)
+        }
+        return .init(observation: outcome.message == nil, reason: outcome.message)
+    }
+}
+
+extension LibraryModel {
+    /// The VM's session that owns this run now.
+    func runningSession(vmID: String, run: NativeRuntimeProcessObservation) -> HvfEngineSession? {
+        runtimeRecords(slug: vmID).map(\.session).first {
+            $0.ownedProcessIdentity.map(NativeRuntimeProcessObservation.init) == run
+        }
+    }
+
+    func requestOwnedRuntimeStop(vmID: String, run: NativeRuntimeProcessObservation) -> HvfOwnedStopAdmission? {
+        guard let session = runningSession(vmID: vmID, run: run), let identity = session.ownedProcessIdentity else { return nil }
+        return session.requestOwnedStop(target: identity, operationID: UUID())
+    }
+}
+
+/// A CLI start is the library's own Start: the GUI start ticket and its session, or the refusal sentence.
+@MainActor
+enum NativeRuntimeStartAdmission {
+    case accepted(HvfGUIStartOperation, HvfEngineSession)
+    case refused(String)
+}

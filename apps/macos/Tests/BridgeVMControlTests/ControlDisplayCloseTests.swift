@@ -55,7 +55,7 @@ final class ControlDisplayCloseTests: XCTestCase {
         let token = f.controller.identity.token
         f.controller.onChange = { [weak session] in session?.ownedRuntimeChanged(token: token) }
         try FileManager.default.createDirectory(atPath: f.base.config.evidenceDir, withIntermediateDirectories: true)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         session.connectionState = .booting
         XCTAssertEqual(plan(session, .shutdown), .apply(.shutdown))
 

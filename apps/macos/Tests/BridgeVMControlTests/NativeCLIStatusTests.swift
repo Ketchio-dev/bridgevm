@@ -72,7 +72,7 @@ final class NativeCLIStatusTests: XCTestCase {
 
         """)
         let json = String(decoding: try JSONEncoder().encode(observed), as: UTF8.self)
-        for value in [token, "\"processID\":123", "attached-observation", NativeRuntimeCodec.scope] {
+        for value in [token, "\"processID\":123", "attached-observation", NativeRuntimeResponse.scope] {
             XCTAssertTrue(json.contains(value), value)
         }
         XCTAssertEqual(status([]).text, "VM status: vm\nNo saved VM has this ID.\nBridgeVM isn’t running this VM.\n")

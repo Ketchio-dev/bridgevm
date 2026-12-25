@@ -22,7 +22,7 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
             XCTAssertEqual(value.ownedProcess?.token, identity.token.uuidString)
             XCTAssertEqual(value.ownedProcess?.processID, identity.processID)
             XCTAssertNil(value.lastOwnedExit); XCTAssertEqual(value.graphicsMode, .basic3DOff)
-            XCTAssertFalse(String(decoding: try NativeRuntimeCodec.encode(value), as: UTF8.self).contains("private-fixture-host"))
+            XCTAssertFalse(String(decoding: try NativeRuntimeSocket.encode(value), as: UTF8.self).contains("private-fixture-host"))
         }
         XCTAssertEqual(f.effects, effects)
         XCTAssertEqual(f.session.events, events)
@@ -41,7 +41,7 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         func check(_ state: String, _ started: Bool) throws {
             let value = try f.status()
             XCTAssertEqual(value.connectionState, state)
-            let data = try NativeRuntimeCodec.encode(value)
+            let data = try NativeRuntimeSocket.encode(value)
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             XCTAssertEqual(json["guestServiceStarted"] as? Bool, started)
         }
@@ -63,14 +63,8 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         defer { f.clean() }
         let root = f.library.rootURL, id = f.config.slug
         XCTAssertTrue(VMLibrary.save(f.config, rootURL: root))
-        let library = try NativeRuntimeLibraryHandle.open(rootURL: root, create: false)
-        let owner = try NativeRuntimeOwner(library: library)
+        let owner = try NativeRuntimeControlTestSupport.owner(f.library)
         defer { owner.close() }
-        let appID = UUID().uuidString
-        try owner.start { [model = f.library] request in
-            try await NativeRuntimeAppObservation.response(request, library: library.identity,
-                appInstanceID: appID, retainedModel: model)
-        }
         f.start()
         XCTAssertEqual(f.session.requestPause(), .requested)
         XCTAssertEqual(try f.status().cliLines.first, "State: Paused", "Input is held while pausing")
@@ -113,42 +107,37 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         let f = try HvfRuntimeStatusOwnedFixture()
         defer { f.clean() }
         let identity = f.start()
-        f.run.controller.receive(.message(try f.run.event("ready", sequence: 1)))
-        f.run.controller.receive(.message(try f.run.event("helper-started", sequence: 2)))
-        let app = UUID().uuidString, token = identity.token.uuidString, pid = identity.processID
+        f.run.controller.receive(.ready)
+        f.run.controller.receive(.helperStarted(pid: 1235, generation: 0))
         let input = f.session.config.runLogURL.deletingLastPathComponent().appendingPathComponent("input.ctl")
         let initial = try? Data(contentsOf: input)
-        let library = NativeRuntimeControlTestSupport.library
         var currentOwner = true
-        let router = NativeRuntimeAppControlRouter(appInstanceID: app, library: library, validateOwner: {
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {
             if !currentOwner { throw NativeRuntimeError.ownerUnavailable }
-        }, retainedModel: { f.library })
-        func send(_ operation: NativeRuntimeControlRequest.Operation, owner: String = app, run: String = token,
-                  process: Int32 = pid, deadline: Double = NativeRuntimeTransport.now + 1) throws -> NativeRuntimeControlResponse {
-            let target = NativeRuntimeStopTarget(appInstanceID: owner, runToken: run, processID: process)
-            let request = NativeRuntimeControlTestSupport.request(operation, target: target, vmID: f.config.slug)
-            let response = try router.handle(request, context: .init(deadline: deadline))
-            return response
+        }, library: { f.library })
+        func refused(_ change: NativeRuntimeCall.Pause, run: NativeRuntimeProcessObservation? = nil,
+                     expires: Double = .infinity) throws -> Bool {
+            let reply = try handlers.answer(.pause(vmID: f.config.slug, run: run ?? .init(identity), change), expires: expires)
+            return (reply as? NativeRuntimeReply<Bool>)?.reason != nil
         }
-        XCTAssertEqual(try send(.pause, owner: UUID().uuidString).refusal, .ownerChanged)
-        XCTAssertEqual(try send(.pause, run: UUID().uuidString).refusal, .refused)
-        XCTAssertEqual(try send(.pause, process: pid + 1).refusal, .refused)
-        XCTAssertThrowsError(try send(.pause, deadline: 0))
+        XCTAssertTrue(try refused(.pause, run: .init(token: UUID().uuidString, processID: identity.processID)))
+        XCTAssertTrue(try refused(.pause, run: .init(token: identity.token.uuidString, processID: identity.processID + 1)))
+        XCTAssertThrowsError(try refused(.pause, expires: 0))
         currentOwner = false
-        XCTAssertThrowsError(try send(.pause))
+        XCTAssertThrowsError(try refused(.pause))
         currentOwner = true
         f.session.handle(.unknown("BVPAUSE paused"))
         let lock = try FileHandle(forWritingTo: input)
         XCTAssertEqual(flock(lock.fileDescriptor, LOCK_EX | LOCK_NB), 0)
         // A stuck reader must not stall the main actor and let an expired command run later.
         DispatchQueue.global().asyncAfter(deadline: .now() + 1) { try? lock.close() }
-        XCTAssertEqual(try send(.resume).refusal, .refused)
+        XCTAssertTrue(try refused(.resume))
         try lock.close()
         f.session.connectionState = .stopping
-        XCTAssertEqual(try send(.resume).refusal, .refused)
+        XCTAssertTrue(try refused(.resume))
         f.session.connectionState = .booting
         try f.exitChild(confirmed: false) // Process exited but the owning timer has not polled yet.
-        XCTAssertEqual(try send(.resume).refusal, .refused)
+        XCTAssertTrue(try refused(.resume))
         XCTAssertEqual(try? Data(contentsOf: input), initial)
         f.session.poll()
     }
@@ -290,9 +279,9 @@ private final class HvfRuntimeStatusOwnedFixture {
     /// The runner, its cleanup `confirmed`, exits; the session has not polled yet. Synchronous, so its timer can't.
     func exitChild(confirmed: Bool = true) throws {
         if confirmed {
-            run.controller.receive(.message(try run.event("ready", sequence: 1)))
-            run.controller.receive(.message(try run.event("complete-not-admitted", sequence: 2, success: true)))
-            run.controller.receive(.eof)
+            run.controller.receive(.ready)
+            run.controller.receive(.complete(failure: nil))
+            run.controller.outputDidEnd()
         }
         try run.gate.fileHandleForWriting.close()
         run.process.waitUntilExit()

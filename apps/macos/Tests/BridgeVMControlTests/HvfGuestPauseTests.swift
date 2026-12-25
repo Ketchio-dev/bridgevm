@@ -32,23 +32,18 @@ final class HvfGuestPauseTests: XCTestCase {
         session.beginOwnedInputBoot()
         let model = LibraryModel(rootURL: f.base.root, migrateLegacy: false,
             runtimeSessionFactory: { _ in session }, startsModelsAutomatically: false)
-        let library = NativeRuntimeControlTestSupport.library
         let config = VMConfig(id: "work", name: "work", displayName: "Work", backendKind: "hvf-engine",
             bootMode: "windows-hvf", bundlePath: f.base.root.appendingPathComponent("work").path,
             runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
             guestName: "work", displayWidth: 1280, displayHeight: 720, installPending: false)
         XCTAssertTrue(model.hvfRuntimeSessions.session(for: config, libraryRoot: f.base.root) === session)
-        let identity = f.controller.identity
-        let target = NativeRuntimeStopTarget(appInstanceID: UUID().uuidString,
-            runToken: identity.token.uuidString, processID: identity.processID)
-        let router = NativeRuntimeAppControlRouter(appInstanceID: target.appInstanceID, library: library,
-            validateOwner: {}, retainedModel: { model })
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
-        f.controller.receive(.message(try f.event("helper-started", sequence: 2)))
-        f.controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { model })
+        f.controller.receive(.ready)
+        f.controller.receive(.helperStarted(pid: 1235, generation: 0))
+        f.controller.receive(.helperReaped)
         XCTAssertTrue(f.process.isRunning)
-        let request = NativeRuntimeControlTestSupport.request(.pause, target: target, vmID: config.slug)
-        XCTAssertEqual(try router.handle(request, context: .init(deadline: NativeRuntimeTransport.now + 1)).refusal, .refused)
+        let reply = try handlers.answer(.pause(vmID: config.slug, run: .init(f.controller.identity), .pause), expires: .infinity)
+        XCTAssertNotNil((reply as? NativeRuntimeReply<Bool>)?.reason)
         XCTAssertEqual(try input(f), "")
     }
 
@@ -256,7 +251,7 @@ final class HvfGuestPauseTests: XCTestCase {
     func testStopWhilePausedResumesTheGuestFirst() throws {
         let f = try Owned(); defer { f.clean() }
         let session = bind(f)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         session.beginOwnedInputBoot()
         session.connectionState = .booting
         XCTAssertEqual(session.requestPause(), .requested)

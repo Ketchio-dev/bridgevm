@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class HvfFramebufferSeqlockRetryTests: XCTestCase {
     func testOddSequenceThatCompletesWithinTheTickIsTakenThisTick() throws {
-        try withView(sequence: 3) { view, path, made in
+        try withView(sequence: 3) { view, path in
             var pauses = 0
             view.frameSource.frameReader.clock = { 0 }
             view.frameSource.frameReader.pause = { writing, _ in
@@ -22,22 +22,19 @@ final class HvfFramebufferSeqlockRetryTests: XCTestCase {
                     XCTFail("the writer could not finish its frame: \(error)")
                 }
             }
-            view.refreshFrame(at: 0)
+            XCTAssertEqual(view.refreshFrame(at: 0), .presented(sequence: 4, previous: .max, published: 0),
+                           "the frame is taken in the tick that found the writer mid-frame")
             XCTAssertEqual(pauses, 1)
-            XCTAssertEqual(made(), 1, "the frame is taken in the tick that found the writer mid-frame")
-            let contents = try XCTUnwrap(view.layer?.contents)
-            XCTAssertEqual(CFGetTypeID(contents as CFTypeRef), CGImage.typeID)
-            let image = contents as! CGImage
-            XCTAssertEqual(try XCTUnwrap(image.dataProvider?.data) as Data, Data([0xcc, 0xbb, 0xaa, 0xff]))
+            XCTAssertEqual(try HvfFramebufferAvailabilityFixture.pixels(view), Data([0xcc, 0xbb, 0xaa, 0xff]))
             XCTAssertEqual(view.accessibilityValue() as? String, "1 by 1 pixels")
-            view.refreshFrame(at: 1)
-            XCTAssertEqual([pauses, made()], [1, 1], "the same sequence is not taken twice")
+            XCTAssertEqual(view.refreshFrame(at: 1), .repeated, "the same sequence is not taken twice")
+            XCTAssertEqual(pauses, 1)
         }
     }
 
     func testMismatchRetriesWithinBudgetThenGivesUp() throws {
         // Every copy sees the writer publish again: two retries, then the tick gives up.
-        try withView(sequence: 2) { view, _, made in
+        try withView(sequence: 2) { view, _ in
             let script: [UInt64] = [2, 4, 4, 6, 6, 8, 8, 8]
             var loads = 0, pauses = 0
             view.frameSource.frameReader.clock = { 0 }
@@ -46,16 +43,17 @@ final class HvfFramebufferSeqlockRetryTests: XCTestCase {
                 return script[min(loads, script.count) - 1]
             }
             view.frameSource.frameReader.pause = { _, _ in pauses += 1 }
-            view.refreshFrame(at: 0)
-            XCTAssertEqual([loads, pauses, made()], [6, 2, 0])
+            XCTAssertEqual(view.refreshFrame(at: 0), .busy)
+            XCTAssertEqual([loads, pauses], [6, 2])
             XCTAssertNil(view.layer?.contents)
             XCTAssertEqual(view.accessibilityValue() as? String, "Waiting for Windows to show a picture")
-            view.refreshFrame(at: 1)
-            XCTAssertEqual([loads, pauses, made()], [8, 2, 1], "the next tick takes the settled frame")
+            XCTAssertEqual(view.refreshFrame(at: 1), .presented(sequence: 8, previous: .max, published: 0),
+                           "the next tick takes the settled frame")
+            XCTAssertEqual([loads, pauses], [8, 2])
             XCTAssertEqual(view.accessibilityValue() as? String, "1 by 1 pixels")
         }
         // Once 0.5 ms have passed since the tick's first read, it does not retry.
-        try withView(sequence: 2) { view, _, made in
+        try withView(sequence: 2) { view, _ in
             let script: [UInt64] = [2, 4], times: [UInt64] = [0, 500_000]
             var loads = 0, reads = 0, pauses = 0
             view.frameSource.frameReader.clock = {
@@ -67,22 +65,14 @@ final class HvfFramebufferSeqlockRetryTests: XCTestCase {
                 return script[min(loads, script.count) - 1]
             }
             view.frameSource.frameReader.pause = { _, _ in pauses += 1 }
-            view.refreshFrame(at: 0)
-            XCTAssertEqual([loads, pauses, made()], [2, 0, 0])
+            XCTAssertEqual(view.refreshFrame(at: 0), .busy)
+            XCTAssertEqual([loads, pauses], [2, 0])
             XCTAssertNil(view.layer?.contents)
         }
     }
 
-    /// A 1x1 BVFB file at `sequence` and a view over it whose image factory counts frames made.
-    private func withView(sequence: UInt64,
-                          _ body: (FBLayerView, URL, () -> Int) throws -> Void) throws {
-        var made = 0
-        let defaults = HvfFramebufferImageFactory()
-        var factory = defaults
-        factory.provider = { buffer, count in
-            made += 1
-            return defaults.provider(buffer, count)
-        }
+    /// A 1x1 BVFB file at `sequence` and a view over it.
+    private func withView(sequence: UInt64, _ body: (FBLayerView, URL) throws -> Void) throws {
         let root = LibraryDeletionTestDirectory.temporary.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -97,11 +87,9 @@ final class HvfFramebufferSeqlockRetryTests: XCTestCase {
             shareGuestDir: nil, virtioNet: false, virtioGpu3d: false, nvmeBufferedIO: true,
             ctlFilePath: root.appendingPathComponent("agent.ctl").path)
         let session = HvfEngineSession(config: config, repoRoot: root) { _ in false }
-        session.frameSource.imageFactory = factory
         let view = FBLayerView(session: session)
-        view.frameSource.surfaces = nil // the CGImage path, whose factory counts frames
         defer { view.teardown() }
-        try body(view, path) { made }
+        try body(view, path)
         withExtendedLifetime(session) {}
     }
 

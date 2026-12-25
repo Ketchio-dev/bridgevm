@@ -33,11 +33,11 @@ extension HvfEngineSession {
 
 extension LibraryModel {
     /// On the owner's main actor, with the same session, save and UI rebind as Settings.
-    func setPreference(_ request: NativeRuntimeSettingsRequest) -> NativeRuntimeSettingsResponse.Outcome {
+    func setPreference(vmID: String, savedDigest: String, _ setting: NativeRuntimeSetting) -> NativeRuntimeSettingOutcome {
         // The model is published before this launch's automatic starts run; a save must not join that pass.
         guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }
-        guard let saved = vms.first(where: { $0.slug == request.vmID }),
-              (try? NativeRuntimeConfigurationIdentity.digest(config: saved)) == request.savedDigest,
+        guard let saved = vms.first(where: { $0.slug == vmID }),
+              (try? NativeRuntimeConfigurationIdentity.digest(config: saved)) == savedDigest,
               VMLibrary.isCurrentRegistration(saved, rootURL: rootURL),
               !VMRelocationJournal.isPending(saved, rootURL: rootURL) else { return .configurationChanged }
         guard saved.engineKind == .hvfEngine, saved.installPending != true else { return .unsupportedTarget }
@@ -45,7 +45,7 @@ extension LibraryModel {
         let driverPending = HvfDisplayDriverFlag.pending[saved.slug] ?? saved.waitingDisplayDriver
         // A failed save at stop can still be pending. Saving now would drop that choice or report a false no-op.
         var pending = false
-        switch request.setting {
+        switch setting {
         case let .resources(cpus, memory):
             guard NativeRuntimeSetting.supported(cpuCount: cpus, memoryMiB: memory, keeping: saved)
             else { return .hostResourceLimit }
@@ -70,7 +70,7 @@ extension LibraryModel {
         }) else { return .mediaUnavailable }
         guard !Shell.isDiskHelperRunning(matching: media.disk), !session.processIsRunning(media.disk) else { return .busy }
         var published = false
-        let message = session.apply(request.setting) { data, url in
+        let message = session.apply(setting) { data, url in
             let outcome = VMRegistrationWriter.commit(data, to: url)
             if case .notPublished = outcome {} else { published = true }
             return outcome

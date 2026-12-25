@@ -14,8 +14,7 @@ final class NativeCLIStopTargetTests: XCTestCase {
             acceptedConfigurationDigest: nil, configurationMatch: .unknown,
             ownedProcess: nil, lastOwnedExit: exit, graphicsMode: .unverified)
         func response(_ sessions: [NativeRuntimeSessionObservation]) -> NativeRuntimeResponse {
-            .init(schema: NativeRuntimeCodec.responseSchema, requestID: UUID().uuidString, library: Fixture.library,
-                  vmID: "vm", appInstanceID: Fixture.app, observedAt: 1, scope: NativeRuntimeCodec.scope, sessions: sessions)
+            .init(appInstanceID: Fixture.app, observedAt: 1, sessions: sessions)
         }
         XCTAssertEqual(try NativeCLIRuntimeStop.selectTarget(response([historic])), Fixture.target)
         for sessions in [[attached], [historic, attached], [attached, historic]] {

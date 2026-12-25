@@ -1,9 +1,9 @@
 import Foundation
 
-/// Request acceptance only. Never retry on a lost reply or wait on the stop ledger.
+/// Request acceptance only. Never retry on a lost reply.
 struct NativeCLIRuntimePause: Encodable {
     let schema = "bridgevm.app-pause.v1"
-    let scope = NativeRuntimeControlCodec.scope
+    let scope = "app-owned-runtime-control"
     let vmID: String
     let operation: String
     let target: NativeRuntimeStopTarget?
@@ -11,7 +11,7 @@ struct NativeCLIRuntimePause: Encodable {
     let requested: Bool?
     let unavailableReason: String?
 
-    static func run(rootURL: URL, id: String, operation: NativeRuntimeControlRequest.Operation) -> Self {
+    static func run(rootURL: URL, id: String, operation: NativeRuntimeCall.Pause) -> Self {
         var target: NativeRuntimeStopTarget?
         func result(requested: Bool?, reason: String? = nil) -> Self {
             Self(vmID: id, operation: operation.rawValue, target: target,
@@ -32,13 +32,9 @@ struct NativeCLIRuntimePause: Encodable {
             }
             let run = NativeRuntimeStopTarget(appInstanceID: status.appInstanceID, runToken: process.token, processID: process.processID)
             target = run
-            let response = try NativeRuntimeClient.query(rootURL: rootURL, request: NativeRuntimeControlRequest(
-                schema: NativeRuntimeControlCodec.requestSchema, operation: operation, requestID: UUID().uuidString,
-                library: cli.library.identity, vmID: id, operationID: UUID().uuidString, target: run))
-            if let refusal = response.refusal {
-                return result(requested: false, reason: response.reason ?? refusal.rawValue)
-            }
-            return result(requested: true)
+            let reply = try NativeRuntimeClient.query(library: cli.library, .pause(vmID: id, run: process, operation),
+                                                      as: NativeRuntimeReply<Bool>.self)
+            return result(requested: reply.observation == true, reason: reply.reason)
         } catch {
             return result(requested: target == nil ? false : nil,
                           reason: NativeCLITarget.reason(error))
@@ -50,9 +46,6 @@ struct NativeCLIRuntimePause: Encodable {
             return "BridgeVM couldn’t confirm the request. Check the VM in BridgeVM before trying again.\n"
         }
         if let unavailableReason {
-            if unavailableReason == "refused" || unavailableReason == "operationUnknown" {
-                return "BridgeVM refused the \(operation) request. Check the VM in BridgeVM.\n"
-            }
             return NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: operation) + "\n"
         }
         return "\(operation.capitalized) requested for \(NativeCLITextValue.escaped(vmID)).\n"
