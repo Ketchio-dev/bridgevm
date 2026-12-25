@@ -225,6 +225,11 @@ final class HvfLinuxGuestTests: XCTestCase {
 
         for event in BvAgentEvent.parse(lines: ["BVAGENT CMD BVQGA \(lines[0][2]) exit=0", "| ", "BVAGENT END BVQGA \(lines[0][2])"]) { session.handle(event) }
         XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 2 files, \(size)…")
+        for (copied, shown) in [(3, 3), (10_240, 7)] { // The tar file is larger than what was dropped.
+            for event in BvAgentEvent.parse(lines: ["BVQGA progress \(lines[1][2]) bytes=\(copied)"]) { session.handle(event) }
+            XCTAssertEqual(session.fileDrops.notice?.text,
+                "Copying to Linux · 2 files · \(ByteCountFormatter.string(fromByteCount: Int64(shown), countStyle: .file)) / \(size)")
+        }
         for event in BvAgentEvent.parse(lines: ["BVAGENT CMD BVQGA \(lines[2][2]) exit=0"]
             + printed.components(separatedBy: "\n").map { "| " + $0 } + ["BVAGENT END BVQGA \(lines[2][2])"]) { session.handle(event) }
         XCTAssertEqual(session.fileDrops.notice, .init(text: "Copied to the Linux desktop (2 files, \(size)).", failed: false))

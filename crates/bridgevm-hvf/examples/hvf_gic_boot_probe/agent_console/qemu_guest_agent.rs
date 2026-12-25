@@ -13,7 +13,7 @@
 //! - `BVQGA put <id> <seconds> <base64 Mac file> <base64 Linux path>` and
 //!   `BVQGA get <id> <seconds> <base64 Linux path> <base64 new Mac file>` copy
 //!   one file to a new path (qemu_guest_copy.rs): `BVQGA done <id> bytes=<n>`
-//!   or `BVQGA failed <id>: <reason>`.
+//!   or `BVQGA failed <id>: <reason>`, and `BVQGA progress <id> bytes=<n>` until then.
 //! - `BVQGA shutdown` asks Linux to power off, if the agent can be asked soon.
 //!
 //! Linux has no other source for its clock after a suspend, a pause or a Mac
@@ -32,6 +32,7 @@ const REPLY_WAIT: Duration = Duration::from_secs(5);
 /// Linux must not power off long after the user asked.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(10);
 const EXEC_POLL: Duration = Duration::from_millis(250);
+const COPY_PROGRESS: Duration = Duration::from_millis(500);
 /// The agent keeps 16 MiB each of stdout and stderr, sent as base64.
 const MAX_REPLY_BYTES: usize = 48 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
@@ -78,6 +79,7 @@ pub struct QemuGuestAgent {
     waiting: VecDeque<Job>,
     open_files: Vec<i64>,
     next_poll: Option<Instant>,
+    next_progress: Option<Instant>,
     /// Asked for, until then.
     shutdown: Option<Instant>,
     clock: HostClock,
@@ -115,6 +117,7 @@ impl QemuGuestAgent {
             waiting: VecDeque::new(),
             open_files: Vec::new(),
             next_poll: None,
+            next_progress: None,
             shutdown: None,
             clock: HostClock::from_env(),
             set_clock: resumed,
@@ -354,6 +357,12 @@ impl HostService for QemuGuestAgent {
     fn advance(&mut self, now: Instant, send: &mut dyn FnMut(&[u8])) {
         for line in std::mem::take(&mut self.lines) {
             self.handle_reply(&line);
+        }
+        if let Some(Job { id, work: Work::Copy(copy), .. }) = &self.job {
+            if copy.bytes > 0 && self.next_progress.is_none_or(|at| now >= at) {
+                println!("BVQGA progress {id} bytes={}", copy.bytes);
+                self.next_progress = Some(now + COPY_PROGRESS);
+            }
         }
         self.clock.tick(SystemTime::now(), Instant::now(), Duration::ZERO);
         self.set_clock |= std::mem::take(&mut self.clock.pending_gap_ms) > 0;

@@ -147,7 +147,12 @@ fn discard_rollback(directory: Option<&Path>, suspend_state: Option<&Path>) {
     if suspend_state.is_some_and(Path::exists) {
         return;
     }
-    for name in ["disk.raw", "vars.fd", "vars.fd.share-sync", "vars.fd.share-sync-puts"] {
+    for name in [
+        "disk.raw",
+        "vars.fd",
+        "vars.fd.share-sync",
+        "vars.fd.share-sync-puts",
+    ] {
         let _ = std::fs::remove_file(directory.join(name));
     }
     let _ = std::fs::remove_dir(directory);
@@ -168,7 +173,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("bridgevm-rollback-{}", std::process::id()));
         let (directory, state) = (root.join("rollback"), root.join("suspend.state"));
         std::fs::create_dir_all(&directory).unwrap();
-        for name in ["disk.raw", "vars.fd", "vars.fd.share-sync", "vars.fd.share-sync-puts"] {
+        for name in [
+            "disk.raw",
+            "vars.fd",
+            "vars.fd.share-sync",
+            "vars.fd.share-sync-puts",
+        ] {
             std::fs::write(directory.join(name), b"copy").unwrap();
         }
         std::fs::write(&state, b"state").unwrap();

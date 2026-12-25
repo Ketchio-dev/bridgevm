@@ -73,7 +73,6 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     /// VM library even when an ID contains separators or traversal components.
     var slug: String { VMConfig.slugify(id ?? name) }
     var engineKind: BackendKind { BackendKind(savedKind: backendKind) }
-    var engineShortLabel: String { engineKind.shortLabel }
     var engineDetailLabel: String { engineKind.detailLabel }
 
     static func slugify(_ s: String) -> String {
@@ -337,7 +336,6 @@ protocol VMBackend: AnyObject {
     func isRunning() -> Bool
     /// Whether the disk helper (a snapshot or export, maybe from the CLI) is using the disk.
     func diskHelperIsRunning() -> Bool
-    func resources() -> (memMiB: Int, cpu: Int)
 }
 
 extension VMBackend {
@@ -352,5 +350,4 @@ final class UnsupportedEngineBackend: VMBackend {
     init(_ config: VMConfig) { self.config = config }
 
     func isRunning() -> Bool { false }
-    func resources() -> (memMiB: Int, cpu: Int) { (config.memMiB ?? 0, config.cpuCount ?? 0) }
 }

@@ -17,7 +17,6 @@ struct LibraryVMContextMenu: View {
         if menuBar == nil {
             // The VM's dashboard opens its Settings sheet once it shows this VM.
             Button("Settings…", systemImage: "gearshape") {
-                library.proMode = false
                 library.selectedID = config.slug
                 presentation?.wrappedValue.settingsRequest = config.slug
             }
@@ -66,7 +65,7 @@ struct LibraryVMContextMenu: View {
 
     /// Checks the VM process and reads the library again: messages tell users to choose Refresh Library.
     func refresh() {
-        library.model(for: config).refresh()
+        library.model(for: config).refreshStatus()
         library.reload()
     }
 

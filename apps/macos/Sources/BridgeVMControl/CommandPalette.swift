@@ -28,7 +28,6 @@ struct CommandPaletteView: View {
         // The selected VM's commands (Start, Open Display, Shut Down) leave a compact library list too, as Go to does.
         var c = library.selectedPaletteCommands { showDashboard(); dismiss() }
         c.append(.init(id: "create", title: "New VM", subtitle: "Install Windows, import a disk or try Linux", systemImage: "plus", action: createAction))
-        c.append(.init(id: "pro-mode", title: library.proMode ? "Stop Comparing VMs" : "Compare VMs", subtitle: library.proMode ? "Return to the standard library" : "Compare VM configurations in a table", systemImage: "tablecells") { library.proMode.toggle(); dismiss() })
         c.append(.init(id: "reload-library", title: "Refresh Library", subtitle: "Read saved VMs from disk again",
                        systemImage: "arrow.clockwise") {
             library.reload()
@@ -39,7 +38,6 @@ struct CommandPaletteView: View {
             let subtitle = named[vm.name]?.count == 1 ? "Select this VM" : "Select this VM · \(vm.slug)"
             c.append(.init(id: "navigate.\(vm.slug)", title: "Go to \(vm.name)", subtitle: subtitle, systemImage: "desktopcomputer") {
                 library.selectedID = vm.slug
-                library.proMode = false
                 showDashboard()
                 dismiss()
             })

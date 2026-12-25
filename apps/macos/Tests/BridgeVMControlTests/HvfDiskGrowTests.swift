@@ -298,7 +298,6 @@ final class HvfDiskGrowTests: XCTestCase {
             echo "$@" >> "$0.args"
             [ -e "$0.in-use" ] && { echo 'grow: media is in use by a running VM' >&2; exit 3; }
             [ -e "$0.fails" ] && { echo 'grow: Permission denied (os error 13)' >&2; exit 1; }
-            [ "$1" = size ] && { printf 'disk_bytes 68719476736\\nvars_bytes 16\\n'; exit 0; }
             echo "disk_bytes $4"
             """
         XCTAssertTrue(FileManager.default.createFile(atPath: helper.path, contents: Data(script.utf8)))
@@ -315,11 +314,16 @@ final class HvfDiskGrowTests: XCTestCase {
         let marker = bundle.appendingPathComponent("metadata/disk-grown")
         XCTAssertEqual(plan.grownFlag, marker)
 
-        XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 64 * gib)
+        XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 512)
+        // A restored snapshot's disk is the one in use, whatever size the original has.
+        let current = disk.deletingLastPathComponent().appendingPathComponent(".bridgevm-pair-0/current")
+        try FileManager.default.createDirectory(at: current, withIntermediateDirectories: true)
+        try Data(count: 1024).write(to: current.appendingPathComponent("disk.raw"))
+        XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 1024)
         XCTAssertEqual(try HvfDiskGrow.grow(plan, to: 72 * gib), 72 * gib)
         XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "0\n", "no failed report yet")
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: helper.path + ".args"), encoding: .utf8),
-                       "size \(disk.path) \(vars.path)\ngrow \(disk.path) \(vars.path) \(72 * gib)\n")
+                       "grow \(disk.path) \(vars.path) \(72 * gib)\n")
 
         try FileManager.default.removeItem(at: marker)
         XCTAssertTrue(FileManager.default.createFile(atPath: helper.path + ".in-use", contents: nil))

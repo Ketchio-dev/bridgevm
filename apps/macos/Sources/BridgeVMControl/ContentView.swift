@@ -10,15 +10,10 @@ struct ContentView: View {
     @State private var libraryQuery = ""
     @State private var showingCompactList = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    private var allowsVMComparison: Bool {
-        library.selectedID != LibraryModel.firstRunImportSelectionID && library.selectedRetainedControl == nil
-    }
 
     var body: some View {
         GeometryReader { geometry in
-            if library.proMode && allowsVMComparison {
-                FleetTableView(library: library) { showingCompactList = false }
-            } else if geometry.size.width < 850 {
+            if geometry.size.width < 850 {
                 CompactLibraryNavigation(library: library, query: $libraryQuery, showingList: $showingCompactList)
             } else {
                 let wide = geometry.size.width >= 1100
@@ -73,15 +68,6 @@ struct ContentView: View {
         }
         .modifier(LibraryOperationAlerts(library: library))
         .toolbar {
-            if allowsVMComparison && !library.proMode && library.vms.count > 1 {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { library.proMode = true } label: {
-                        Label("Compare VMs", systemImage: "tablecells")
-                    }
-                    .help("Compare VM configurations")
-                    .accessibilityIdentifier("bridgevm.library.toolbar.compare")
-                }
-            }
             ToolbarItem(placement: .primaryAction) {
                 Button { presentation.sheet = .palette } label: {
                     Label("Command Palette", systemImage: "magnifyingglass")

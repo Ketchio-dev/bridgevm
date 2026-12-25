@@ -4,7 +4,6 @@ import XCTest
 private final class PaletteEffectBackend: VMBackend {
     var calls = 0
     func isRunning() -> Bool { calls += 1; return false }
-    func resources() -> (memMiB: Int, cpu: Int) { calls += 1; return (4096, 2) }
 }
 
 @MainActor
@@ -82,12 +81,10 @@ final class HvfRuntimePaletteTests: XCTestCase {
         XCTAssertEqual(command.subtitle, "View startup, shutdown and installation controls")
         XCTAssertEqual(command.systemImage, "desktopcomputer")
         library.selectedID = "a-different-selection"
-        library.proMode = true
 
         command.action()
 
         XCTAssertEqual(library.selectedID, slug, "Navigation restores the selection captured when the command was built")
-        XCTAssertFalse(library.proMode)
         XCTAssertEqual(dismissals, 1)
         XCTAssertEqual(fixture.creations, before)
         XCTAssertEqual(fixture.backend.calls, 0)

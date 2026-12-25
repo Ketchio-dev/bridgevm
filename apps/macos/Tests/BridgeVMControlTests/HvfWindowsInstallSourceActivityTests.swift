@@ -8,12 +8,10 @@ final class HvfWindowsInstallSourceActivityTests: XCTestCase {
         session.stage = .preparingSource
         session.appendLog("[build-src] copying ISO tree (only what starts Windows PE)")
         XCTAssertEqual(session.sourceActivity, "Copying setup files from the ISO…")
-        session.appendLog("[build-src] splitting install.wim -> install.swm/install*.swm (<3800MB each)")
+        session.appendLog("[build-src] copying install.wim")
         for index in 0...400 { session.appendLog("WIM output \(index)") }
         XCTAssertEqual(session.logLines.count, 400)
-        XCTAssertEqual(session.sourceActivity, "Splitting the Windows installation image…")
-        session.appendLog("[build-src] verifying payload + boot files")
-        XCTAssertEqual(session.sourceActivity, "Verifying installation files…")
+        XCTAssertEqual(session.sourceActivity, "Copying Windows from the ISO…")
 
         session.start()
         session.appendLog("[build-src] copying ISO tree (only what starts Windows PE)")

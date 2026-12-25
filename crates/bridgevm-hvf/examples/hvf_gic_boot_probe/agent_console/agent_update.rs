@@ -4,7 +4,7 @@
 //! The agent reports an ID over its own files in READY (`agent=<16 hex>`,
 //! bvagent.ps1 `Get-BvAgentId`); the probe computes the same ID over the app's
 //! copy. An agent without the field, or with another ID, gets the app's files,
-//! one attempt per app session (the marker file in the VM bundle):
+//! one attempt per app session (the marker file in the VM bundle; one cut short before the Arm does not count):
 //! 1. Prepare: lock `C:\Program Files\BridgeVM\Agent` to SYSTEM and
 //!    Administrators (the display driver's descriptor) and empty `<id>.new`.
 //! 2. PUTBEG/PUTCHUNK/PUTEND every file into `<id>.new`.
@@ -309,9 +309,10 @@ impl AgentUpdate {
         self.marker_field("bundled").as_deref() == Some(self.bundled.id.as_str())
     }
 
-    /// This app session already tried to install this agent.
+    /// This app session already tried to install this agent, and it was not cut short before the Arm.
     pub(super) fn attempted(&self) -> bool {
         self.marker_is_for_bundled()
+            && !matches!(self.marker_field("state").as_deref(), Some("begin" | "stopped"))
             && self.marker_field("session").as_deref() == Some(self.session.as_str())
     }
 
@@ -659,8 +660,13 @@ impl AgentConsoleHarness {
                     };
                 }
             }
+            // Nothing was switched yet: start over once the new agent has settled.
             UpdateStep::Prepare | UpdateStep::Put { .. } => {
-                self.fail_agent_update("agent-restarted", "", now)
+                self.queue.retain(|req| !is_update_req(req));
+                if let Some(update) = self.agent_update.as_mut() {
+                    update.phase = UpdatePhase::Idle;
+                    update.service_since = Some(now);
+                }
             }
         }
     }

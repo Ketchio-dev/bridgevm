@@ -574,6 +574,12 @@ fn a_shutdown_before_the_arm_stops_the_update_and_goes_first() {
     h.queue.clear();
     run(&mut h, &mut guest, t0 + SETTLE);
     assert!(guest.verbs.is_empty(), "{:?}", guest.verbs);
+    // The next start of the VM updates, in the same app session too.
+    let mut next = resident(&bundle, "session-1");
+    let start = next.start;
+    next.note_agent_ready(OLD_READY, start);
+    run(&mut next, &mut guest, start + SETTLE);
+    assert!(matches!(phase(&next), UpdatePhase::Armed { .. }));
 
     // Mid-transfer: the file on the wire finishes, then nothing more.
     let bundle = Bundle::new("stop-put");
@@ -640,7 +646,7 @@ fn a_put_the_agent_cannot_take_fails_without_an_arm() {
 }
 
 #[test]
-fn an_agent_restart_mid_put_ends_the_attempt() {
+fn an_agent_restart_mid_put_starts_the_update_again() {
     let bundle = Bundle::new("restart");
     let mut h = resident(&bundle, "session-1");
     let t0 = h.start;
@@ -651,8 +657,12 @@ fn an_agent_restart_mid_put_ends_the_attempt() {
     h.service_pump_with_sender(t0 + SETTLE, &mut |_| {});
     assert!(matches!(h.in_flight, Some((ServiceReq::AgentUpdate(UpdateStep::Put { .. }), _))));
     h.handle_service_reply_with_sender(&format!("READY {OLD_READY}"), t0 + SETTLE, &mut |_| {});
-    assert_eq!(phase(&h), UpdatePhase::Done);
-    assert_eq!(bundle.marker_state().as_deref(), Some("failed"));
+    assert_eq!(phase(&h), UpdatePhase::Idle);
+    let mut guest = Guest::default();
+    run(&mut h, &mut guest, t0 + SETTLE);
+    assert!(guest.verbs.is_empty(), "the restarted agent settles first");
+    run(&mut h, &mut guest, t0 + SETTLE * 2);
+    assert!(matches!(phase(&h), UpdatePhase::Armed { .. }));
 }
 
 #[test]

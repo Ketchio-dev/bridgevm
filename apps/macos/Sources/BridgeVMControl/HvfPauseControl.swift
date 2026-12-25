@@ -110,6 +110,7 @@ struct HvfPausedDisplayOverlay: View {
                     }
                 }
             }
+            .environment(\.colorScheme, .dark) // Resume's label stays light on the dimmed screen in an inactive window.
             .contentShape(Rectangle())
             .onTapGesture {}
             .accessibilityElement(children: .contain)

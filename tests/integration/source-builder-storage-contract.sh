@@ -17,7 +17,7 @@ case "$1" in
     mountpoint=""; readonly=0
     while (( $# )); do
       [[ "$1" == -readonly ]] && readonly=1
-      if [[ "$1" == -mountpoint ]]; then mountpoint="$2"; shift; fi
+      if [[ "$1" == -mountpoint || "$1" == -mountroot ]]; then mountpoint="$2"; shift; fi
       shift
     done
     if [[ -n "$mountpoint" ]]; then
@@ -37,8 +37,8 @@ case "$1" in
       : > "$mountpoint/efi/boot/boot${BRIDGEVM_ISO_ARCH:-aa64}.efi"
       printf '/dev/disk-iso\t%s\n' "$mountpoint"
     elif [[ -n "$mountpoint" ]]; then
-      mkdir -p "$mountpoint"
-      printf '/dev/disk-destination\t%s\n' "$mountpoint"
+      mkdir "$mountpoint/WINSETUP" "$mountpoint/WINIMAGE"
+      printf '/dev/disk-destination\n/dev/disk-destinations1\t%s\n/dev/disk-destinations2\t%s\n' "$mountpoint/WINSETUP" "$mountpoint/WINIMAGE"
     else
       printf '/dev/disk-destination\n'
     fi
@@ -61,6 +61,12 @@ cat > "$FAKE/newfs_msdos" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BRIDGEVM_HDIUTIL_LOG.newfs"
 MOCK
+cp "$FAKE/newfs_msdos" "$FAKE/newfs_exfat"
+cat > "$FAKE/cp" <<'MOCK'
+#!/usr/bin/env bash
+[[ -z "${BRIDGEVM_SLOW_COPY:-}" || "$1" != */install.wim ]] || { echo "$PPID $$" > "$BRIDGEVM_SLOW_COPY"; exec sleep 30; }
+exec /bin/cp "$@"
+MOCK
 cat > "$FAKE/mkfile" <<'MOCK'
 #!/usr/bin/env bash
 for argument in "$@"; do output="$argument"; done
@@ -75,8 +81,6 @@ MOCK
 cat > "$FAKE/wimlib-imagex" <<'MOCK'
 #!/usr/bin/env bash
 case "$1" in
-  split) [[ -z "${BRIDGEVM_SLOW_SPLIT:-}" ]] || { echo "$PPID $$" > "$BRIDGEVM_SLOW_SPLIT"; exec sleep 30; }
-         : > "$3" ;;
   update) cat >/dev/null ;;
   dir) printf '%s\n' winpeshl.ini bvinstall.cmd bvdiskpart.txt bv-file-compare.exe ;;
   *) exit 2 ;;
@@ -94,8 +98,8 @@ TMPDIR="$TMP" PATH="$FAKE:/usr/bin:/bin:/usr/sbin:/sbin" \
 }
 build_source hdiutil 0
 build_source hdiutil 0
-# With the default small clusters macOS 27 times out mounting the setup volume.
-grep -q -- '-c 128 .*/dev/disk-destinations1$' "$TMP/hdiutil.log.newfs"
+# A FAT32 volume big enough for install.wim can take macOS 27 more than its 20 seconds to open.
+grep -q -- '-F 16 .*/dev/disk-destinations1$' "$TMP/hdiutil.log.newfs"
 if build_source failed 1; then echo "expected forced ISO attach failure" >&2; exit 1; fi
 # An x64 ISO is refused once mounted, before the destination disk is made or anything is copied.
 if BRIDGEVM_ISO_ARCH=x64 build_source x64 0 2>"$TMP/x64.err"; then echo "expected the x64 ISO refusal" >&2; exit 1; fi
@@ -109,26 +113,26 @@ import json,sys
 commands=[json.loads(line) for line in open(sys.argv[1])]; assert sum(c[0]=="attach" for c in commands)==6; assert sum(c[0]=="detach" for c in commands)==6; assert sum("-readonly" in c for c in commands)==2; assert sum(sys.argv[2] in c for c in commands)==2
 PY
 python3 "$ROOT/tests/integration/source-builder-mount-layout.py" "$TMP"
-# Cancel (SIGTERM to the builder) stops the split it waits on and still detaches both disks.
-BRIDGEVM_SLOW_SPLIT="$TMP/split.pids" build_source cancel 0 & job=$!
-for _ in {1..100}; do [[ -s "$TMP/split.pids" ]] && break; sleep 0.1; done
-read -r builder split < "$TMP/split.pids"
+# Cancel (SIGTERM to the builder) stops the copy it waits on and still detaches both disks.
+BRIDGEVM_SLOW_COPY="$TMP/copy.pids" build_source cancel 0 & job=$!
+for _ in {1..100}; do [[ -s "$TMP/copy.pids" ]] && break; sleep 0.1; done
+read -r builder copy < "$TMP/copy.pids"
 kill -TERM "$builder"; wait "$job" 2>/dev/null || true
-if kill -0 "$split" 2>/dev/null; then kill "$split"; echo "the split outlived the cancelled builder" >&2; exit 1; fi
+if kill -0 "$copy" 2>/dev/null; then kill "$copy"; echo "the copy outlived the cancelled builder" >&2; exit 1; fi
 python3 - "$TMP/cancel.log" <<'PY'
 import json,sys
 commands=[json.loads(line) for line in open(sys.argv[1])]
 assert sorted(c[1] for c in commands if c[0]=="detach")[-3:]==["/dev/disk-destination","/dev/disk-destination","/dev/disk-iso"], commands
 PY
 # The app crashing or being force-quit signals nothing: the builder notices its parent is gone and stops the same way.
-BRIDGEVM_SLOW_SPLIT="$TMP/orphan.pids" build_source orphan 0 & app=$!
+BRIDGEVM_SLOW_COPY="$TMP/orphan.pids" build_source orphan 0 & app=$!
 for _ in {1..100}; do [[ -s "$TMP/orphan.pids" ]] && break; sleep 0.1; done
-read -r builder split < "$TMP/orphan.pids"
+read -r builder copy < "$TMP/orphan.pids"
 [[ "$(ps -o ppid= -p "$builder" | tr -d ' ')" == "$app" ]] || { echo "the builder is not the stand-in app's child" >&2; exit 1; }
 kill -KILL "$app"; wait "$app" 2>/dev/null || true
-for _ in {1..50}; do kill -0 "$split" 2>/dev/null || kill -0 "$builder" 2>/dev/null || break; sleep 0.1; done
-if kill -0 "$split" 2>/dev/null || kill -0 "$builder" 2>/dev/null; then
-  kill "$split" "$builder" 2>/dev/null; echo "the builder outlived the app that started it" >&2; exit 1
+for _ in {1..50}; do kill -0 "$copy" 2>/dev/null || kill -0 "$builder" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$copy" 2>/dev/null || kill -0 "$builder" 2>/dev/null; then
+  kill "$copy" "$builder" 2>/dev/null; echo "the builder outlived the app that started it" >&2; exit 1
 fi
 python3 - "$TMP/orphan.log" <<'PY'
 import json,sys
