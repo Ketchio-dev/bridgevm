@@ -280,6 +280,7 @@ namespace BridgeVM {
         [DllImport("user32.dll")] static extern int QueryDisplayConfig(int flags, ref int paths, byte[] path, ref int modes, byte[] mode, IntPtr topology);
         [DllImport("user32.dll")] static extern int SetDisplayConfig(int paths, byte[] path, int modes, byte[] mode, int flags);
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
         [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(byte[] request);
         [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(byte[] request);
         static string name;
@@ -325,9 +326,13 @@ namespace BridgeVM {
             string device = Name();
             byte[] mode = device == null ? null : Mode(device, -1);
             if (mode == null || BitConverter.ToInt32(mode, 172) == 0) return null;
-            // SM_XVIRTUALSCREEN 76, Y 77, CX 78, CY 79.
-            return new int[] { BitConverter.ToInt32(mode, 76), BitConverter.ToInt32(mode, 80), BitConverter.ToInt32(mode, 172), BitConverter.ToInt32(mode, 176),
+            // SM_XVIRTUALSCREEN 76, Y 77, CX 78, CY 79: in the mode's pixels only per monitor aware (-4). At 200 % Windows
+            // told the agent half of them, and the pointer stopped at the first display's edge.
+            IntPtr was = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            int[] place = { BitConverter.ToInt32(mode, 76), BitConverter.ToInt32(mode, 80), BitConverter.ToInt32(mode, 172), BitConverter.ToInt32(mode, 176),
                 GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79) };
+            SetThreadDpiAwarenessContext(was);
+            return place;
         }
         static int Side(byte[] mode, int offset) { return mode == null ? 0 : BitConverter.ToInt32(mode, offset); }
         static string Size(string device) {
