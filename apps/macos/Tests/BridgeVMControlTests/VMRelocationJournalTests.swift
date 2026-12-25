@@ -61,6 +61,10 @@ final class VMRelocationJournalTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: pending), before)
         XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
         XCTAssertFalse(VMLibrary.scan(rootURL: f.library).issues.isEmpty)
+        // An import that finishes during a move reads the library again: the moving VM stays in it.
+        let during = VMLibrary.scan(rootURL: f.library, moving: [f.config.slug])
+        XCTAssertEqual(during.configs.map(\.slug), [f.config.slug])
+        XCTAssertTrue(during.issues.isEmpty)
         try Data("incomplete-record".utf8).write(to: pending)
         XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
     }

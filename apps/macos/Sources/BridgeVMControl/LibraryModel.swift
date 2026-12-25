@@ -68,7 +68,7 @@ final class LibraryModel: ObservableObject {
         configureLibraryNavigation()
     }
 
-    func reload() { applyScan(VMLibrary.scan(rootURL: libraryRoot)) }
+    func reload() { applyScan(VMLibrary.scan(rootURL: libraryRoot, moving: movingSlugs)) }
 
     private func applyScan(_ scan: VMLibraryScan) {
         let previous = vms.map(\.slug)
