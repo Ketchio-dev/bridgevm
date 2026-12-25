@@ -98,6 +98,7 @@ impl StateDir {
     }
 
     /// Replaces the file whole; a crash or power loss leaves the old or the new one.
+    /// The guest waits for this, so it only orders the writes; see `sync`.
     pub(super) fn store(&self, name: &str, state: &[u8]) -> io::Result<()> {
         let staged = self.path.join(format!("TMP2-00.{name}"));
         let mut file = OpenOptions::new()
@@ -108,10 +109,16 @@ impl StateDir {
             .custom_flags(libc::O_NOFOLLOW)
             .open(&staged)?;
         file.write_all(&seal(state, self.key.as_ref())?)?;
-        // F_FULLFSYNC on macOS, for the file and then for its new name.
-        file.sync_all()?;
-        fs::rename(staged, self.file(name))?;
-        File::open(&self.path)?.sync_all()
+        // SAFETY: a live descriptor; the command takes no argument.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        fs::rename(staged, self.file(name))
+    }
+
+    /// The stored file survives a power loss once this returns (F_FULLFSYNC).
+    pub(super) fn sync(&self, name: &str) -> io::Result<()> {
+        File::open(self.file(name))?.sync_all()
     }
 
     pub(super) fn remove(&self, name: &str) -> io::Result<()> {

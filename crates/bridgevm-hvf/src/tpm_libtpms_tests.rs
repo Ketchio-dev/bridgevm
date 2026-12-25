@@ -29,6 +29,7 @@ impl Fixture {
         static ONE: Mutex<()> = Mutex::new(());
         let turn = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         if !Library::path().unwrap().exists() {
+            assert!(std::env::var_os("CI").is_none(), "CI has no libtpms");
             eprintln!("skipped: libtpms is not installed");
             return None;
         }
@@ -193,6 +194,20 @@ fn a_resume_without_the_whole_saved_tpm_is_refused_and_changes_nothing() {
     drop(fixture.start(KEY, true).unwrap());
     let after = [PERMANENT, VOLATILE].map(|name| fs::read(fixture.file(name)).unwrap());
     assert!(before == after);
+}
+
+/// Without TPM2_Shutdown the next start counts a failed unlock attempt.
+#[test]
+fn a_tpm_that_ran_on_after_a_save_is_shut_down_when_it_ends() {
+    let Some(fixture) = Fixture::new("ran-on") else {
+        return;
+    };
+    let mut tpm = fixture.start(KEY, false).unwrap();
+    run(&mut tpm, &STARTUP_CLEAR);
+    tpm.save_volatile().unwrap();
+    let running = fs::read(fixture.file(PERMANENT)).unwrap();
+    drop(tpm);
+    assert!(fs::read(fixture.file(PERMANENT)).unwrap() != running);
 }
 
 #[test]

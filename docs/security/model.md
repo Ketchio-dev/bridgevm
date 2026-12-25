@@ -32,6 +32,8 @@ the TPM any command, but not read its memory.
   authenticated with HMAC-SHA256, in swtpm's file format. State that does not
   open (a wrong key, a damaged file, a failed read) stops the start and is left
   as it is. A new TPM is made only when there is no permanent state file.
+  A power loss leaves the old or the whole new file; the last changes are flushed
+  to the drive when the VM stops, restarts or is suspended.
 - **Key.** One random key per VM, in the user's Keychain. The app hands it
   to `hvf-runner` over standard input. A release runner starts only the VMM inside
   its own app, after `codesign` has verified the whole bundle, and hands the key

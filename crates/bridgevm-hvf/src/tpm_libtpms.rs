@@ -162,8 +162,8 @@ impl Library {
 pub struct LibTpms {
     library: Library,
     running: bool,
-    /// The guest shut the TPM down, or its running state was saved for a resume:
-    /// ending it now loses nothing.
+    /// The guest shut the TPM down, or a resume has not begun to use it: ending it
+    /// now loses nothing.
     settled: bool,
 }
 
@@ -257,6 +257,11 @@ impl LibTpms {
                 let _ = self.process(&SHUTDOWN_CLEAR);
             }
         }
+        if self.running {
+            if let Err(error) = Self::state(|state| state.sync(PERMANENT)) {
+                eprintln!("TPM: its state may not survive a power loss: {error}");
+            }
+        }
         self.running = false;
         // SAFETY: also right for a TPM that failed to start.
         unsafe { (self.library.terminate)() };
@@ -325,8 +330,7 @@ impl Tpm2Backend for LibTpms {
             saved
         };
         saved?;
-        self.settled = true;
-        Ok(())
+        Ok(Self::state(|state| state.sync(VOLATILE))?)
     }
 
     fn drop_saved_volatile(&mut self) -> Result<(), TpmBackendError> {
