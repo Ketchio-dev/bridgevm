@@ -146,7 +146,6 @@ extension LibraryModel {
                 firstRunImport.advance(.readingLibrary, operation: operation)
             }
             let adopted = adopt?(config) ?? add(config)
-            if adopted { proMode = false }
             error = adopted ? HvfWindowsImportNotice.read(bundlePath: config.bundlePath) : "The VM was saved, but it did not appear in the library. Its files are safe. Choose Open Saved VM."
             if adopted, error != nil {
                 savedWithNotice = true
@@ -190,7 +189,6 @@ extension LibraryModel {
                 "The saved VM could not be opened. Check the library folder and choose Open Saved VM again.")
             return firstRunImportError
         }
-        proMode = false
         firstRunImport.finish(error: nil)
         return nil
     }

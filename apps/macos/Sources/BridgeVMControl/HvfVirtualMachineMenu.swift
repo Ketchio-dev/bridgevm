@@ -250,7 +250,7 @@ struct LibraryVirtualMachineMenuItems: View {
 
     /// Nil while the library shows no VM or has a sheet open.
     init?(library: LibraryModel, presentation: Binding<LibraryWindowPresentation>) {
-        guard !library.proMode, !presentation.wrappedValue.sheetOpen,
+        guard !presentation.wrappedValue.sheetOpen,
               let config = library.vms.first(where: { $0.slug == library.selectedID }) else { return nil }
         self.library = library; self.config = config; self.presentation = presentation
     }

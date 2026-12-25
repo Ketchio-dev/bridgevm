@@ -8,7 +8,6 @@ ISO="${ISO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ISO/Win11_25H2_Engl
 ASSETS="${ASSETS:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/win-assets}"; WIMLIB="${WIMLIB:-}"
 FILE_COMPARE="${WINDOWS_FILE_COMPARE:-}"
 OUT="${OUT:-$HOME/BridgeVM/win-nvme-src.raw}"
-SWM_SPLIT_MB="${SWM_SPLIT_MB:-3800}"     # keep each .swm < FAT32 4 GiB limit
 log() { printf '[build-src] %s\n' "$*"; }
 [[ -f "$ISO" ]] || { echo "FAIL: ISO not found: $ISO" >&2; exit 1; }
 [[ "$WIMLIB" == /* && -x "$WIMLIB" ]] || { echo "FAIL: WIMLIB must name an absolute executable" >&2; exit 1; }
@@ -27,7 +26,7 @@ cleanup() {
   [[ -n "${ISO_DEV:-}" ]] && bridgevm_detach_image "$ISO_DEV" 2>/dev/null || true
   [[ -n "${DST_DEV:-}" ]] && bridgevm_detach_image "$DST_DEV" 2>/dev/null || true
   [[ -n "$WORK_ROOT" ]] && rm -rf "$WORK_ROOT" || true
-  [[ -n "${MOUNT_ROOT:-}" ]] && rmdir "$MOUNT_ROOT/iso" "$MOUNT_ROOT/dst" "$MOUNT_ROOT" 2>/dev/null || true
+  [[ -n "${MOUNT_ROOT:-}" ]] && rmdir "$MOUNT_ROOT/iso" "$MOUNT_ROOT/dst/"* "$MOUNT_ROOT/dst" "$MOUNT_ROOT" 2>/dev/null || true
 }
 trap cleanup EXIT
 # A crashed or force-quit app signals nothing, so the copy would run on with the ISO
@@ -46,8 +45,8 @@ WORK_ROOT="$(mktemp -d "$(dirname "$OUT")/bridgevm-win-source.XXXXXX")"
 HOST_TEMP="$(getconf DARWIN_USER_TEMP_DIR)"
 MOUNT_ROOT="$(mktemp -d "${HOST_TEMP%/}/bridgevm-win-mount.XXXXXX")"
 ISO_MNT="$MOUNT_ROOT/iso"
-DST_VOL="$MOUNT_ROOT/dst"
-mkdir "$ISO_MNT" "$DST_VOL"
+DST_VOL="$MOUNT_ROOT/dst/WINSETUP"; WIM_VOL="$MOUNT_ROOT/dst/WINIMAGE"
+mkdir "$ISO_MNT" "$MOUNT_ROOT/dst"
 PROVISION_STAGE="$WORK_ROOT/provisioning"
 TMPDIR="$WORK_ROOT" "$SCRIPT_DIR/stage-hvf-windows-guest-payload.sh" \
   --payload-dir "${WINDOWS_GUEST_PAYLOAD_DIR:-}" --manifest "${WINDOWS_GUEST_PAYLOAD_MANIFEST:-}" \
@@ -66,25 +65,32 @@ find "$ISO_MNT/" -maxdepth 3 -ipath '*/efi/boot/bootaa64.efi' -print -quit | gre
   || { echo "FAIL: not-arm64-iso: the ISO has no efi/boot/bootaa64.efi, so it is not Windows for Arm" >&2; exit 1; }
 log "creating destination raw $OUT"
 rm -f "$OUT"
-SIZE_MIB=$(( $(stat -f %z "$ISO") / 1048576 + 1024 ))  # the ISO's files plus 1 GiB
-mkfile -n "${SIZE_MIB}m" "$OUT"
-# An MBR with one FAT32 partition from 1 MiB to the end, as on a Windows setup stick. diskutil would do this through
-# storagekitd, which hangs for good once another disk's mount blocked it.
-sectors=$(( (SIZE_MIB - 1) * 2048 ))
-printf "$(printf '\\x%02x' 0 255 255 255 12 255 255 255 0 8 0 0 \
-  $((sectors & 255)) $((sectors >> 8 & 255)) $((sectors >> 16 & 255)) $((sectors >> 24 & 255)))" \
+# An MBR with two partitions: FAT16 with what starts Windows PE, and exFAT with install.wim, which is too big for FAT.
+# macOS 27 gives a volume 20 seconds to open. A FAT32 volume for everything took 1 to 20 on a busy Mac; each of these
+# took under 3. No diskutil: it formats through storagekitd, which hangs for good once another disk's mount blocked it.
+BOOT_MIB=2048
+WIM_MIB=$(( $(stat -f %z "$ISO_MNT/sources/install.wim") / 1048576 + 128 ))
+mkfile -n "$((BOOT_MIB + WIM_MIB))m" "$OUT"
+partition() {  # TYPE FIRST_MIB END_MIB: one MBR entry
+  local n
+  printf '\\x%02x' 0 255 255 255 "$1" 255 255 255
+  for n in $(($2 * 2048)) $((($3 - $2) * 2048)); do
+    printf '\\x%02x' $((n & 255)) $((n >> 8 & 255)) $((n >> 16 & 255)) $((n >> 24 & 255))
+  done
+}
+printf "$(partition 14 1 "$BOOT_MIB"; partition 7 "$BOOT_MIB" "$((BOOT_MIB + WIM_MIB))")" \
   | dd of="$OUT" bs=1 seek=446 conv=notrunc 2>/dev/null
 printf '\x55\xaa' | dd of="$OUT" bs=1 seek=510 conv=notrunc 2>/dev/null
 DST_DEV="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$OUT" | awk 'NR==1{print $1}')"
 log "destination attached at $DST_DEV"
-# macOS 27 reads the whole FAT to mount a volume and gives up after 20 seconds, which the default 8 KiB clusters
-# exceed at this size; 64 KiB clusters keep the FAT small.
-newfs_msdos -F 32 -c 128 -v WINSETUP "${DST_DEV}s1"
+newfs_msdos -F 16 -c 64 -v WINSETUP "${DST_DEV}s1"
+newfs_exfat -v WINIMAGE "${DST_DEV}s2"
 bridgevm_detach_image "$DST_DEV"
 DST_DEV=""
-DST_ATTACH="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -mountpoint "$DST_VOL" "$OUT")"
+DST_ATTACH="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -mountroot "$MOUNT_ROOT/dst" "$OUT")"
 DST_DEV="$(awk 'NR==1{print $1}' <<<"$DST_ATTACH")"
-[[ "$DST_DEV" == /dev/* && -d "$DST_VOL" ]] || { echo "FAIL: destination attach did not produce a device and mount" >&2; exit 1; }
+[[ "$DST_DEV" == /dev/* ]] && grep -qF "$DST_VOL" <<<"$DST_ATTACH" && grep -qF "$WIM_VOL" <<<"$DST_ATTACH" \
+  || { echo "FAIL: macOS did not open the setup disk" >&2; exit 1; }
 log "copying ISO tree (only what starts Windows PE)"
 rsync -a --include /sources/boot.wim --exclude '/sources/*' --exclude /support --exclude /setup.exe "$ISO_MNT"/ "$DST_VOL"/
 mkdir -p "$DST_VOL/bridgevm"
@@ -93,8 +99,8 @@ rm -rf "$PROVISION_STAGE"
 log "staging unattend.xml at source root"
 cp "$UNATTEND_PATH" "$DST_VOL/unattend.xml"
 
-log "splitting install.wim -> install.swm/install*.swm (<${SWM_SPLIT_MB}MB each)"
-"$WIMLIB" split "$ISO_MNT/sources/install.wim" "$DST_VOL/sources/install.swm" "$SWM_SPLIT_MB"
+log "copying install.wim"
+cp "$ISO_MNT/sources/install.wim" "$WIM_VOL/install.wim"
 
 log "injecting bvinstall payload and native comparator into boot.wim image 2"
 "$WIMLIB" update "$DST_VOL/sources/boot.wim" 2 <<UPDATE

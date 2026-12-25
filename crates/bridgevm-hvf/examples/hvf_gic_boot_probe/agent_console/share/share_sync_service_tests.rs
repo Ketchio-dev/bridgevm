@@ -276,7 +276,7 @@ impl NtfsGuest {
                     if let Some(ms) = self.stream_time.take() {
                         self.stamps.insert(rel.to_uppercase(), ms);
                     }
-                    vec![format!("PUTOK {} {}", b64(rel.as_bytes()), staged.len())]
+                    vec![format!("PUTOK {} {}", b64(format!("{ROOT}\\{rel}").as_bytes()), staged.len())]
                 }
             },
             "DEL" => {

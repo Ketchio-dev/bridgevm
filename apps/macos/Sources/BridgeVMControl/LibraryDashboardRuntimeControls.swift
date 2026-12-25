@@ -12,28 +12,11 @@ struct LibraryDashboardRuntimeControls: View {
         VStack(alignment: .leading, spacing: 8) {
             // Open Display stays available while Windows shuts down: the window is where an app
             // asking to save, or holding up the shutdown, shows (HvfGuestStopCommand's advice).
-            LibraryDashboardActionBar(library: library, config: config, runtimeActive: runtimeActive,
-                lifecycleBusy: session.runtimeStartupWorkerPending || library.fileOperationTitle(for: config.slug) != nil,
-                open: { LibraryDashboardPrimaryAction.perform(config: config, model: model, library: library) },
-                showAdvanced: session.isLinuxGuest ? nil : showAdvanced, showSettings: showSettings) {
-                LibraryDashboardRuntimeStopControl(config: config, model: model, library: library,
-                    session: session, runtimeActive: runtimeActive, lifecycleBusy: lifecycleBusy)
-                HvfRestartControl(session: session, identifier: "bridgevm.dashboard.runtime") { enabled, press in
-                    if runtimeActive {
-                        Button("Restart", systemImage: "arrow.counterclockwise", action: press)
-                            .disabled(!enabled || lifecycleBusy)
-                            .help("Restart")
-                            .accessibilityIdentifier("bridgevm.dashboard.runtime.restart")
-                    }
-                }
-                HvfPauseControl(session: session, identifier: "bridgevm.dashboard.runtime") { enabled, paused, press in
-                    if runtimeActive {
-                        let title = HvfPauseControl<EmptyView>.title(paused: paused)
-                        Button(title, systemImage: HvfPauseControl<EmptyView>.symbol(paused: paused), action: press)
-                            .disabled(!enabled || lifecycleBusy)
-                            .help(title)
-                            .accessibilityIdentifier("bridgevm.dashboard.runtime.pause")
-                    }
+            // Restart and Pause wrap the bar, so their messages show under it, not in an icon's column.
+            HvfRestartControl(session: session, identifier: "bridgevm.dashboard.runtime") { restartEnabled, restart in
+                HvfPauseControl(session: session, identifier: "bridgevm.dashboard.runtime") { pauseEnabled, paused, pause in
+                    actionBar(restartEnabled: restartEnabled, restart: restart,
+                              pauseEnabled: pauseEnabled, paused: paused, pause: pause)
                 }
             }
             if session.stopWait != nil || session.forceStopTarget != nil {
@@ -56,10 +39,34 @@ struct LibraryDashboardRuntimeControls: View {
             HvfDashboardNotices(session: session)
         }
         .environment(\.hvfLinuxGuest, session.isLinuxGuest)
+        // Not up to three seconds later, at the model's next poll: until then a stopped VM offered Open Display.
+        .onChange(of: session.hasActiveRuntimeWork) { _, active in if !active { model.refreshStatus() } }
         .onChange(of: session.runtimeStartupWorkerPending) { wasPending, isPending in
             guard wasPending, !isPending else { return }
             if let failure = session.guiStartFailureText { model.statusNote = failure }
             model.refreshStatus()
+        }
+    }
+
+    func actionBar(restartEnabled: Bool, restart: @escaping () -> Void,
+                   pauseEnabled: Bool, paused: Bool, pause: @escaping () -> Void) -> some View {
+        LibraryDashboardActionBar(library: library, config: config, runtimeActive: runtimeActive,
+            lifecycleBusy: session.runtimeStartupWorkerPending || library.fileOperationTitle(for: config.slug) != nil,
+            open: { LibraryDashboardPrimaryAction.perform(config: config, model: model, library: library) },
+            showAdvanced: session.isLinuxGuest ? nil : showAdvanced, showSettings: showSettings) {
+            LibraryDashboardRuntimeStopControl(config: config, model: model, library: library,
+                session: session, runtimeActive: runtimeActive, lifecycleBusy: lifecycleBusy)
+            if runtimeActive {
+                Button("Restart", systemImage: "arrow.counterclockwise", action: restart)
+                    .disabled(!restartEnabled || lifecycleBusy)
+                    .help("Restart")
+                    .accessibilityIdentifier("bridgevm.dashboard.runtime.restart")
+                let title = HvfPauseControl<EmptyView>.title(paused: paused)
+                Button(title, systemImage: HvfPauseControl<EmptyView>.symbol(paused: paused), action: pause)
+                    .disabled(!pauseEnabled || lifecycleBusy)
+                    .help(title)
+                    .accessibilityIdentifier("bridgevm.dashboard.runtime.pause")
+            }
         }
     }
 

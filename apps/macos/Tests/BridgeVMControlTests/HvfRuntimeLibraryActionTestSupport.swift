@@ -12,7 +12,7 @@ final class HvfRuntimeLibraryActionQueue {
 }
 
 final class HvfRuntimeLibraryActionBackend: VMBackend {
-    struct Calls: Equatable { var liveness = 0, resources = 0 }
+    struct Calls: Equatable { var liveness = 0 }
     private let lock = NSLock()
     private var recorded = Calls()
 
@@ -23,7 +23,6 @@ final class HvfRuntimeLibraryActionBackend: VMBackend {
     func isRunning() -> Bool { record(\.liveness); return false }
     var diskHelper = false
     func diskHelperIsRunning() -> Bool { diskHelper }
-    func resources() -> (memMiB: Int, cpu: Int) { record(\.resources); return (4096, 2) }
 }
 
 @MainActor

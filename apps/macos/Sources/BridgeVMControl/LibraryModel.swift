@@ -14,7 +14,6 @@ final class LibraryModel: ObservableObject {
     static let hvfEngineSelectionID = "__bridgevm_hvf_engine_experimental__"
     @Published var vms: [VMConfig] = []
     @Published var selectedID: String?
-    @Published var proMode = false
     @Published var deletionError: String?
     @Published var deletionWarning: String?
     @Published var cloneError: String?
@@ -252,7 +251,6 @@ extension LibraryModel {
     func returnToFirstRunInputs() -> Bool {
         guard !firstRunImportBusy, firstRunImport.publishedConfig != nil else { return false }
         firstRunImport.returnToInputs()
-        proMode = false
         selectedID = LibraryModel.firstRunImportSelectionID
         return true
     }
@@ -544,7 +542,6 @@ extension LibraryModel {
         // Shows the VM's dashboard, where a refusal is reported, then acts.
         let run = { (act: @escaping (ControlModel) -> Void) in {
             self.selectedID = config.slug
-            self.proMode = false
             dismiss()
             act(self.model(for: config))
         } }
@@ -567,7 +564,6 @@ extension LibraryModel {
     private func paletteControlNavigation(id: String, name: String, dismiss: @escaping () -> Void) -> PaletteCommand {
         .init(id: "open.\(id)", title: "Open Controls for \(name)", subtitle: "View startup, shutdown and installation controls", systemImage: "desktopcomputer") {
             self.selectedID = id
-            self.proMode = false
             dismiss()
         }
     }

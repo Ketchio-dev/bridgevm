@@ -27,7 +27,7 @@ struct HvfRuntimeSpecialKeys: View {
             }
             if inputRefused {
                 Label {
-                    Text("Couldn’t send the key to Windows. Check the event log.")
+                    Text("Couldn’t send the key to Windows. Try again in a moment.")
                 } icon: {
                     Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
                 }

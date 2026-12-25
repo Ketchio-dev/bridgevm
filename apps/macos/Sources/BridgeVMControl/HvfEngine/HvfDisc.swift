@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// Windows sees a read-only volume "BVDISC" with the image in it as `disc.iso`, and Guest Tools mounts that as a
 /// DVD drive; without them the user opens the file. The drive is empty again after Windows shuts down.
 enum HvfDisc {
-    static let mountTimeout: TimeInterval = 60
+    /// Right after Windows starts, Guest Tools’ own startup commands go first and everything is slow: 137 s, measured.
+    static let mountTimeout: TimeInterval = 300
     static let unmounted = "The disc image is in Windows’ BVDISC drive. Open disc.iso there to use it."
 
     /// Mounts the disc once Windows has found its volume, hides that volume's drive letter, and prints

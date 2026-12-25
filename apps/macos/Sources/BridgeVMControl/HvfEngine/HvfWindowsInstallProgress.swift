@@ -52,9 +52,8 @@ extension HvfWindowsInstallStage {
     static func sourceActivity(for line: String) -> String? {
         if line == "[build-src] attaching ISO" { return "Mounting the installer…" }
         if line.hasPrefix("[build-src] copying ISO tree") { return "Copying setup files from the ISO…" }
-        if line.hasPrefix("[build-src] splitting install.wim") { return "Splitting the Windows installation image…" }
+        if line.hasPrefix("[build-src] copying install.wim") { return "Copying Windows from the ISO…" }
         if line.hasPrefix("[build-src] injecting bvinstall payload") { return "Preparing Windows boot files…" }
-        if line == "[build-src] verifying payload + boot files" { return "Verifying installation files…" }
         return nil
     }
 

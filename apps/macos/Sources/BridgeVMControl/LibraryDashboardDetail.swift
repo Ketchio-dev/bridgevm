@@ -5,7 +5,7 @@ struct LibraryDashboardRoute: View {
     @ObservedObject var library: LibraryModel
 
     var body: some View {
-        if !library.proMode, let detail = library.selectedDetail,
+        if let detail = library.selectedDetail,
            !library.shouldShowWindowsInstall(for: detail.config) {
             let dashboard = LibraryDashboardDetail(config: detail.config, model: detail.model, library: library)
             if let session = library.hvfRuntimeDetailSession(for: detail.config) {
@@ -139,8 +139,8 @@ struct LibraryDashboardDetail: View {
             // Top-aligned, so a value that wraps (Shared network (NAT)) keeps its row's titles level.
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 2),
                       alignment: .leading, spacing: 18) {
-                LibraryMetadataLabel(title: "CPUs", value: "\(model.cpu)", symbol: "cpu")
-                LibraryMetadataLabel(title: "Memory", value: VMResourceLimits.memoryText(mib: Int((model.memGiB * 1024).rounded())),
+                LibraryMetadataLabel(title: "CPUs", value: "\(config.hvfCPUs)", symbol: "cpu")
+                LibraryMetadataLabel(title: "Memory", value: VMResourceLimits.memoryText(mib: config.hvfRAMMiB),
                                      symbol: "memorychip")
                 LibraryMetadataLabel(title: "Display", value: Self.displayText(for: config), symbol: "display")
                 if config.engineKind == .hvfEngine {
@@ -239,7 +239,7 @@ struct LibraryDashboardDetail: View {
             return mode.replacingOccurrences(of: "x", with: " × ") + " at startup"
         }
         // Automatic preserves an existing firmware choice. A supplied invalid mode leaves it untouched.
-        return config.guestResolution == nil ? "Automatic at startup (1280 × 800 by default)" : "Firmware setting at startup"
+        return config.guestResolution == nil ? "Automatic" : "Firmware setting at startup"
     }
 }
 

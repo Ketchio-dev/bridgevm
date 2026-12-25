@@ -38,7 +38,7 @@ The download, v0.1.2, runs Windows 11 Arm:
 
 | Area | In v0.1.2 |
 | --- | --- |
-| Windows desktop | Create a VM from an ISO or import an installed disk, on BridgeVM's own HVF engine. With two or more VMs, **Compare VMs** lists their CPUs and memory. |
+| Windows desktop | Create a VM from an ISO or import an installed disk, on BridgeVM's own HVF engine. |
 | Display and input | A native Mac window, keyboard and mouse, local text composition, and configurable Command-key mapping. The display follows the window size once the guest display driver is installed and the VM has been shut down and started. |
 | Mac integration | Clipboard text in both directions, a shared folder, networking and audio output. Not yet release-verified: clipboard images and files, dropping files on the VM window, **Print to Mac**, **Open Windows links on Mac**, port forwards and an opt-in microphone. |
 | VM lifecycle | Start, shut down, restart and **Force Stop**, persistent storage, TPM/Secure Boot workflows and [powered-off snapshots](docs/windows-arm/snapshot-scope-v1.md). Not yet release-verified: **Pause**, **Duplicate…**, **Expand Disk…** and **Move to Another Folder…**. |
