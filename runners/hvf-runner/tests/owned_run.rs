@@ -59,12 +59,13 @@ impl Run {
         }
     }
 
-    /// The names of the events, with the failure of `complete`.
+    /// The names of the events, with the failure of `complete`, which is the runner's too.
     fn finish(mut self) -> Vec<String> {
         let mut output = String::new();
         let mut stdout = self.runner.stdout.take().unwrap();
         stdout.read_to_string(&mut output).unwrap();
-        assert!(self.runner.wait().unwrap().success());
+        let failed = !output.contains(r#"{"failure":null}"#);
+        assert_eq!(self.runner.wait().unwrap().success(), !failed);
         let checked = command(&self.root).output().unwrap();
         assert!(checked.status.success(), "the media is free again");
         std::fs::remove_dir_all(&self.root).unwrap();

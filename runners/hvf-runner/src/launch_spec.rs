@@ -72,7 +72,8 @@ pub(crate) fn run_launch_spec(spec: &str, args: &crate::Args) -> Result<()> {
         }
     };
     emit(Event::Complete { failure });
-    Ok(())
+    // The app shows how its last run ended.
+    failure.map_or(Ok(()), |failure| Err(anyhow::anyhow!(failure)))
 }
 
 /// Runs swtpm and the helper for one VM; both are gone when it returns.
