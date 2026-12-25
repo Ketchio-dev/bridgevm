@@ -2,7 +2,6 @@ import SwiftUI
 
 struct HvfWindowsInstallStatusCard: View {
     @ObservedObject var session: HvfWindowsInstallSession
-    var installerForNewVM: URL? = nil
     @Environment(\.libraryWindowPresentation) private var presentation
 
     var body: some View {
@@ -12,7 +11,7 @@ struct HvfWindowsInstallStatusCard: View {
                     // The stage beside it says what is running.
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                 }
-                Text(installerForNewVM == nil ? session.stage.label : "Windows setup drivers required").font(.headline)
+                Text(session.stage.label).font(.headline)
                     .accessibilityIdentifier("bridgevm.windows.install.stage")
                 Spacer(minLength: 4)
                 if let startedAt = session.startedAt, session.isRunning {
@@ -59,11 +58,7 @@ struct HvfWindowsInstallStatusCard: View {
                 }
                 .font(.callout)
             }
-            if let installerForNewVM {
-                Text("This VM was created without setup drivers. Create a new VM with this ISO, then choose Download Drivers or select your signed Arm64 driver folder and SHA-256 manifest.")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
-                newVM(installer: installerForNewVM)
-            } else if case let .failed(failure) = session.stage, let replacement = session.replacement {
+            if case let .failed(failure) = session.stage, let replacement = session.replacement {
                 HStack(spacing: 16) {
                     if !HvfWindowsInstallSession.retryIsUseless(failure) { controls.controlSize(.large) }
                     newVM(installer: replacement == .drivers ? URL(fileURLWithPath: session.plan.request.isoPath) : nil)

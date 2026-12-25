@@ -98,12 +98,12 @@ try {
         return file
     }
 
-    /// `name`, else `name 2`, `name 3`…, as Finder numbers copies.
-    static func freeURL(_ name: String, in folder: URL) -> URL {
+    /// `name`, else `name 2`, `name 3`…, as Finder numbers copies. `taken`: files still on their way there.
+    static func freeURL(_ name: String, in folder: URL, taken: Set<String> = []) -> URL {
         let plain = folder.appendingPathComponent(name)
         let (stem, ext) = (plain.deletingPathExtension().lastPathComponent, plain.pathExtension)
         var url = plain, number = 2
-        while FileManager.default.fileExists(atPath: url.path) {
+        while FileManager.default.fileExists(atPath: url.path) || taken.contains(url.path.lowercased()) {
             url = folder.appendingPathComponent("\(stem) \(number)" + (ext.isEmpty ? "" : ".\(ext)"))
             number += 1
         }
@@ -158,8 +158,10 @@ extension HvfEngineSession {
                 if self.dragOutNotice == nil { self.dragOutNotice = HvfGuestFiles.failed(name) }
                 return
             }
-            let destination = HvfGuestFiles.freeURL(item.name, in: self.guestFilesFolder)
+            let destination = HvfGuestFiles.freeURL(item.name, in: self.guestFilesFolder, taken: self.guestFilesComing)
+            self.guestFilesComing.insert(destination.path.lowercased())
             offer.deliver(item, to: destination) { error in
+                self.guestFilesComing.remove(destination.path.lowercased())
                 if error == nil { self.openGuestFile(destination, copied: true) }
                 else if self.dragOutNotice == nil { self.dragOutNotice = HvfGuestFiles.failed(name) }
             }

@@ -22,12 +22,10 @@ final class HvfWindowsInstallStagingRunnerTests: XCTestCase {
             repoRoot: root.appendingPathComponent("Bridge VM.app/Contents/Resources", isDirectory: true),
             libraryRoot: library, bundlePath: bundle.path, slug: slug,
             request: HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("w.iso").path,
-                                              diskGiB: 1, injectViogpu3d: false, driverPackageDir: nil))
+                                              diskGiB: 1))
         let tools = try HvfWindowsInstallStagingRunnerFixture.installRunner(repo: plan.repoRoot, scratch: root)
-        let source = URL(fileURLWithPath: plan.sourceImagePath)
-        try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("synthetic source".utf8).write(to: source)
         try HvfWindowsInstallStaging.prepare(plan)
+        try Data("synthetic source".utf8).write(to: plan.files.setupDisk)
         let before = try XCTUnwrap(HvfWindowsInstallStagingFixture.status(URL(fileURLWithPath: plan.stagingTargetPath)))
 
         let output = root.appendingPathComponent("runner output.txt")
@@ -49,7 +47,7 @@ final class HvfWindowsInstallStagingRunnerTests: XCTestCase {
         let evidence = URL(fileURLWithPath: plan.stagingEvidenceDir, isDirectory: true)
         let log = try String(contentsOf: evidence.appendingPathComponent("run.log"), encoding: .utf8)
         XCTAssertEqual(log.split(separator: "\n").map(String.init), [
-            "BRIDGEVM_NVME_DISK=\(plan.sourceImagePath)",
+            "BRIDGEVM_NVME_DISK=\(plan.files.setupDisk.path)",
             "BRIDGEVM_NVME_DISK2=\(plan.stagingTargetPath)",
             try HvfWindowsInstallStagingRunnerFixture.firmwareLogLine(log, runtime: plan.repoRoot),
             "BRIDGEVM_AARCH64_UEFI_VARS=\(plan.stagingVarsPath)",
@@ -57,16 +55,14 @@ final class HvfWindowsInstallStagingRunnerTests: XCTestCase {
         ])
         let after = try XCTUnwrap(HvfWindowsInstallStagingFixture.status(URL(fileURLWithPath: plan.stagingTargetPath)))
         XCTAssertEqual(after.st_ino, before.st_ino, "the runner must use, not recreate, the app-created target")
-        XCTAssertEqual(UInt64(after.st_size), plan.freshTargetSizeBytes)
+        XCTAssertEqual(UInt64(after.st_size), UInt64(plan.request.diskGiB) << 30)
         XCTAssertEqual(after.st_mode & 0o7777, 0o600)
         let written = try FileHandle(forReadingFrom: URL(fileURLWithPath: plan.stagingTargetPath))
         XCTAssertEqual(try written.read(upToCount: 1), Data("W".utf8))
         try written.close()
-        for name in ["preflight.txt", "target-stat.txt", "cleanup.txt", "install-success.txt", "ramfb/frame 1.ppm"] {
+        for name in ["preflight.txt", "target-stat.txt", "cleanup.txt", "ramfb/frame 1.ppm"] {
             XCTAssertTrue(FileManager.default.fileExists(atPath: evidence.appendingPathComponent(name).path), name)
         }
-        XCTAssertEqual(try String(contentsOf: evidence.appendingPathComponent("install-success.txt"), encoding: .utf8),
-                       "verified \(plan.stagingTargetPath)\n")
     }
 
 }

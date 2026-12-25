@@ -71,10 +71,22 @@ enum HvfWindowsInstallTestSupport {
     static func plan() -> HvfWindowsInstallPlan {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("install-validation-" + UUID().uuidString)
-        let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path,
-            isoSHA256: String(repeating: "a", count: 64), diskGiB: 64, injectViogpu3d: false)
+        let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path, diskGiB: 64)
         return HvfWindowsInstallPlan(repoRoot: root, libraryRoot: root.appendingPathComponent("library"),
             bundlePath: root.appendingPathComponent("bundle").path,
             slug: "validation-" + UUID().uuidString, request: request)
     }
+}
+
+extension HvfWindowsDriverPayloadFetch.Prepared {
+    /// Drivers Create accepts; nothing installs them.
+    static let synthetic: Self = {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic-drivers-\(UUID())")
+        let payload = root.appendingPathComponent("payload/storage", isDirectory: true)
+        try! FileManager.default.createDirectory(at: payload, withIntermediateDirectories: true)
+        try! Data("driver".utf8).write(to: payload.appendingPathComponent("driver.sys"))
+        let manifest = root.appendingPathComponent("manifest.tsv")
+        try! Data("schema\tbridgevm-windows-guest-payload-v1\narchitecture\tarm64\n".utf8).write(to: manifest)
+        return .init(payloadDirectory: payload.deletingLastPathComponent().path, manifestPath: manifest.path)
+    }()
 }

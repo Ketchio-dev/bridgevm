@@ -41,6 +41,10 @@ final class HvfDragOutTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: out.path), "its bytes are still coming")
         try Data("hello".utf8).write(to: first.folder.appendingPathComponent("1/é.txt"))
         session.dragOutReported("BVAGENT DRAGOUT done \(first.id) files=2 bytes=5 t=1")
+        for _ in 0..<500 where landed < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        // Another drag meanwhile: the item Finder has not asked for yet stays.
+        session.askDragOut { XCTAssertNil($0) }
+        session.dragOutReported("BVAGENT DRAGOUT none \(try XCTUnwrap(session.dragOutAsked).id)")
         offer.deliver(offer.items[0], to: folder) { XCTAssertNil($0); landed += 1 }
         for _ in 0..<500 where landed < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(landed, 2)
@@ -70,5 +74,39 @@ final class HvfDragOutTests: XCTestCase {
         session.dragOutReported("BVAGENT DRAGOUT none \(fourth.id)")
         XCTAssertNil(fourth.offer())
         XCTAssertNil(session.dragOutNotice)
+    }
+
+    /// The button went up and down again before Windows answered: the files stuck to a press that dragged nothing.
+    func testALateAnswerNeverJoinsAnotherPress() throws {
+        try HvfFramebufferAvailabilityFixture.run { _, session, view, _ in
+            session.serviceStarted = true
+            session.guestDragOut = true
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            defer { window.contentView = nil; window.close() }
+            func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 50), modifierFlags: [], timestamp: 0,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            var drags = 0
+            view.beginMacDrag = { _, _ in drags += 1 }
+            view.mouseButtonHeld = { true }
+            for again in [false, true] {
+                view.mouseDown(with: try event(.leftMouseDown, x: 50))
+                view.dragOutIfOutside(try event(.leftMouseDragged, x: 300))
+                let asked = try XCTUnwrap(session.dragOutAsked)
+                if again {
+                    view.mouseUp(with: try event(.leftMouseUp, x: 300))
+                    view.mouseDown(with: try event(.leftMouseDown, x: 50))
+                }
+                try FileManager.default.createDirectory(at: asked.folder, withIntermediateDirectories: true)
+                try "f 0/a.txt\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+                session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=1")
+                XCTAssertEqual(drags, 1)
+                XCTAssertEqual(FileManager.default.fileExists(atPath: asked.folder.path), !again)
+                view.mouseUp(with: try event(.leftMouseUp, x: 50))
+            }
+        }
     }
 }

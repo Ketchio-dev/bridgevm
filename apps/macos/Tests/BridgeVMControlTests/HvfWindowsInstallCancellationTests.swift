@@ -3,51 +3,28 @@ import XCTest
 
 @MainActor
 final class HvfWindowsInstallCancellationTests: XCTestCase {
-    func testCacheAwaitCancellationPreservesUntouchedMediaAndStartsNoProcess() async throws {
-        for verified in [false, true] {
-            let fixture = try HvfWindowsInstallCancellationFixture(boundary: .cache, cacheVerified: verified)
+    func testCancellingBeforeOrDuringTheSetupDiskBuildRunsNothingMoreAndDropsTheMedia() async throws {
+        for (boundary, requests) in [(HvfWindowsInstallCancellationFixture.Boundary.media, 0), (.source, 1)] {
+            let fixture = try HvfWindowsInstallCancellationFixture(boundary: boundary)
             defer { fixture.clean() }
-            try await fixture.whilePaused { session in
-                fixture.cancelAndAssertReserved(session)
-                XCTAssertEqual(fixture.prepares, 0)
-                XCTAssertEqual(fixture.process.requests, 0)
-                XCTAssertThrowsError(try HvfWindowsInstallSourceLock(sourceImagePath: fixture.plan.sourceImagePath))
-            }
+            try await fixture.whilePaused { fixture.cancelAndAssertReserved($0) }
             fixture.assertCancelled()
-            XCTAssertEqual(fixture.prepares, 0, "Cancellation must not write vars after cache verification returns")
-            XCTAssertEqual(fixture.process.requests, 0, "Cancellation must not dispatch source or install work")
-            for path in [fixture.plan.sourceImagePath, fixture.plan.stagingTargetPath, fixture.plan.stagingVarsPath] {
-                XCTAssertEqual(try? Data(contentsOf: URL(fileURLWithPath: path)), fixture.sentinel)
+            XCTAssertEqual(fixture.process.requests, requests)
+            for file in [fixture.plan.files.setupDisk, fixture.plan.files.stagedDisk, fixture.plan.files.stagedVars] {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), file.lastPathComponent)
             }
-            _ = try HvfWindowsInstallSourceLock(sourceImagePath: fixture.plan.sourceImagePath)
         }
-    }
-
-    func testSuccessfulSourceProcessAcknowledgmentCannotContinueCancelledInstall() async throws {
-        let fixture = try HvfWindowsInstallCancellationFixture(boundary: .source, cacheVerified: false)
-        defer { fixture.clean() }
-        try await fixture.whilePaused { session in
-            fixture.cancelAndAssertReserved(session)
-            XCTAssertEqual(fixture.prepares, 0)
-            XCTAssertEqual(fixture.process.requests, 1)
-        }
-        fixture.assertCancelled()
-        XCTAssertEqual(fixture.prepares, 0)
-        XCTAssertEqual(fixture.process.requests, 1)
-        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: fixture.plan.sourceImagePath)), fixture.sentinel)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.plan.stagingTargetPath))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.plan.stagingVarsPath))
     }
 
     func testSuccessfulInstallProcessAcknowledgmentCannotFinalizeCancelledMedia() async throws {
-        let fixture = try HvfWindowsInstallCancellationFixture(boundary: .install, cacheVerified: true)
+        let fixture = try HvfWindowsInstallCancellationFixture(boundary: .install)
         defer { fixture.clean() }
         try await fixture.whilePaused { session in
             XCTAssertEqual(fixture.prepares, 1)
             fixture.cancelAndAssertReserved(session)
         }
         fixture.assertCancelled()
-        XCTAssertEqual(fixture.process.requests, 1)
+        XCTAssertEqual(fixture.process.requests, 2)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.plan.stagingTargetPath))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.plan.stagingVarsPath))
         let retry = try XCTUnwrap(fixture.session.start())
@@ -58,7 +35,7 @@ final class HvfWindowsInstallCancellationTests: XCTestCase {
         fixture.session.cancel()
         await fixture.queue.runNext()
         XCTAssertEqual(fixture.session.stage, .cancelled)
-        XCTAssertEqual(fixture.process.requests, 1)
+        XCTAssertEqual(fixture.process.requests, 2)
     }
 
     func testCancelDoesNotChangeIdleOrFailedSession() async throws {

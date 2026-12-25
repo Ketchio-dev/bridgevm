@@ -91,8 +91,7 @@ final class HvfRuntimeLibraryActionFixture {
     }
 
     func saveInstallRequest(_ config: VMConfig) {
-        let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path,
-            isoSHA256: String(repeating: "a", count: 64), diskGiB: 64, injectViogpu3d: false)
+        let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path, diskGiB: 64)
         XCTAssertTrue(request.save(bundlePath: config.bundlePath))
         files.insert(URL(fileURLWithPath: config.bundlePath).appendingPathComponent(HvfWindowsInstallRequest.fileName))
     }

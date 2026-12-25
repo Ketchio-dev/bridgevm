@@ -139,6 +139,26 @@ final class HvfSecondDisplayTests: XCTestCase {
         }
     }
 
+    /// Windows had the display off its desktop: nothing was drawn, no window opened, and no size was ever sent.
+    func testADisplayWindowsDoesNotDrawOnGetsAFirstSizeWithoutAWindow() throws {
+        try withSession { session, _, root in
+            let input = root.appendingPathComponent("input.ctl")
+            if !FileManager.default.fileExists(atPath: input.path) { try Data().write(to: input) }
+            @MainActor func sent() throws -> [String] { try control(session).filter { $0.hasPrefix("DISPLAY2 ") } }
+            session.secondDisplay.poll()
+            session.secondDisplay.poll()
+            XCTAssertEqual(try sent(), ["DISPLAY2 1280 800"])
+            XCTAssertTrue(try String(contentsOf: input, encoding: .utf8).contains("RESIZE2 1280x800\n"))
+            XCTAssertNil(session.secondDisplay.window)
+            // Drawn on and without a window, because the user closed it: Windows keeps its size.
+            try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(HvfGuestDisplay.second.framebuffer))
+            session.secondDisplay.poll()
+            session.secondDisplay.windowsStarted()
+            session.secondDisplay.poll()
+            XCTAssertEqual(try sent().count, 1)
+        }
+    }
+
     func testClosingItsWindowKeepsTheFirstDisplaysSize() throws {
         try withSession(negotiated: false) { session, _, _ in
             session.displayViewResized(to: CGSize(width: 1280, height: 800), settled: true)

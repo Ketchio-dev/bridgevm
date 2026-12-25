@@ -20,10 +20,10 @@ final class HvfWindowsInstallFailureFeedbackTests: XCTestCase {
         for error in errors {
             let plan = HvfWindowsInstallTestSupport.plan()
             defer { try? FileManager.default.removeItem(at: plan.repoRoot) }
-            try FileManager.default.createDirectory(at: URL(fileURLWithPath: plan.sourceImagePath).deletingLastPathComponent(), withIntermediateDirectories: true)
-            let process = HvfWindowsInstallCancellationProcess(gate: HvfWindowsInstallCancellationGate(), holdProcess: false)
+            try FileManager.default.createDirectory(at: plan.files.setupDisk.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let process = HvfWindowsInstallCancellationProcess(gate: HvfWindowsInstallCancellationGate(), heldRequest: 0)
             let session = HvfWindowsInstallSession(plan: plan, execution: .init(process: process,
-                verifySource: { _ in true }, prepareMedia: { _ in throw error }))
+                prepareMedia: { _ in throw error }))
             session.attemptActive = true
             await session.run()
             XCTAssertEqual(session.stage, .failed(WindowsFileFailureFeedback.preparation), String(reflecting: error))

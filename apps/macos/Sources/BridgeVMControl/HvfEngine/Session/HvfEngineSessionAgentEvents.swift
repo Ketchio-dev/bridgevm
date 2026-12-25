@@ -51,7 +51,7 @@ extension HvfEngineSession {
         for verb in liveControlLines.keys.sorted() { sendCtl(liveControlLines[verb]!) }
         extendGrownDisk()
         formatNewDataDisks()
-        restoreDisc()
+        mountDisc()
         sendDropsWaitingForWindows()
         ownedController?.guestServiceReady()
     }
@@ -125,6 +125,8 @@ extension HvfEngineSession {
             dragOutReported(line)
         case let .unknown(line) where line.hasPrefix(Self.pointerPrefix):
             guestShowsPointer = line == Self.pointerPrefix + "1"
+        case .unknown("BVINPUT open"): // the VMM (probe_runtime.rs): what is written from here on is read
+            restoreDisc()
         case let .unknown(line) where line.hasPrefix("BVDISC "):
             discReported(line)
         case let .unknown(line) where line.hasPrefix("HDA "):

@@ -6,7 +6,7 @@ final class HvfWindowsInstallSourceActivityTests: XCTestCase {
     func testSourceActivityTracksTheBuilderAndClearsForRetry() {
         let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan())
         session.stage = .preparingSource
-        session.appendLog("[build-src] copying ISO tree (excluding install.wim)")
+        session.appendLog("[build-src] copying ISO tree (only what starts Windows PE)")
         XCTAssertEqual(session.sourceActivity, "Copying setup files from the ISO…")
         session.appendLog("[build-src] splitting install.wim -> install.swm/install*.swm (<3800MB each)")
         for index in 0...400 { session.appendLog("WIM output \(index)") }
@@ -16,7 +16,7 @@ final class HvfWindowsInstallSourceActivityTests: XCTestCase {
         XCTAssertEqual(session.sourceActivity, "Verifying installation files…")
 
         session.start()
-        session.appendLog("[build-src] copying ISO tree (excluding install.wim)")
+        session.appendLog("[build-src] copying ISO tree (only what starts Windows PE)")
         XCTAssertNil(session.sourceActivity)
     }
 }
