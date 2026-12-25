@@ -89,9 +89,8 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
              "This snapshot is damaged, so create a new snapshot."),
             (try helper("unusable snapshot manifest: unknown format_version 9"), .create,
              "The new snapshot failed verification, so create it again."),
-            (try helper("/Volumes/USB/vm/bundle.vmbridge/disks/.bridgevm-pair-v2-0a1b/current is on a volume of type exfat "
-                        + "that cannot atomically exchange directories (renamex_np RENAME_SWAP: Operation not supported "
-                        + "(os error 45)); it was left unchanged"), .restore,
+            (try helper("/Volumes/USB/vm/bundle.vmbridge/disks/.bridgevm-pair-v2-0a1b/current was left unchanged, "
+                        + "because its drive can't replace a snapshot in one step. Choose an output path"), .restore,
              "The drive that holds this VM can’t restore a snapshot again, so move the VM to an APFS drive and try again."),
             (try helper("Operation not permitted (os error 1)"), .create,
              "Try creating a snapshot again."),

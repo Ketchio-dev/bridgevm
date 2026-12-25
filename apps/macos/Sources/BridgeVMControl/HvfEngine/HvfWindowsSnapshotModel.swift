@@ -129,8 +129,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             break
         }
         // exFAT and other drives without renamex_np(RENAME_SWAP): the first restore renames into place, and
-        // each later one must swap the VM's disk folder with the restored copy (snapshot_pair/publish.rs).
-        if operation == .restore, text.contains("cannot atomically exchange directories") {
+        // each later one must swap the VM's disk folder with the restored copy (snapshot_pair.rs).
+        if operation == .restore, text.contains("can't replace a snapshot in one step") {
             return "The drive that holds this VM can’t restore a snapshot again, so move the VM to an APFS drive and try again."
         }
         if text.contains("No space left on device")
