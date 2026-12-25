@@ -39,8 +39,7 @@ pub(super) const DEFAULT_SHARE_MAX_KB: u64 = 8192;
 
 pub(super) const SHARE_PUT_CHUNK_BYTES: usize = 24 * 1024;
 
-/// Raw bytes per PUTDATA chunk, for agents whose READY carries `putdata`: as a
-/// Finder drop's chunk, read and decoded in compiled code (share_put.rs).
+/// Raw bytes per PUTDATA chunk: as a Finder drop's chunk, read and decoded in compiled code (share_put.rs).
 pub(super) const SHARE_PUT_DATA_CHUNK_BYTES: usize = 1024 * 1024;
 
 pub(super) const COMMAND_OUTPUT_CHUNK_BYTES: usize = 24 * 1024;
@@ -103,11 +102,6 @@ pub struct AgentConsoleHarness {
     /// each guest clipboard change, so the clipboard poll is only a 10 s safety
     /// net and keepalive.
     pub(super) clip_push: bool,
-    /// The agent's READY carried `putdata`: shared-folder chunks go as PUTDATA.
-    pub(super) put_data: bool,
-    /// The agent's READY carried `bigfile`: large shared-folder files move in ranges (share_big.rs).
-    pub(super) share_big: bool,
-    pub(super) delete_if_unchanged: bool,
     /// The agent refused DISPLAYMODE or DISPLAYSCALE since its READY: display requests go as
     /// RUN powershell lines (display_verbs.rs).
     pub(super) display_verbs_refused: bool,

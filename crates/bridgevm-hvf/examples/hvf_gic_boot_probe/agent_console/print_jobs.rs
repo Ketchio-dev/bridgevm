@@ -77,11 +77,6 @@ fn refused_line(reason: &str, bytes: u64) -> String {
     format!("BVPRINT refused reason={reason} bytes={bytes}")
 }
 
-/// Whether the READY agent has PRINTWATCH and PRINTJOB.
-pub(super) fn ready_has_print(rest: &str) -> bool {
-    rest.split(' ').any(|token| token == "print")
-}
-
 /// `PRINTWATCH` is on, `PRINTWATCH off` off; None for any other command.
 pub(super) fn print_watch_command(command: &str) -> Option<bool> {
     match command.strip_prefix(PRINT_WATCH_VERB)? {
@@ -135,8 +130,6 @@ pub(super) struct PrintJobs {
     dir: Option<PathBuf>,
     /// The app's last PRINTWATCH through this harness: Some(true) on. A restarted agent is asked again.
     pub(super) watch: Option<bool>,
-    /// The agent's READY carried `print`.
-    pub(super) agent: bool,
     waiting: VecDeque<GuestJob>,
     current: Option<JobIn>,
     done: Arc<Mutex<VecDeque<String>>>,
@@ -247,20 +240,17 @@ pub(super) fn is_print_req(req: &ServiceReq) -> bool {
 }
 
 impl AgentConsoleHarness {
-    /// The app's PRINTWATCH on its way out: remembered for a restarted agent, and held back from an
-    /// agent without `print` (an update brings one, which is then asked). False: not sent now.
-    pub(super) fn note_print_watch(&mut self, command: &str) -> bool {
-        let Some(on) = print_watch_command(command) else {
-            return true;
-        };
-        self.print.watch = Some(on);
-        self.print.agent
+    /// The app's PRINTWATCH on its way out: remembered for a restarted agent.
+    pub(super) fn note_print_watch(&mut self, command: &str) {
+        if let Some(on) = print_watch_command(command) {
+            self.print.watch = Some(on);
+        }
     }
 
     /// A restarted agent has no watch: ask again if the app had asked.
     pub(super) fn resume_print_watch(&mut self) {
         let watch = |req: &ServiceReq| matches!(req, ServiceReq::Ctl(c) if print_watch_command(c).is_some());
-        if self.print.watch == Some(true) && self.print.agent && !self.queue.iter().any(watch) {
+        if self.print.watch == Some(true) && !self.queue.iter().any(watch) {
             self.queue.push_back(ServiceReq::Ctl(PRINT_WATCH_VERB.to_owned()));
         }
     }

@@ -101,6 +101,8 @@ mod service_thread;
 mod service_wake;
 #[path = "agent_console/share.rs"]
 mod share;
+#[path = "agent_console/spice_clipboard.rs"]
+mod spice_clipboard;
 #[path = "agent_console/state.rs"]
 mod state;
 #[path = "agent_console/time_resync.rs"]
@@ -131,8 +133,9 @@ use protocol::*;
 pub use desktop_scale::{request_desktop_scale, DESKTOP_SCALES};
 pub use desktop_switch::request_desktop_mode;
 pub use qemu_guest_agent::{QemuGuestAgent, LINUX_ANSWERED};
-pub use service_thread::ServiceThread;
+pub use service_thread::{Port, ServiceThread};
 pub use service_wake::ServiceWake;
+pub use spice_clipboard::SpiceClipboard;
 use share::*;
 pub use state::AgentConsoleHarness;
 use state::*;

@@ -28,7 +28,6 @@ fn rig(label: &str, max_kb: u64) -> Rig {
     let mut h = harness();
     h.service = true;
     h.state = AgentConsoleState::Service;
-    h.share_big = true;
     h.last_send = Some(now);
     let mut share = ShareState::new(
         ShareSync::new(max_kb),
@@ -567,21 +566,12 @@ fn a_large_guest_file_is_refused_when_the_mac_lacks_the_space_for_it() {
     assert_eq!(rig.h.share.as_ref().unwrap().low_space_seen.len(), 1);
 }
 
+/// A resumed Windows sends this process no READY, so nothing may wait for one.
 #[test]
-fn an_agent_without_ranges_keeps_the_whole_file_limit() {
-    let mut rig = rig("old", 1 << 30);
-    rig.h.share_big = false;
-    let engine = &mut rig.h.share.as_mut().unwrap().engine;
-    engine.set_whole_file_limit(Some(harness_protocol::MAX_AGENT_GET_BYTES as u64));
+fn large_files_move_without_a_ready_from_the_agent() {
+    let mut rig = rig("resumed", 1 << 30);
     rig.list("movie.mov", 100 << 20, TIME);
-    assert!(rig.h.queue.is_empty(), "a file past 64 MiB was fetched whole");
-    rig.list("clip.mov", 10 << 20, TIME);
-    assert!(rig.step().is_some_and(|line| line.starts_with("GET ")));
-    // The READY of an agent that moves ranges lifts it.
-    rig.h.in_flight = None;
-    rig.reply("READY GUEST v3-share2 putdata bigfile");
-    assert!(rig.h.share_big);
-    assert_eq!(rig.h.share.as_ref().unwrap().engine.max_bytes(), 1 << 40);
+    assert!(rig.step().is_some_and(|line| line.starts_with("GETRANGE ")));
 }
 
 const GUEST_TEMP: &str = ".bridgevm-part-0123456789abcdef0123456789abcdef";

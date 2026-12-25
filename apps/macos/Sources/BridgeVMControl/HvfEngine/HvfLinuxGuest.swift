@@ -2,7 +2,7 @@ import BridgeVMRuntimeIO
 import SwiftUI
 
 /// An experimental ARM64 Linux VM on the same engine, session and display as a Windows VM. BridgeVM's guest
-/// agent is not in it: no clipboard, shared folders or app windows, and no TPM. If Linux runs
+/// agent is not in it: no shared folders or app windows, and no TPM. Copied text goes through spice-vdagent. If Linux runs
 /// qemu-guest-agent, that sets the clock after a suspend, takes dropped files and runs vmctl.py's commands.
 enum HvfLinuxGuest {
     static let bootMode = "linux-hvf"
@@ -53,6 +53,10 @@ enum HvfLinuxGuest {
 
 extension VMConfig {
     var isLinux: Bool { bootMode == HvfLinuxGuest.bootMode }
+
+    /// On unless switched off. A Linux VM made before Linux could share says nothing and stays off.
+    var sharesClipboard: Bool { clipboardSyncEnabled ?? !isLinux }
+    mutating func setSharesClipboard(_ on: Bool) { clipboardSyncEnabled = on == !isLinux ? nil : on }
 }
 
 extension HvfEngineSession {

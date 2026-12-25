@@ -325,3 +325,20 @@ fn nothing_planned_from_a_listing_before_an_agent_restart_runs_after_it() {
     let share = rig.h.share.as_ref().unwrap();
     assert!(share.fetch_mac.is_empty() && share.host_actions.is_empty());
 }
+
+#[test]
+fn a_deletion_done_on_the_mac_lets_the_next_one_follow_at_once() {
+    // It sends Windows nothing, so no reply wakes the service: each of thousands waited for its tick.
+    let mut rig = Rig::synced("deletes-follow", "a.txt", b"one");
+    for name in ["b.txt", "c.txt"] {
+        rig.h.queue.push_back(ServiceReq::ShareDel { name: name.into(), direction: ShareDelDirection::GuestToHost });
+    }
+    let waited = |rig: &mut Rig| {
+        rig.h.service_pump_with_sender(rig.now, &mut |_| panic!("sent to Windows"));
+        let since = Instant::now();
+        std::thread::park_timeout(Duration::from_secs(2));
+        since.elapsed()
+    };
+    assert!(waited(&mut rig) < Duration::from_secs(1), "the second deletion waits for the tick");
+    assert!(waited(&mut rig) >= Duration::from_secs(1), "nothing is left to do");
+}

@@ -23,20 +23,10 @@ pub(in crate::agent_console) fn share_put_req(
     }
 }
 
-/// One file chunk on the wire: PUTDATA (as a drop's chunk: the agent reads
-/// the payload line with BvDropReader) for an agent whose READY carried
-/// `putdata`, else PUTCHUNK. Both are answered `OK PUTCHUNK <seq>`.
-pub(in crate::agent_console) fn put_chunk_line_into(
-    out: &mut String,
-    put_data: bool,
-    seq: usize,
-    chunk: &[u8],
-) {
-    if put_data {
-        let _ = writeln!(out, "PUTDATA {seq} {}", chunk.len().div_ceil(3) * 4);
-    } else {
-        let _ = write!(out, "PUTCHUNK {seq} ");
-    }
+/// One file chunk on the wire, as a drop's: the agent decodes the payload line as it arrives
+/// (BvDropReader) and answers `OK PUTCHUNK <seq>`.
+pub(in crate::agent_console) fn put_chunk_line_into(out: &mut String, seq: usize, chunk: &[u8]) {
+    let _ = writeln!(out, "PUTDATA {seq} {}", chunk.len().div_ceil(3) * 4);
     base64_encode_into(chunk, out);
     out.push('\n');
 }
@@ -173,7 +163,7 @@ impl AgentConsoleHarness {
         &mut self,
         now: Instant,
     ) -> Option<(usize, usize, usize)> {
-        let chunk = self.share_put_chunk_bytes();
+        let chunk = SHARE_PUT_DATA_CHUNK_BYTES;
         let Some((
             ServiceReq::SharePut {
                 bytes,
@@ -220,7 +210,7 @@ impl AgentConsoleHarness {
         seq: usize,
         now: Instant,
     ) -> Option<SharePutWireLine> {
-        let chunk = self.share_put_chunk_bytes();
+        let chunk = SHARE_PUT_DATA_CHUNK_BYTES;
         let Some((
             ServiceReq::SharePut {
                 bytes,
@@ -283,18 +273,7 @@ impl AgentConsoleHarness {
             return false;
         }
         self.service_line_scratch.clear();
-        put_chunk_line_into(&mut self.service_line_scratch, self.put_data, seq, &bytes[start..end]);
+        put_chunk_line_into(&mut self.service_line_scratch, seq, &bytes[start..end]);
         true
-    }
-
-    /// PUTCHUNK lines go through the agent's PowerShell line reader and
-    /// Convert.FromBase64String, about 140 ms per MiB in a guest; PUTDATA
-    /// payloads are decoded as they arrive.
-    pub(in crate::agent_console) fn share_put_chunk_bytes(&self) -> usize {
-        if self.put_data {
-            SHARE_PUT_DATA_CHUNK_BYTES
-        } else {
-            SHARE_PUT_CHUNK_BYTES
-        }
     }
 }

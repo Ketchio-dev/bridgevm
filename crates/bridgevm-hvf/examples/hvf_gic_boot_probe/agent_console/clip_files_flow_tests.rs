@@ -300,22 +300,22 @@ fn a_mac_copy_mid_transfer_wins_even_with_nothing_to_send() {
 fn a_guest_file_copy_over_a_limit_leaves_the_mac_alone() {
     let mut rig = rig();
     let mut names = Vec::new();
-    rig.guest.listing = Some(format!("{} -", CLIP_FILES_MAX_ENTRIES + 1));
+    rig.guest.listing = Some(format!("{} -", CLIP_FILES_BIG_MAX_ENTRIES + 1));
     rig.settle();
     rig.settle();
     let big = r"C:\s\big.bin";
     rig.guest.files.insert(big.into(), vec![0; 4]);
-    rig.guest.listing = Some(listing(&[(0, 1, CLIP_FILES_MAX_BYTES + 1, big)]));
+    rig.guest.listing = Some(listing(&[(0, 1, CLIP_FILES_BIG_MAX_BYTES + 1, big)]));
     rig.settle();
     rig.settle();
     assert_eq!(
         take_lines(&mut names),
         [
-            "BVAGENT CLIPSYNC refused guest-files too-large files=257 bytes=0 limit-files=256 limit-bytes=67108864 copy=a"
+            "BVAGENT CLIPSYNC refused guest-files too-large files=4097 bytes=0 limit-files=4096 limit-bytes=17179869184 copy=a"
                 .to_owned(),
             format!(
-                "BVAGENT CLIPSYNC refused guest-files too-large files=1 bytes={} limit-files=256 limit-bytes=67108864 copy=b",
-                CLIP_FILES_MAX_BYTES + 1
+                "BVAGENT CLIPSYNC refused guest-files too-large files=1 bytes={} limit-files=4096 limit-bytes=17179869184 copy=b",
+                CLIP_FILES_BIG_MAX_BYTES + 1
             ),
         ]
     );

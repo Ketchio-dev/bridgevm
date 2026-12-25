@@ -32,7 +32,6 @@ impl AgentConsoleHarness {
         now: Instant,
         mut read: impl FnMut(&mut ShareState, &str, u64) -> Result<HostSnapshot, ShareFileReadError>,
     ) -> bool {
-        let streams = self.share_big;
         let Some(share) = self.share.as_mut() else {
             return false;
         };
@@ -83,7 +82,7 @@ impl AgentConsoleHarness {
                     if share.listing_held() || share.engine.waits_for_first_listing(&name) {
                         continue;
                     }
-                    let snapshot = match read_share_snapshot_or_skip(share, &name, streams, &mut read) {
+                    let snapshot = match read_share_snapshot_or_skip(share, &name, &mut read) {
                         None => continue,
                         Some(Ok(snapshot)) => snapshot,
                         // Larger than one range: streamed from the file (share_big_put.rs).
