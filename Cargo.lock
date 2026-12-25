@@ -87,10 +87,7 @@ name = "bridgevm-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bridgevm-hvf",
  "clap",
- "libc",
- "serde_json",
 ]
 
 [[package]]

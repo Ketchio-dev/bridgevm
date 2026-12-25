@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -39,16 +38,11 @@ def main():
     assert len(sys.argv) == 2, "usage: native-app-cli-contract.py ABSOLUTE_BINARY"
     binary = Path(sys.argv[1])
     assert binary.is_absolute() and not binary.is_symlink()
-    metadata = binary.stat()
-    assert stat.S_ISREG(metadata.st_mode) and metadata.st_size <= 256 * 1024 * 1024
-    code = binary.read_bytes()
-    assert code[:4] in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe")
-    assert b"bridgevm-native-cli-v1" in code, "Older app refused without execution"
     with tempfile.TemporaryDirectory(prefix="bridgevm-native-cli-contract-") as temporary:
         root = Path(temporary)
         library = root / "vms"
         output, error = run(binary, ["--help"], 0)
-        assert b"bridgevm-native-cli-v1" in output and not error
+        assert b"BridgeVM native app CLI" in output and not error
         output, error = run(binary, ["list", "--library", str(library), "--json"], 0)
         absent = json.loads(output)
         assert absent["schema"] == "bridgevm.app-library.v1"

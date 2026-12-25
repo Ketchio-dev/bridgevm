@@ -29,7 +29,7 @@ fn invoke(args: &[&str]) -> Output {
 
 #[test]
 fn wrong_arguments_exit_2_with_nothing_on_stdout() {
-    for args in [&[][..], &["unsupported"], &["hvf"], &["list", "--json"]] {
+    for args in [&[][..], &["unsupported"], &["list", "--json"]] {
         let output = invoke(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty() && !output.stderr.is_empty());
@@ -47,7 +47,7 @@ fn the_paired_app_takes_over_the_process() {
     std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
     std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
     std::fs::copy(env!("CARGO_BIN_EXE_bridgevm"), &cli).unwrap();
-    let script = "#!/bin/sh\n# bridgevm-native-cli-v1\nprintf 'pid=%s\\n' \"$$\"\nprintf 'arg=<%s>\\n' \"$@\"\nIFS= read -r line\nprintf 'stdin=<%s>\\n' \"$line\"\nprintf 'fixture-stderr\\n' >&2\nexit 23\n";
+    let script = "#!/bin/sh\nprintf 'pid=%s\\n' \"$$\"\nprintf 'arg=<%s>\\n' \"$@\"\nIFS= read -r line\nprintf 'stdin=<%s>\\n' \"$line\"\nprintf 'fixture-stderr\\n' >&2\nexit 23\n";
     std::fs::write(&helper, script).unwrap();
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut child = Command::new(&cli)
