@@ -5,8 +5,7 @@
 
 use anyhow::{Context, Result};
 use bridgevm_hvf_runtime::{
-    prepare, report, run_prepared_vm, start_swtpm, HelperEvent, LaunchManifest, PreparedVm,
-    VtpmConfig,
+    prepare, report, run_prepared_vm, HelperEvent, HelperLaunch, LaunchManifest, PreparedVm,
 };
 use std::fs::File;
 use std::io::Read;
@@ -55,11 +54,12 @@ pub(crate) fn run_launch_spec(spec: &str, args: &crate::Args) -> Result<()> {
         println!("launch manifest accepted: images can be leased");
         return Ok(());
     };
-    // Unbuffered: no copy of the key stays behind.
     let mut input = File::from(std::io::stdin().as_fd().try_clone_to_owned()?);
-    let mut key = [0; 32];
-    if args.typed.helper_vtpm_state.is_some() {
-        input.read_exact(&mut key).context("read the vTPM key")?;
+    // Read into the buffer that is cleared when the launch is dropped.
+    let mut launch = options::build(args, helper);
+    if let Some(tpm) = &mut launch.tpm {
+        let key = tpm.key.insert(vec![0; 32]);
+        input.read_exact(key).context("read the vTPM key")?;
     }
     owner::watch(input);
     let failure = match prepare(manifest, "hvf-runner --owned-runtime-stdio") {
@@ -69,7 +69,7 @@ pub(crate) fn run_launch_spec(spec: &str, args: &crate::Args) -> Result<()> {
         }
         Ok(prepared) => {
             emit(Event::Ready {});
-            run_vm(&prepared, args, helper, key)
+            run_vm(&prepared, args, &launch)
         }
     };
     emit(Event::Complete { failure });
@@ -77,45 +77,26 @@ pub(crate) fn run_launch_spec(spec: &str, args: &crate::Args) -> Result<()> {
     failure.map_or(Ok(()), |failure| Err(anyhow::anyhow!(failure)))
 }
 
-/// Runs swtpm and the helper for one VM; both are gone when it returns.
+/// Runs the helper for one VM; it is gone when this returns.
 fn run_vm(
     prepared: &PreparedVm,
     args: &crate::Args,
-    helper: &Path,
-    key: [u8; 32],
+    launch: &HelperLaunch,
 ) -> Option<&'static str> {
     let rollback = args.typed.helper_rollback_dir.as_deref();
     let suspend_state = args.typed.helper_suspend_state.as_deref();
     // What a killed session left; a suspended one continues on its copies.
     discard_rollback(rollback, suspend_state);
-    let mut launch = options::build(args, helper);
     let evidence = args.typed.helper_evidence_dir.clone().unwrap_or_default();
     // The helper's live input file, which the app creates.
     let owner = owner::Owner::new(evidence.join("input.ctl"));
     let mut failure = "startupFailed";
     let result = (|| -> Result<()> {
-        let mut _swtpm = None;
-        if let Some((state_dir, swtpm_bin)) = args
-            .typed
-            .helper_vtpm_state
-            .clone()
-            .zip(args.typed.helper_swtpm_bin.clone())
-        {
-            let config = VtpmConfig {
-                state_dir,
-                swtpm_bin,
-                state_key: key,
-            };
-            let process = start_swtpm(&config, &|| owner.cancels())?;
-            launch.swtpm_sockets =
-                Some((process.data_socket.clone(), process.control_socket.clone()));
-            _swtpm = Some(process);
-        }
         std::fs::create_dir_all(evidence.join("ramfb")).context("create evidence dir")?;
         failure = "helperFailed";
         run_prepared_vm(
             prepared,
-            &launch,
+            launch,
             &|| owner.cancels(),
             &|event| match event {
                 HelperEvent::Started { pid, generation } => {

@@ -1,4 +1,5 @@
 use super::*;
+use bridgevm_hvf::tpm_tis::TpmBackendError;
 use bridgevm_hvf::media::WritableMedia;
 
 #[test]
@@ -12,9 +13,16 @@ fn a_running_vms_copies_match_the_state_and_a_failure_leaves_nothing() {
     std::fs::write(root.join("disk"), b"windows").unwrap();
     std::fs::write(root.join("vars"), b"boot order").unwrap();
     let live = root.join("live");
-    let save = || std::fs::write(live.join("suspend.state"), b"state");
+    let tpm = root.join("tpm2-00.volatilestate");
+    let save = || {
+        std::fs::write(&tpm, b"pcrs")?;
+        std::fs::write(live.join("suspend.state"), b"state")
+    };
 
-    copy_disks(&media, &live, save).unwrap();
+    copy_disks(&media, Some(&root), &live, save).unwrap();
+    // Before Windows runs on: it must not find this moment's TPM state.
+    assert_eq!(std::fs::read(live.join("tpm")).unwrap(), b"pcrs");
+    assert!(!tpm.exists());
     // The state names its disk by this stamp.
     assert_eq!(
         DiskStamp::of(&root.join("disk")).unwrap(),
@@ -24,12 +32,12 @@ fn a_running_vms_copies_match_the_state_and_a_failure_leaves_nothing() {
     std::fs::remove_dir_all(&live).unwrap();
 
     std::fs::remove_file(root.join("vars")).unwrap();
-    assert!(copy_disks(&media, &live, save).is_err());
+    assert!(copy_disks(&media, Some(&root), &live, save).is_err());
     assert_eq!(std::fs::read_dir(&live).unwrap().count(), 0);
 
     media.data_disks = vec![root.join("data")];
     let never = || panic!("a VM with data disks is refused before it is saved");
-    assert!(copy_disks(&media, &live, never).is_err());
+    assert!(copy_disks(&media, None, &live, never).is_err());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -92,38 +100,40 @@ fn a_vm_suspended_by_an_earlier_version_still_loads() {
     assert_eq!(ram[4096], 7);
 }
 
-/// swtpm answers the CMD_INIT that loads the saved TPM state and, when it
-/// `fails`, is gone before the one that drops it: the guest has not run, so
-/// the suspended session has to be there for the next start.
-#[test]
-fn a_tpm_that_fails_before_the_guest_runs_keeps_the_suspended_vm() {
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixListener;
-    for fails in [true, false] {
-        let root = std::env::temp_dir().join(format!("bv-resume-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let state = root.join("suspend.state");
-        std::fs::write(&state, b"state").unwrap();
-        let data = UnixListener::bind(root.join("data")).unwrap();
-        let control = UnixListener::bind(root.join("control")).unwrap();
-        let swtpm = std::thread::spawn(move || {
-            let (mut stream, _) = control.accept().unwrap();
-            for _ in 0..if fails { 1 } else { 2 } {
-                stream.read_exact(&mut [0; 8]).unwrap();
-                stream.write_all(&[0; 4]).unwrap();
-            }
-        });
-        let tpm = SwtpmUnixBackend::connect_for_resume(root.join("data"), Some(root.join("control")));
-        let mut config = ProbeConfig::from_env().platform_cfg;
-        config.devices.tpm_tis_present = true;
-        let mut platform =
-            VirtPlatform::new_with_config_and_tpm_backend(config, Some(Box::new(tpm.unwrap())));
-        let ready = commit(&state, &mut platform);
-        swtpm.join().unwrap();
-        drop(data);
-        assert_eq!((ready.is_err(), state.exists()), (fails, fails));
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), if fails { 3 } else { 2 });
-        std::fs::remove_dir_all(&root).unwrap();
+/// A TPM that says when its saved state is removed.
+#[derive(Debug)]
+struct SavedTpm(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Tpm2Backend for SavedTpm {
+    fn execute(&mut self, _: u8, _: &[u8]) -> Result<Vec<u8>, TpmBackendError> {
+        unreachable!("the guest has not run")
     }
+    fn drop_saved_volatile(&mut self) -> Result<(), TpmBackendError> {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// While the suspend file is there, so is the TPM's part of it.
+#[test]
+fn the_tpms_saved_state_goes_only_after_the_suspend_file() {
+    let root = std::env::temp_dir().join(format!("bv-resume-{}", std::process::id()));
+    let state = root.join("suspend.state");
+    // In the way of the rename that discards the suspend file.
+    let obstacle = root.join("suspend.saving");
+    std::fs::create_dir_all(&obstacle).unwrap();
+    std::fs::write(&state, b"state").unwrap();
+    let mut config = ProbeConfig::from_env().platform_cfg;
+    config.devices.tpm_tis_present = true;
+    let dropped = std::sync::Arc::default();
+    let tpm = Box::new(SavedTpm(std::sync::Arc::clone(&dropped)));
+    let mut platform = VirtPlatform::new_with_config_and_tpm_backend(config, Some(tpm));
+    let gone = || dropped.load(std::sync::atomic::Ordering::Relaxed);
+
+    assert!(commit(&state, &mut platform).is_err());
+    assert!(state.exists() && !gone());
+    std::fs::remove_dir(&obstacle).unwrap();
+    commit(&state, &mut platform).unwrap();
+    assert!(!state.exists() && gone());
+    std::fs::remove_dir_all(&root).unwrap();
 }

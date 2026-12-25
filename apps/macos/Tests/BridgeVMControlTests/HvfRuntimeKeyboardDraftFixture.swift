@@ -44,7 +44,6 @@ final class HvfRuntimeKeyboardDraftFixture {
             shareGuestDir: "C:\\shared", virtioNet: false, audioEnabled: false,
             virtioGpu3d: false, nvmeBufferedIO: true, ctlFilePath: control.path,
             vtpmStateDir: root.appendingPathComponent("absent-vtpm").path,
-            swtpmBin: root.appendingPathComponent("absent-swtpm").path,
             vtpmKeyID: "keyboard-draft-fixture")
         var session: HvfEngineSession? = HvfEngineSession(
             config: config, repoRoot: root.appendingPathComponent("absent-repo"),
@@ -60,7 +59,7 @@ final class HvfRuntimeKeyboardDraftFixture {
             XCTAssertNil(releasedSession.object, "Session must be released before fixture cleanup")
             XCTAssertEqual(access.processLookups, 0)
             XCTAssertEqual(access.keyRequests, 0)
-            for name in ["absent-disk.raw", "absent-vars.fd", "absent-vtpm", "absent-swtpm", "absent-repo"] {
+            for name in ["absent-disk.raw", "absent-vars.fd", "absent-vtpm", "absent-repo"] {
                 XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path))
             }
         }

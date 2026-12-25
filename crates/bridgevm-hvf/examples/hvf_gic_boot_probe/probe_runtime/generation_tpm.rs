@@ -1,47 +1,30 @@
-//! This helper generation's TPM backend, prepared before the VM exists.
+//! This helper generation's TPM, started before the VM exists.
 
-use crate::{SwtpmUnixBackend, Tpm2Backend};
-use std::path::Path;
+use crate::probe_config::ProbeConfig;
+use bridgevm_hvf::tpm_tis::{LibTpms, StateKey, Tpm2Backend, TpmBackendError};
 
-/// Connect the swtpm backend for this helper generation.
-///
-/// A guest that boots from reset gets a power-cycled TPM (CMD_INIT) whenever
-/// a control socket is configured, because swtpm keeps the previous
-/// generation's PCRs and platform authorization across reconnects. A
-/// suspended guest continues with the TPM state saved at the suspend. On
-/// failure this returns the stop line; the caller exits before creating the
-/// VM, so no vCPU runs.
-pub(crate) fn generation_tpm(
-    data: Option<&Path>,
-    control: Option<&Path>,
-    restoring: bool,
-) -> Result<Option<Box<dyn Tpm2Backend>>, String> {
-    let Some(data) = data else {
+/// A guest that boots gets a power-cycled TPM, and a suspended guest continues
+/// with the TPM state saved at the suspend. The state key comes over standard
+/// input. On failure the caller exits before creating the VM, so no vCPU runs.
+pub(super) fn generation_tpm(
+    config: &ProbeConfig,
+) -> Result<Option<Box<dyn Tpm2Backend>>, TpmBackendError> {
+    let Some(directory) = config.tpm_state_dir.clone() else {
         return Ok(None);
     };
-    match control {
-        Some(control) => println!(
-            "TPM2 TIS backend: swtpm data socket {} control socket {}",
-            data.display(),
-            control.display()
-        ),
-        None => println!("TPM2 TIS backend: swtpm data socket {}", data.display()),
-    }
-    let backend = if restoring {
-        println!("TPM2 TIS backend: continuing with the state saved at the suspend");
-        SwtpmUnixBackend::connect_for_resume(data, control)
-    } else {
-        SwtpmUnixBackend::connect_for_boot(data, control)
-    };
-    let backend = backend.map_err(|error| {
-        format!("stop: TPM backend setup failed before the first guest instruction: {error}")
-    })?;
-    if !restoring && control.is_some() {
-        println!("TPM2 TIS backend: power-cycled with CMD_INIT before boot");
-    }
-    Ok(Some(Box::new(backend)))
+    let key = config
+        .tpm_key_stdin
+        .then(|| StateKey::read(std::io::stdin().lock()))
+        .transpose()?;
+    let resuming = config.suspended().is_some();
+    let tpm = LibTpms::start(directory, key, resuming)?;
+    println!(
+        "TPM2 TIS backend: libtpms, {}",
+        if resuming {
+            "continuing with the state saved at the suspend"
+        } else {
+            "power-cycled before boot"
+        }
+    );
+    Ok(Some(Box::new(tpm)))
 }
-
-#[cfg(test)]
-#[path = "generation_tpm_tests.rs"]
-mod tests;

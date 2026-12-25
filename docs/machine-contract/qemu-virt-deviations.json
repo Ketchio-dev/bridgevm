@@ -116,7 +116,7 @@
       "id": "vtpm-backend",
       "area": "security",
       "qemu_behavior": "TPM backend over the host swtpm socket, configured by the operator.",
-      "bridgevm_behavior": "Bundled signed swtpm with BridgeVM-owned identity, export and recovery lifecycle keyed to the Keychain.",
+      "bridgevm_behavior": "libtpms inside the VMM process, with BridgeVM-owned identity, export and recovery lifecycle keyed to the Keychain.",
       "guest_visible": false,
       "impact": "Windows sees a working TPM 2.0, but VM portability follows BridgeVM's lifecycle rules rather than a portable QEMU TPM state directory.",
       "evidence": "docs/security/model.md"

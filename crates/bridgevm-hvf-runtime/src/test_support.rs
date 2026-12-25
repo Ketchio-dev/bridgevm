@@ -46,7 +46,7 @@ impl Fixture {
             watchdog_ms: None,
             agent_control: None,
             surfaces: None,
-            swtpm_sockets: None,
+            tpm: None,
         }
     }
 }

@@ -37,7 +37,7 @@ final class HvfOwnedStartCLITests: XCTestCase {
             XCTAssertEqual(observation["helperPID"] as? Int32, runner.childIDs["helper"])
             XCTAssertEqual(runner.effects.snapshot.launches, 1)
             XCTAssertEqual(runner.effects.snapshot.keyIDs, [runner.config.slug])
-            XCTAssertEqual(runner.witnesses.count, 2)
+            XCTAssertEqual(runner.witnesses.count, 1)
             let (statusExit, status) = try await fixture.command("status", pairedRust: !pairedStart)
             XCTAssertEqual(statusExit, 0); XCTAssertEqual(status["schema"] as? String, "bridgevm.app-runtime.v1")
             let sessions = try XCTUnwrap(status["sessions"] as? [[String: Any]])

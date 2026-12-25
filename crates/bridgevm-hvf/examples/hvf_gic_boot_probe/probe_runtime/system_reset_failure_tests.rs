@@ -6,7 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-const CMD_INIT_REJECTED: &str = "swtpm CMD_INIT returned control result 0x00000001";
+const TPM_START_FAILED: &str = "libtpms start failed (0x9)";
 
 #[derive(Debug)]
 struct CountingTpm {
@@ -22,7 +22,7 @@ impl Tpm2Backend for CountingTpm {
     fn reset(&mut self) -> Result<(), TpmBackendError> {
         self.resets.fetch_add(1, Ordering::SeqCst);
         if self.fail_reset {
-            return Err(TpmBackendError::Protocol(CMD_INIT_REJECTED.into()));
+            return Err(TpmBackendError::Protocol(TPM_START_FAILED.into()));
         }
         Ok(())
     }
@@ -55,7 +55,7 @@ fn tpm_reset_failure_stops_the_run_without_panicking_or_poisoning_the_platform()
         .expect("a TPM backend reset failure must stop the run");
     assert_eq!(
         reason,
-        format!("TPM backend reset failed during PSCI SYSTEM_RESET: {CMD_INIT_REJECTED}")
+        format!("TPM backend reset failed during PSCI SYSTEM_RESET: {TPM_START_FAILED}")
     );
     assert_eq!(resets.load(Ordering::SeqCst), 1);
 }

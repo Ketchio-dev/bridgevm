@@ -1,8 +1,8 @@
 //! TPM 2.0 FIFO/TIS frontend used by the Windows ARM `virt` platform.
 //!
 //! The frontend owns the guest-visible locality and FIFO state machine. The
-//! command engine is deliberately a trait: production can supervise swtpm (or
-//! replace it with an in-process backend) without changing the ACPI/MMIO ABI.
+//! command engine is a trait: the product's is libtpms (`LibTpms`), and tests
+//! use their own.
 
 use std::{fmt, io};
 
@@ -81,8 +81,7 @@ impl From<io::Error> for TpmBackendError {
 }
 
 /// The command engine behind the TIS. The frontend answers an `execute` error
-/// with `TPM_RC_FAILURE`. A backend that can no longer pair a command with its
-/// own response must keep failing `execute` and `reset` rather than recover.
+/// with `TPM_RC_FAILURE`.
 pub trait Tpm2Backend: fmt::Debug + Send {
     fn execute(&mut self, locality: u8, command: &[u8]) -> Result<Vec<u8>, TpmBackendError>;
 
@@ -98,8 +97,7 @@ pub trait Tpm2Backend: fmt::Debug + Send {
         ))
     }
 
-    /// The resume is final: load the saved state once more, as nothing ran on
-    /// it yet, and remove it.
+    /// The resume is final: remove the saved state.
     fn drop_saved_volatile(&mut self) -> Result<(), TpmBackendError> {
         Ok(())
     }
@@ -108,11 +106,14 @@ pub trait Tpm2Backend: fmt::Debug + Send {
 #[path = "tpm_tis_snapshot.rs"]
 mod snapshot;
 
-#[cfg(unix)]
-#[path = "tpm_swtpm.rs"]
-mod swtpm;
-#[cfg(unix)]
-pub use swtpm::SwtpmUnixBackend;
+#[cfg(target_os = "macos")]
+#[path = "tpm_libtpms.rs"]
+mod libtpms;
+#[cfg(target_os = "macos")]
+#[path = "tpm_state.rs"]
+mod state;
+#[cfg(target_os = "macos")]
+pub use {libtpms::LibTpms, state::StateKey};
 
 fn packet_size(packet: &[u8]) -> Result<usize, TpmBackendError> {
     let bytes: [u8; 4] = packet

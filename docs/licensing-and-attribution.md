@@ -41,7 +41,7 @@ original. Name the API or specification instead.
 | Unmodified pinned host 3D stack | virglrenderer (all builds); DXMT, LLVM inside DXMT, MoltenVK (development builds with `BRIDGEVM_BUNDLE_3D_STACK=1` only) | Built from exact upstream commits by `scripts/build-3d-host-stack.sh`; licence texts under `docs/licenses/` |
 | Graphics Lab modified component | Mesa Windows UMD | Absent from the General Preview; CI artifacts carry the upstream licence overview, complete licence archive, patch files and modification record |
 | Internal-only modified component | DXVK relaxation; separate MoltenVK and SPIRV-Cross Linux graphics checks | Used only for private live validation or diagnostics; no patched binary is shipped or uploaded as a public CI artifact |
-| Other unmodified third-party component | swtpm/libtpms, dynamically linked support libraries and unmodified guest payloads | Kept outside BridgeVM-owned code and distributed only with the licences and notices recorded in `THIRD-PARTY-NOTICES.md` |
+| Other unmodified third-party component | libtpms, OpenSSL and unmodified guest payloads | Kept outside BridgeVM-owned code and distributed only with the licences and notices recorded in `THIRD-PARTY-NOTICES.md` |
 | External compatibility executable | user-installed `qemu-system-*` | Launched only by the Compatibility Engine; not linked, embedded or redistributed by BridgeVM |
 
 Changing prose does not establish code provenance. The enforceable boundary is
@@ -98,11 +98,11 @@ permissive-only. Admitting a copyleft licence there would create a
 source-distribution obligation the distribution does not otherwise carry.
 Nothing in the current closure is copyleft.
 
-The LGPL components that do ship are the swtpm dependency closure. Each is a
-separate `.dylib` under `Contents/Frameworks/`, linked dynamically so a user can
-replace it, which is what LGPL requires. A development build with the 3D stack
-adds DXMT the same way: a separate `libdxmt-native.dylib` that the render server
-loads by name. LLVM is statically linked inside DXMT under its permissive
+A release build ships no LGPL component. The TPM is libtpms, called by the VMM;
+its state files keep the format of swtpm (BSD-3-Clause), whose source that format
+was taken from. A development build with the 3D stack adds DXMT as a separate
+`libdxmt-native.dylib` that the render server loads by name, so a user can
+replace it, which is what LGPL requires. LLVM is statically linked inside DXMT under its permissive
 Apache-2.0 WITH LLVM-exception licence.
 
 ## How this is enforced
@@ -111,7 +111,7 @@ Apache-2.0 WITH LLVM-exception licence.
 | --- | --- | --- |
 | `scripts/check-attribution-honesty.sh` | The notices file still answers the provenance and guest-OS questions; no tracked OS image; no source or document claims derivation from another VMM; promised licence texts exist; `deny.toml` admits no copyleft licence | the tree |
 | `scripts/check-third-party-patch-registry.sh` | Every tracked patch has a scope, exact upstream revision, licence digest and patch digest; notices name every commit the 3D stack build pins | the tree |
-| `scripts/verify-app-third-party-notices.sh` | The bundled licence and notices match the repository byte for byte; every LGPL dylib is a separate Mach-O with a proven dynamic consumer; a bundled 3D stack carries its licence texts and keeps DXMT a separate runtime-loaded dylib; no static archives; the Rust inventory and licence-text bundle agree | a built `.app` |
+| `scripts/verify-app-third-party-notices.sh` | The bundled licence and notices match the repository byte for byte; the app carries only the listed libraries; a bundled 3D stack carries its licence texts and keeps DXMT a separate runtime-loaded dylib; no static archives; the Rust inventory and licence-text bundle agree | a built `.app` |
 | `cargo deny check` | Every dependency licence is on the permissive allowlist | the lockfile |
 | `scripts/verify-rust-dependency-inventory.sh` and `scripts/verify-rust-license-bundle.sh` | The shipped inventory and licence texts cover the same package set | a generated inventory |
 

@@ -17,6 +17,6 @@ fi
 verifier="$WORK/bridgevm-catalog-verify"
 "$ROOT/scripts/build-windows-catalog-verifier.sh" --output "$verifier" --openssl-prefix "$openssl_prefix" >/dev/null
 BRIDGEVM_CODESIGN_IDENTITY="${BRIDGEVM_CODESIGN_IDENTITY:--}" \
-  "$ROOT/apps/macos/scripts/bundle-swtpm-runtime.sh" --app "$APP" >/dev/null
+  "$ROOT/apps/macos/scripts/bundle-libtpms.sh" "$APP" >/dev/null
 BRIDGEVM_CODESIGN_IDENTITY="${BRIDGEVM_CODESIGN_IDENTITY:--}" \
   "$ROOT/apps/macos/scripts/bundle-windows-catalog-verifier.sh" --app "$APP" --verifier "$verifier" >/dev/null
