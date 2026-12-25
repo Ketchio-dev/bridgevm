@@ -24,7 +24,6 @@ final class HvfOwnedRuntimeRunnerCLITests: XCTestCase {
             XCTAssertEqual(observation["phase"] as? String, "completed")
             let cleanup = try XCTUnwrap(observation["supervisorComplete"] as? [String: Any])
             XCTAssertEqual(cleanup["helperReapedCount"] as? Int, 1)
-            XCTAssertEqual(cleanup["swtpmReapedCount"] as? Int, 1)
             XCTAssertEqual(cleanup["mediaLeaseDisposition"] as? String, "releasedAfterReap")
             XCTAssertNotNil(observation["runnerExit"])
             let (repeatStatus, repeated) = try await fixture.stop()

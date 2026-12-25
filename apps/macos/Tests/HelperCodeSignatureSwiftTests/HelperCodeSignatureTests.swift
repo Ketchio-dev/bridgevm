@@ -117,10 +117,10 @@ struct HelperCodeSignatureTests {
     @Test("the rejection message names the helper and both teams")
     func messageNamesWhatIsWrong() {
         let message = HelperCodeSignature.Rejection.teamMismatch(
-            helper: "/Applications/X.app/Contents/Helpers/swtpm",
+            helper: "/Applications/X.app/Contents/Helpers/helper",
             expected: "ABCDE12345",
             found: "ZZZZZ99999"
         ).message
-        #expect(message == "BridgeVM requires signing team ABCDE12345 for /Applications/X.app/Contents/Helpers/swtpm, but the helper reports ZZZZZ99999.")
+        #expect(message == "BridgeVM requires signing team ABCDE12345 for /Applications/X.app/Contents/Helpers/helper, but the helper reports ZZZZZ99999.")
     }
 }

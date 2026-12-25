@@ -17,8 +17,8 @@ enum NativeRuntimeControlTestSupport {
                             id: String? = nil, proof: Bool = false, exit: Bool = false) -> NativeRuntimeStopObservation {
         .init(operationID: id ?? request.operationID, phase: phase, acceptedUptime: 10, deadlineUptime: 202,
             supervisorComplete: proof ? .init(operationID: nil, helperSpawnedCount: 1, helperReapedCount: 1,
-                swtpmSpawnedCount: 0, swtpmReapedCount: 0, mediaLeaseDisposition: "releasedAfterReap",
-                runtimeDirectoryDisposition: "notCreated", failureCode: nil) : nil,
+                mediaLeaseDisposition: "releasedAfterReap",
+ failureCode: nil) : nil,
             runnerExit: exit ? .init(process: .init(token: request.target.runToken, processID: request.target.processID),
                                     reason: "exit", status: 1) : nil,
             failure: phase == .unconfirmed ? .cleanupUnconfirmed : nil)

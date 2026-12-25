@@ -82,9 +82,6 @@ struct NativeRuntimeCleanupObservation: Codable, Equatable, Sendable {
     let operationID: String?
     let helperSpawnedCount: UInt64
     let helperReapedCount: UInt64
-    let swtpmSpawnedCount: UInt64
-    let swtpmReapedCount: UInt64
     let mediaLeaseDisposition: String
-    let runtimeDirectoryDisposition: String
     let failureCode: String?
 }

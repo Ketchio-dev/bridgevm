@@ -41,7 +41,7 @@ enum VTPMLifecycleCommand {
 
     Recovery-code files are exclusively created with mode 0600. Key custody
     always uses the Data Protection Keychain with ThisDeviceOnly.
-    The run command uses only the packaged scripts, firmware, probe, CLI, and swtpm runtime.
+    The run command uses only the packaged scripts, firmware, probe and CLI.
     """
 
     static func run(arguments: [String]) -> Int32 {
@@ -177,10 +177,9 @@ enum VTPMLifecycleCommand {
         let wrapper = resources.appendingPathComponent("scripts/run-hvf-windows-installed-boot.sh")
         let probe = resources.appendingPathComponent("target/release/examples/hvf_gic_boot_probe")
         let cli = resources.appendingPathComponent("target/release/bridgevm")
-        let swtpm = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/swtpm")
         let defaultFirmware = resources.appendingPathComponent("firmware/edk2-aarch64-secure-code.fd")
         let firmware = try options.values["--firmware-code"].map { try fileURL($0) } ?? defaultFirmware
-        for executable in [wrapper, probe, cli, swtpm]
+        for executable in [wrapper, probe, cli]
         where !FileManager.default.isExecutableFile(atPath: executable.path) {
             throw CommandError.missingInput(executable.path)
         }
@@ -241,8 +240,7 @@ enum VTPMLifecycleCommand {
             "--display-export-fb", evidence.appendingPathComponent("display.fb").path,
             "--enable-xhci", "--input-control", input.path,
             "--vtpm-state-dir", state.path,
-            "--swtpm-bin", swtpm.path,
-            "--swtpm-key-stdin",
+            "--vtpm-key-stdin",
         ]
         if let maxExits { args.append(contentsOf: ["--max-exits", String(maxExits)]) }
         if !options.flags.contains("--no-network") { args.append("--virtio-net") }

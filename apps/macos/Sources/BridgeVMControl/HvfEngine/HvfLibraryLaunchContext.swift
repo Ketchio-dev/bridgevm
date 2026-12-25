@@ -52,7 +52,6 @@ extension HvfEngineConfig {
             commandKeyMode: HvfCommandKeyMode(saved: config.commandKeyMode),
             ctlFilePath: config.bundlePath + "/metadata/hvf.ctl",
             vtpmStateDir: linux ? nil : config.bundlePath + "/metadata/vtpm",
-            swtpmBin: VTPMStateSecurity.defaultSwtpmCommand(),
             vtpmKeyID: config.slug,
             libraryContext: HvfLibraryLaunchContext(config: config, rootURL: rootURL, e2eHostDiagnosticStopAdmitted: e2eHostDiagnosticStopAdmitted),
             linuxGuest: linux,

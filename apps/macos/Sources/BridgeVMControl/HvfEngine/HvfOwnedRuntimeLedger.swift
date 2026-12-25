@@ -18,7 +18,7 @@ struct HvfOwnedRuntimeLedger {
             if initialHelper == nil { initialHelper = event.child }
         case "childReaped" where event.child?.role == "helper": liveHelperGeneration = nil
         case "complete": complete = event.complete
-        default: break // swtpm, stopAck and whatever a newer runner adds
+        default: break // stopAck and whatever a newer runner adds
         }
     }
 }

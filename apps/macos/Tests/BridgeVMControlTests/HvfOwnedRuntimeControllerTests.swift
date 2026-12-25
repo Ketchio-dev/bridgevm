@@ -136,8 +136,8 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
             "\"stopAck\":{\"disposition\":\"accepted\",\"operationID\":\"\(op)\"}")))
         let none = "{\"reapedCount\":0,\"spawnedCount\":0}"
         f.controller.receive(.message(try f.decoded("complete", sequence: 3, "\"complete\":{\"outcome\":\"cancelled\","
-            + "\"cause\":\"stopRequested\",\"operationID\":\"\(op)\",\"helper\":\(none),\"swtpm\":\(none),"
-            + "\"mediaLeaseDisposition\":\"releasedAfterReap\",\"runtimeDirectoryDisposition\":\"removed\"}")))
+            + "\"cause\":\"stopRequested\",\"operationID\":\"\(op)\",\"helper\":\(none),"
+            + "\"mediaLeaseDisposition\":\"releasedAfterReap\"}")))
         try await f.exit()
         f.controller.receive(.eof)
         XCTAssertTrue(ticket.observation.isComplete)
@@ -152,8 +152,8 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
         let ticket = try f.stop()
         let none = "{\"last\":null,\"reapedCount\":0,\"spawnedCount\":0}"
         f.controller.receive(.message(try f.decoded("complete", sequence: 2, "\"complete\":{\"outcome\":\"failed\","
-            + "\"cause\":\"hostSleep\",\"failureCode\":\"diskFull\",\"helper\":\(none),\"swtpm\":\(none),"
-            + "\"mediaLeaseDisposition\":\"releasedAfterReap\",\"runtimeDirectoryDisposition\":\"keptForDebugging\"}")))
+            + "\"cause\":\"hostSleep\",\"failureCode\":\"diskFull\",\"helper\":\(none),"
+            + "\"mediaLeaseDisposition\":\"releasedAfterReap\"}")))
         try await f.exit()
         f.controller.receive(.eof)
         XCTAssertEqual(ticket.observation.phase, .unconfirmed)
@@ -168,8 +168,8 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
         let ticket = try f.stop()
         f.controller.receive(.message(try f.decoded("complete", sequence: 2, "\"complete\":{\"outcome\":\"finished\","
-            + "\"cause\":\"normalExit\",\"helper\":{\"reapedCount\":0,\"spawnedCount\":1},\"swtpm\":{\"reapedCount\":0,"
-            + "\"spawnedCount\":0},\"mediaLeaseDisposition\":\"releasedAfterReap\",\"runtimeDirectoryDisposition\":\"removed\"}")))
+            + "\"cause\":\"normalExit\",\"helper\":{\"reapedCount\":0,\"spawnedCount\":1},"
+            + "\"mediaLeaseDisposition\":\"releasedAfterReap\"}")))
         try await f.exit(); f.controller.receive(.eof)
         XCTAssertEqual(ticket.observation.failure, .cleanupFailed)
     }

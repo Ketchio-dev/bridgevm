@@ -110,7 +110,6 @@ final class HvfRuntimeWorkAdmissionFixture {
     }
     func safeRuntimeConfig(_ config: HvfEngineConfig) -> HvfEngineConfig {
         var safe = config
-        safe.swtpmBin = runtimeRepo.appendingPathComponent("absent-swtpm").path
         return safe
     }
     func makeRuntime(_ config: HvfEngineConfig) -> HvfEngineSession {
@@ -148,7 +147,7 @@ final class HvfRuntimeWorkAdmissionFixture {
         let c = session.config
         var safe = true
         for path in [c.targetDiskPath, c.uefiVarsPath, c.evidenceDir, c.ctlFilePath,
-                     c.vtpmStateDir ?? "", c.swtpmBin, runtimeRepo.path] {
+                     c.vtpmStateDir ?? "", runtimeRepo.path] {
             XCTAssertTrue(path.hasPrefix(root.path + "/"))
             XCTAssertFalse(FileManager.default.fileExists(atPath: path))
             safe = safe && path.hasPrefix(root.path + "/") && !FileManager.default.fileExists(atPath: path)

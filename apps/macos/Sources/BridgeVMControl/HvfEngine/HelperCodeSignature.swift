@@ -3,7 +3,7 @@ import Foundation
 /// Checks that a helper the app is about to execute is the one it shipped.
 ///
 /// A bundled path is not by itself evidence: an app bundle is a directory a
-/// user can write to, so `Contents/Helpers/swtpm` can be replaced after
+/// user can write to, so the VMM, which gets the TPM key, can be replaced after
 /// install. What cannot be replaced without detection is the code signature,
 /// so the helper is required to be signed by the same team as the app.
 ///

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The installed-boot wrapper, run with a fake probe and swtpm: what the probe is told, who gets the
+# The installed-boot wrapper, run with a fake probe: what the probe is told, how it gets the
 # vTPM key, and when a run counts as clean.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -41,8 +41,7 @@ if boot --print-policy --no-such-option 2>/dev/null; then fail "an unknown optio
 cat > "$STORE/probe" <<'PROBE'
 #!/bin/bash
 env | grep '^BRIDGEVM_'
-[[ -z "${BRIDGEVM_SWTPM_DATA_SOCKET:-}" ]] || [[ -S "$BRIDGEVM_SWTPM_DATA_SOCKET" && -S "$BRIDGEVM_SWTPM_CONTROL_SOCKET" ]] || exit 9
-[[ -z "$(cat)" ]] || exit 8 # the vTPM key must not reach the probe
+echo "stdin sha256 $(shasum -a 256 | cut -d' ' -f1)"
 echo 'BVAGENT SERVICE start t=1'
 printf '%s\n' '=== EDK2 boot probe (with Apple hv_gic) ===' "$(cat "$(dirname "$0")/stop")" \
   'host media: NVMe disk written back: /tmp/disk.raw (4096 bytes)' 'serial raw bytes: 0 output bytes: 0' \
@@ -72,24 +71,27 @@ run "$off" 42 42 --agent-service-control "$STORE/ctl" --exit-on-reset
 
 printf '%s' "$off" > "$STORE/stop"; printf 0 > "$STORE/status"
 key=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
-xxd -r -p <<< "$key" | boot --vtpm-state-dir "$STORE/tpm" --swtpm-bin "$ROOT/tests/fixtures/fake-swtpm.py" --swtpm-key-stdin \
+digest() { shasum -a 256 | cut -d' ' -f1; }
+xxd -r -p <<< "$key" | boot --vtpm-state-dir "$STORE/tpm" --vtpm-key-stdin \
   || fail "vTPM run failed: $(cat "$STORE/evidence/run.log")"
-[[ "$(cat "$STORE/tpm/fake-key.sha256")" == "$(xxd -r -p <<< "$key" | shasum -a 256 | cut -d' ' -f1)" ]] || fail "swtpm did not get the key"
-[[ -f "$STORE/tpm/fake-state.persistent" ]] || fail "vTPM state was not kept"
-socket="$(sed -n 's/^BRIDGEVM_SWTPM_DATA_SOCKET=//p' "$STORE/evidence/run.log")"
-[[ -n "$socket" && ! -e "$(dirname "$socket")" ]] || fail "swtpm's socket directory was left behind"
-! pgrep -f "$socket" >/dev/null || fail "swtpm was left running"
+seen="$(cat "$STORE/evidence/run.log")"
+expect "$seen" TPM_STATE_DIR "$STORE/tpm"
+expect "$seen" TPM_KEY_STDIN 1
+grep -qx "stdin sha256 $(xxd -r -p <<< "$key" | digest)" <<< "$seen" || fail "the probe did not get the key"
+! grep -rqi "$key" "$STORE/evidence" || fail "the key was written down"
+# Without --vtpm-key-stdin nothing on standard input reaches the probe.
+echo secret | boot --vtpm-state-dir "$STORE/tpm" || fail "a TPM without a key failed"
+grep -qx "stdin sha256 $(digest < /dev/null)" "$STORE/evidence/run.log" || fail "the probe got our standard input"
 
-# The app is gone: its pipe is closed when the wrapper stops, and swtpm must still go.
-printf '#!/bin/bash\necho "$BRIDGEVM_SWTPM_DATA_SOCKET"; exec sleep 600\n' > "$STORE/probe"
+# The app is gone: its pipe is closed when the wrapper stops, and the probe must still go.
+printf '#!/bin/bash\necho $$; exec sleep 600\n' > "$STORE/probe"
 rm -r "$STORE/evidence"
 bash -c 'echo $$ > "$1"; shift; exec bash "$@"' _ "$STORE/pid" "$WRAPPER" --target "$STORE/disk.raw" --vars "$STORE/vars.fd" \
-  --firmware-code "$STORE/code.fd" --evidence-dir "$STORE/evidence" --vtpm-state-dir "$STORE/tpm" \
-  --swtpm-bin "$ROOT/tests/fixtures/fake-swtpm.py" 2>&1 | true &
+  --firmware-code "$STORE/code.fd" --evidence-dir "$STORE/evidence" 2>&1 | true &
 until [[ -s "$STORE/evidence/run.log" ]]; do sleep 0.1; done
-socket="$(cat "$STORE/evidence/run.log")"
+probe="$(cat "$STORE/evidence/run.log")"
 kill -TERM "$(cat "$STORE/pid")"
 wait
 grep -q '^cleanup_status=' "$STORE/evidence/cleanup.txt" || fail "cleanup was cut short"
-! pgrep -f "$socket" >/dev/null || fail "swtpm outlived a closed app"
+! kill -0 "$probe" 2>/dev/null || fail "the probe outlived a closed app"
 echo "PASS: installed-boot wrapper"

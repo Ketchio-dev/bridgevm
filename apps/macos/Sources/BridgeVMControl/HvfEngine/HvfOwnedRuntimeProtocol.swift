@@ -52,13 +52,10 @@ struct HvfOwnedRuntimeComplete: Codable, Equatable, Sendable {
     let outcome: String
     let failureCode: String?
     let helper: HvfOwnedRuntimeRoleSummary
-    let swtpm: HvfOwnedRuntimeRoleSummary
     let mediaLeaseDisposition: String
-    let runtimeDirectoryDisposition: String
-    /// A failure code, a failed outcome, a child left running or a kept runtime directory, whatever the runner names it.
+    /// A failure code, a failed outcome or a child left running, whatever the runner names it.
     var failed: Bool {
-        failureCode != nil || outcome == "failed" || runtimeDirectoryDisposition == "removeFailed"
-            || helper.spawnedCount != helper.reapedCount || swtpm.spawnedCount != swtpm.reapedCount
+        failureCode != nil || outcome == "failed" || helper.spawnedCount != helper.reapedCount
     }
 }
 

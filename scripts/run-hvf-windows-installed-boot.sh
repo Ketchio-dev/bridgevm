@@ -1,6 +1,6 @@
 #!/bin/bash
 # Boot an installed Windows disk with the HVF probe: options become the probe's BRIDGEVM_* variables, and
-# this script owns the probe and its swtpm. The probe checks the values. Sourcing it only defines functions.
+# this script owns the probe. The probe checks the values. Sourcing it only defines functions.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(/bin/realpath "${BASH_SOURCE[0]}")")/.." && pwd -P)"
@@ -40,9 +40,8 @@ Devices:
   --hda, --hda-coreaudio, --hda-microphone   HDA audio, with Mac playback, with the Mac microphone.
   --nvme-durable-flush       Every guest flush waits for F_FULLFSYNC.
   --nvme-buffered-io         Buffered NVMe data path (diagnostic).
-  --vtpm-state-dir DIR       TPM 2.0 whose swtpm state lives in DIR.
-  --swtpm-bin CMD            swtpm command (swtpm).
-  --swtpm-key-stdin          Read the 32-byte state key from standard input.
+  --vtpm-state-dir DIR       TPM 2.0 whose state lives in DIR.
+  --vtpm-key-stdin           Read the 32-byte state key from standard input.
 
 Guest agent:
   --agent-service-control PATH  Run agent commands appended to PATH.
@@ -57,7 +56,7 @@ parse_args() {
   TARGET="" VARS="" EVIDENCE_DIR="" FIRMWARE_CODE="" BUILD_PROFILE=debug SKIP_BUILD=0 DAILY=0 PRINT_POLICY=0
   RAM_MIB="" SMP_CPUS="" WATCHDOG_MS="" ENABLE_XHCI=0 DISPLAY_EXPORT=0 DISPLAY_EXPORT_MS=500
   VIRTIO_GPU=0 VIRTIO_GPU_3D=0 GPU_DEVICE_ID="" GPU_TRACE="" PERFORMANCE_RISK=balanced
-  VTPM_STATE_DIR="" SWTPM_BIN=swtpm SWTPM_KEY_STDIN=0
+  VTPM_STATE_DIR="" VTPM_KEY_STDIN=0
   AGENT_CONTROL="" AGENT_COMMAND=whoami SHARE_HOST="" SHARE_GUEST="" SHARE_MS=2000 SHARE_MAX_KB=8192
   OPTION_ENV=()
   local option
@@ -79,7 +78,7 @@ parse_args() {
       --hda-microphone) OPTION_ENV+=(BRIDGEVM_HDA=1 BRIDGEVM_HDA_MICROPHONE=1); continue ;;
       --nvme-durable-flush) OPTION_ENV+=(BRIDGEVM_NVME_FLUSH=durable); continue ;;
       --nvme-buffered-io) OPTION_ENV+=(BRIDGEVM_NVME_BUFFERED_IO=1); continue ;;
-      --swtpm-key-stdin) SWTPM_KEY_STDIN=1; continue ;;
+      --vtpm-key-stdin) VTPM_KEY_STDIN=1; continue ;;
       --agent-clipboard-sync) OPTION_ENV+=(BRIDGEVM_VIRTIO_CONSOLE_CLIPSYNC=1); continue ;;
       -h|--help) usage; exit 0 ;;
     esac
@@ -105,7 +104,6 @@ parse_args() {
       --performance-risk) PERFORMANCE_RISK="$1" ;;
       --gpu-trace) GPU_TRACE="$1" ;;
       --vtpm-state-dir) VTPM_STATE_DIR="$1" ;;
-      --swtpm-bin) SWTPM_BIN="$1" ;;
       --agent-service-control) AGENT_CONTROL="$1" ;;
       --agent-service-command) AGENT_COMMAND="$1" ;;
       --agent-share-host) SHARE_HOST="$1" ;;
@@ -135,7 +133,7 @@ parse_args() {
   done
 }
 
-# A packaged app runs only its own signed probe, and gives the vTPM key only to its own signed swtpm.
+# A packaged app runs only its own signed probe, which gets the vTPM key.
 select_probe() {
   local target_dir="${CARGO_TARGET_DIR:-$ROOT/target}"
   if [[ "$ROOT" == *.app/Contents/Resources ]]; then
@@ -143,7 +141,6 @@ select_probe() {
       || { echo "FAIL: packaged app signature verification failed" >&2; exit 1; }
     SKIP_BUILD=1
     BIN="$ROOT/target/release/examples/hvf_gic_boot_probe"
-    SWTPM_BIN="${ROOT%/Resources}/Helpers/swtpm"
   elif [[ -n "${BRIDGEVM_PREBUILT_PROBE:-}" ]]; then
     SKIP_BUILD=1
     BIN="$BRIDGEVM_PREBUILT_PROBE"
@@ -231,47 +228,12 @@ stop_owned() { # PID: TERM, then KILL after two seconds.
   wait "$pid" 2>/dev/null || true
 }
 
-start_swtpm() {
-  local tries=0
-  local -a key=()
-  [[ -n "$VTPM_STATE_DIR" ]] || return 0
-  install -d -m 700 "$VTPM_STATE_DIR"
-  SWTPM_RUNTIME_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bridgevm-vtpm.XXXXXX")"
-  local data="$SWTPM_RUNTIME_DIR/data.sock" control="$SWTPM_RUNTIME_DIR/control.sock"
-  # Only swtpm sees the key, on fd 0: bash would give a background command /dev/null, so pass stdin
-  # explicitly and close our copy before the probe starts.
-  [[ "$SWTPM_KEY_STDIN" != 1 ]] || key=(--key "fd=0,format=binary,mode=aes-256-cbc")
-  "$SWTPM_BIN" socket --tpm2 --tpmstate "dir=$VTPM_STATE_DIR" \
-    --server "type=unixio,path=$data,mode=0600" --ctrl "type=unixio,path=$control,mode=0600" \
-    --flags not-need-init,startup-clear --log "file=$EVIDENCE_DIR/swtpm.log,level=20" \
-    ${key[@]+"${key[@]}"} <&0 > "$EVIDENCE_DIR/swtpm-launch.log" 2>&1 &
-  SWTPM_PID=$!
-  exec 0</dev/null
-  until [[ -S "$data" && -S "$control" ]]; do
-    kill -0 "$SWTPM_PID" 2>/dev/null && (( tries++ < 100 )) || {
-      echo "FAIL: swtpm did not start; see $EVIDENCE_DIR/swtpm-launch.log" >&2
-      return 1
-    }
-    sleep 0.05
-  done
-  # The control socket lets the probe power-cycle the TPM on a guest reset.
-  PROBE_ENV+=("BRIDGEVM_SWTPM_DATA_SOCKET=$data" "BRIDGEVM_SWTPM_CONTROL_SOCKET=$control")
-}
-
-stop_swtpm() {
-  stop_owned "$SWTPM_PID"
-  SWTPM_PID=""
-  [[ -z "$SWTPM_RUNTIME_DIR" ]] || rm -rf -- "$SWTPM_RUNTIME_DIR"
-  SWTPM_RUNTIME_DIR=""
-}
-
 cleanup() {
   local status=$?
   set +e
   # If the app is gone its pipe is too, and a job notice written there would kill us mid-cleanup.
   exec >> "$EVIDENCE_DIR/cleanup.txt" 2>&1
   stop_owned "$PROBE_PID"
-  stop_swtpm
   printf 'cleanup_status=%s\n' "$status"
   exit "$status"
 }
@@ -294,10 +256,18 @@ main() {
   fi
   select_probe
   install -d "$EVIDENCE_DIR/ramfb"
-  PROBE_PID="" SWTPM_PID="" SWTPM_RUNTIME_DIR=""
+  PROBE_PID=""
   trap cleanup EXIT
   build_probe
-  start_swtpm
+  # The probe alone gets the key: bash would give a background command /dev/null, so it gets our
+  # standard input explicitly, and nothing else reads it.
+  exec 3</dev/null
+  if [[ -n "$VTPM_STATE_DIR" ]]; then
+    install -d -m 700 "$VTPM_STATE_DIR"
+    PROBE_ENV+=("BRIDGEVM_TPM_STATE_DIR=$VTPM_STATE_DIR")
+    [[ "$VTPM_KEY_STDIN" != 1 ]] || { PROBE_ENV+=(BRIDGEVM_TPM_KEY_STDIN=1); exec 3<&0; }
+  fi
+  exec 0</dev/null
   {
     date -u
     printf 'probe=%s\nfirmware_code=%s\nvtpm_enabled=%s\n' "$BIN" "$FIRMWARE_CODE" "$([[ -z "$VTPM_STATE_DIR" ]]; echo $?)"
@@ -305,9 +275,10 @@ main() {
   } > "$EVIDENCE_DIR/preflight.txt"
   (
     for name in $(compgen -e BRIDGEVM_); do unset "$name"; done
-    exec /usr/bin/env "${PROBE_ENV[@]}" "$BIN"
+    exec /usr/bin/env "${PROBE_ENV[@]}" "$BIN" <&3 3<&-
   ) > "$EVIDENCE_DIR/run.log" 2>&1 &
   PROBE_PID=$!
+  exec 3<&-
   wait "$PROBE_PID" || status=$?
   PROBE_PID=""
   if [[ "$status" == 0 && -n "$AGENT_CONTROL" ]] && ! guest_ended_cleanly; then

@@ -21,7 +21,6 @@ final class HvfGUIStartRunnerTests: XCTestCase {
             XCTAssertTrue(f.childrenExited); XCTAssertFalse(f.session.mayHaveOwnedWork)
             XCTAssertEqual(stop.observation.runnerExit?.identity, identity)
             XCTAssertEqual(stop.observation.supervisorComplete?.helper.reapedCount, 1)
-            XCTAssertEqual(stop.observation.supervisorComplete?.swtpm.reapedCount, 1)
         } catch { await f.clean(); throw error }
         await f.clean()
     }

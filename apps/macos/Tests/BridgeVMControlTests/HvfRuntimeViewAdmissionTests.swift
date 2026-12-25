@@ -28,7 +28,7 @@ final class HvfRuntimeViewAdmissionTests: XCTestCase {
             virtioGpu3d: false, nvmeBufferedIO: true,
             ctlFilePath: root.appendingPathComponent("control.ctl").path,
             vtpmStateDir: root.appendingPathComponent("vtpm").path,
-            swtpmBin: root.appendingPathComponent("swtpm").path, vtpmKeyID: name,
+            vtpmKeyID: name,
             libraryContext: HvfLibraryLaunchContext(config: vm, rootURL: root))
     }
 

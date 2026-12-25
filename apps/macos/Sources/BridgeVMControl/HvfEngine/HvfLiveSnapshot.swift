@@ -12,7 +12,7 @@ enum HvfLiveSnapshot {
     static func stagingURL(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/live-snapshot", isDirectory: true) }
     static func stateFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("state") }
     static func tpmFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("tpm") }
-    /// swtpm's own name for the state that `SAVE` had it write.
+    /// The TPM state that `SAVE` had the VMM write (tpm_libtpms.rs).
     static func savedTPM(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/vtpm/tpm2-00.volatilestate") }
 
     /// No answer, and nothing written to the memory file (saved_vm.rs staged_path) for `saveTimeout`. Much memory
