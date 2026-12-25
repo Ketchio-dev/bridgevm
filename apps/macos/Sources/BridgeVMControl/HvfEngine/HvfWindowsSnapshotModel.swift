@@ -52,7 +52,10 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             try HvfWindowsSnapshotStore.rename(snapshot, to: name, bundle: bundle)
             status = nil; failed = false
         } catch {
-            status = "The snapshot couldn’t be renamed. Check that the drive that holds the VM is connected and has free space."
+            status = (error as NSError).code == HvfWindowsSnapshotCommand.Failure.snapshotGone.rawValue
+                && (error as NSError).domain == HvfWindowsSnapshotCommand.errorDomain
+                ? "This snapshot no longer exists."
+                : "The snapshot couldn’t be renamed. Check that the drive that holds the VM is connected and has free space."
             failed = true
         }
         requestListRefresh()

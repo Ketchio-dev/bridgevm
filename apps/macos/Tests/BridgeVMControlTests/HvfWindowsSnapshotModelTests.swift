@@ -30,6 +30,14 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
         XCTAssertFalse(model.failed)
     }
 
+    func testRenamingASnapshotThatIsGoneSaysSo() throws {
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = HvfWindowsSnapshotModel()
+        model.rename(HvfWindowsSnapshotStore.directory(bundle: bundle).appendingPathComponent("20261112-120000.snapshot"), to: "New", bundle: bundle)
+        XCTAssertEqual(model.status, "This snapshot no longer exists.")
+        XCTAssertTrue(model.failed)
+    }
+
     func testCreateNeverReplacesAndDeleteNamesItsConfirmedSnapshot() async throws {
         let model = HvfWindowsSnapshotModel()
         var ran: [Operation] = []
