@@ -3553,7 +3553,12 @@ while ($true) {
             switch ($tok) {
                 'PING' { Write-Line $h 'PONG' 'PONG' }
                 { $_ -in @('TEXTINPUT', 'KEYINPUT', 'POINTERINPUT') } { Write-CommandResult $h (Invoke-UnicodeInput $arg $null ($tok -eq 'KEYINPUT') ($tok -eq 'POINTERINPUT')) }
-            'INPUTCAPS' { Write-CommandResult $h (Get-InputCapabilities $arg) }
+            'INPUTCAPS' {
+                # With the READY line: an app that meets this agent later (a resumed Windows) saw no READY.
+                $caps = Get-InputCapabilities $arg
+                if ($caps.Exit -eq 0) { $caps.Out += "`nBV" + $bvReady }
+                Write-CommandResult $h $caps
+            }
                 'CARET' { Write-CommandResult $h (Get-BvCaret) }
                 'CONTROLS' { Write-CommandResult $h (Invoke-BvControls $arg) }
                 'STARTAPPS' { Write-CommandResult $h (Get-BvStartApps) }

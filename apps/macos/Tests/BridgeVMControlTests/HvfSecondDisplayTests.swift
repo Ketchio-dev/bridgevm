@@ -10,7 +10,8 @@ final class HvfSecondDisplayTests: XCTestCase {
     private typealias Encoding = HvfPointerInputEncoding
 
     /// A session whose agent route is ready, as in HvfPointerPressOutcomeTests; `sent` lists the pointer actions.
-    private func withSession(negotiated: Bool = true, _ body: @MainActor (HvfEngineSession, () throws -> [String], URL) throws -> Void) throws {
+    private func withSession(negotiated: Bool = true, ready: String = "BVAGENT READY host=test display2 appwindows t=1\n", caps: String = "",
+                             _ body: @MainActor (HvfEngineSession, () throws -> [String], URL) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -20,7 +21,7 @@ final class HvfSecondDisplayTests: XCTestCase {
             virtioNet: true, virtioGpu3d: false, nvmeBufferedIO: true, ctlFilePath: control.path)
         config.virtioGpu2d = true
         config.secondDisplay = true
-        try "BVAGENT READY host=test display2 appwindows t=1\nBVAGENT SERVICE start t=2\n".write(to: log, atomically: true, encoding: .utf8)
+        try "\(ready)BVAGENT SERVICE start t=2\n".write(to: log, atomically: true, encoding: .utf8)
         let session = HvfEngineSession(config: config, repoRoot: root) { _ in true }
         XCTAssertTrue(session.attachToRunningVM())
         func lines() throws -> [String] { try String(contentsOf: control, encoding: .utf8).split(separator: "\n").map(String.init) }
@@ -34,7 +35,7 @@ final class HvfSecondDisplayTests: XCTestCase {
             session.poll()
             let command = try lines().last { $0.hasPrefix("INPUTCAPS") || $0.contains("INPUTCAPS") } ?? "missing"
             let id = command.split(separator: " ").last ?? "missing"
-            try say("BVAGENT CMD \(command) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\nBVAGENT END \(command)\n")
+            try say("BVAGENT CMD \(command) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n\(caps)BVAGENT END \(command)\n")
             session.poll()
         }
         // One request is on the wire at a time: each is answered before the list is read.
@@ -52,6 +53,14 @@ final class HvfSecondDisplayTests: XCTestCase {
             return actions
         }
         try body(session, sent, root)
+    }
+
+    /// A resumed Windows starts the agent's service without a READY: the display still takes its size and the mouse.
+    func testAResumedAgentStillTakesTheSecondDisplay() throws {
+        try withSession(ready: "", caps: "| BVREADY TEST v3-share2 startapps dragout display2 appwindows\n") { session, _, _ in
+            XCTAssertTrue(session.secondDisplay.available)
+            XCTAssertTrue(session.guestStartApps && session.guestDragOut)
+        }
     }
 
     func testAPlaceOnTheSecondDisplayIsOneOfTheSamePointerActions() {
