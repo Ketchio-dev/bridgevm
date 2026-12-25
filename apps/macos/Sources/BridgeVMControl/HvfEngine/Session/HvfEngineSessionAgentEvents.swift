@@ -21,6 +21,13 @@ extension HvfEngineSession {
         if events.count > 500 { events.removeFirst(events.count - 500) }
     }
 
+    /// What the agent takes, from its READY line.
+    private func agentAdvertised(_ ready: String) {
+        guestStartApps = HvfGuestStartApps.advertised(ready)
+        guestDragOut = HvfDragOut.advertised(ready)
+        guestSecondDisplay = HvfSecondDisplay.advertised(ready)
+    }
+
     func agentServiceStarted() {
         serviceStarted = true
         // An already-running guest agent can answer the initial probe with
@@ -58,9 +65,7 @@ extension HvfEngineSession {
         deviceShape.consume(event)
         switch event {
         case let .ready(host, _):
-            guestStartApps = HvfGuestStartApps.advertised(host)
-            guestDragOut = HvfDragOut.advertised(host)
-            guestSecondDisplay = HvfSecondDisplay.advertised(host)
+            agentAdvertised(host)
             if connectionState != .stopping, ownedController?.failure == nil {
                 connectionState = .connected(host: host)
             }
@@ -134,6 +139,9 @@ extension HvfEngineSession {
             printLineReported(line)
         case let .commandOutput(label, body):
             appWindows?.iconReported(body, label: label)
+            // A resumed Windows, or one that ran before the app, sent no READY to this run: it comes with INPUTCAPS.
+            if label.hasPrefix("INPUTCAPS "), let ready = body.split(whereSeparator: \.isNewline)
+                .map({ HvfGuestLine.text(String($0)) }).first(where: { $0.hasPrefix("BVREADY ") }) { agentAdvertised(ready) }
             displayDriverReported(body)
             guestLinksSetupReported(body, label: label)
             guestFilesSetupReported(body, label: label)
@@ -142,9 +150,7 @@ extension HvfEngineSession {
             displayDriverReported(line)
         case let .unknown(line) where line.hasPrefix("BVAGENT re-READY "):
             // The agent restarted (a guest tools update): the new one says what it takes.
-            guestStartApps = HvfGuestStartApps.advertised(line)
-            guestDragOut = HvfDragOut.advertised(line)
-            guestSecondDisplay = HvfSecondDisplay.advertised(line)
+            agentAdvertised(line)
             guestShowsPointer = false
         case .aliveHeartbeat:
             lastHeartbeatDate = hostNow()
