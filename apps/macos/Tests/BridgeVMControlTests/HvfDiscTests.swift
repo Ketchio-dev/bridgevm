@@ -39,6 +39,13 @@ final class HvfDiscTests: XCTestCase {
         session.restoreDisc()
         XCTAssertEqual(try sent().count, 2)
         session.discReported("BVDISC inserted: \(iso.path)")
+        // Another one that can't be read leaves this one in the drive, now and after a restart.
+        XCTAssertNil(session.insertDisc(URL(fileURLWithPath: "/Discs/broken.iso")))
+        session.discReported("BVDISC failed: /Discs/broken.iso: not a disc")
+        session.disc = nil
+        session.restoreDisc()
+        XCTAssertEqual(try sent().last, "DISC insert \(iso.path)")
+        session.discReported("BVDISC inserted: \(iso.path)")
         XCTAssertNil(session.ejectDisc())
         session.discReported("BVDISC ejected")
         XCTAssertNil(session.disc)

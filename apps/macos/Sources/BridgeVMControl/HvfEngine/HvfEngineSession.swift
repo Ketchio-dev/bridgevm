@@ -175,7 +175,8 @@ final class HvfEngineSession: ObservableObject {
     var guestShowsPointer = false
     var dragOutAsked: (id: String, folder: URL, answer: (HvfDragOutOffer?) -> Void)?
     var dragOuts: [String: HvfDragOutOffer] = [:]
-    var chosenDisc: String? // the one the user inserted here, for the next Windows restart
+    var askedDiscs: Set<String> = [] // what the user asked for here in this run
+    var chosenDisc: String? // the last of them that went in, for the next Windows restart
     var legacyPaste = HvfLegacyPasteState() // a pending clipboard paste and display input held behind it
     weak var submittedKeyboardDraft: HvfTextDraftDelivery?
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
@@ -397,6 +398,7 @@ final class HvfEngineSession: ObservableObject {
         discNotice = nil
         dragOutNotice = nil
         chosenDisc = nil
+        askedDiscs = []
         attachedDataDisks = [:]
         bootFailureNotice.reset()
         agentUpdateNotice.reset()
