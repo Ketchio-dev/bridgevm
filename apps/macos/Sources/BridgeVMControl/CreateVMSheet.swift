@@ -182,6 +182,7 @@ extension CreateVMSheet {
             do {
                 let drivers = try draft.driverFolder.isEmpty ? await downloadDrivers()
                     : .init(payloadDirectory: draft.driverFolder, manifestPath: draft.driverManifest)
+                try Task.checkCancellation() // checking and unpacking the drivers does not stop for Cancel
                 outcome = VMLibrary.createWindowsHVFInstall(
                     name: name, isoPath: draft.isoPath, diskGiB: draft.diskGiB,
                     drivers: drivers,

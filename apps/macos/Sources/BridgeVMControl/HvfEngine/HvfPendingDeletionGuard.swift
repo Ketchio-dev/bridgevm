@@ -39,16 +39,11 @@ enum HvfPendingDeletionGuard {
         }
     }
 
-    /// A cancelled or failed attempt leaves staging with only its diagnostic evidence
-    /// (HvfWindowsInstallStaging.discardMedia): that is deleted with the VM. Staged media or anything
-    /// else there is still refused.
+    /// Whatever an attempt left, also after a crash, goes with the VM, unless Windows is installed there and only waits
+    /// to be saved.
     private static func validateStaging(_ staging: URL) throws {
         guard let type = try kind(staging) else { return }
-        guard type == S_IFDIR, ownedDirectory(staging) else { throw failure() }
-        // Exactly the evidence folder: an empty staging folder is an attempt still being prepared.
-        let evidence = staging.appendingPathComponent(HvfWindowsInstallStaging.evidenceName)
-        guard try FileManager.default.contentsOfDirectory(atPath: staging.path) == [HvfWindowsInstallStaging.evidenceName],
-              try kind(evidence) == S_IFDIR, ownedDirectory(evidence) else { throw failure() }
+        guard type == S_IFDIR, ownedDirectory(staging), try kind(staging.appendingPathComponent("installed")) == nil else { throw failure() }
     }
 
     /// A real directory the user owns. Group- or world-writable modes are fine: exFAT reports 0777,

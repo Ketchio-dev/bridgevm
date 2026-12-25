@@ -25,7 +25,7 @@ final class WindowsHVFProductPolicyTests: XCTestCase {
                                          slug: config.slug, request: request)
         try FileManager.default.removeItem(atPath: request.isoPath)
         XCTAssertEqual(plan.validationError(),
-                       "BridgeVM can’t read this VM’s Windows ISO. Create a new VM with the Windows 11 Arm ISO, or restore this VM’s ISO to disks/installer.iso in the VM’s folder and choose Try Again.")
+                       "BridgeVM can’t read this VM’s Windows ISO. Create a new VM with the Windows 11 Arm ISO, or put a copy of the ISO at disks/installer.iso in the VM’s folder and choose Try Again. BridgeVM deletes that copy when installation finishes.")
     }
 
     func testReadyInstallAndImportStayThreeDOff() throws {
