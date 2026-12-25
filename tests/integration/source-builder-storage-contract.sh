@@ -57,9 +57,9 @@ case "$1" in
   *) exit 2 ;;
 esac
 MOCK
-cat > "$FAKE/diskutil" <<'MOCK'
+cat > "$FAKE/newfs_msdos" <<'MOCK'
 #!/usr/bin/env bash
-exit 0
+printf '%s\n' "$*" >> "$BRIDGEVM_HDIUTIL_LOG.newfs"
 MOCK
 cat > "$FAKE/mkfile" <<'MOCK'
 #!/usr/bin/env bash
@@ -94,6 +94,8 @@ TMPDIR="$TMP" PATH="$FAKE:/usr/bin:/bin:/usr/sbin:/sbin" \
 }
 build_source hdiutil 0
 build_source hdiutil 0
+# With the default small clusters macOS 27 times out mounting the setup volume.
+grep -q -- '-c 128 .*/dev/disk-destinations1$' "$TMP/hdiutil.log.newfs"
 if build_source failed 1; then echo "expected forced ISO attach failure" >&2; exit 1; fi
 # An x64 ISO is refused once mounted, before the destination disk is made or anything is copied.
 if BRIDGEVM_ISO_ARCH=x64 build_source x64 0 2>"$TMP/x64.err"; then echo "expected the x64 ISO refusal" >&2; exit 1; fi
