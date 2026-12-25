@@ -42,7 +42,10 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     }
     // Windows print jobs for the Mac land here; the app prints and deletes them.
     env.push(("BRIDGEVM_VIRTIO_CONSOLE_PRINT_DIR", evidence("print")));
-    if let Some(share) = &surfaces.share {
+    if let (Some(share), true) = (&surfaces.share, surfaces.linux_guest) {
+        // Linux mounts it itself (virtio_fs); no copies go through an agent.
+        env.push(("BRIDGEVM_LINUX_SHARE", share.host_dir.display().to_string()));
+    } else if let Some(share) = &surfaces.share {
         env.push((
             "BRIDGEVM_VIRTIO_CONSOLE_SHARE",
             format!("{}::{}", share.host_dir.display(), share.guest_dir),

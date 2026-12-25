@@ -3003,9 +3003,9 @@ public static class BvCommand {
             none=CreateFile("NUL",0x80000000,3,ref sa,3,0,IntPtr.Zero);
             if(none==new IntPtr(-1))throw new Win32Exception();
             var si=new SI { size=Marshal.SizeOf(typeof(SI)),flags=0x100,input=none,output=file,error=file };
-            // CREATE_NO_WINDOW isolates the output code page from the running agent.
-            uint flags=utf8 ? 0x08000000u : 0u;
-            if(!CreateProcess(app,new StringBuilder("\""+app+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,flags,IntPtr.Zero,null,ref si,out pi))throw new Win32Exception();
+            // CREATE_NO_WINDOW gives the command its own console: its output code page stays its own, and a command
+            // that outlives the agent does not keep the agent's conhost, and so its task, running.
+            if(!CreateProcess(app,new StringBuilder("\""+app+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,0x08000000u,IntPtr.Zero,null,ref si,out pi))throw new Win32Exception();
             if(WaitForSingleObject(pi.process,0xffffffff)!=0)throw new Win32Exception();
             if(!GetExitCodeProcess(pi.process,out code))throw new Win32Exception();
             using(var reader=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {

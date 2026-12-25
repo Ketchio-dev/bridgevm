@@ -68,6 +68,9 @@ install -m 644 "$ROOT/docs/licenses/virglrenderer-MIT.txt" \
   "$stage_app/Contents/Resources/licenses/virglrenderer-MIT.txt"
 install -m 644 "$ROOT/docs/licenses/libepoxy-MIT.txt" \
   "$stage_app/Contents/Resources/licenses/libepoxy-MIT.txt"
+install -d "$stage_app/Contents/Resources/docs/licenses"
+install -m 644 "$ROOT/docs/licenses/virtio-win-BSD-3-Clause.txt" \
+  "$stage_app/Contents/Resources/docs/licenses/virtio-win-BSD-3-Clause.txt"
 install -m 644 "$ROOT/docs/licenses/swtpm-BSD-3-Clause.txt" \
   "$stage_app/Contents/Resources/licenses/swtpm-BSD-3-Clause.txt"
 python3 "$ROOT/scripts/generate-rust-dependency-inventory.py" \

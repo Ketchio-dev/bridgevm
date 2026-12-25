@@ -3,8 +3,8 @@
 use super::*;
 use crate::msix::MsixMessage;
 use crate::pcie::{
-    NVME_BDF, SECOND_DISPLAY_BDF, VIRTIO_BLK_BDF, VIRTIO_CONSOLE_BDF, VIRTIO_GPU_BDF,
-    VIRTIO_NET_BDF, XHCI_BDF,
+    NVME_BDF, SECOND_DISPLAY_BDF, VIRTIO_BLK_BDF, VIRTIO_CONSOLE_BDF, VIRTIO_FS_BDF,
+    VIRTIO_GPU_BDF, VIRTIO_NET_BDF, XHCI_BDF,
 };
 
 impl VirtPlatform {
@@ -130,6 +130,17 @@ impl VirtPlatform {
     pub(crate) fn flush_second_display_pending_msix(&mut self) {
         if let Some(dev) = self.second_display.as_mut() {
             let control = self.pcie.msix_control(SECOND_DISPLAY_BDF);
+            dev.drain_pending_msix_into(
+                control.enabled,
+                control.function_masked,
+                &mut self.pending_msix,
+            );
+        }
+    }
+
+    pub(crate) fn flush_virtio_fs_pending_msix(&mut self) {
+        if let Some(dev) = self.virtio_fs.as_mut() {
+            let control = self.pcie.msix_control(VIRTIO_FS_BDF);
             dev.drain_pending_msix_into(
                 control.enabled,
                 control.function_masked,
