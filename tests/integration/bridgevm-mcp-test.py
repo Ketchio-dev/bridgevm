@@ -104,6 +104,8 @@ sys.exit(1)
             ("stop", observed, observed),
             ("stop", gone, gone.replace("check `bridgevm app status`", see)),
             ("stop", "deadlineExceeded", generic),
+            ("stop", "stillShuttingDown", "The VM is still shutting down and still runs; it may be installing updates. "
+             "Use stop again to wait again. If Windows is locked, the user must sign in first; if an app blocks it, close the app."),
             ("pause", preparing, preparing),
             ("resume", only, only),
             ("suspend", no_3d, no_3d),
@@ -750,7 +752,9 @@ else:
             for crop in (dict(region, x=2), dict(region, width=0), dict(region, x=1.0),
                          dict(region, extra=True), {"x": 1}):
                 await self.call(client, "screenshot", vm=self.vm, crop=crop, error=True)
-            await self.call(client, "power", action="stop", vm=self.vm)
+            await self.call(client, "power", action="start", vm=self.vm, force=True, error=True)
+            await self.call(client, "power", action="stop", vm=self.vm, force=True)
+            self.assertIn("--force", self.fixture.calls[-1])
             await self.call(client, "power", action="start", vm=self.vm)
             await self.call(client, "wait_guest", vm=self.vm)
 

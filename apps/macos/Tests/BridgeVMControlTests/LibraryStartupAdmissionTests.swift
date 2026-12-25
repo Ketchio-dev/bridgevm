@@ -18,7 +18,7 @@ final class LibraryStartupAdmissionTests: XCTestCase {
             return try XCTUnwrap(answer as? Reply)
         }
         let start = NativeRuntimeCall.start(vmID: "missing", operationID: UUID(), appInstanceID: "app")
-        let stop = NativeRuntimeCall.stop(vmID: "missing", run: .init(token: UUID().uuidString, processID: 123))
+        let stop = NativeRuntimeCall.stop(vmID: "missing", run: .init(token: UUID().uuidString, processID: 123), force: false)
         let install = NativeRuntimeCall.install(vmID: "missing", .installStatus)
         let status = NativeRuntimeCall.status(vmID: "missing", savedDigest: nil)
         XCTAssertEqual(try ask(start, as: NativeRuntimeReply<NativeRuntimeStartObservation>.self).reason,

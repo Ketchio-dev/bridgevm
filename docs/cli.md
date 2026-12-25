@@ -45,8 +45,10 @@ vmctl get-file dev-vm 'C:\Users\Public\result.txt' ~/Downloads/result.txt
 vmctl stop dev-vm                           # Save your work first
 ```
 
-`start` returns when the VM runs, not when Windows is ready. `stop` asks Windows to shut down;
-after 180 seconds the app may end the VM and unsaved work is lost. `suspend` saves a running VM
+`start` returns when the VM runs, not when Windows is ready. `stop` asks Windows to shut down
+and waits up to 3 minutes. If Windows is still busy then, installing updates for example, the VM keeps
+running, the exit code is 3 and `unavailableReason` in JSON is `stillShuttingDown`: run `stop` again to
+wait again. Only `stop --force` turns the VM off, which can lose unsaved work and updates. `suspend` saves a running VM
 to disk instead, and `start` continues it.
 
 ## If a result is unclear

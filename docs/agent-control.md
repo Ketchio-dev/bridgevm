@@ -78,7 +78,7 @@ least one `--vm`. Tool descriptions carry the details.
 | `--allow` | What it adds |
 | --- | --- |
 | `lifecycle` | Start, pause, resume, suspend |
-| `stop` | Shut down. After 180 seconds the app may force the VM off and lose unsaved work |
+| `stop` | Shut down. A VM still shutting down after 3 minutes keeps running, and `stop` waits again. With `force`, turn it off now, which can lose unsaved work and break an update |
 | `screen` | Screenshots of the guest, or a crop of it |
 | `windows` | Window titles, and the names, states and values of a window's controls, never a password |
 | `press-control` | Press a control by name: anything its app's buttons can do. Includes `windows` |

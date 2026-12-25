@@ -19,12 +19,12 @@ final class NativeRuntimeOwnerTests: XCTestCase {
 
     private func start(_ owner: NativeRuntimeOwner) throws {
         try owner.start { call, _ in
-            guard case let .stop(id, run) = call else { throw NativeRuntimeError.snapshotUnavailable }
+            guard case let .stop(id, run, _) = call else { throw NativeRuntimeError.snapshotUnavailable }
             return NativeRuntimeReply<Bool>(reason: "\(id) \(run.processID)")
         }
     }
     private func ask(_ library: NativeRuntimeLibraryHandle, id: String = "개발-vm") throws -> String? {
-        try NativeRuntimeClient.query(library: library, .stop(vmID: id, run: .init(token: "t", processID: 7)),
+        try NativeRuntimeClient.query(library: library, .stop(vmID: id, run: .init(token: "t", processID: 7), force: false),
                                       as: NativeRuntimeReply<Bool>.self).reason
     }
 
