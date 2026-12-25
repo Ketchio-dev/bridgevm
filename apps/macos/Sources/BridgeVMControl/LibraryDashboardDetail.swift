@@ -5,7 +5,7 @@ struct LibraryDashboardRoute: View {
     @ObservedObject var library: LibraryModel
 
     var body: some View {
-        if !library.proMode, let detail = library.selectedDetail,
+        if let detail = library.selectedDetail,
            !library.shouldShowWindowsInstall(for: detail.config) {
             let dashboard = LibraryDashboardDetail(config: detail.config, model: detail.model, library: library)
             if let session = library.hvfRuntimeDetailSession(for: detail.config) {
@@ -239,7 +239,7 @@ struct LibraryDashboardDetail: View {
             return mode.replacingOccurrences(of: "x", with: " × ") + " at startup"
         }
         // Automatic preserves an existing firmware choice. A supplied invalid mode leaves it untouched.
-        return config.guestResolution == nil ? "Automatic at startup (1280 × 800 by default)" : "Firmware setting at startup"
+        return config.guestResolution == nil ? "Automatic" : "Firmware setting at startup"
     }
 }
 

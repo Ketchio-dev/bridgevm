@@ -7,7 +7,7 @@ import sys
 
 root = Path(sys.argv[1]).resolve()
 commands = [json.loads(line) for line in (root / "hdiutil.log").read_text().splitlines()]
-mounts = [Path(words[words.index("-mountpoint") + 1]) for words in commands if "-mountpoint" in words]
+mounts = [Path(words[words.index(flag) + 1]) for words in commands for flag in ("-mountpoint", "-mountroot") if flag in words]
 assert len(mounts) == 4
 host_temp = Path(subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip()).resolve()
 failed = [json.loads(line) for line in (root / "failed.log").read_text().splitlines()]

@@ -82,12 +82,10 @@ final class HvfRuntimePaletteTests: XCTestCase {
         XCTAssertEqual(command.subtitle, "View startup, shutdown and installation controls")
         XCTAssertEqual(command.systemImage, "desktopcomputer")
         library.selectedID = "a-different-selection"
-        library.proMode = true
 
         command.action()
 
         XCTAssertEqual(library.selectedID, slug, "Navigation restores the selection captured when the command was built")
-        XCTAssertFalse(library.proMode)
         XCTAssertEqual(dismissals, 1)
         XCTAssertEqual(fixture.creations, before)
         XCTAssertEqual(fixture.backend.calls, 0)

@@ -90,11 +90,10 @@ final class FirstRunImportProgressTests: XCTestCase {
     }
 
     @MainActor
-    func testSuccessfulImportLeavesProModeAndIgnoresLateWorkerCallback() async throws {
+    func testSuccessfulImportIgnoresLateWorkerCallback() async throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
         let model = LibraryModel(rootURL: fixture.library, migrateLegacy: false)
-        model.proMode = true
         model.selectedID = LibraryModel.firstRunImportSelectionID
         let callback = Callback()
         let error = await model.importExistingHvfVM(fixture.inputs(), snapshotHelper: HvfMediaImportTestSupport.helper,
@@ -110,6 +109,5 @@ final class FirstRunImportProgressTests: XCTestCase {
         XCTAssertFalse(model.firstRunImportBusy)
         XCTAssertEqual(model.firstRunImport.stage, .complete)
         XCTAssertEqual(model.selectedID, "imported")
-        XCTAssertFalse(model.proMode)
     }
 }

@@ -6,12 +6,10 @@ struct LibraryDetailView: View {
         // Keep the same view and its draft fields while switching between the
         // two empty-library entry routes.
         if library.selectedID == LibraryModel.firstRunImportSelectionID
-            || (library.selectedID == nil && library.vms.isEmpty && !library.proMode) {
+            || (library.selectedID == nil && library.vms.isEmpty) {
             FirstRunView(library: library)
         } else if let record = library.selectedRetainedControl {
             RetainedControlDetailView(library: library, record: record)
-        } else if library.proMode {
-            FleetTableView(library: library)
         } else if library.selectedID == LibraryModel.hvfEngineSelectionID {
             HvfEngineView(session: library.experimentalHvfRuntimeSession())
         } else if let detail = library.selectedDetail {

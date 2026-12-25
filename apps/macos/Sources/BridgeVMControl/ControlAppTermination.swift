@@ -259,7 +259,7 @@ extension ControlAppTermination.Presenter {
         if installs > 0 {
             alert.messageText = "Cancel Windows installation and quit BridgeVM?"
             let target = installs == 1 ? "the installation" : "all \(installs) installations"
-            alert.informativeText = "BridgeVM will cancel \(target) and wait for cleanup. Any installation already saving its result will finish first."
+            alert.informativeText = "BridgeVM will cancel \(target) and clean up. An installation that is almost done finishes first."
             if running > 0 {
                 alert.informativeText += running == 1 ? " The running VM will also shut down." : " The \(running) running VMs will also shut down."
             }

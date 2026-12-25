@@ -6,44 +6,41 @@ final class HvfRuntimeRetainedControlRoutingTests: XCTestCase {
     func testMissingSelectedRuntimeRoutesToExactRetainedControl() throws {
         for state in HvfRuntimeWorkAdmissionFixture.states {
             for hasOtherRow in [false, true] {
-                for proMode in [false, true] {
-                    let f = try HvfRuntimeRetainedControlFixture()
-                    defer { f.clean() }
-                    let config = f.work.config("lost"), other = f.work.config("other")
-                    f.work.save(config)
-                    if hasOtherRow { f.work.save(other) }
-                    let library = f.work.library()
-                    library.selectedID = config.slug
-                    library.proMode = proMode
-                    let session = try f.work.runtime(config, in: library)
-                    session.connectionState = state // Observed state only; no Start or attachment.
-                    session.events = [.unknown("accepted runtime observation")]
-                    session.lastHeartbeatAge = 9
-                    let before = f.effects
-                    try f.removeRegistration(config)
-                    let bytes = try f.work.snapshot()
+                let f = try HvfRuntimeRetainedControlFixture()
+                defer { f.clean() }
+                let config = f.work.config("lost"), other = f.work.config("other")
+                f.work.save(config)
+                if hasOtherRow { f.work.save(other) }
+                let library = f.work.library()
+                library.selectedID = config.slug
+                let session = try f.work.runtime(config, in: library)
+                session.connectionState = state // Observed state only; no Start or attachment.
+                session.events = [.unknown("accepted runtime observation")]
+                session.lastHeartbeatAge = 9
+                let before = f.effects
+                try f.removeRegistration(config)
+                let bytes = try f.work.snapshot()
 
-                    library.reload()
-                    XCTAssertEqual(library.vms.count, hasOtherRow ? 1 : 0)
-                    XCTAssertNotEqual(library.selectedID, config.slug)
-                    // Construct the actual body even when the missing feature has produced no record.
-                    let token = f.assertRuntimeRoute(session, config: config, in: library)
-                    XCTAssertEqual(f.effects, before)
-                    XCTAssertEqual(try f.work.snapshot(), bytes)
-                    guard let token else { continue }
-                    XCTAssertNotEqual(token, config.slug)
-                    XCTAssertNotEqual(token, LibraryModel.firstRunImportSelectionID)
-                    XCTAssertNotEqual(token, LibraryModel.hvfEngineSelectionID)
-                    XCTAssertEqual(library.retainedControlRecords.count, 1)
-                    XCTAssertEqual(session.connectionState, state)
-                    XCTAssertEqual(session.events, [.unknown("accepted runtime observation")])
-                    XCTAssertEqual(session.lastHeartbeatAge, 9)
-                    library.reload()
-                    XCTAssertEqual(f.assertRuntimeRoute(session, config: config, in: library), token)
-                    XCTAssertEqual(library.retainedControlRecords.count, 1)
-                    XCTAssertEqual(f.effects, before)
-                    XCTAssertEqual(try f.work.snapshot(), bytes)
-                }
+                library.reload()
+                XCTAssertEqual(library.vms.count, hasOtherRow ? 1 : 0)
+                XCTAssertNotEqual(library.selectedID, config.slug)
+                // Construct the actual body even when the missing feature has produced no record.
+                let token = f.assertRuntimeRoute(session, config: config, in: library)
+                XCTAssertEqual(f.effects, before)
+                XCTAssertEqual(try f.work.snapshot(), bytes)
+                guard let token else { continue }
+                XCTAssertNotEqual(token, config.slug)
+                XCTAssertNotEqual(token, LibraryModel.firstRunImportSelectionID)
+                XCTAssertNotEqual(token, LibraryModel.hvfEngineSelectionID)
+                XCTAssertEqual(library.retainedControlRecords.count, 1)
+                XCTAssertEqual(session.connectionState, state)
+                XCTAssertEqual(session.events, [.unknown("accepted runtime observation")])
+                XCTAssertEqual(session.lastHeartbeatAge, 9)
+                library.reload()
+                XCTAssertEqual(f.assertRuntimeRoute(session, config: config, in: library), token)
+                XCTAssertEqual(library.retainedControlRecords.count, 1)
+                XCTAssertEqual(f.effects, before)
+                XCTAssertEqual(try f.work.snapshot(), bytes)
             }
         }
     }

@@ -690,7 +690,7 @@ else:
             self.assertEqual([r["id"] for r in records], [self.vm])
             await self.call(client, "status", vm=records[0]["id"])
 
-    async def test_text_progress_stops_at_last_confirmed_scalar(self):
+    async def test_text_progress_stops_at_the_last_confirmed_request(self):
         original = vmctl_fixture.reply
         def lose_second(command):
             label, output = original(command)
@@ -700,9 +700,9 @@ else:
 
         async with self.client("--vm", self.vm, "--allow", "input") as client:
             with patch.object(vmctl_fixture, "reply", lose_second):
-                result = await self.call(client, "text", vm=self.vm, text="🙂한Z", error=True)
-            self.assertEqual(result["confirmedCodepoints"], 1)
-            self.assertEqual(len(self.fixture.commands), 3)  # refused whole, emoji, unconfirmed Hangul; no replay
+                result = await self.call(client, "text", vm=self.vm, text="🙂" * 16384 + "한", error=True)
+            self.assertEqual(result["confirmedCodepoints"], 16384)
+            self.assertEqual(len(self.fixture.commands), 3)  # refused, taken as keys, unconfirmed rest; no replay
 
     async def test_scoped_runtime_and_guest_round_trip(self):
         async with self.client("--vm", self.vm, "--allow", "lifecycle", "--allow", "input",
@@ -733,9 +733,9 @@ else:
             output = await self.call(client, "exec", vm=self.vm, script="Write-Output 'fixture'")
             self.assertEqual(output["output"], vmctl_fixture.EXEC_OUTPUT)
             self.assertEqual([line.split()[0] for line in self.fixture.commands],
-                             ["KEYINPUT", "TEXTINPUT", "TEXTINPUT", "TEXTINPUT", "powershell.exe"])
+                             ["KEYINPUT", "TEXTINPUT", "TEXTINPUT", "powershell.exe"])
             decoded = [base64.b64decode(line.split()[2]).decode() for line in self.fixture.commands[:4] if "INPUT " in line]
-            self.assertEqual(decoded, ["enter", "한🙂", "한", "🙂"])
+            self.assertEqual(decoded, ["enter", "한🙂", "한🙂"])
             frame = await client.call_tool("bridgevm_screenshot", {"vm": self.vm})
             self.assertFalse(frame.is_error, frame.content[0])
             self.assertNotIn("output", frame.structured_content)
