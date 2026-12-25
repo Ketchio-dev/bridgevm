@@ -1013,9 +1013,8 @@ def send_text(guest, options):
         return (f"{reason} after {sent} confirmed {unit} (guest receipts only). Input may be partial or still pending; "
                 "it was not replayed. Check Windows before retrying.")
 
-    request = str(uuid.uuid4())
-    _, output = guest.run("INPUTCAPS " + request)
-    queued = f"BVINPUT_TEXT {request} QUEUED_DISPATCH" in output.splitlines()
+    # Never ask INPUTCAPS first: Guest Tools take that for a new host and let go of the keys `key down:` holds.
+    queued = True
     while sent < len(text):
         chunk = text[sent]
         if queued:
@@ -1034,7 +1033,7 @@ def send_text(guest, options):
             return report(options, code, output=f"{stopped('Text stopped')}\n{output}", confirmedCodepoints=sent)
         answer = output.split()
         if queued and answer == ["BVTEXT_UNSUPPORTED", request]:
-            queued = False  # Positively no text dispatched. Older agents take one character per receipt.
+            queued = False  # Positively no text dispatched: this window takes one character per receipt.
             continue
         if answer[:2] != ["BVTEXT_DISPATCHED" if queued else "BVINPUT_INSERTED", request]:
             return report(options, 1, error=stopped("Invalid text receipt"), confirmedCodepoints=sent)

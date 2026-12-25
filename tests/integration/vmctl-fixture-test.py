@@ -226,7 +226,7 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         self.assertIn("accepted_codepoints=1", self.cli("text", "🙂"))
         self.assertEqual(self.cli("exec", stdin="throw 'never executed'").strip(), vmctl_fixture.EXEC_OUTPUT)
         self.assertEqual([line.split()[0] for line in f.commands],
-                         ["KEYINPUT", "POINTERINPUT", "INPUTCAPS", "TEXTINPUT", "powershell.exe"])
+                         ["KEYINPUT", "POINTERINPUT", "TEXTINPUT", "TEXTINPUT", "powershell.exe"])
         self.assertEqual(base64.b64decode(f.commands[3].split()[2]).decode(), "🙂")
         png = f.library.parent / "frame.png"
         frame = json.loads(self.cli("screenshot", png))
