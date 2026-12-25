@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Build the WinPE-scripted Windows 11 ARM64 installer source disk, including a
+# Build the scripted Windows 11 ARM64 installer source disk, including a
 # sealed user-supplied signed virtio payload and BridgeVM-owned guest agent.
+# The ISO's own files are copied unchanged. Windows Setup starts from boot.wim, finds
+# autounattend.xml on this disk and runs the bvinstall.cmd it names.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/hvf-disk-image-utils.sh"
 ISO="${ISO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ISO/Win11_25H2_English_Arm64_v2.iso}"
-ASSETS="${ASSETS:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/win-assets}"; WIMLIB="${WIMLIB:-}"
+ASSETS="${ASSETS:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/win-assets}"
 FILE_COMPARE="${WINDOWS_FILE_COMPARE:-}"
 OUT="${OUT:-$HOME/BridgeVM/win-nvme-src.raw}"
 log() { printf '[build-src] %s\n' "$*"; }
 [[ -f "$ISO" ]] || { echo "FAIL: ISO not found: $ISO" >&2; exit 1; }
-[[ "$WIMLIB" == /* && -x "$WIMLIB" ]] || { echo "FAIL: WIMLIB must name an absolute executable" >&2; exit 1; }
 [[ "$FILE_COMPARE" == /* && -f "$FILE_COMPARE" && ! -L "$FILE_COMPARE" ]] || { echo "FAIL: WINDOWS_FILE_COMPARE must name an absolute regular non-symlink file" >&2; exit 1; }
 ISO_DEV=""
 DST_DEV=""
@@ -19,8 +20,8 @@ WORK_ROOT=""
 cleanup() {
   # If the app is gone its pipe is too; a job notice written there would kill us before the detach.
   exec >/dev/null 2>&1
-  # Cancel or Quit sends SIGTERM to this shell only. Stop the copy, split or
-  # digest it was waiting on first; it would keep the disks busy (no detach) and run on.
+  # Cancel or Quit sends SIGTERM to this shell only. Stop the copy it
+  # was waiting on first; it would keep the disks busy (no detach) and run on.
   pkill -TERM -P $$ 2>/dev/null || true
   for _ in {1..50}; do pgrep -qP $$ || break; sleep 0.1; done
   [[ -n "${ISO_DEV:-}" ]] && bridgevm_detach_image "$ISO_DEV" 2>/dev/null || true
@@ -96,6 +97,8 @@ rsync -a --include /sources/boot.wim --exclude '/sources/*' --exclude /support -
 mkdir -p "$DST_VOL/bridgevm"
 cp -R "$PROVISION_STAGE" "$DST_VOL/bridgevm/provisioning"
 rm -rf "$PROVISION_STAGE"
+cp "$ASSETS/bvinstall.cmd" "$ASSETS/bvdiskpart.txt" "$FILE_COMPARE" "$DST_VOL/bridgevm/"
+cp "$ASSETS/autounattend.xml" "$DST_VOL/autounattend.xml"
 log "staging unattend.xml at source root"
 cp "$UNATTEND_PATH" "$DST_VOL/unattend.xml"
 
@@ -107,14 +110,6 @@ while sleep 2; kill -0 "$WIM_COPY" 2>/dev/null; do
   log "copied $(( $(stat -f %z "$WIM_VOL/install.wim") / 1048576 * 100 / WIM_MIB ))% of install.wim"
 done
 wait "$WIM_COPY"
-
-log "injecting bvinstall payload and native comparator into boot.wim image 2"
-"$WIMLIB" update "$DST_VOL/sources/boot.wim" 2 <<UPDATE
-add "$ASSETS/winpeshl.ini" /Windows/System32/winpeshl.ini
-add "$ASSETS/bvinstall.cmd" /Windows/System32/bvinstall.cmd
-add "$ASSETS/bvdiskpart.txt" /Windows/System32/bvdiskpart.txt
-add "$FILE_COMPARE" /Windows/System32/bv-file-compare.exe
-UPDATE
 
 sync
 bridgevm_detach_image "$DST_DEV"

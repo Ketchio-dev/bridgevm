@@ -56,7 +56,6 @@ extension HvfWindowsInstallStage {
         if line.hasPrefix("[build-src] copied "), let percent = line.firstMatch(of: #/(\d+)% of install\.wim/#) {
             return "Copying Windows from the ISO… \(percent.1)%"
         }
-        if line.hasPrefix("[build-src] injecting bvinstall payload") { return "Preparing Windows boot files…" }
         return nil
     }
 

@@ -496,10 +496,7 @@ export BRIDGEVM_3D_DIR="$PWD/target/native-host"
 export BRIDGEVM_VENUS_PREFIX="$BRIDGEVM_3D_DIR/prefix"
 scripts/build-3d-host-stack.sh --renderer-only
 scripts/verify-venus-native-artifacts.sh
-scripts/build-pinned-wimlib-runtime.sh --output "$PWD/target/wimlib-runtime"
-apps/macos/scripts/package-hvf-control-app.sh \
-  --output target/BridgeVM.app \
-  --wimlib-runtime "$PWD/target/wimlib-runtime"
+apps/macos/scripts/package-hvf-control-app.sh --output target/BridgeVM.app
 open target/BridgeVM.app
 ```
 
@@ -516,12 +513,8 @@ Packaging with `BRIDGEVM_BUNDLE_3D_STACK=1` adds the render server, DXMT and
 MoltenVK to that development build. Release builds never carry them: DXMT is
 LGPL-licensed, and shipping it publicly is an operator licensing decision.
 
-The [wimlib builder](../scripts/build-pinned-wimlib-runtime.sh) downloads the
-pinned wimlib source, checks its SHA-256 and builds the `wimlib-imagex` helper
-the app uses for Windows ISO installation; pass `--source-archive` with an
-absolute path to build from a tarball you already have. Neither script
-overwrites existing output, so delete `target/wimlib-runtime` or
-`target/BridgeVM.app` before building them again.
+The packager does not overwrite existing output, so delete `target/BridgeVM.app`
+before building again.
 
 The result is an ad-hoc-signed app; the packager refuses to finish if a resource
 the app requires for ISO installation is missing. Choose your own Windows ISO,

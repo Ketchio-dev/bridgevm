@@ -37,7 +37,7 @@ def replace_hash(manifest: Path, relative: str, path: Path) -> None:
 def main() -> int:
     for name in (
         "bvagent.ps1", "bvagent-firstboot.ps1", "bvagent-input.ps1", "bvagent-unicode-input.cs", "bvagent-key-input.cs", "bvagent-pointer-input.cs", "bvagent-text-packets.cs", "bvagent-task.ps1", "bvagent-update.ps1", "bvinstall.cmd", "bvdiskpart.txt",
-        "winpeshl.ini", "unattend.xml", "windows-guest-payload-v1.example.tsv",
+        "autounattend.xml", "unattend.xml", "windows-guest-payload-v1.example.tsv",
     ):
         data = (ASSETS / name).read_bytes()
         assert data.count(b"\n") == data.count(b"\r\n"), f"win-assets file is not CRLF: {name}"
@@ -118,7 +118,7 @@ def main() -> int:
         source_output = root / "must-not-exist.raw"
         build_environment = {
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "ISO": str(iso),
-            "ASSETS": str(ASSETS), "OUT": str(source_output), "WIMLIB": "/usr/bin/true",
+            "ASSETS": str(ASSETS), "OUT": str(source_output),
             "WINDOWS_FILE_COMPARE": str(comparator),
             "WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER": str(verifier),
         }

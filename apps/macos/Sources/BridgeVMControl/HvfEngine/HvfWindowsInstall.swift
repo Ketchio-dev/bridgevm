@@ -53,7 +53,6 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         self.slug = slug
         self.request = request
     }
-    var wimlibPath: String? { HvfWindowsWimlib.resolve(repoRoot: repoRoot) }
     var catalogVerifierPath: String? {
         HvfWindowsCatalogVerifier.resolve(repoRoot: repoRoot)
     }
@@ -73,7 +72,6 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
             environment: [
                 "ISO": request.isoPath,
                 "OUT": files.setupDisk.path,
-                "WIMLIB": wimlibPath ?? "",
                 "WINDOWS_GUEST_PAYLOAD_DIR": files.drivers.path,
                 "WINDOWS_GUEST_PAYLOAD_MANIFEST": files.driverManifest.path,
                 "WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER": catalogVerifierPath ?? "",
@@ -126,7 +124,7 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
             NSLog("Windows installation resource missing: %@", missing)
             return WindowsFileFailureFeedback.reinstall
         }
-        return wimlibPath == nil || catalogVerifierPath == nil ? WindowsFileFailureFeedback.reinstall : nil
+        return catalogVerifierPath == nil ? WindowsFileFailureFeedback.reinstall : nil
     }
 }
 

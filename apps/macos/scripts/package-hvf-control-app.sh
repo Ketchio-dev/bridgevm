@@ -6,29 +6,25 @@ IDENTITY="${BRIDGEVM_CODESIGN_IDENTITY:--}"
 SHORT_VERSION="${BRIDGEVM_BUNDLE_SHORT_VERSION:-0.1.0}"
 usage() {
   cat >&2 <<'EOF'
-usage: apps/macos/scripts/package-hvf-control-app.sh --output APP --wimlib-runtime DIR [--firmware-code FD]
+usage: apps/macos/scripts/package-hvf-control-app.sh --output APP [--firmware-code FD]
 Builds a self-contained BridgeVMControl.app for the custom Windows HVF path.
 The pinned firmware is never downloaded; existing output is never overwritten.
-Build --wimlib-runtime with scripts/build-pinned-wimlib-runtime.sh.
 Environment:
   BRIDGEVM_CODESIGN_IDENTITY  signing identity, defaults to ad-hoc '-'
   BRIDGEVM_BUNDLE_SHORT_VERSION  CFBundleShortVersionString, defaults to 0.1.0
 EOF
 }
 OUTPUT=""
-WIMLIB_RUNTIME=""
 FIRMWARE_CODE="$ROOT/crates/bridgevm-hvf/firmware/edk2-aarch64-secure-code.fd"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --output) [[ $# -ge 2 ]] || { usage; exit 2; }; OUTPUT="$2"; shift 2 ;;
-    --wimlib-runtime) [[ $# -ge 2 ]] || { usage; exit 2; }; WIMLIB_RUNTIME="$2"; shift 2 ;;
     --firmware-code) [[ $# -ge 2 ]] || { usage; exit 2; }; FIRMWARE_CODE="$2"; shift 2 ;;
     --help|-h) usage; exit 0 ;;
     *) usage; exit 2 ;;
   esac
 done
 [[ -n "$OUTPUT" ]] || { usage; exit 2; }
-[[ -n "$WIMLIB_RUNTIME" ]] || { echo "--wimlib-runtime is required" >&2; exit 2; }
 [[ "$OUTPUT" == *.app ]] || { echo "output must end in .app: $OUTPUT" >&2; exit 2; }
 [[ ! -e "$OUTPUT" ]] || { echo "refusing to overwrite existing output: $OUTPUT" >&2; exit 1; }
 [[ "$SHORT_VERSION" =~ ^[0-9]+(\.[0-9]+){2}([.-][0-9A-Za-z]+)*$ ]] || { echo "invalid bundle short version: $SHORT_VERSION" >&2; exit 2; }
@@ -113,7 +109,7 @@ do
   install -m 755 "$ROOT/scripts/$script" "$stage_app/Contents/Resources/scripts/$script"
 done
 for asset in \
-  winpeshl.ini \
+  autounattend.xml \
   bvinstall.cmd \
   bvdiskpart.txt \
   unattend.xml \
@@ -147,7 +143,6 @@ sign_artifact() {
 # The app asks macOS for microphone access when the user turns a VM's microphone on.
 APP_ENTITLEMENTS="$MACOS_DIR/BridgeVMControl.entitlements"
 sign_artifact "$stage_app/Contents/Resources/target/release/bridgevm"
-"$MACOS_DIR/scripts/bundle-wimlib-runtime.sh" --runtime "$WIMLIB_RUNTIME" --app "$stage_app" --identity "$IDENTITY"
 sign_artifact --entitlements "$APP_ENTITLEMENTS" "$stage_app/Contents/MacOS/BridgeVMControl"
 "$MACOS_DIR/scripts/package-hvf-product-e2e.sh" "$stage_app" "$swift_bin_dir" "$IDENTITY"
 sign_artifact --entitlements "$APP_ENTITLEMENTS" "$stage_app"

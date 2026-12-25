@@ -143,10 +143,11 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
             try run(session)
             if name == HvfWindowsInstallRequest.doneFileName {
                 XCTAssertEqual(session.agentSilenceNotice.shown, .awaitingFirstConnection)
-                // Ten minutes on with no agent, the first sign-in's setup failed: offer to install it.
+                // Ten minutes on with no agent, Windows may still be at its setup pages, or its setup failed.
                 clock.value += HvfAgentSilenceNotice.firstConnectionTimeout
                 try run(session)
-                XCTAssertEqual(session.agentSilenceNotice.shown, .missingTools)
+                XCTAssertEqual(session.agentSilenceNotice.text, HvfGuestTools.missingAfterInstall)
+                XCTAssertTrue(session.offersGuestToolsInstall)
             } else {
                 XCTAssertNil(session.agentSilenceNotice.shown, "an unfinished ISO install has no bootable Windows")
             }
