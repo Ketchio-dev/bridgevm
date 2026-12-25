@@ -202,8 +202,11 @@ struct HvfVMSettingsSheet: View {
                     Section("Display") { HvfGraphics3DSetting(session: session) }
                         .id(Destination.display)
                 }
-                Section("Sharing") { clipboardToggle }
-                    .id(Destination.sharing)
+                Section("Sharing") {
+                    sharedFolder
+                    clipboardToggle
+                }
+                .id(Destination.sharing)
             }
             Section("Network") {
                 networkToggle
@@ -229,6 +232,12 @@ struct HvfVMSettingsSheet: View {
         .environment(\.hvfLinuxGuest, session.isLinuxGuest)
     }
 
+    @ViewBuilder private var sharedFolder: some View {
+        HvfSharedFolderSettings(session: session, enabled: $draft.shareEnabled,
+            hostDir: $draft.host, guestDir: $draft.guest, commit: { draft.commitShare() })
+        if let message = draft.shareMessage { validationMessage(message) }
+    }
+
     @ViewBuilder private var displayAndSharing: some View {
         Section("Display") {
             HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
@@ -240,9 +249,7 @@ struct HvfVMSettingsSheet: View {
         }
         .id(Destination.display)
         Section("Sharing") {
-            HvfSharedFolderSettings(session: session, enabled: $draft.shareEnabled,
-                hostDir: $draft.host, guestDir: $draft.guest, commit: { draft.commitShare() })
-            if let message = draft.shareMessage { validationMessage(message) }
+            sharedFolder
             clipboardToggle
             if session.persistsLibraryPreferences {
                 printToggle

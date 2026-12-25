@@ -288,6 +288,23 @@ pub const VIRTIO_CONSOLE_MSIX_TABLE_OFFSET: u32 = 0x0000;
 /// Offset of the virtio-console MSI-X Pending Bit Array in BAR1.
 pub const VIRTIO_CONSOLE_MSIX_PBA_OFFSET: u32 = 0x0800;
 
+// ---- virtio-fs endpoint, a Linux VM's shared folder (00:09.0) ------------
+
+pub const VIRTIO_FS_BDF: (u8, u8, u8) = (0, 9, 0);
+
+/// Modern virtio device id (`0x1040 + virtio device id 26`).
+pub const VIRTIO_FS_DEVICE_ID: u16 = 0x105a;
+
+/// Mass storage controller / other.
+pub const VIRTIO_FS_CLASS_CODE: u32 = 0x0001_8000;
+
+/// Configuration changes, the high-priority queue and the request queue.
+pub const VIRTIO_FS_MSIX_VECTOR_COUNT: u16 = 3;
+
+pub const VIRTIO_FS_MSIX_TABLE_OFFSET: u32 = 0x0000;
+
+pub const VIRTIO_FS_MSIX_PBA_OFFSET: u32 = 0x0800;
+
 // ---- Intel ICH6 High Definition Audio endpoint (00:07.0) -----------------
 
 /// Free slot used for the opt-in Intel HDA controller.

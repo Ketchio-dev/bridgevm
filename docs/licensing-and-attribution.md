@@ -98,7 +98,7 @@ permissive-only. Admitting a copyleft licence there would create a
 source-distribution obligation the distribution does not otherwise carry.
 Nothing in the current closure is copyleft.
 
-A release build ships no LGPL component. The TPM is libtpms, called by the VMM;
+A release build ships no GPL or LGPL component. The TPM is libtpms, called by the VMM;
 its state files keep the format of swtpm (BSD-3-Clause), whose source that format
 was taken from. A development build with the 3D stack adds DXMT as a separate
 `libdxmt-native.dylib` that the render server loads by name, so a user can

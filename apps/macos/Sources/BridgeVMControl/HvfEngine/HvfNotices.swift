@@ -56,7 +56,7 @@ struct HvfDashboardNotices: View {
         }
         HvfGuestToolsAction(session: session)
         HvfObserving(session.shareRootNotice) {
-            HvfNoticeRow(id: "share.notice", symbol: "folder.badge.questionmark", text: $0.displayed?.text,
+            HvfNoticeRow(id: "share.notice", symbol: "folder.badge.questionmark", text: $0.displayed.map { session.guestText($0.text) },
                          help: $0.displayed?.help, warning: true)
             HvfNoticeRow(id: "share.recoveredCopy", symbol: "doc.on.doc",
                          text: $0.lastRecoveredCopy.map { _ in "The Windows version was saved beside the original file." },

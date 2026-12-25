@@ -43,10 +43,11 @@ fn shape(config: &ProbeConfig) -> String {
     // The battery's reading changes; only having one is part of the machine.
     let battery = devices.host_power.take().is_some();
     format!(
-        "cpus={} ram={} battery={battery} data_disks={} {devices:?}",
+        "cpus={} ram={} battery={battery} data_disks={}{} {devices:?}",
         config.smp_cpus,
         config.ram_size,
-        config.media.data_disks.len()
+        config.media.data_disks.len(),
+        if config.linux_share.is_some() { " shared_folder" } else { "" },
     )
 }
 
@@ -105,6 +106,7 @@ pub(crate) unsafe fn save(
     if sme_visible(vcpu) {
         return Err(io::Error::other("the guest's CPU has SME, whose state a save leaves out"));
     }
+    platform.finish_shared_folder(ram)?;
     platform.finish_nvme_io(ram)?;
     let vcpus = std::iter::once(Some(VcpuRegisterBundle::capture(vcpu)?))
         .chain(cpus.secondaries)
