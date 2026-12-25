@@ -76,7 +76,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         XCTAssertTrue(try Data(contentsOf: URL(fileURLWithPath: f.base.config.ctlFilePath)).isEmpty,
                       "Without the agent nothing is written to the agent channel")
         guard case .existing = f.controller.requestStop(target: f.controller.identity, operationID: UUID(),
-            afterGrace: .offerForceStop, pressPowerButton: { presses += 1; return true }) else {
+            pressPowerButton: { presses += 1; return true }) else {
             return XCTFail("A second Stop joins the first")
         }
         XCTAssertEqual(presses, 1, "One press per Stop")
@@ -92,6 +92,22 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         try await f.exit(); f.controller.outputDidEnd()
         XCTAssertTrue(ticket.observation.isComplete)
         XCTAssertNil(ticket.observation.failure)
+    }
+
+    /// A locked Windows refuses the request: a `bridgevm app stop` that is still waiting asks again after the sign-in.
+    func testAStopRefusedByALockedWindowsAsksAgainSoon() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let session = bind(f)
+        f.controller.receive(.ready)
+        f.controller.guestServiceReady()
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
+        session.handle(.commandOutput(label: "shutdown.exe /s /t 0", body: "The machine is locked and cannot be shut down without the force option.(1271)"))
+        session.continueStop(force: false)
+        try await waitForControl(f, "shutdown.exe /s /t 0\n")
+        f.clock.value += 10; f.controller.tick()
+        XCTAssertEqual(session.ownedController?.guestStopWait, .windowsStillRunning)
+        session.continueStop(force: false)
+        try await waitForControl(f, "shutdown.exe /s /t 0\nshutdown.exe /s /t 0\n")
     }
 
     /// Windows cancelled its shutdown (an app held it and the user chose Cancel): past the grace, the Stop
@@ -366,7 +382,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
     private func appStop(_ f: Fixture, pressPowerButton: (@MainActor () -> Bool)? = nil) throws -> HvfOwnedStopOperation {
         guard case let .accepted(ticket) = f.controller.requestStop(
-            target: f.controller.identity, operationID: UUID(), afterGrace: .offerForceStop,
+            target: f.controller.identity, operationID: UUID(),
             pressPowerButton: pressPowerButton) else {
             throw CocoaError(.executableRuntimeMismatch)
         }

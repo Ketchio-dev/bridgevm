@@ -95,7 +95,9 @@ enum HvfImportSpace {
     static func available(_ directory: URL) -> Int64? {
         let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey,
                                                              .volumeAvailableCapacityKey])
-        return values?.volumeAvailableCapacityForImportantUsage ?? values?.volumeAvailableCapacity.map(Int64.init)
+        guard let values, let free = values.volumeAvailableCapacity.map(Int64.init) else { return nil }
+        // The important-usage figure adds what macOS can purge, but is 0 on some drives with room.
+        return max(free, values.volumeAvailableCapacityForImportantUsage ?? 0)
     }
 
     static func tooLittle(disk: URL, into directory: URL, available: (URL) -> Int64?) -> Bool {
@@ -117,20 +119,28 @@ enum HvfImportSpace {
 
     /// Duplicate and Move to another drive copy the whole bundle, its disks and every snapshot (an APFS
     /// clone can't cross volumes), and ended the same way. The copy keeps holes only where that drive can
-    /// hold them. On one volume they clone or rename and need none. Returns the name of the drive that
-    /// lacks the room.
-    static func shortDrive(copying bundle: URL, into directory: URL, available: (URL) -> Int64?) -> String? {
-        guard let source = try? bundle.resourceValues(forKeys: [.volumeIdentifierKey]), !sameVolume(source, directory),
+    /// hold them. On one volume Move renames and Duplicate clones where the drive can, and need none.
+    /// Returns why the drive can't take the copy.
+    static func refusal(copying bundle: URL, into directory: URL, moving: Bool, available: (URL) -> Int64?) -> String? {
+        let target = try? directory.resourceValues(forKeys: [.volumeNameKey, .volumeSupportsSparseFilesKey,
+                                                             .volumeSupportsFileCloningKey, .volumeMaximumFileSizeKey])
+        guard let source = try? bundle.resourceValues(forKeys: [.volumeIdentifierKey]),
+              !sameVolume(source, directory) || !moving && target?.volumeSupportsFileCloning == false,
               let files = FileManager.default.enumerator(at: bundle, includingPropertiesForKeys: nil) else { return nil }
-        let target = try? directory.resourceValues(forKeys: [.volumeNameKey, .volumeSupportsSparseFilesKey])
+        let name = target?.volumeName ?? directory.lastPathComponent
         let sparse = target?.volumeSupportsSparseFiles != false
-        var bytes: Int64 = 0
+        var bytes: Int64 = 0, largest = 0
         for case let file as URL in files {
             let values = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .totalFileSizeKey])
+            largest = max(largest, values?.totalFileSize ?? 0)
             bytes += Int64((sparse ? values?.totalFileAllocatedSize : values?.totalFileSize) ?? 0)
         }
+        if let limit = target?.volumeMaximumFileSize, limit > 0, largest > limit {
+            return "“\(name)” can’t hold files over \((limit + 1) >> 30) GB, and this VM’s disk is larger. Choose a drive formatted as APFS."
+        }
         guard tooLittle(bytes, into: directory, available: available) else { return nil }
-        return target?.volumeName ?? directory.lastPathComponent
+        return "“\(name)” doesn’t have enough free space for " + (moving ? "this VM. Free up space, or choose another drive."
+            : "a copy of this VM. Free up space, then try again.")
     }
 
     private static func sameVolume(_ source: URLResourceValues, _ directory: URL) -> Bool {

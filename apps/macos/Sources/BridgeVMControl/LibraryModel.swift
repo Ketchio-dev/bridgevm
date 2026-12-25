@@ -68,7 +68,7 @@ final class LibraryModel: ObservableObject {
         configureLibraryNavigation()
     }
 
-    func reload() { applyScan(VMLibrary.scan(rootURL: libraryRoot)) }
+    func reload() { applyScan(VMLibrary.scan(rootURL: libraryRoot, moving: movingSlugs)) }
 
     private func applyScan(_ scan: VMLibraryScan) {
         let previous = vms.map(\.slug)
@@ -129,9 +129,9 @@ final class LibraryModel: ObservableObject {
         let libraryRoot = self.libraryRoot
         let selectionAtAdmission = selectedID
         actionScheduler {
-            let full = HvfImportSpace.shortDrive(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
-                                                 into: libraryRoot, available: available)
-            let clone = full == nil ? operation(name, cfg, libraryRoot) : nil
+            let refusal = HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
+                                                 into: libraryRoot, moving: false, available: available)
+            let clone = refusal == nil ? operation(name, cfg, libraryRoot) : nil
             await MainActor.run {
                 self.cloningConfigurations[cfg.slug] = nil
                 if let clone {
@@ -139,7 +139,7 @@ final class LibraryModel: ObservableObject {
                 } else {
                     // The copy's half-made bundle is already gone; say what the source is missing, if
                     // that is why, and show a copy whose vm.json was written but not confirmed.
-                    self.cloneError = full.map { "“\($0)” doesn’t have enough free space for a copy of this VM. Free up space, then try again." }
+                    self.cloneError = refusal
                         ?? Self.missingBundleRefusal(cfg)
                         ?? (cfg.engineKind == .hvfEngine ? HvfWindowsCloneSource.refusal(for: cfg, phase: .copy) : nil)
                         ?? "BridgeVM couldn’t duplicate “\(cfg.name)”. Check that your Mac has enough free space for a copy of its disk, then try again."
@@ -175,9 +175,9 @@ final class LibraryModel: ObservableObject {
         let libraryRoot = self.libraryRoot
         let selectionAtAdmission = selectedID
         actionScheduler {
-            let full = HvfImportSpace.shortDrive(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
-                                                 into: destinationParent, available: available)
-            let moved = full == nil ? HvfProtectedTransfers.move(cfg,
+            let refusal = HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
+                                                 into: destinationParent, moving: true, available: available)
+            let moved = refusal == nil ? HvfProtectedTransfers.move(cfg,
                 to: destinationParent,
                 rootURL: libraryRoot
             ) : nil
@@ -190,7 +190,7 @@ final class LibraryModel: ObservableObject {
                     // A drive pulled after the folder was chosen. A bundle that left but could not be
                     // committed or put back keeps its unfinished-move record, and the old sentence.
                     let pending = VMRelocationJournal.isPending(cfg, rootURL: self.libraryRoot)
-                    self.moveError = full.map { "“\($0)” doesn’t have enough free space for this VM. Free up space, or choose another drive." }
+                    self.moveError = refusal
                         ?? (pending ? nil : Self.missingBundleRefusal(cfg))
                         ?? VMRelocationReferences.failureMessage(for: cfg, rootURL: self.libraryRoot)
                     self.reload() // It may have committed: replace stale idle handles with the persisted registration.

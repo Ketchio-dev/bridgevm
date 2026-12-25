@@ -88,7 +88,8 @@ namespace BridgeVM {
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out BvRect rect, int size);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out BvRect rect);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int w, int h, uint flags);
-        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, IntPtr extra);
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int cmd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
@@ -99,6 +100,14 @@ namespace BridgeVM {
         // SWP_NOZORDER(0x4) | SWP_NOACTIVATE(0x10) | SWP_ASYNCWINDOWPOS(0x4000): posted to the window's thread,
         // so an app that hangs cannot stall the agent's command loop.
         public const uint SetBoundsFlags = 0x4014;
+
+        // WINFOCUS. Windows lets only the program with the last input change the front window, so it refuses this right
+        // after an app opened, and the next text went to that app. An empty mouse event is input.
+        public static bool Focus(IntPtr hWnd) {
+            if (SetForegroundWindow(hWnd)) return true;
+            mouse_event(0, 0, 0, 0, IntPtr.Zero);
+            return SetForegroundWindow(hWnd);
+        }
 
         // WINBOUNDS: x y w h are the visible frame WINLIST reports (DWM extended frame bounds, physical
         // pixels), so the window rect gets the invisible resize border back around it. Per-monitor aware
@@ -1649,8 +1658,8 @@ function Invoke-BvDragOut([string]$Arg = '') {
         $list = $script:BvDragOutAnswer + $script:BvDragOutRequest
         [BridgeVM.BvDragOut]::Take($script:BvDragOutRequest)
         while (-not [System.IO.File]::Exists($list)) {
-            # Ended, so that it cannot let go of the button in a later drag.
-            if ($asked.ElapsedMilliseconds -gt 10000) { [BridgeVM.BvDragOut]::End(); throw 'timeout' }
+            # Ended, so that it cannot let go of the button in a later drag. One still starting has no request: the next drag uses it.
+            if ($asked.ElapsedMilliseconds -gt 10000) { if ([BridgeVM.BvDragOut]::Ready()) { [BridgeVM.BvDragOut]::End() }; throw 'timeout' }
             Start-Sleep -Milliseconds 15
         }
         $text = [System.IO.File]::ReadAllText($list)
@@ -3709,7 +3718,7 @@ while ($true) {
                 }
                 'WINFOCUS' {
                     $hw = [IntPtr][long]$arg
-                    if ($null -ne $W -and $W::SetForegroundWindow($hw)) { Write-Line $h 'OK WINFOCUS' 'OK' }
+                    if ($null -ne $W -and $W::Focus($hw)) { Write-Line $h 'OK WINFOCUS' 'OK' }
                     else { Write-Line $h 'ERR WINFOCUS' 'ERR' }
                 }
                 'WINCLOSE' {

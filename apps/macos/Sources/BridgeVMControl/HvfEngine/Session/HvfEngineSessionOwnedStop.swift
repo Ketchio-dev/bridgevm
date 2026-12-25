@@ -1,12 +1,11 @@
 import Foundation
 
 extension HvfEngineSession {
-    /// The CLI's stop is bounded (`.cancelRunner`); the app's Stop and quit wait for Windows (`.offerForceStop`).
-    func requestOwnedStop(target: HvfOwnedRuntimeIdentity, operationID: UUID,
-                          afterGrace: HvfOwnedStopGraceEnd = .cancelRunner) -> HvfOwnedStopAdmission {
+    /// Waits for Windows, however long it takes; only a Force Stop ends the VM before that.
+    func requestOwnedStop(target: HvfOwnedRuntimeIdentity, operationID: UUID) -> HvfOwnedStopAdmission {
         guard let ownedController else { return .refused(.supervisionUnavailable) }
         resumeBeforeStop() // a paused Windows cannot shut down
-        let result = ownedController.requestStop(target: target, operationID: operationID, afterGrace: afterGrace,
+        let result = ownedController.requestStop(target: target, operationID: operationID,
             pressPowerButton: { [weak self] in self?.pressGuestPowerButton() ?? false })
         if case .refused = result { return result }
         cancelOrderedInputTarget()
@@ -25,6 +24,13 @@ extension HvfEngineSession {
         })
         ownedRuntimeChanged(token: controller.identity.token)
         return asked
+    }
+
+    /// A `bridgevm app stop` for a Stop under way: forces it, or asks Windows again once it outlasted the grace.
+    func continueStop(force: Bool) {
+        if force {
+            if let target = ownedController?.forceStopTarget { _ = requestForceStop(target) }
+        } else { askWindowsToShutDownAgain() }
     }
 
     func requestForceStop(_ target: HvfForceStopTarget) -> HvfForceStopResult {

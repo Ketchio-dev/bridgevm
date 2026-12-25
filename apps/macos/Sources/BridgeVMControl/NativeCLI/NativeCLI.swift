@@ -93,9 +93,9 @@ extension NativeCLI {
         case let .changePause(id, operation):
             let result = NativeCLIRuntimePause.run(rootURL: root, id: id, operation: operation)
             return try report(result, result.text, result.requested == true ? 0 : 1)
-        case .stop(let id):
-            let result = NativeCLIRuntimeStop.run(rootURL: root, id: id)
-            return try report(result, result.text, result.complete ? 0 : 1)
+        case let .stop(id, force):
+            let result = NativeCLIRuntimeStop.run(rootURL: root, id: id, force: force)
+            return try report(result, result.text, result.exitStatus)
         case let .set(id, setting):
             let result = NativeCLISetPreference.run(rootURL: root, id: id, setting: setting)
             return try report(result, result.text, result.exitStatus)

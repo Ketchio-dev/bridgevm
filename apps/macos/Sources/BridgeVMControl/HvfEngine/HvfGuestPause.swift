@@ -72,8 +72,9 @@ extension HvfEngineSession {
     /// The clock for the app's deadlines on guest answers (HvfGuestRunClock).
     func guestNow() -> Date { guestRunClock.now(host: hostNow()) }
 
+    /// Pause and Restart. A VM being suspended ends by itself once it is saved.
     var pauseAvailable: Bool {
-        vmmControlAvailable && !runtimeStartupWorkerPending
+        vmmControlAvailable && !runtimeStartupWorkerPending && pause != .suspending
     }
 
     /// Pause, or Resume when paused: the toolbar's and the menu's one button.
@@ -111,11 +112,13 @@ extension HvfEngineSession {
         return true
     }
 
+    var beingSuspended: String { guestText("Windows is being suspended. Start it again when that finishes.") }
+
     func requestResume(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
         switch pause {
         case .running: return .refused("The VM is already running.")
         case .resuming: return .requested
-        case .suspending: return .refused(guestText("Windows is being suspended. Start it again when that finishes."))
+        case .suspending: return .refused(beingSuspended)
         case .pausing, .paused:
             guard appendRunControl(Self.resumeCommand, admit: admit) else {
                 return .refused("Couldn’t send the resume request to the VM.")

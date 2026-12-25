@@ -6,9 +6,10 @@ final class NativeCLIStopTests: XCTestCase {
     private typealias Fixture = NativeRuntimeControlTestSupport
 
     func testStopOptionsAndAbsentOwnerNeverCreateLibrary() throws {
-        XCTAssertEqual(try NativeCLIOptions.parse(arguments: ["stop", "개발-vm", "--json"]).command, .stop("개발-vm"))
+        XCTAssertEqual(try NativeCLIOptions.parse(arguments: ["stop", "개발-vm", "--json"]).command, .stop("개발-vm", force: false))
+        XCTAssertEqual(try NativeCLIOptions.parse(arguments: ["stop", "vm", "--force"]).command, .stop("vm", force: true))
         XCTAssertTrue(try NativeCLIOptions.parse(arguments: ["stop", "--help"]).showHelp)
-        for args in [["stop"], ["stop", "../vm"], ["stop", "vm", "extra"], ["stop", "vm", "--timeout", "0"]] {
+        for args in [["stop"], ["stop", "../vm"], ["stop", "vm", "extra"], ["stop", "vm", "--timeout", "0"], ["start", "vm", "--force"], ["start", "stop", "--force"]] {
             XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args))
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("stop-absent-\(UUID().uuidString)")
@@ -39,10 +40,11 @@ final class NativeCLIStopTests: XCTestCase {
 
             """, failure)
         }
-        XCTAssertEqual(stop(.guestGrace, "deadlineExceeded").text, """
-        Couldn’t confirm that vm stopped.
-        Status: Waiting for Windows to shut down
-        BridgeVM is still stopping the VM. Run `bridgevm app status vm` to follow it.
+        XCTAssertEqual([stopped, stop(.unconfirmed, "cleanupFailed"), stop(.guestGrace, "stillShuttingDown")].map(\.exitStatus), [0, 1, 3])
+        XCTAssertEqual(stop(.guestGrace, "stillShuttingDown").text, """
+        vm is still shutting down. It wasn’t forced off, and an update may be installing.
+        Run `bridgevm app stop vm` to wait again. If Windows is locked, sign in first; if an app blocks the shutdown, close it.
+        `bridgevm app stop vm --force` turns the VM off now and can lose data.
 
         """)
     }

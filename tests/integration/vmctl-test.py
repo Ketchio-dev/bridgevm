@@ -364,6 +364,12 @@ class SessionTests(Run):
             with self.subTest(change=change):
                 self.assertIn(message, self.result("wait-guest", status=1)["error"])
 
+    def test_a_vm_whose_shutdown_an_app_blocks_still_takes_commands(self):
+        self.session.update(connectionState="stopping")
+        self.assertIn("service started", self.result("wait-guest")["output"])
+        self.answer = lambda command: (0, "closed")
+        self.assertEqual(self.result("exec", stdin=b"1")["output"], "closed")
+
     def test_an_older_app_cannot_confirm_service_start_but_still_takes_commands(self):
         del self.session["guestServiceStarted"]
         self.assertIn("Update BridgeVM", self.result("wait-guest", status=1)["error"])

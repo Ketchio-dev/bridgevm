@@ -23,7 +23,7 @@ gets no answer and does nothing.
   path, so a CLI start and a Start click share admission, readiness checks, key handling and error text. The CLI asks
   again until the VM has started, for up to 30 seconds; the app starts it once per operation ID.
 - `stop` names the VM and the run's token and PID; saved settings play no part. The CLI asks again until the stop ends,
-  for up to 210 seconds; the app keeps each VM's last CLI stop, so the answer outlives the run.
+  for up to 175 seconds (60 with `force`), then says that the VM is still shutting down; the app keeps each VM's last CLI stop, so the answer outlives the run.
 - `pause`, `resume`, `suspend` and `set` are sent once. After a lost answer the CLI says that it can't confirm them.
 - `install`, `install-status` and `install-cancel` act on the installation the window shows.
 
@@ -54,9 +54,10 @@ If ready, the app allows a guest shutdown grace interval. Once the guest service
 is observed, it appends one `shutdown.exe /s /t 0` to the guest control file. If the service is not observed
 when the stop is admitted, the app first presses the guest's ACPI power button once
 (`POWERBUTTON` in `input.ctl`). A confirmed Force Stop may add
-one `shutdown.exe /p /f` and cancels the runner 30 seconds later. The CLI's stop
-cancels the runner when the grace ends; the app's Shut Down and quit keep
-waiting and offer Force Stop instead. A stop before `ready` skips the guest grace.
+one `shutdown.exe /p /f` and cancels the runner 30 seconds later. Nothing else ends a VM that is
+still shutting down: past the grace the app offers Force Stop and Shut Down Again, and a CLI stop asks Windows
+again. A locked Windows refuses the request, so the app lets it go again after 10 seconds. While the VM is
+being suspended, a CLI stop without `force` is refused. A stop before `ready` skips the guest grace.
 
 To cancel, the runner sends each child TERM, then KILL if needed, and reaps it.
 The HVF helper treats TERM as a stop: it saves the UEFI vars and NVMe media (write-back ends with
@@ -70,7 +71,8 @@ but the stop is still reported as failed.
 
 | Limit | Current value and meaning |
 | --- | --- |
-| Guest grace / final observation | Up to 180 + 12 monotonic seconds; cancellation can shorten, never extend, the deadline |
+| Guest grace | 180 seconds, after which Windows can be asked again; it never ends the VM |
+| Force Stop / final observation | Up to 30 + 12 seconds |
 | Child cancellation | TERM grace (8 seconds, in which the HVF helper saves its media), then KILL |
 
 ## Source and deterministic checks

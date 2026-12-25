@@ -11,7 +11,11 @@ struct NativeCLIRuntimeStop: Encodable {
     let observation: NativeRuntimeStopObservation?
     let unavailableReason: String?
 
-    static func run(rootURL: URL, id: String) -> Self {
+    /// The guest had not shut down when the wait ended. The VM still runs, and the app keeps waiting for it.
+    static let stillShuttingDown = "stillShuttingDown"
+    var exitStatus: Int32 { complete ? 0 : unavailableReason == Self.stillShuttingDown ? 3 : 1 }
+
+    static func run(rootURL: URL, id: String, force: Bool = false) -> Self {
         var libraryPath = rootURL.path, target: NativeRuntimeStopTarget?
         var observation: NativeRuntimeStopObservation?, failure: String?
         do {
@@ -19,8 +23,8 @@ struct NativeCLIRuntimeStop: Encodable {
             libraryPath = cli.library.identity.canonicalPath
             let run = try selectTarget(cli.status())
             target = run
-            (observation, failure) = NativeCLIWaiter.wait(seconds: 210, query: {
-                try NativeRuntimeClient.query(library: cli.library, .stop(vmID: id, run: .init(token: run.runToken, processID: run.processID)))
+            (observation, failure) = NativeCLIWaiter.wait(seconds: force ? 60 : 175, query: {
+                try NativeRuntimeClient.query(library: cli.library, .stop(vmID: id, run: .init(token: run.runToken, processID: run.processID), force: force))
             }, ended: { observation in
                 switch observation.phase {
                 case .completed: return .success(())
@@ -28,6 +32,7 @@ struct NativeCLIRuntimeStop: Encodable {
                 case .guestGrace, .cancelling, .awaitingRunnerExit: return nil
                 }
             })
+            if failure == "deadlineExceeded", observation?.phase == .guestGrace { failure = stillShuttingDown }
         } catch { failure = (error as? NativeRuntimeStopRefused)?.reason ?? NativeCLITarget.reason(error) }
         return Self(vmID: id, libraryPath: libraryPath, target: target, operationID: observation?.operationID,
                     complete: failure == nil, observation: observation, unavailableReason: failure)
@@ -61,6 +66,14 @@ extension NativeCLIRuntimeStop {
         }
         if unavailableReason == NativeRuntimeStopRefused.startPending.reason {
             return NativeRuntimeStopRefused.startPending.reason + "\n"
+        }
+        if unavailableReason == Self.stillShuttingDown {
+            return """
+            \(vmID) is still shutting down. It wasn’t forced off, and an update may be installing.
+            Run `bridgevm app stop \(vmID)` to wait again. If Windows is locked, sign in first; if an app blocks the shutdown, close it.
+            `bridgevm app stop \(vmID) --force` turns the VM off now and can lose data.
+
+            """
         }
         var lines = [complete ? "Stopped \(vmID)." : "Couldn’t confirm that \(vmID) stopped."]
         if !complete, let status = observation?.phase.cliStatus { lines.append("Status: \(status)") }

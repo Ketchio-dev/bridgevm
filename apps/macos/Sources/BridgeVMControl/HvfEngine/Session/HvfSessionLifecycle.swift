@@ -60,7 +60,7 @@ extension HvfEngineSession {
         guard let controller = ownedController, ownedProcessIdentity?.token == expectedToken,
               !runtimeStartupWorkerPending else { return .notOwned }
         let existing = controller.operation != nil
-        _ = requestOwnedStop(target: controller.identity, operationID: UUID(), afterGrace: .offerForceStop)
+        _ = requestOwnedStop(target: controller.identity, operationID: UUID())
         return existing ? .alreadyStopping : .requested
     }
 }

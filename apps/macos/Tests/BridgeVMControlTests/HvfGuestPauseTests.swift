@@ -25,6 +25,31 @@ final class HvfGuestPauseTests: XCTestCase {
         XCTAssertEqual(try input(f), "PAUSE\nRESUME\nPAUSE\n")
     }
 
+    /// The save finished, the runner exited, and the CLI said "Stopped" for a VM that was suspended.
+    func testTheCLIRefusesAStopWhileTheVMIsBeingSuspended() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        let model = LibraryModel(rootURL: f.base.root, migrateLegacy: false,
+            runtimeSessionFactory: { _ in session }, startsModelsAutomatically: false)
+        let config = VMConfig(id: "work", name: "work", displayName: "Work", backendKind: "hvf-engine",
+            bootMode: "windows-hvf", bundlePath: f.base.root.appendingPathComponent("work").path,
+            runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
+            guestName: "work", displayWidth: 1280, displayHeight: 720, installPending: false)
+        XCTAssertTrue(model.hvfRuntimeSessions.session(for: config, libraryRoot: f.base.root) === session)
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { model })
+        f.controller.receive(.ready)
+        session.pause = .suspending
+        func stop(force: Bool) throws -> NativeRuntimeReply<NativeRuntimeStopObservation>? {
+            try handlers.answer(.stop(vmID: config.slug, run: .init(f.controller.identity), force: force), expires: .infinity)
+                as? NativeRuntimeReply<NativeRuntimeStopObservation>
+        }
+        XCTAssertEqual(try stop(force: false)?.reason, "Windows is being suspended. Start it again when that finishes.")
+        XCTAssertNil(f.controller.operation)
+        XCTAssertNotNil(try stop(force: true)?.observation)
+    }
+
     func testTheCLIRefusesPauseAfterTheHelperExitsButBeforeItsRunnerDoes() throws {
         let f = try Owned(inputFile: true); defer { f.clean() }
         let session = bind(f)

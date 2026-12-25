@@ -18,7 +18,8 @@
 //! - `BVQGA shutdown` asks Linux to power off, if the agent can be asked soon.
 //!
 //! Linux has no other source for its clock after a suspend, a pause or a Mac
-//! sleep, so this sets it then.
+//! sleep, so this sets it then. Without the agent, `BVQGA clock behind` tells the
+//! app, which tells the user.
 
 use super::qemu_guest_copy::{close_request, GuestCopy};
 use super::service_thread::HostService;
@@ -38,6 +39,9 @@ const COPY_PROGRESS: Duration = Duration::from_millis(500);
 const MAX_REPLY_BYTES: usize = 48 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_WAITING: usize = 16;
+
+/// The user hears of a clock that is further behind than this.
+const CLOCK_BEHIND: Duration = Duration::from_secs(60);
 
 /// The agent has answered in this run: a held power button press need not wait longer.
 pub static LINUX_ANSWERED: AtomicBool = AtomicBool::new(false);
@@ -129,6 +133,13 @@ impl QemuGuestAgent {
         self.syncing.get_or_insert((self.next_sync, None));
     }
 
+    fn clock_stood_still(&mut self, gap: Duration) {
+        self.set_clock = true;
+        if !self.ready && gap >= CLOCK_BEHIND {
+            println!("BVQGA clock behind");
+        }
+    }
+
     fn read_ctl(&mut self, now: Instant) {
         let len = std::fs::metadata(&self.ctl_path).map_or(0, |file| file.len());
         if len < self.ctl_offset {
@@ -199,8 +210,7 @@ impl QemuGuestAgent {
             error => Err(escape_guest_text(error["desc"].as_str().unwrap_or("unknown error").as_bytes())),
         };
         match (call, reply) {
-            (Call::SetTime, Ok(_)) => println!("BVQGA clock set"),
-            (Call::SetTime, Err(error)) => println!("BVQGA clock failed: {error}"),
+            (Call::SetTime, reply) => println!("{}", clock_line(reply.err())),
             (Call::Shutdown, Err(error)) => println!("BVQGA shutdown failed: {error}"),
             (Call::Shutdown, Ok(_)) | (Call::Close, _) => {}
             (Call::Job, reply) => self.job_reply(reply),
@@ -337,6 +347,16 @@ fn exec_ended(id: &str, status: &Value) -> bool {
     true
 }
 
+/// The agent sets Linux's clock first and then the hardware's from it, with
+/// `hwclock`, which Ubuntu Desktop does not have. The VM's hardware clock is
+/// right already.
+fn clock_line(error: Option<String>) -> String {
+    match error.filter(|error| !error.contains("set hardware clock to system time")) {
+        Some(error) => format!("BVQGA clock failed: {error}"),
+        None => "BVQGA clock set".into(),
+    }
+}
+
 fn failed(id: &str, reason: &str) {
     println!("BVQGA failed {id}: {reason}");
 }
@@ -368,7 +388,10 @@ impl HostService for QemuGuestAgent {
             }
         }
         self.clock.tick(SystemTime::now(), Instant::now(), Duration::ZERO);
-        self.set_clock |= std::mem::take(&mut self.clock.pending_gap_ms) > 0;
+        let gap = std::mem::take(&mut self.clock.pending_gap_ms);
+        if gap > 0 {
+            self.clock_stood_still(Duration::from_millis(gap));
+        }
         self.read_ctl(now);
         self.drop_late_jobs(now);
         if self.in_flight.is_some_and(|(_, sent)| now.duration_since(sent) >= REPLY_WAIT) {
@@ -394,8 +417,8 @@ impl HostService for QemuGuestAgent {
         }
     }
 
-    fn note_vm_pause(&mut self, _paused: Duration) {
-        self.set_clock = true;
+    fn note_vm_pause(&mut self, paused: Duration) {
+        self.clock_stood_still(paused);
     }
 }
 

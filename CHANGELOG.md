@@ -126,6 +126,14 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Moving, duplicating or importing a VM to an exFAT drive no longer says the drive lacks free
+  space when it has enough. Not yet release-verified.
+- If BridgeVM quits or crashes while it copies a VM to another drive, the VM is back in the library
+  at the next start, in its original folder, and the unfinished copy is removed. The VM was
+  missing from the library before. Not yet release-verified.
+- Moving a VM to a FAT32 drive says that its disk is too large for that drive. Not yet release-verified.
+- A VM that is being moved stays in the library when an import or duplicate finishes meanwhile.
+  It was listed as an unfinished move whose files may be missing. Not yet release-verified.
 - Shared folders no longer lose files in these cases:
   - With **Discard changes at shutdown** on, a file that changed several times came back
     on the Mac in its old version at the next start.

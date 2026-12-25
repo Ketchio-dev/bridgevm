@@ -37,7 +37,8 @@ enum VMLibrary {
     }
 
     /// Enumerate all VMs in the library (sorted by display name).
-    static func scan(rootURL: URL = root) -> VMLibraryScan {
+    /// `moving`: VMs this app is moving right now, whose unfinished-move record is not a problem.
+    static func scan(rootURL: URL = root, moving: Set<String> = []) -> VMLibraryScan {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
@@ -116,7 +117,7 @@ enum VMLibrary {
         }
         var out: [VMConfig] = []
         for (slug, candidates) in Dictionary(grouping: decoded, by: { $0.config.slug }) {
-            if candidates.contains(where: { VMRelocationJournal.isPending($0.config, rootURL: rootURL) }) {
+            if !moving.contains(slug), candidates.contains(where: { VMRelocationJournal.isPending($0.config, rootURL: rootURL) }) {
                 for candidate in candidates {
                     issues.append(VMLibraryIssue(candidate.directory,
                         message: VMRelocationJournal.recoveryIssue(candidate.config, rootURL: rootURL)))
@@ -202,19 +203,23 @@ extension VMLibrary {
     /// wrote its disk's whole size there. This copies with the holes kept, then removes the source,
     /// once the copy is on the drive itself: a drive
     /// pulled or a power loss just after the move left neither the source nor a whole copy.
+    /// The copy has its own name until it is whole: while that name exists, the source was not touched.
     static func relocateItem(at source: URL, to destination: URL, fileManager fm: FileManager,
                              acrossVolumes: Bool? = nil) throws {
         let across = acrossVolumes ?? isOnAnotherVolume(source, than: destination.deletingLastPathComponent())
         guard across else { return try fm.moveItem(at: source, to: destination) }
-        guard cloneOrCopyFile(from: source.path, to: destination.path) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
+        let copy = VMRelocationJournal.unfinishedCopy(of: destination.path)
+        guard cloneOrCopyFile(from: source.path, to: copy.path) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: copy.path])
         }
         do {
-            try syncTree(destination, fileManager: fm)
+            try syncTree(copy, fileManager: fm)
+            try fm.moveItem(at: copy, to: destination)
         } catch {
-            try? fm.removeItem(at: destination)
+            try? fm.removeItem(at: copy)
             throw error
         }
+        try DurableFile.sync(destination.deletingLastPathComponent())
         try fm.removeItem(at: source)
     }
 

@@ -61,6 +61,10 @@ final class VMRelocationJournalTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: pending), before)
         XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
         XCTAssertFalse(VMLibrary.scan(rootURL: f.library).issues.isEmpty)
+        // An import that finishes during a move reads the library again: the moving VM stays in it.
+        let during = VMLibrary.scan(rootURL: f.library, moving: [f.config.slug])
+        XCTAssertEqual(during.configs.map(\.slug), [f.config.slug])
+        XCTAssertTrue(during.issues.isEmpty)
         try Data("incomplete-record".utf8).write(to: pending)
         XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
     }
@@ -111,6 +115,23 @@ final class VMRelocationJournalTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: target.appendingPathComponent("bundle.vmbridge").path))
         XCTAssertTrue(VMRelocationJournal.isPending(f.config, rootURL: f.library))
         XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
+    }
+
+    /// The app died while it copied a VM to another drive: the VM was out of the library for good.
+    func testAnInterruptedCopyLeavesTheVMInTheLibraryAtTheNextStart() throws {
+        let f = try fixture()
+        var moved = f.config
+        moved.bundlePath = f.root.appendingPathComponent("drive/bundle.vmbridge").path
+        let copy = VMRelocationJournal.unfinishedCopy(of: moved.bundlePath)
+        _ = try VMRelocationJournal.begin(original: f.config, moved: moved, rootURL: f.library)
+        // The drive is not attached: the original may be half removed, so nothing is assumed.
+        XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).configs.isEmpty)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        let scan = LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false)
+        XCTAssertEqual(scan.configs.map(\.bundlePath), [f.config.bundlePath])
+        XCTAssertEqual(scan.issues.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).issues.isEmpty)
     }
 
     /// Every bundle is named bundle.vmbridge, so a second VM moved into the same folder, or a VM moved to
