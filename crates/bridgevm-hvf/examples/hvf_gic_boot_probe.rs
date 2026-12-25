@@ -28,7 +28,10 @@
 //! Optional writable UEFI vars:
 //!   BRIDGEVM_AARCH64_UEFI_VARS=/path/to/vars.fd ...
 //!   BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE=1 ...        # write back to vars path
-//!   BRIDGEVM_SWTPM_DATA_SOCKET=/path/to/swtpm.sock ... # opt-in TPM2 TIS backend; supervisor owns swtpm lifecycle
+//!
+//! Optional TPM 2.0 (libtpms):
+//!   BRIDGEVM_TPM_STATE_DIR=/path/to/dir ...           # its state, made when missing
+//!   BRIDGEVM_TPM_KEY_STDIN=1 ... < key                # 32-byte key of the encrypted state
 //!
 //! The Mac's battery reaches Windows on its own when the Mac has one (host_power.rs). Test override:
 //!   BRIDGEVM_HVF_FAKE_BATTERY=80,0,0 ...                 # percent,charging,ac; or /path/to/file holding it, re-read every 5 s
@@ -55,7 +58,7 @@ use bridgevm_hvf::platform_virt::{
 };
 use bridgevm_hvf::ramfb::RamfbConfig;
 use bridgevm_hvf::stage1::{self, Stage1Context};
-use bridgevm_hvf::tpm_tis::{SwtpmUnixBackend, Tpm2Backend};
+use bridgevm_hvf::tpm_tis::Tpm2Backend;
 use bridgevm_hvf::virtio_gpu_3d::{GpuShmMapPort, GpuShmPageSize};
 
 // Every module lives in the hvf_gic_boot_probe/ directory beside this

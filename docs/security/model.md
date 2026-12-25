@@ -4,15 +4,13 @@ BridgeVM treats every guest as untrusted.
 
 ## What the environment may decide
 
-A release build must run only what the signed bundle contains. Four environment
-overrides would otherwise let something outside it choose the executable or the
-repository the app reads from, so they exist in debug builds only:
+A release build must run only what the signed bundle contains. One environment
+override would otherwise let something outside it choose the repository the app
+reads from, so it exists in debug builds only:
 
 | Override | What it would let an outside party choose |
 |---|---|
 | `BRIDGEVM_REPO_ROOT` | Which checkout the app reads scripts and assets from. |
-| `BRIDGEVM_SWTPM_BIN` | Which binary backs the guest's vTPM. |
-| `/opt/homebrew/bin/swtpm`, `/usr/local/bin/swtpm` | The same, via a PATH-shaped fallback. |
 
 This is enforced by absence rather than by a runtime check: a string that is not
 in the release object cannot be read by any code path there.
@@ -20,6 +18,28 @@ in the release object cannot be read by any code path there.
 proves it, and refuses to pass when a name is missing from the debug build too,
 since that would make the comparison vacuous. It runs in the `swift` CI job
 against a real release build.
+
+## The virtual TPM
+
+The TPM is libtpms, running inside the VMM process. Until December 2026 it was a
+separate swtpm process of the same user. The change removes a program, two
+sockets and its libraries, and it has a cost: the TPM's secrets and the key of
+its state now share a process with the device models that handle guest input. A
+guest that took over the VMM could read them. With swtpm it could already send
+the TPM any command, but not read its memory.
+
+- **State.** `metadata/vtpm` holds the TPM encrypted with AES-256-CBC and
+  authenticated with HMAC-SHA256, in swtpm's file format. State that does not
+  open (a wrong key, a damaged file, a failed read) stops the start and is left
+  as it is. A new TPM is made only when there is no permanent state file.
+  A power loss leaves the old or the whole new file; changes reach the
+  drive within a second, like the guest's disk writes.
+- **Key.** One random key per VM, in the user's Keychain. The app hands it
+  to `hvf-runner` over standard input. A release runner starts only the VMM inside
+  its own app, after `codesign` has verified the whole bundle, and hands the key
+  to each VMM process the same way. It never enters arguments, the
+  environment or a file.
+- **Library.** In the app the VMM loads only `Contents/Frameworks/libtpms.0.dylib`.
 
 ## Guest-facing firmware contracts
 

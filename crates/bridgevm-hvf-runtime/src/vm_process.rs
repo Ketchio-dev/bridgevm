@@ -9,6 +9,7 @@
 //! (PLAN.md R1); a guest SYSTEM_RESET must end the process for recreation.
 
 use crate::manifest::LaunchManifest;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 #[path = "vm_process_surfaces.rs"]
@@ -29,9 +30,24 @@ pub struct HelperLaunch {
     pub agent_control: Option<PathBuf>,
     /// The app-facing device surfaces; None boots headless (soak mode).
     pub surfaces: Option<DeviceSurfaces>,
-    /// swtpm sockets when the supervisor runs a vTPM
-    /// (crate::start_swtpm_controlled); the probe attaches its TPM2 TIS device iff the data socket is set.
-    pub swtpm_sockets: Option<(PathBuf, PathBuf)>,
+    /// The VM's TPM; None for a VM without one.
+    pub tpm: Option<TpmState>,
+}
+
+/// The TPM's state directory, and the 32-byte key of its encrypted state. Every
+/// helper generation gets the key over its standard input; it never enters
+/// arguments, the environment or a file, and is cleared when the run ends.
+pub struct TpmState {
+    pub dir: PathBuf,
+    pub key: Option<Vec<u8>>,
+}
+
+impl Drop for TpmState {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.as_mut() {
+            key.fill(0);
+        }
+    }
 }
 
 /// What the product app wires beyond bare boot: display out, input in,
@@ -209,12 +225,11 @@ pub fn helper_env(manifest: &LaunchManifest, launch: &HelperLaunch) -> Vec<(&'st
     } else {
         env.push(("BRIDGEVM_DISABLE_XHCI", "1".to_string()));
     }
-    if let Some((data, control)) = &launch.swtpm_sockets {
-        env.push(("BRIDGEVM_SWTPM_DATA_SOCKET", data.display().to_string()));
-        env.push((
-            "BRIDGEVM_SWTPM_CONTROL_SOCKET",
-            control.display().to_string(),
-        ));
+    if let Some(tpm) = &launch.tpm {
+        env.push(("BRIDGEVM_TPM_STATE_DIR", tpm.dir.display().to_string()));
+        if tpm.key.is_some() {
+            env.push(("BRIDGEVM_TPM_KEY_STDIN", "1".to_string()));
+        }
     }
     if let Some(control) = &launch.agent_control {
         env.push(("BRIDGEVM_VIRTIO_CONSOLE", "1".to_string()));
@@ -249,6 +264,7 @@ pub fn spawn_helper(
     launch: &HelperLaunch,
     generation: u64,
 ) -> std::io::Result<Child> {
+    let key = launch.tpm.as_ref().and_then(|tpm| tpm.key.as_ref());
     let mut command = Command::new(&launch.helper);
     command
         .env_clear()
@@ -258,7 +274,11 @@ pub fn spawn_helper(
                 .map(|(k, v)| (k.to_string(), v)),
         )
         .env("BRIDGEVM_RESET_GENERATION", generation.to_string())
-        .stdin(Stdio::null());
+        .stdin(if key.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
     if let Some(surfaces) = &launch.surfaces {
         let log = std::fs::OpenOptions::new()
             .create(true)
@@ -267,7 +287,13 @@ pub fn spawn_helper(
         let log_err = log.try_clone()?;
         command.stdout(log).stderr(log_err);
     }
-    command.spawn()
+    let mut child = command.spawn()?;
+    if let (Some(key), Some(mut stdin)) = (key, child.stdin.take()) {
+        // A pipe takes 32 bytes at once. This fails only for a helper that is
+        // already gone, which the caller's wait reports.
+        let _ = stdin.write_all(key);
+    }
+    Ok(child)
 }
 
 #[cfg(test)]

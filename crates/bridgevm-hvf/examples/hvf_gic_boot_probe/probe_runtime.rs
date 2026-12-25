@@ -53,10 +53,11 @@ fn prepare() -> Option<(ProbeConfig, RuntimeLease, Tpm)> {
             eprintln!("media ownership/selection refused before VM creation: {error}")
         })
         .ok()?;
-    let restoring = config.suspended().is_some();
-    let data = config.swtpm_data_socket.as_deref();
-    let tpm = generation_tpm(data, config.swtpm_control_socket.as_deref(), restoring)
-        .map_err(|stop| println!("{stop}"))
+    let tpm = generation_tpm(&config)
+        .map_err(|error| match config.suspended() {
+            Some(_) => println!("BVSUSPEND refused: the TPM did not open: {error}"),
+            None => println!("BVTPM failed: {error}"),
+        })
         .ok()?;
     Some((config, lease, tpm))
 }

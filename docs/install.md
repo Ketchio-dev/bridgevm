@@ -477,16 +477,13 @@ first.
   the `python3` on your PATH can import PyYAML (`python3 -c 'import yaml'`). The
   [3D host stack build script](../scripts/build-3d-host-stack.sh) checks its
   inputs before fetching and building its pinned renderer.
-- The TPM packager requires **swtpm 0.10.1** and **libtpms 0.10.2**, installed
-  under the versioned Apple-silicon Homebrew Cellar at `/opt/homebrew/Cellar`,
-  with their dependency libraries and licence files. Check `swtpm --version`
-  and `brew list --versions swtpm libtpms` before building. The
-  [TPM bundler](../apps/macos/scripts/bundle-swtpm-runtime.sh) verifies the
-  actual linked libtpms version as well. Installing the latest Homebrew
-  packages does not guarantee these versions; if they are unavailable, packaging
-  is blocked. The release workflow records the pinned Homebrew recipe used on
-  disposable hosted runners; do not copy its runner-only Homebrew checkout
-  replacement onto your development Mac.
+- The [TPM bundler](../apps/macos/scripts/bundle-libtpms.sh) requires **libtpms
+  0.10.2** from Homebrew at `/opt/homebrew`; check it with
+  `brew list --versions libtpms`. Installing the latest Homebrew package does not
+  guarantee this version; if it is unavailable, packaging is blocked. The release
+  workflow records the pinned Homebrew recipe used on disposable hosted runners;
+  do not copy its runner-only Homebrew checkout replacement onto your development
+  Mac.
 
 ### Build and package the app
 
