@@ -3,10 +3,25 @@ struct NativeRuntimeProcessObservation: Codable, Equatable, Sendable {
     let token: String
     let processID: Int32
 }
+extension NativeRuntimeProcessObservation {
+    init(_ identity: HvfOwnedRuntimeIdentity) {
+        self.init(token: identity.token.uuidString, processID: identity.processID)
+    }
+}
 struct NativeRuntimeExitObservation: Codable, Equatable, Sendable {
     let process: NativeRuntimeProcessObservation
     let reason: String
     let status: Int32
+}
+extension NativeRuntimeExitObservation {
+    init(_ exit: HvfOwnedRuntimeExit) {
+        let reason = switch exit.reason {
+        case .exit: "exit"
+        case .uncaughtSignal: "uncaughtSignal"
+        case .unknown: "unknown"
+        }
+        self.init(process: .init(exit.identity), reason: reason, status: exit.status)
+    }
 }
 
 struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {

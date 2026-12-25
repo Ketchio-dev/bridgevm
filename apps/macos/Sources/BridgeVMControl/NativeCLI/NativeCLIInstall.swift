@@ -1,48 +1,35 @@
 import Foundation
 
 enum NativeCLIInstall {
-    static func run(rootURL: URL, id: String,
-                    operation: NativeInstallControlRequest.Operation) -> NativeCLIInstallResult {
-        let operationID = operation == .install ? UUID().uuidString : nil
+    static func run(rootURL: URL, id: String, operation: NativeRuntimeCall.Install) -> NativeCLIInstallResult {
         var appInstanceID: String?, libraryPath = rootURL.path
+        func result(_ response: NativeInstallResponse?, unavailable: String?) -> NativeCLIInstallResult {
+            .init(command: operation.rawValue, vmID: id, libraryPath: libraryPath, appInstanceID: appInstanceID,
+                  disposition: response?.disposition, observation: response?.observation, unavailableReason: unavailable,
+                  complete: unavailable == nil && (operation != .install
+                      || ![.failed, .cancelled].contains(response?.observation?.phase)))
+        }
         do {
             let target = try NativeCLITarget(rootURL: rootURL, id: id)
             libraryPath = target.library.identity.canonicalPath
             // A mistyped ID: the app would only say it isn't installing that VM.
-            if target.saved.state == .missing {
-                return .init(command: operation.rawValue, vmID: id, libraryPath: libraryPath, appInstanceID: nil,
-                    requestedOperationID: operationID, disposition: nil, observation: nil,
-                    unavailableReason: NativeLibraryConfigLoader.unknownID(id), complete: false)
-            }
-            let status = try target.status()
-            appInstanceID = status.appInstanceID
-            let request = NativeInstallControlRequest(schema: NativeInstallControlCodec.requestSchema,
-                operation: operation, requestID: UUID().uuidString, library: target.library.identity, vmID: id,
-                appInstanceID: status.appInstanceID, operationID: operationID)
-            let response = try NativeRuntimeClient.query(rootURL: rootURL, request: request)
-            let complete = response.refusal == nil && (operation != .install
-                || ![.failed, .cancelled].contains(response.observation?.phase))
-            return .init(command: operation.rawValue, vmID: id, libraryPath: libraryPath,
-                appInstanceID: appInstanceID, requestedOperationID: operationID,
-                disposition: response.disposition, observation: response.observation,
-                unavailableReason: response.refusal?.rawValue, complete: complete)
-        } catch {
-            return .init(command: operation.rawValue, vmID: id, libraryPath: libraryPath,
-                appInstanceID: appInstanceID, requestedOperationID: operationID, disposition: nil,
-                observation: nil, unavailableReason: NativeCLITarget.reason(error), complete: false)
-        }
+            if target.saved.state == .missing { return result(nil, unavailable: NativeLibraryConfigLoader.unknownID(id)) }
+            appInstanceID = try target.status().appInstanceID
+            let response = try NativeRuntimeClient.query(library: target.library, .install(vmID: id, operation),
+                                                         as: NativeInstallResponse.self)
+            return result(response, unavailable: response.refusal?.rawValue)
+        } catch { return result(nil, unavailable: NativeCLITarget.reason(error)) }
     }
 }
 
 struct NativeCLIInstallResult: Encodable {
     let schema = "bridgevm.app-install-command.v2"
-    let scope = NativeInstallControlCodec.scope
+    let scope = "app-owned-install"
     let command: String
     let vmID: String
     let libraryPath: String
     let appInstanceID: String?
-    let requestedOperationID: String?
-    let disposition: NativeInstallControlResponse.Disposition?
+    let disposition: NativeInstallResponse.Disposition?
     let observation: NativeInstallObservation?
     let unavailableReason: String?
     let complete: Bool
@@ -78,7 +65,7 @@ extension NativeInstallObservation {
             return "Trying again won’t help. " + NativeCLICreateWindowsGuidance.setup
         case .failed, .cancelled:
             return "To try again, run `bridgevm app install \(vmID)`."
-        case .preparingPlan, .validating, .preparingSource, .installing, .finalizing,
+        case .validating, .preparingSource, .installing, .finalizing,
              .recovering, .cancelling:
             return "To follow progress, run `bridgevm app install-status \(vmID)`."
         }
@@ -89,7 +76,6 @@ extension NativeInstallObservation.Phase {
     /// The app's installation step names, with the CLI's “canceled” spelling.
     var cliStatus: String {
         switch self {
-        case .preparingPlan: return "Preparing the installation"
         case .validating: return "Checking installation files"
         case .preparingSource: return "Preparing installation media"
         case .installing: return "Installing Windows"

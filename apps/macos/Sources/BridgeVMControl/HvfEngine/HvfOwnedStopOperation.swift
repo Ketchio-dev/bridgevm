@@ -10,7 +10,6 @@ struct HvfOwnedStopObservation: Equatable, Sendable {
     let phase: NativeRuntimeStopObservation.Phase
     let acceptedUptime: TimeInterval
     let deadlineUptime: TimeInterval
-    let supervisorComplete: HvfOwnedRuntimeComplete?
     let runnerExit: HvfOwnedRuntimeExit?
     let failure: NativeRuntimeStopFailure?
     var isComplete: Bool { phase == .completed && failure == nil }
@@ -27,16 +26,15 @@ final class HvfOwnedStopOperation {
         self.operationID = operationID; self.target = target
         observation = .init(operationID: operationID, target: target, phase: phase,
             acceptedUptime: now, deadlineUptime: deadline,
-            supervisorComplete: nil, runnerExit: nil, failure: nil)
+            runnerExit: nil, failure: nil)
     }
 
     func update(phase: NativeRuntimeStopObservation.Phase, deadline: TimeInterval? = nil,
-                complete: HvfOwnedRuntimeComplete?, exit: HvfOwnedRuntimeExit?,
-                failure: NativeRuntimeStopFailure?) {
+                exit: HvfOwnedRuntimeExit?, failure: NativeRuntimeStopFailure?) {
         observation = .init(operationID: operationID, target: target, phase: phase,
             acceptedUptime: observation.acceptedUptime,
             deadlineUptime: deadline ?? observation.deadlineUptime,
-            supervisorComplete: complete, runnerExit: exit, failure: failure)
+            runnerExit: exit, failure: failure)
     }
 }
 

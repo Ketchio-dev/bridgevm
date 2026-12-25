@@ -376,7 +376,10 @@ impl Linux {
 
         for interface in 0..2 {
             self.request(0x21, 0x0a, 0, interface, 0);
-            assert_eq!(self.request(0x81, 6, 0x2200, interface, 64).len(), [64, 63][usize::from(interface)]);
+            assert_eq!(
+                self.request(0x81, 6, 0x2200, interface, 64).len(),
+                [64, 63][usize::from(interface)]
+            );
         }
         let leds = SetupPacketFields {
             bm_request_type: 0x21,

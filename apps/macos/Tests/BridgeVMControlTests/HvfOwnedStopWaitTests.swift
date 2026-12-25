@@ -14,7 +14,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
     func testAppStopWaitsPastTheGraceThenForceStopSendsTheForcedCommand() async throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         f.controller.guestServiceReady()
         let ticket = try appStop(f)
         try await waitForControl(f, "shutdown.exe /s /t 0\n")
@@ -36,19 +36,19 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         f.clock.value = 431; f.controller.tick() // Windows did not turn off: the runner is cancelled
         XCTAssertEqual(ticket.observation.phase, .cancelling)
         XCTAssertEqual(ticket.observation.deadlineUptime, 442, "Cancelling never renews the deadline")
-        f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 2, success: true)))
-        try await f.exit(); f.controller.receive(.eof)
+        f.controller.receive(.complete(failure: nil))
+        try await f.exit(); f.controller.outputDidEnd()
         XCTAssertTrue(ticket.observation.isComplete)
     }
 
     func testWindowsTurningOffAfterTheGraceCompletesTheHeldStop() async throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         let ticket = try appStop(f)
         XCTAssertEqual(f.controller.guestStopWait, .waitingForGuestAgent)
         f.clock.value = 300; f.controller.tick()
-        f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 2, success: true)))
-        try await f.exit(); f.controller.receive(.eof)
+        f.controller.receive(.complete(failure: nil))
+        try await f.exit(); f.controller.outputDidEnd()
         XCTAssertTrue(ticket.observation.isComplete)
         XCTAssertNil(ticket.observation.failure)
         XCTAssertFalse(f.controller.mayHaveOwnedWork)
@@ -56,7 +56,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
     func testALateForceStopStillReachesTheCLIAsAValidObservation() async throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         f.controller.guestServiceReady()
         let ticket = try appStop(f)
         try await waitForControl(f, "shutdown.exe /s /t 0\n")
@@ -67,7 +67,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
     func testStopAtTheLoginScreenPressesThePowerButtonThenWaitsForWindowsWithTheSameGrace() async throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1))) // no SERVICE start: no agent
+        f.controller.receive(.ready) // no SERVICE start: no agent
         var presses = 0
         let ticket = try appStop(f, pressPowerButton: { presses += 1; return true })
         XCTAssertEqual(presses, 1)
@@ -87,8 +87,8 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         XCTAssertNil(ticket.observation.failure)
 
         // Windows honours the button and turns off: the held Stop completes.
-        f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 2, success: true)))
-        try await f.exit(); f.controller.receive(.eof)
+        f.controller.receive(.complete(failure: nil))
+        try await f.exit(); f.controller.outputDidEnd()
         XCTAssertTrue(ticket.observation.isComplete)
         XCTAssertNil(ticket.observation.failure)
     }
@@ -97,7 +97,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
     /// can ask again instead of leaving only Force Stop.
     func testPastTheGraceTheStopAsksWindowsAgain() async throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         f.controller.guestServiceReady()
         let ticket = try appStop(f)
         try await waitForControl(f, "shutdown.exe /s /t 0\n")
@@ -111,8 +111,8 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         XCTAssertEqual(f.controller.guestStopWait, .windowsStillRunning)
         XCTAssertEqual(ticket.observation.phase, .guestGrace)
         XCTAssertNil(ticket.observation.failure)
-        f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 2, success: true)))
-        try await f.exit(); f.controller.receive(.eof)
+        f.controller.receive(.complete(failure: nil))
+        try await f.exit(); f.controller.outputDidEnd()
         XCTAssertTrue(ticket.observation.isComplete)
     }
 
@@ -121,7 +121,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
     func testQuitAfterWindowsCancelledAnEarlierStopAsksWindowsAgain() async throws {
         let f = try Fixture(); defer { f.clean() }
         let session = bind(f)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         f.controller.guestServiceReady()
         XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         try await waitForControl(f, "shutdown.exe /s /t 0\n")
@@ -138,7 +138,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
     func testForceStopAfterThePowerButtonCancelsTheHeldStopAtOnce() throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         let ticket = try appStop(f, pressPowerButton: { true })
         f.clock.value = 500; f.controller.tick()
         XCTAssertEqual(f.controller.requestForceStop(try XCTUnwrap(f.controller.forceStopTarget)), .requested)
@@ -148,7 +148,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
     func testStopWithTheAgentReadyKeepsTheAgentPathAndDoesNotPress() async throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         f.controller.guestServiceReady()
         var presses = 0
         _ = try appStop(f, pressPowerButton: { presses += 1; return true })
@@ -158,7 +158,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
     func testAnUndeliveredPressWaitsForTheAgentAsBefore() async throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         _ = try appStop(f, pressPowerButton: { false })
         XCTAssertEqual(f.controller.guestStopWait, .waitingForGuestAgent)
         f.controller.guestServiceReady()
@@ -170,7 +170,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         let evidence = URL(fileURLWithPath: f.base.config.evidenceDir)
         try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
         let session = bind(f)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
 
         XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         XCTAssertEqual(try String(contentsOf: evidence.appendingPathComponent("input.ctl"), encoding: .utf8),
@@ -191,7 +191,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         try "BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n".write(to: log, atomically: true, encoding: .utf8)
         let session = bind(f)
         session.poll()
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         // The user signed out: the probe's keepalive goes unanswered.
         try append("BVAGENT SERVICE overdue clip-poll awaiting-reply=true t=40000\n", to: log)
         session.poll()
@@ -211,7 +211,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
     func testForceStopWithoutTheAgentCancelsTheHeldStopAtOnce() throws {
         let f = try Fixture(); defer { f.clean() }
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         let ticket = try appStop(f)
         f.clock.value = 500; f.controller.tick()
         let target = try XCTUnwrap(f.controller.forceStopTarget)
@@ -226,7 +226,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         let f = try Fixture(); defer { f.clean() }
         let session = bind(f)
         let token = f.controller.identity.token
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
 
         XCTAssertEqual(session.stopOwned(expectedToken: token), .requested)
         XCTAssertEqual(session.stopWait, .waitingForGuestAgent)
@@ -254,7 +254,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         try append("BVAGENT CMD \(request) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
             + "BVAGENT END \(request)\n", to: log)
         session.poll(); session.poll()
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
 
         XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         session.poll()
@@ -287,7 +287,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         try append("BVAGENT CMD \(request) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
             + "BVAGENT END \(request)\n", to: log)
         session.poll(); session.poll()
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         session.poll()
 
@@ -305,7 +305,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
         let session = bind(f)
         session.beginOwnedInputBoot() // binds this run's input channel, as an owned boot does
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         XCTAssertEqual(session.connectionState, .stopping)
         XCTAssertTrue(session.guestCursorIsLive)
@@ -331,7 +331,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         let session = bind(f)
         session.beginOwnedInputBoot()
         session.poll() // the READY batch: the stream has not asked for capabilities yet
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
 
         XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         session.poll(); session.poll()

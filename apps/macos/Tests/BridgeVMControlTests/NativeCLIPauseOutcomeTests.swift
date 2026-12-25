@@ -7,12 +7,12 @@ final class NativeCLIPauseOutcomeTests: XCTestCase {
 
     func testLostReplyAfterPauseIsUnconfirmedAndNeverRetried() async throws {
         actor Owner {
-            var applied: [NativeRuntimeControlRequest.Operation] = []
-            func apply(_ request: NativeRuntimeControlRequest) { applied.append(request.operation) }
+            var applied: [NativeRuntimeCall.Pause] = []
+            func apply(_ change: NativeRuntimeCall.Pause) { applied.append(change) }
         }
         let owner = Owner()
-        let result = try await run(paused: true) { request, _ in
-            await owner.apply(request)
+        let result = try await run(paused: true) { change in
+            await owner.apply(change)
             throw NativeRuntimeError.transportFailure // Close the socket without replying.
         }
         let applied = await owner.applied
@@ -25,33 +25,17 @@ final class NativeCLIPauseOutcomeTests: XCTestCase {
         XCTAssertTrue(result.text.contains("Check the VM"))
     }
 
-    func testBareRefusalAndOwnerChangeAreConfirmed() async throws {
-        let refused = try await run(paused: false) { request, _ in
-            XCTAssertEqual(request.operation, .resume)
-            return Fixture.response(request, refusal: .refused)
-        }
+    func testARefusalSaysWhyAndAnAcceptedRequestSaysOnlyThat() async throws {
+        let refused = try await run(paused: true) { _ in .init(reason: "Wait until the VM is running.") }
         XCTAssertEqual(try json(refused)["requested"] as? Bool, false)
-        XCTAssertEqual(refused.unavailableReason, "refused")
-        XCTAssertTrue(refused.text.contains("refused"))
-
-        let changed = try await run(paused: true) { request, _ in
-            Fixture.response(request, refusal: .ownerChanged)
+        XCTAssertEqual(refused.text, "Wait until the VM is running.\n")
+        let accepted = try await run(paused: false) { change in
+            XCTAssertEqual(change, .resume)
+            return .init(observation: true)
         }
-        XCTAssertEqual(changed.requested, false)
-        XCTAssertTrue(changed.text.contains("restarted"))
-        XCTAssertTrue(changed.text.contains("again"))
-    }
-
-    func testAcceptedResumeReportsOnlyTheRequest() async throws {
-        let result = try await run(paused: false) { request, _ in
-            .init(schema: NativeRuntimeControlCodec.responseSchema, scope: NativeRuntimeControlCodec.scope,
-                  requestID: request.requestID, library: request.library, vmID: request.vmID, appInstanceID: Fixture.app,
-                  requestedOperationID: request.operationID, target: request.target,
-                  disposition: .requested, observation: nil, refusal: nil, reason: nil)
-        }
-        XCTAssertEqual(try json(result)["requested"] as? Bool, true)
-        XCTAssertNil(result.unavailableReason)
-        XCTAssertEqual(result.text, "Resume requested for vm.\n")
+        XCTAssertEqual(try json(accepted)["requested"] as? Bool, true)
+        XCTAssertNil(accepted.unavailableReason)
+        XCTAssertEqual(accepted.text, "Resume requested for vm.\n")
     }
 
     func testNoOwnerMeansNoRequestWasSent() throws {
@@ -66,22 +50,19 @@ final class NativeCLIPauseOutcomeTests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any])
     }
 
-    private func run(paused: Bool, control: @escaping NativeRuntimeRequestRouter.ControlHandler)
+    private func run(paused: Bool, answer: @escaping @Sendable (NativeRuntimeCall.Pause) async throws -> NativeRuntimeReply<Bool>)
         async throws -> NativeCLIRuntimePause {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let library = try NativeRuntimeLibraryHandle.open(rootURL: root, create: true)
-        let owner = try NativeRuntimeOwner(library: library)
-        defer { owner.close() }
-        try owner.start(controlHandler: control) { request in
+        let owner = try Fixture.owner(root: root) { call, _ in
+            if case let .pause(_, _, change) = call { return try await answer(change) }
             let session = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
                 acceptedConfigurationDigest: nil, configurationMatch: .unknown,
                 ownedProcess: .init(token: Fixture.token, processID: Fixture.target.processID),
                 lastOwnedExit: nil, graphicsMode: nil)
-            return .init(schema: NativeRuntimeCodec.responseSchema, requestID: request.requestID,
-                library: library.identity, vmID: request.vmID, appInstanceID: Fixture.app,
-                observedAt: NativeRuntimeTransport.now, scope: NativeRuntimeCodec.scope, sessions: [session])
+            return NativeRuntimeResponse(appInstanceID: Fixture.app, observedAt: 1, sessions: [session])
         }
+        defer { owner.close() }
         return await Task.detached {
             NativeCLIRuntimePause.run(rootURL: root, id: "vm", operation: paused ? .pause : .resume)
         }.value

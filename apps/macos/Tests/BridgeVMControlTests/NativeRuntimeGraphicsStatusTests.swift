@@ -26,13 +26,10 @@ final class NativeRuntimeGraphicsStatusTests: XCTestCase {
         let library = f.work.library(), session = try f.work.runtime(config, in: library)
         let identity = child.controller.identity
         session.ownedProcessIdentity = identity
-        session.ownedController = HvfOwnedRunController(identity: identity, config: session.config, process: child.process,
-            manifestSHA256: String(repeating: "a", count: 64), channel: child.channel,
-            guestShutdown: HvfOwnedGuestShutdown(path: session.config.ctlFilePath, queue: DispatchQueue(label: "3d-status")), now: { 100 })
+        session.ownedController = HvfOwnedRunController(child.spawn(session.config), now: { 100 })
         func status() throws -> NativeRuntimeSessionObservation {
             let value = try XCTUnwrap(library.runtimeObservations(slug: config.slug, requestedConfigurationIdentity: nil).first)
-            return try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self,
-                from: NativeRuntimeCodec.encode(value), limit: 8192)
+            return try JSONDecoder().decode(NativeRuntimeSessionObservation.self, from: NativeRuntimeSocket.encode(value))
         }
         let detail = LibraryDashboardDetail(config: config, model: library.model(for: config), library: library)
         func dashboardLabel() throws -> String? {
@@ -54,7 +51,7 @@ final class NativeRuntimeGraphicsStatusTests: XCTestCase {
         let advertised = try status()
         XCTAssertEqual(advertised.d3d11ForwardingAdvertised, true)
         XCTAssertTrue(advertised.cliLines.contains("  Graphics: experimental 3D, Direct3D 11 forwarding offered to Windows"))
-        let json = try JSONSerialization.jsonObject(with: NativeRuntimeCodec.encode(advertised)) as? [String: Any]
+        let json = try JSONSerialization.jsonObject(with: NativeRuntimeSocket.encode(advertised)) as? [String: Any]
         XCTAssertEqual(json?["d3d11ForwardingAdvertised"] as? Bool, true)
         session.handle(.unknown("virtio-gpu: 3D graphics could not start (failed); using the standard display"))
         XCTAssertNil(try dashboardLabel())
@@ -69,8 +66,8 @@ final class NativeRuntimeGraphicsStatusTests: XCTestCase {
             configurationMatch: .unknown,
             ownedProcess: .init(token: UUID().uuidString, processID: 42), lastOwnedExit: nil,
             graphicsMode: nil)
-        let bytes = try NativeRuntimeCodec.encode(value)
+        let bytes = try NativeRuntimeSocket.encode(value)
         XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("graphicsMode"))
-        XCTAssertEqual(try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: bytes, limit: 8192), value)
+        XCTAssertEqual(try JSONDecoder().decode(NativeRuntimeSessionObservation.self, from: bytes), value)
     }
 }

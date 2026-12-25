@@ -8,8 +8,8 @@ extension HvfOwnedRunController {
     var mayHaveOwnedWork: Bool { !teardownConfirmed }
 
     var forceStopTarget: HvfForceStopTarget? {
-        guard waitsForGuestShutdown || canForceAfterSupervisionLoss else { return nil }
-        return HvfForceStopTarget(identity: identity, operationID: operation?.operationID ?? supervisionForceOperationID)
+        guard waitsForGuestShutdown, let operation else { return nil }
+        return HvfForceStopTarget(identity: identity, operationID: operation.operationID)
     }
 
     /// What the stop controls tell the user while Windows has not turned off yet.

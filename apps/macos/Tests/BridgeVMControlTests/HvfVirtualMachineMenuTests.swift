@@ -43,7 +43,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
             return menu.items.map(\.title)
         }
         XCTAssertFalse(titles().contains("Restart"), "not running yet")
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         session.beginOwnedInputBoot()
         session.connectionState = .booting
         XCTAssertEqual(titles(), ["Restart"])
@@ -78,7 +78,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
 
         let f = try Owned(); defer { f.clean() }
         let session = bind(f)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         session.beginOwnedInputBoot()
         session.connectionState = .booting
         var state = HvfVirtualMachineMenuState(session: session)
@@ -109,7 +109,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
 
         let f = try Owned(); defer { f.clean() }
         let session = bind(f)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         session.beginOwnedInputBoot()
         session.connectionState = .connected(host: "BRIDGEVM")
         let display = HvfDisplayWindowState(session: session)
@@ -137,7 +137,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
     func testTheDisplayShowsAStopWaitingForWindowsWithItsWayOut() async throws {
         let f = try Owned(); defer { f.clean() }
         let session = bind(f)
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         // The strip's close button is .plain, so the probe sees only Force Stop and Shut Down Again.
         let buttons = InstallCancellationButtonProbe()
         let host = NSHostingView(rootView: HvfLiveDisplaySurface(session: session)

@@ -20,8 +20,6 @@ final class HvfGUIStartRunnerTests: XCTestCase {
             try await f.wait({ f.observeRuntime(); return stop.observation.isComplete }, seconds: 5)
             XCTAssertTrue(f.childrenExited); XCTAssertFalse(f.session.mayHaveOwnedWork)
             XCTAssertEqual(stop.observation.runnerExit?.identity, identity)
-            XCTAssertEqual(stop.observation.supervisorComplete?.helper.reapedCount, 1)
-            XCTAssertEqual(stop.observation.supervisorComplete?.swtpm.reapedCount, 1)
         } catch { await f.clean(); throw error }
         await f.clean()
     }
@@ -43,7 +41,7 @@ final class HvfGUIStartRunnerTests: XCTestCase {
             XCTAssertTrue(controller.process === child); XCTAssertEqual(controller.identity.processID, child.processIdentifier)
             XCTAssertNotNil(controller.operation)
             try await f.wait({ try? f.observeChildren(); return controller.teardownConfirmed }, seconds: 5)
-            XCTAssertFalse(child.isRunning); XCTAssertNotNil(controller.ledger.complete); XCTAssertNotNil(controller.runnerExit)
+            XCTAssertFalse(child.isRunning); XCTAssertNotNil(controller.completion); XCTAssertNotNil(controller.runnerExit)
             XCTAssertEqual(try String(contentsOf: replacement, encoding: .utf8), "leave unchanged\n")
             XCTAssertFalse(FileManager.default.fileExists(atPath: f.root.appendingPathComponent("guest-command-observed").path))
         } catch { await f.clean(); throw error }

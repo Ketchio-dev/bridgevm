@@ -1,79 +1,59 @@
 import Darwin
 import Foundation
 
-enum HvfOwnedRuntimeChannelEvent: Sendable {
-    case message(HvfOwnedRuntimeEvent)
-    case eof
-    case failed(HvfOwnedRuntimeProtocolError)
+/// What hvf-runner says about its run, one JSON line each (`Event` in runners/hvf-runner/src/launch_spec.rs).
+enum HvfOwnedRunEvent: Decodable, Equatable, Sendable {
+    /// The media is leased and the run begins.
+    case ready
+    case helperStarted(pid: Int32, generation: UInt64)
+    case helperReaped
+    /// The last one: its children are gone and the media is free. `failure` ended the run, if not Windows or a stop.
+    case complete(failure: String?)
 }
 
-/// The runner's stdin and stdout. Closing its stdin is what tells it the app is gone.
-final class HvfOwnedRuntimeChannel: @unchecked Sendable {
-    let input = Pipe()
-    let output = Pipe()
-    let events: AsyncStream<HvfOwnedRuntimeChannelEvent>
-    private let continuation: AsyncStream<HvfOwnedRuntimeChannelEvent>.Continuation
-    private let lock = NSLock()
-    private var closed = false
-    private var stopSent = false
+/// The runner's stdin and stdout. It gets the vTPM key first and any byte after that is a stop. Closing its stdin
+/// tells it the app is gone.
+@MainActor
+final class HvfOwnedRuntimeChannel {
+    private let input = Pipe(), output = Pipe()
 
-    init() throws {
-        (events, continuation) = AsyncStream<HvfOwnedRuntimeChannelEvent>.makeStream()
-        for handle in [input.fileHandleForWriting, output.fileHandleForReading] {
-            guard fcntl(handle.fileDescriptor, F_SETFD, FD_CLOEXEC) == 0 else { throw HvfOwnedRuntimeProtocolError.ioFailure }
-        }
-        guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
-            throw HvfOwnedRuntimeProtocolError.ioFailure
-        }
+    /// Before the runner starts, on any thread.
+    nonisolated init(attachedTo process: Process) {
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        process.standardInput = input; process.standardOutput = output
     }
 
-    func attach(to process: Process) { process.standardInput = input; process.standardOutput = output }
-
-    func start(helloFrame: Data) {
+    /// The runner's events, until it closes its output.
+    func start(key: Data?) -> AsyncStream<HvfOwnedRunEvent> {
         try? input.fileHandleForReading.close()
         try? output.fileHandleForWriting.close()
-        let buffer = Buffer(), continuation = continuation
-        output.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            buffer.data.append(chunk)
-            do {
-                while let body = try HvfOwnedRuntimeCodec.takeFrame(from: &buffer.data) {
-                    continuation.yield(.message(try HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeEvent.self, payload: body)))
+        if let key { send(key) }
+        let output = output.fileHandleForReading
+        return AsyncStream { continuation in
+            let buffer = Buffer()
+            output.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                buffer.data.append(chunk)
+                while let end = buffer.data.firstIndex(of: 0x0A) {
+                    if let event = try? JSONDecoder().decode(HvfOwnedRunEvent.self, from: buffer.data[..<end]) {
+                        continuation.yield(event)
+                    }
+                    buffer.data = Data(buffer.data[(end + 1)...])
                 }
-                guard chunk.isEmpty else { return }
-                continuation.yield(buffer.data.isEmpty ? .eof : .failed(.invalidFrame))
-            } catch { continuation.yield(.failed(error as? HvfOwnedRuntimeProtocolError ?? .ioFailure)) }
-            handle.readabilityHandler = nil
-            continuation.finish()
+                if chunk.isEmpty { handle.readabilityHandler = nil; continuation.finish() }
+            }
         }
-        lock.lock(); defer { lock.unlock() }
-        if !closed { write(helloFrame) }
-    }
-
-    func sendStop(_ message: HvfOwnedRuntimeStop) throws {
-        let frame = try HvfOwnedRuntimeCodec.frame(message)
-        lock.lock(); defer { lock.unlock() }
-        guard !closed else { throw HvfOwnedRuntimeProtocolError.channelClosed }
-        guard !stopSent else { return }
-        stopSent = true
-        write(frame)
-    }
-
-    /// Frames are far smaller than the pipe, so this never waits. A runner that is already gone
-    /// says so on its output, where its COMPLETE may still be waiting to be read.
-    private func write(_ frame: Data) { try? input.fileHandleForWriting.write(contentsOf: frame) }
-
-    func close() {
-        lock.lock(); defer { lock.unlock() }
-        guard !closed else { return }
-        closed = true
-        try? input.fileHandleForWriting.close()
-        output.fileHandleForReading.readabilityHandler = nil
-        continuation.finish()
     }
 
     /// Only the output's serial readability handler touches it.
     private final class Buffer: @unchecked Sendable { var data = Data() }
+
+    func sendStop() { send(Data("stop\n".utf8)) }
+
+    /// A runner that is already gone says so on its output.
+    private func send(_ data: Data) { try? input.fileHandleForWriting.write(contentsOf: data) }
+
+    nonisolated func close() { try? input.fileHandleForWriting.close() }
 
     deinit { close() }
 }

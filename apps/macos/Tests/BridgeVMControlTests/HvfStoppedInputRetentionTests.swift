@@ -16,37 +16,33 @@ final class HvfStoppedInputRetentionTests: XCTestCase {
         let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root) { _ in false }
         let token = f.controller.identity.token
         session.ownedController = f.controller
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
-        f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 2, success: true)))
+        f.controller.receive(.ready)
+        f.controller.receive(.complete(failure: nil))
         try await f.exit()
-        f.controller.receive(.eof)
+        f.controller.outputDidEnd()
         XCTAssertTrue(f.controller.teardownConfirmed)
         session.ownedRuntimeChanged(token: token)
         XCTAssertEqual(try Data(contentsOf: input), Data(), "typed text stayed in logs/hvf/input.ctl")
         XCTAssertEqual(try Data(contentsOf: control), Data(), "typed text stayed in metadata/hvf.ctl")
     }
 
-    /// Only the run's own files: a control file that replaced the launched one, or another path the settings
-    /// point at since, belongs to someone else and is left as it is.
+    /// Not another path the settings point at since.
     func testOnlyTheFilesTheRunWasLaunchedWithAreEmptied() async throws {
         let f = try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true); defer { f.clean() }
         let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
-        let control = URL(fileURLWithPath: f.base.config.ctlFilePath)
         let unrelated = f.base.root.appendingPathComponent("unrelated-control")
         try Data("KEY text-hex:68\n".utf8).write(to: input)
-        try Data("replacement remains unchanged\n".utf8).write(to: control, options: .atomic)
         try Data("leave unchanged\n".utf8).write(to: unrelated)
         let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root) { _ in false }
         session.config.ctlFilePath = unrelated.path
         let token = f.controller.identity.token
         session.ownedController = f.controller
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
-        f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 2, success: true)))
+        f.controller.receive(.ready)
+        f.controller.receive(.complete(failure: nil))
         try await f.exit()
-        f.controller.receive(.eof)
+        f.controller.outputDidEnd()
         session.ownedRuntimeChanged(token: token)
         XCTAssertEqual(try Data(contentsOf: input), Data())
-        XCTAssertEqual(try String(contentsOf: control, encoding: .utf8), "replacement remains unchanged\n")
         XCTAssertEqual(try String(contentsOf: unrelated, encoding: .utf8), "leave unchanged\n")
     }
 }

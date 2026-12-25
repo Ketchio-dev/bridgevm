@@ -27,7 +27,7 @@ export -f run
 
 # These take arguments: a built binary, a private virtualenv or a parent test.
 # The last one only runs others of these.
-skipped='bridgevm-mcp-test|native-app-cli-contract|native-runtime-transport-contract|compile-control-resources-smoke|t17-cancel-ends-product-test|t17-queued-retention-contract|windows-product-e2e-contract-smoke'
+skipped='bridgevm-mcp-test|native-app-cli-contract|compile-control-resources-smoke|t17-cancel-ends-product-test|t17-queued-retention-contract|windows-product-e2e-contract-smoke'
 names=$({
   git ls-files tests/integration |
     grep -E '(-(test|contracts?|smoke|receipt)|/windows-product-e2e-[a-z-]+)\.(py|sh)$' |
