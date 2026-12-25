@@ -7,6 +7,9 @@
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 
+/// A guest that asks but does not read loses the answers over this.
+const MAX_CLIPBOARD_TO_GUEST: usize = 16 * 1024 * 1024;
+
 impl VirtioConsole {
     pub(crate) fn open_clipboard_port(&mut self) {
         self.ports[CLIPBOARD_PORT_ID as usize].host_open = true;
@@ -25,6 +28,8 @@ impl VirtioConsole {
 
     pub(crate) fn clipboard_port_closed(&mut self) {
         self.clipboard_to_guest.clear();
+        // Nor does what the closed agent still said matter.
+        self.clipboard_inbound.clear();
         self.clipboard_frame(&[]);
     }
 
@@ -34,9 +39,12 @@ impl VirtioConsole {
         self.clipboard_inbound.extend_from_slice(bytes);
     }
 
-    /// Dropped while no agent has the port open, as `agent_send` does.
+    /// Whole chunks. Dropped while no agent has the port open, as `agent_send`
+    /// does.
     pub fn clipboard_send(&mut self, data: &[u8]) {
-        if self.ports[CLIPBOARD_PORT_ID as usize].guest_open {
+        if self.ports[CLIPBOARD_PORT_ID as usize].guest_open
+            && self.clipboard_to_guest.len() < MAX_CLIPBOARD_TO_GUEST
+        {
             self.clipboard_to_guest.extend(data);
         }
     }

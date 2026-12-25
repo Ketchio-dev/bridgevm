@@ -12,7 +12,9 @@ use super::service_thread::HostService;
 use super::*;
 use crate::env_flag;
 
+/// A chunk's destination; the protocol has no others.
 const CLIENT_PORT: u32 = 1;
+const SERVER_PORT: u32 = 2;
 const PROTOCOL: u32 = 1;
 const MESSAGE_HEADER: usize = 20;
 const CHUNK_MAX: usize = 2048;
@@ -43,10 +45,11 @@ pub(super) fn switch(on: bool) {
 pub struct SpiceClipboard {
     pasteboard: Option<HostPasteboard>,
     open: fn() -> HostPasteboard,
-    /// The chunk stream, and the message it carries.
+    /// The chunk stream not read yet, and what is still to come of a chunk.
     chunks: Vec<u8>,
+    chunk_left: usize,
     message: Vec<u8>,
-    messages: Vec<(u32, Vec<u8>)>,
+    messages: VecDeque<(u32, Vec<u8>)>,
     /// Bytes of a message over the limit still to come.
     skip: usize,
     greeted: bool,
@@ -60,7 +63,11 @@ pub struct SpiceClipboard {
 
 impl SpiceClipboard {
     pub fn from_env() -> Self {
-        SHARED.store(env_flag(CLIPSYNC_ENV), Ordering::Release);
+        // The app empties the control file at each start, so what it says is
+        // newer than the launch options, which a restart of Linux uses again.
+        let ctl = std::env::var(CTL_ENV).ok().and_then(|path| std::fs::read(path).ok()).unwrap_or_default();
+        let on = last_switch(&String::from_utf8_lossy(&ctl)).unwrap_or(env_flag(CLIPSYNC_ENV));
+        SHARED.store(on, Ordering::Release);
         Self::new(|| HostPasteboard::spawn(HOST_PASTEBOARD_POLL_MS))
     }
 
@@ -69,8 +76,9 @@ impl SpiceClipboard {
             pasteboard: None,
             open,
             chunks: Vec::new(),
+            chunk_left: 0,
             message: Vec::new(),
-            messages: Vec::new(),
+            messages: VecDeque::new(),
             skip: 0,
             greeted: false,
             agent_ready: false,
@@ -81,6 +89,7 @@ impl SpiceClipboard {
 
     fn agent_gone(&mut self) {
         self.chunks.clear();
+        self.chunk_left = 0;
         self.message.clear();
         self.messages.clear();
         self.skip = 0;
@@ -88,44 +97,70 @@ impl SpiceClipboard {
         self.asked = false;
     }
 
-    /// Guest bytes: each length is checked against the limits here.
+    /// Guest bytes. A chunk may be as long as a whole message, so its bytes are
+    /// taken as they come.
     fn read_chunks(&mut self) {
-        let mut at = 0;
-        while let Some(size) = word(&self.chunks[at..], 1) {
-            let size = size as usize;
-            if size > CHUNK_MAX {
-                return self.agent_gone();
+        let chunks = std::mem::take(&mut self.chunks);
+        let mut rest = &chunks[..];
+        loop {
+            if self.chunk_left == 0 {
+                let (Some(port), Some(size)) = (word(rest, 0), word(rest, 1)) else {
+                    break;
+                };
+                if !matches!(port, CLIENT_PORT | SERVER_PORT) {
+                    return self.start_over();
+                }
+                self.chunk_left = size as usize;
+                rest = &rest[8..];
             }
-            let Some(chunk) = self.chunks.get(at + 8..at + 8 + size) else {
+            let (now, later) = rest.split_at(self.chunk_left.min(rest.len()));
+            if now.is_empty() && later.is_empty() {
                 break;
-            };
-            at += 8 + size;
-            let skipped = self.skip.min(size);
+            }
+            rest = later;
+            self.chunk_left -= now.len();
+            let skipped = self.skip.min(now.len());
             self.skip -= skipped;
-            self.message.extend_from_slice(&chunk[skipped..]);
-            self.take_messages();
+            self.message.extend_from_slice(&now[skipped..]);
+            if !self.take_messages() {
+                return self.start_over();
+            }
         }
-        self.chunks.drain(..at);
+        self.chunks = rest.to_vec();
     }
 
-    fn take_messages(&mut self) {
-        while let (Some(kind), Some(size)) = (word(&self.message, 1), word(&self.message, 4)) {
+    /// A resume in the middle of a message: the start of it is gone. The agent
+    /// is asked again what it can do, and its next write is read from its start.
+    fn start_over(&mut self) {
+        self.agent_gone();
+        self.greeted = false;
+    }
+
+    /// Each length is checked against the limit here. False: not a message.
+    fn take_messages(&mut self) -> bool {
+        let mut rest = &self.message[..];
+        while let (Some(protocol), Some(kind), Some(size)) = (word(rest, 0), word(rest, 1), word(rest, 4)) {
+            if protocol != PROTOCOL {
+                return false;
+            }
             let size = size as usize;
             let end = MESSAGE_HEADER + size;
             if size > GUEST_CLIP_MAX_BYTES + 8 {
-                let have = self.message.len().min(end);
-                self.message.drain(..have);
+                let have = rest.len().min(end);
+                rest = &rest[have..];
                 self.skip = end - have;
                 println!("BVAGENT CLIP from Linux skipped: {size} bytes");
                 continue;
             }
-            if self.message.len() < end {
-                return;
+            if rest.len() < end {
+                break;
             }
-            let data = self.message[MESSAGE_HEADER..end].to_vec();
-            self.message.drain(..end);
-            self.messages.push((kind, data));
+            self.messages.push_back((kind, rest[MESSAGE_HEADER..end].to_vec()));
+            rest = &rest[end..];
         }
+        let taken = self.message.len() - rest.len();
+        self.message.drain(..taken);
+        true
     }
 
     fn offer(&self, send: &mut dyn FnMut(&[u8])) {
@@ -137,23 +172,25 @@ impl SpiceClipboard {
         }
     }
 
-    fn handle(&mut self, kind: u32, data: &[u8], send: &mut dyn FnMut(&[u8])) {
+    /// True when it was a question, now answered.
+    fn handle(&mut self, kind: u32, data: &[u8], send: &mut dyn FnMut(&[u8])) -> bool {
         if kind == ANNOUNCE_CAPABILITIES {
             self.agent_ready = word(data, 1).is_some_and(|caps| caps & OUR_CAPS == OUR_CAPS);
-            if word(data, 0) != Some(0) {
+            let asks = word(data, 0) != Some(0);
+            if asks {
                 message(send, ANNOUNCE_CAPABILITIES, &words(&[0, OUR_CAPS]));
             }
             if self.mac_text.is_some() {
                 self.offer(send);
             }
-            return;
+            return asks;
         }
         let Some(pasteboard) = &self.pasteboard else {
-            return;
+            return false;
         };
         // Another selection than the clipboard.
         if data.len() < 4 || data[0] != 0 {
-            return;
+            return false;
         }
         match kind {
             CLIPBOARD_GRAB => {
@@ -176,10 +213,20 @@ impl SpiceClipboard {
                 let mut reply = words(&[0, format]);
                 reply.extend_from_slice(text.unwrap_or_default().as_bytes());
                 message(send, CLIPBOARD, &reply);
+                return true;
             }
             _ => {}
         }
+        false
     }
+}
+
+fn last_switch(ctl: &str) -> Option<bool> {
+    ctl.lines().rev().find_map(|line| match line.trim() {
+        "BVCLIPSYNC on" => Some(true),
+        "BVCLIPSYNC off" => Some(false),
+        _ => None,
+    })
 }
 
 fn word(bytes: &[u8], index: usize) -> Option<u32> {
@@ -204,6 +251,10 @@ fn message(send: &mut dyn FnMut(&[u8]), kind: u32, data: &[u8]) {
 impl HostService for SpiceClipboard {
     /// The device's frames (clipboard_port.rs), always whole ones.
     fn take_inbound(&mut self, rx: &mut Vec<u8>) -> usize {
+        // The rest waits, and holds the guest back, until these are handled.
+        if !self.messages.is_empty() {
+            return 0;
+        }
         let taken = rx.len();
         let mut rest = &rx[..];
         while let Some(len) = word(rest, 0) {
@@ -241,8 +292,12 @@ impl HostService for SpiceClipboard {
                 self.offer(send);
             }
         }
-        for (kind, data) in std::mem::take(&mut self.messages) {
-            self.handle(kind, &data, send);
+        // An answer may be all the text there is, so one at a time: sending it
+        // brings the next step.
+        while let Some((kind, data)) = self.messages.pop_front() {
+            if self.handle(kind, &data, send) {
+                break;
+            }
         }
     }
 

@@ -102,7 +102,7 @@ impl VirtioConsole {
                 if control.id == AGENT_PORT_ID && control.value == 0 {
                     self.host_inbound.push(AGENT_PORT_CLOSED);
                 }
-                if control.id == CLIPBOARD_PORT_ID && control.value == 0 {
+                if control.id == CLIPBOARD_PORT_ID && control.value == 0 && self.clipboard_port {
                     self.clipboard_port_closed();
                 }
             }

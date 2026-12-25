@@ -7,9 +7,15 @@ use crate::virtio_console::VirtioPciConsole;
 
 impl VirtPlatform {
     /// Not part of the device config: a suspended VM's file compares that text.
-    pub fn use_linux_console_ports(&mut self) {
+    pub fn set_linux_guest(&mut self) {
         if let Some(dev) = self.virtio_console.as_mut() {
             dev.use_linux_ports();
+        }
+        for dev in [&mut self.virtio_gpu, &mut self.second_display]
+            .into_iter()
+            .flatten()
+        {
+            dev.gpu.linux_guest = true;
         }
     }
 
