@@ -73,7 +73,6 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     /// VM library even when an ID contains separators or traversal components.
     var slug: String { VMConfig.slugify(id ?? name) }
     var engineKind: BackendKind { BackendKind(savedKind: backendKind) }
-    var engineShortLabel: String { engineKind.shortLabel }
     var engineDetailLabel: String { engineKind.detailLabel }
 
     static func slugify(_ s: String) -> String {

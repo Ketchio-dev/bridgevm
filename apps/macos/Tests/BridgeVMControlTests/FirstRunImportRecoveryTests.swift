@@ -18,13 +18,11 @@ final class FirstRunImportRecoveryTests: XCTestCase {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
         let model = LibraryModel(rootURL: fixture.library, migrateLegacy: false)
-        model.proMode = true
         model.selectedID = LibraryModel.firstRunImportSelectionID
         let warning = await uncertainImport(model, fixture: fixture)
         XCTAssertNotNil(warning)
         XCTAssertEqual(model.firstRunImport.publishedConfig?.slug, "imported")
         XCTAssertEqual(model.selectedID, LibraryModel.firstRunImportSelectionID)
-        XCTAssertTrue(model.proMode)
         let configURL = fixture.entry.appendingPathComponent("vm.json")
         let originalConfig = try Data(contentsOf: configURL)
         try FileManager.default.removeItem(at: fixture.disk)
@@ -37,7 +35,6 @@ final class FirstRunImportRecoveryTests: XCTestCase {
         XCTAssertNil(model.firstRunImport.publishedConfig)
         XCTAssertFalse(model.firstRunImportBusy)
         XCTAssertEqual(model.selectedID, "imported")
-        XCTAssertFalse(model.proMode)
         XCTAssertEqual(try Data(contentsOf: configURL), originalConfig)
         XCTAssertEqual(try Data(contentsOf: fixture.entry.appendingPathComponent("bundle/disks/hvf-target.raw")),
             Data([1, 2, 3, 4]))

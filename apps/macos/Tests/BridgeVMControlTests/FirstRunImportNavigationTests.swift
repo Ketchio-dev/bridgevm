@@ -6,7 +6,7 @@ import XCTest
 final class FirstRunImportNavigationTests: XCTestCase {
     private let importSelection = LibraryModel.firstRunImportSelectionID
 
-    func testReloadPreservesImportSelectionWithAnotherVMAndProMode() throws {
+    func testReloadPreservesImportSelectionWithAnotherVM() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let config = VMConfig(id: "existing", name: "Existing", displayName: "Existing",
@@ -18,13 +18,11 @@ final class FirstRunImportNavigationTests: XCTestCase {
         let library = LibraryModel(rootURL: root, migrateLegacy: false,
             modelFactory: { ControlModel(config: $0, startsAutomatically: false) })
         library.selectedID = importSelection
-        library.proMode = true
 
         library.reload()
 
         XCTAssertEqual(library.vms.map(\.slug), [config.slug])
         XCTAssertEqual(library.selectedID, importSelection)
-        XCTAssertTrue(library.proMode)
     }
 
     func testReloadKeepsEmptyLibraryImportDestination() {

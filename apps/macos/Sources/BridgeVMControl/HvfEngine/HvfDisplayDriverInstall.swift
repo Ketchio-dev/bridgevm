@@ -503,14 +503,19 @@ struct HvfDisplayDriverInstallButton: View {
     @State private var removing = false
     @State private var removal: HvfGraphics3DDriverRemoval.Outcome?
 
+    private var title: String {
+        let installed = session.config.libraryContext?.config.virtioDisplayDriverInstalled == true
+        return installed ? "Reinstall Display Driver" : "Install Display Driver"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button(action: install) {
                 if compact { Text(installing ? "Installing…" : "Install Driver") }
-                else { Label("Install Display Driver", systemImage: "arrow.down.circle") }
+                else { Label(title, systemImage: "arrow.down.circle") }
             }
             .disabled(installing || !HvfDisplayDriverInstall.agentReady(session))
-            .accessibilityLabel(installing ? "Installing display driver" : compact ? "Install Driver" : "Install Display Driver")
+            .accessibilityLabel(installing ? "Installing display driver" : compact ? "Install Driver" : title)
             .accessibilityIdentifier("bridgevm.runtime.display-driver.install")
             .help("Windows downloads the Microsoft-signed display driver from Red Hat (about 95 MB), checks that it’s the expected file, and installs it.")
             if !installing, !compact, let reason = HvfDisplayDriverInstall.unavailableReason(session) {

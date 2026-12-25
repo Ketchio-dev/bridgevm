@@ -3,12 +3,10 @@ import XCTest
 
 @MainActor
 final class FirstRunImportNavigationActionsTests: XCTestCase {
-    func testAnotherImportClearsTheSavedOneAfterOverviewAndProOff() throws {
+    func testAnotherImportClearsTheSavedOneAfterOverview() throws {
         try withLibrary { library, config in
             library.firstRunImport.finish(error: "Owned publication warning", publishedConfig: config)
             library.selectedID = nil
-            library.proMode = true
-            library.proMode = false // Existing palette route back to the empty-library detail.
             let routed = try XCTUnwrap(values(FirstRunView.self,
                 in: LibraryDetailView(library: library).body).first)
             XCTAssertEqual(values(FirstRunImportStatusView.self, in: routed.body).count, 1)
@@ -16,7 +14,6 @@ final class FirstRunImportNavigationActionsTests: XCTestCase {
             XCTAssertTrue(library.returnToFirstRunInputs())
 
             XCTAssertEqual(library.selectedID, LibraryModel.firstRunImportSelectionID)
-            XCTAssertFalse(library.proMode)
             XCTAssertNil(library.firstRunImport.publishedConfig)
             XCTAssertNil(library.firstRunImportError)
             let body = FirstRunView(library: library).body
@@ -30,12 +27,10 @@ final class FirstRunImportNavigationActionsTests: XCTestCase {
             library.firstRunImport.beginRecovery()
             let operation = library.firstRunImport.operationID
             library.selectedID = "unchanged-selection"
-            library.proMode = true
 
             XCTAssertFalse(library.returnToFirstRunInputs())
 
             XCTAssertEqual(library.selectedID, "unchanged-selection")
-            XCTAssertTrue(library.proMode)
             XCTAssertEqual(library.firstRunImport.operationID, operation)
             XCTAssertEqual(library.firstRunImport.publishedConfig, config)
             XCTAssertEqual(library.firstRunImportError, "Owned warning")
@@ -45,10 +40,8 @@ final class FirstRunImportNavigationActionsTests: XCTestCase {
     func testUnpublishedErrorDoesNotResetOrNavigate() throws {
         try withLibrary { library, _ in
             library.firstRunImport.finish(error: "Owned validation failure")
-            library.proMode = true
             XCTAssertFalse(library.returnToFirstRunInputs())
             XCTAssertNil(library.selectedID)
-            XCTAssertTrue(library.proMode)
             XCTAssertEqual(library.firstRunImportError, "Owned validation failure")
         }
     }

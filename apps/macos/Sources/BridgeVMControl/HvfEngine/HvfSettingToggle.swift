@@ -78,11 +78,11 @@ extension HvfVMSettingsSheet {
     static func retinaCaption(_ setting: Bool?) -> String {
         switch setting {
         case nil:
-            return "Windows keeps its own scaling. Retina is experimental and can use more CPU. Once enabled, turning it off requests 100% scaling on resize."
+            return "Experimental: sharper text on a Retina display. Can use more CPU."
         case true?:
-            return "Experimental: requests native pixels and 200% scaling on a Retina display, overriding custom Windows scaling. Older apps may look blurry until reopened. Very large windows use 100%. This can increase CPU usage."
+            return "Experimental: Windows uses 200% scaling on a Retina display. Older apps may look blurry until you reopen them. Can use more CPU."
         case false?:
-            return "BridgeVM requests 100% scaling when the window resizes, overriding custom Windows scaling. Retina is experimental and can use more CPU."
+            return "Windows uses 100% scaling. Turn this on for sharper text on a Retina display. Experimental; can use more CPU."
         }
     }
 

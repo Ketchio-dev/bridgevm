@@ -31,6 +31,15 @@ impl VenusBackend {
             mapped.refs = mapped.refs.saturating_add(1);
             return Some(*mapped);
         }
+        // The display can show a full-screen Vulkan window directly.
+        if let Some(blob) = self.imported_blobs.get(&resource_id) {
+            return Some(VenusMappedResource {
+                host_ptr: blob.memory.cast(),
+                size: blob.size,
+                map_info: Err(-libc::EINVAL),
+                refs: 1,
+            });
+        }
         let mut ptr_out: *mut c_void = ptr::null_mut();
         let mut size = 0u64;
         let ret = unsafe { virgl_renderer_resource_map(resource_id, &mut ptr_out, &mut size) };

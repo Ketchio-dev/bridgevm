@@ -43,7 +43,6 @@ struct ControlLibraryWindow: NSViewRepresentable {
     /// A stopped display can outlive a closed library window or a replaced registration.
     static func show(_ vm: VMConfig, in library: LibraryModel) {
         if library.vms.contains(where: { $0.slug == vm.slug && $0.bundlePath == vm.bundlePath }) {
-            library.proMode = false
             library.selectedID = vm.slug
         }
         show()

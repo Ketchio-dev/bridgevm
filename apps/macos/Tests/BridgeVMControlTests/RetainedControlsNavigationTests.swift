@@ -87,9 +87,7 @@ final class RetainedControlsNavigationTests: XCTestCase {
         let before = f.effects, bytes = try f.work.snapshot()
         let navigation = try currentNavigation(library, fixture: f)
         XCTAssertEqual(library.selectedID, other.slug)
-        library.proMode = true
         navigation.selection.wrappedValue = record.id
-        XCTAssertFalse(library.proMode)
         XCTAssertEqual(f.assertRuntimeRoute(session, config: lost, in: library), record.id)
         XCTAssertEqual(session.connectionState, .connected(host: "owned-observation"))
         session.connectionState = .stopped
