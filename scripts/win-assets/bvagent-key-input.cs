@@ -140,12 +140,17 @@ namespace BridgeVM {
             return inserted;
         }
 
-        // For a host that knows of no held key: a VM suspended or saved mid-game keeps this list and Windows' keys down.
+        // For a host that knows of nothing held: a VM suspended or saved mid-game keeps these lists, and Windows' keys
+        // and buttons down.
         public static void ReleaseHeld() { ReleaseHeld(InsertEvents); }
 
         public static void ReleaseHeld(Sender send) {
             while (HeldActions.Count > 0) {
                 try { InsertKey("up:" + HeldActions[0], send); } catch (InvalidOperationException) { }
+            }
+            foreach (string release in HeldButtons.ToArray()) {
+                HeldButtons.Remove(release);
+                try { InsertPointer(release + ":here", send); } catch (InvalidOperationException) { }
             }
         }
 

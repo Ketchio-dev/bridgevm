@@ -157,4 +157,9 @@ $sent.Clear()
 if (($sent -join ' ') -cne '87:2 16:2') { throw "held keys left down for a new host: $sent" }
 [BridgeVM.BvUnicodeInput]::ReleaseHeld($stub)
 if ($sent.Count -ne 2) { throw 'released twice' }
+# Mouse buttons too, where the pointer is; one already released or clicked since is left alone.
+foreach ($command in 'press:here', 'rightpress:1x1', 'rightrelease:1x1', 'middlepress:here', 'middleclick:here', 'backpress:here') { [void][BridgeVM.BvUnicodeInput]::InsertPointer($command, $stub) }
+$sent.Clear()
+[BridgeVM.BvUnicodeInput]::ReleaseHeld($stub)
+if (($sent -join ' ') -cne 'm4 m256') { throw "buttons left down for a new host: $sent" }
 Write-Output 'Guest key chord contracts: PASS (no native input injected)'
