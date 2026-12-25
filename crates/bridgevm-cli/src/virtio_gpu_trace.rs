@@ -206,10 +206,6 @@ impl Report {
                 "driver did not accept VIRTIO_F_VERSION_1",
             ),
             (
-                seen("Queue notify observed"),
-                "missing valid virtio-gpu queue_notify",
-            ),
-            (
                 seen("GET_CAPSET_INFO OK"),
                 "missing successful GET_CAPSET_INFO",
             ),

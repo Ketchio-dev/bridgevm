@@ -139,6 +139,8 @@ mod tests {
         linux.extend(["--helper-installer-iso", "/linux.iso"]);
         let linux = surfaces(&linux);
         assert!(linux.linux_guest);
+        // The app names one display: with 3D on, only the 3D one.
+        assert!(parse(&["--virtio-gpu-3d", "--helper-linux-guest"]).is_ok());
         assert_eq!(
             linux.installer_iso.as_deref(),
             Some(Path::new("/linux.iso"))

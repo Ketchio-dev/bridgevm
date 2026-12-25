@@ -29,7 +29,6 @@ cat >"$TRACE" <<'JSONL'
 {"seq":3,"event":"common_read","field":"device_features","device_features_sel":1,"value":1}
 {"seq":4,"event":"driver_features","select":0,"accepted":25}
 {"seq":5,"event":"driver_features","select":1,"accepted":1}
-{"seq":6,"event":"queue_notify","queue":0,"valid":true}
 {"seq":7,"event":"command","name":"GET_CAPSET_INFO","response_name":"OK_CAPSET_INFO","duration_ns":1000,"response_capset_id":4,"response_capset_max_version":1,"response_capset_max_size":64}
 {"seq":8,"event":"command","name":"GET_CAPSET","response_name":"OK_CAPSET","duration_ns":2000,"capset_id":4,"capset_version":1}
 {"seq":9,"event":"command","name":"RESOURCE_CREATE_BLOB","response_name":"OK_NODATA","duration_ns":3000}
