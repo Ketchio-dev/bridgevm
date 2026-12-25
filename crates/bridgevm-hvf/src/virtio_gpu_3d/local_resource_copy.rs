@@ -328,6 +328,14 @@ fn window_bytes_per_pixel(format: u32) -> Option<u32> {
 
 /// `None`: not handled.
 pub(crate) fn row_conversion(src: u32, dst: u32) -> Option<RowConversion> {
+    // An sRGB buffer holds the bytes the display shows, as its UNORM twin does.
+    let src = match src {
+        100 => 1,
+        101 => 2,
+        104 => 67,
+        230 => 134,
+        other => other,
+    };
     match (src, dst) {
         (1 | 2, 1 | 2) | (67 | 134, 67 | 134) => Some(RowConversion::Same),
         (1 | 2, 67 | 134) | (67 | 134, 1 | 2) => Some(RowConversion::SwapRedBlue),
@@ -454,7 +462,9 @@ impl VirtioGpu3d {
     ) -> Option<Result<LocalCopy, u32>> {
         let parsed = parse_copy_regions(cmdbuf)?;
         for r in &parsed {
-            if !self.typed_blobs.contains_key(&r.src_resource_id)
+            let layout = self.typed_blobs.get(&r.src_resource_id)?;
+            let dst_info = self.resource_3d_info.get(&r.dst_resource_id)?;
+            if row_conversion(layout.format, dst_info.format).is_none()
                 || !self.local_3d_backing.contains_key(&r.dst_resource_id)
                 || !self.ctx_has_resource(ctx_id, r.src_resource_id)
                 || !self.ctx_has_resource(ctx_id, r.dst_resource_id)

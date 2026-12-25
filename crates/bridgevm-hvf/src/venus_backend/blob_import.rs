@@ -16,6 +16,8 @@ use std::os::raw::c_void;
 use std::ptr;
 
 const PIPE_TEXTURE_2D: u32 = 2;
+/// VIRGL_RENDERER_BLOB_FD_TYPE_SHM.
+const BLOB_FD_TYPE_SHM: u32 = 3;
 const BIND_RENDER_TARGET_AND_SAMPLER_VIEW: u32 = 0xa;
 
 /// A blob that became a texture, and its shared memory.
@@ -47,20 +49,26 @@ impl VenusBackend {
         layout: TypedBlob,
         size: u64,
     ) {
-        // The guest or the display uses the renderer's mapping, which the unref ends.
-        if self.mapped_resources.contains_key(&resource_id) {
-            return;
-        }
         if !self.imported_blobs.contains_key(&resource_id) {
-            let Some(memory) = map_shared_memory(resource_id, size as usize) else {
+            // Only shared memory: a VirGL buffer's mapping belongs to GL.
+            let Some(file) = export_shared_memory(resource_id, size) else {
                 eprintln!("venus: no shared memory for the Vulkan window res={resource_id}");
                 return;
+            };
+            // The guest may be using the renderer's mapping. The unref below
+            // leaves that mapping alone, so it moves here.
+            let (memory, size) = match self.mapped_resources.remove(&resource_id) {
+                Some(mapped) => (mapped.host_ptr.cast(), mapped.size),
+                None => match map_shared_memory(&file, size as usize) {
+                    Some(memory) => (memory, size as usize),
+                    None => return,
+                },
             };
             let imported = ImportedBlob {
                 contexts: BTreeSet::new(),
                 layout,
                 memory,
-                size: size as usize,
+                size,
             };
             self.destroy_resource(resource_id);
             self.create_3d(Create3dArgs {
@@ -125,7 +133,7 @@ impl VenusBackend {
     }
 }
 
-fn map_shared_memory(resource_id: u32, size: usize) -> Option<*mut c_void> {
+fn export_shared_memory(resource_id: u32, size: u64) -> Option<File> {
     let (mut fd_type, mut fd) = (0, -1);
     // SAFETY: both out pointers are live locals; a success hands over the fd.
     let file = unsafe {
@@ -134,9 +142,11 @@ fn map_shared_memory(resource_id: u32, size: usize) -> Option<*mut c_void> {
         }
         File::from_raw_fd(fd)
     };
-    if file.metadata().ok()?.len() < size as u64 {
-        return None;
-    }
+    let holds_it = fd_type == BLOB_FD_TYPE_SHM && file.metadata().ok()?.len() >= size;
+    holds_it.then_some(file)
+}
+
+fn map_shared_memory(file: &File, size: usize) -> Option<*mut c_void> {
     // SAFETY: a new mapping of `size` bytes, all within the shared memory.
     let memory = unsafe {
         libc::mmap(

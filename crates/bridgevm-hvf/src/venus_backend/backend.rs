@@ -857,7 +857,8 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
     }
 
     fn import_blob(&mut self, ctx_id: u32, resource_id: u32, layout: TypedBlob, size: u64) {
-        self.call(move |backend| backend.import_blob(ctx_id, resource_id, layout, size))
+        // Posted like SUBMIT_3D: it precedes the submits that draw with it.
+        self.dispatch(move |backend| backend.import_blob(ctx_id, resource_id, layout, size));
     }
 
     fn map_blob(&mut self, resource_id: u32) -> Option<MappedBlob> {

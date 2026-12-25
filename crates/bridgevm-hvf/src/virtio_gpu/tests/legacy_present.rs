@@ -107,6 +107,21 @@ fn a_half_float_legacy_present_is_converted_for_the_staging_surface() {
     );
 }
 
+/// The bytes of an sRGB buffer are already what the staging surface shows.
+#[test]
+fn an_srgb_legacy_present_copies_the_bytes() {
+    replay(100, pattern, |p| [p[0], p[1], p[2]]);
+    replay(104, pattern, |p| [p[2], p[1], p[0]]);
+}
+
+#[test]
+fn a_present_in_a_format_without_a_conversion_goes_to_the_renderer() {
+    let mut host = vec![0; LEN * 2];
+    let (mut dev, backend, mut mem) = guest(236, &mut host);
+    ok(&mut dev, &mut mem, "copy", &submit(&COPY));
+    assert_eq!(backend.lock().unwrap().submits.len(), 1);
+}
+
 /// The staging surface's 75 pages, deliberately not contiguous.
 fn page(i: u64) -> u64 {
     PAGES + (i * 37 % 75) * 4096
