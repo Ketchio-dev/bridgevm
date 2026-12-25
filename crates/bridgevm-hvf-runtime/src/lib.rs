@@ -3,7 +3,7 @@
 //! The app starts `hvf-runner` with a JSON manifest naming the disk, the UEFI
 //! variables and the sizing. This crate leases both files for writing, runs
 //! the VMM helper without a shell, starts it again when Windows restarts, and
-//! owns the helper's and swtpm's processes until they are reaped. Device
+//! owns the helper's process until it is reaped. Device
 //! models stay in `bridgevm-hvf`; signal policy stays in the runner.
 
 mod controlled_run;
@@ -13,7 +13,6 @@ mod owned_child;
 mod owned_control;
 mod vm_builder;
 mod vm_process;
-mod vtpm;
 
 pub use error::RuntimeError;
 pub use manifest::LaunchManifest;
@@ -21,6 +20,5 @@ pub use owned_control::*;
 pub use vm_builder::{prepare, PreparedVm};
 pub use vm_process::{
     helper_env, spawn_helper, AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch,
-    ShareSurface, VenusStack,
+    ShareSurface, TpmState, VenusStack,
 };
-pub use vtpm::{SwtpmProcess, VtpmConfig};

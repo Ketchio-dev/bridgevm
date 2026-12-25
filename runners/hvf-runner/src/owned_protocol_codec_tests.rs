@@ -14,10 +14,8 @@ fn shared_golden_frames_have_exact_canonical_bytes() {
     for name in [
         "ready.json",
         "stop-ack.json",
-        "swtpm-started.json",
         "helper-started.json",
         "helper-reaped.json",
-        "swtpm-reaped.json",
         "cleanup-unconfirmed.json",
         "complete.json",
         "complete-not-admitted.json",

@@ -1,7 +1,7 @@
 //! Prepared media remains borrowed through every helper's observed teardown.
 
 use crate::owned_child::OwnedChild;
-use crate::{spawn_helper, ChildRole, HelperLaunch, PreparedVm, RuntimeControl, RuntimeError};
+use crate::{spawn_helper, HelperLaunch, PreparedVm, RuntimeControl, RuntimeError};
 use bridgevm_hvf::snapshot_pair::managed::LockedPair;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -29,7 +29,7 @@ pub fn run_prepared_vm(
         let child =
             spawn_helper(prepared.manifest(), launch, generation).map_err(io("spawn VM helper"))?;
         // No fallible work may separate spawn from ownership transfer.
-        let mut child = OwnedChild::adopt(child, ChildRole::Helper, Some(generation), control);
+        let mut child = OwnedChild::adopt(child, Some(generation), control);
         let exit = child.wait(control).map_err(io("wait for VM helper"))?;
         let reset_requested = exit.status.code() == Some(RESET_EXIT_CODE);
         if exit.cancelled || !(reset_requested || exit.status.success()) {

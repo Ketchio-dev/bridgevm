@@ -62,7 +62,7 @@ fn uncertain_child_process() {
         .args(["-c", "exit 17"])
         .spawn()
         .unwrap();
-    let mut child = OwnedChild::new(process, ChildRole::Helper);
+    let mut child = OwnedChild::new(process);
     let mut status = 0;
     // SAFETY: this test alone spawned/owns this exact Child. This intentional
     // wait violates the observer contract, exposing ECHILD without PID lookup.

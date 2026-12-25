@@ -18,14 +18,10 @@ from pathlib import Path
 ROLE, SCENARIO, ENDPOINT, NONCE, STARTS = __CONFIG__
 Path(STARTS, ROLE + ".started").write_text(json.dumps({"pid": os.getpid(),
     "parent": os.getppid(), "nonce": NONCE, "role": ROLE}))
-channels = []
-if ROLE == "swtpm":
-    paths = [a.split("path=", 1)[1].split(",", 1)[0] for a in sys.argv if "path=" in a]
-    assert len(paths) == 2
-    for path in paths:
-        listener = socket.socket(socket.AF_UNIX)
-        listener.bind(path); listener.listen(2); listener.setblocking(False)
-        channels.append(listener)
+# Every helper generation gets the key on its standard input, and only there.
+KEY = bytes(range(32))
+assert os.environ["BRIDGEVM_TPM_KEY_STDIN"] == "1" and sys.stdin.buffer.read() == KEY
+assert KEY.hex() not in repr(sys.argv) + repr(os.environ)
 control = socket.socket(socket.AF_UNIX)
 control.connect(ENDPOINT)
 def send(kind):
@@ -40,7 +36,6 @@ send("ready")
 control.setblocking(False)
 reported = False
 limit = time.monotonic() + 20
-held = []
 try:
     while time.monotonic() < limit:
         if terminated and not reported:
@@ -48,25 +43,13 @@ try:
             send("term")
             if SCENARIO != "held" and not (SCENARIO == "ignore" and ROLE == "helper"):
                 break
-        ready, _, _ = select.select([control] + channels, [], [], 0.01)
+        ready, _, _ = select.select([control], [], [], 0.01)
         if control in ready:
             data = control.recv(256)
             if not data or data == b"finish\n": break
             assert data == b"ping\n"
             send("alive")
-        for listener in channels:
-            if listener not in ready: continue
-            stream, _ = listener.accept(); stream.settimeout(0.1)
-            if SCENARIO == "readiness":
-                held.append(stream)
-                continue
-            try:
-                if stream.recv(4) == b"\0\0\0\1":
-                    stream.sendall(b"\0\0\0\0\0\0\0\1")
-            finally:
-                stream.close()
 finally:
-    for stream in held + channels: stream.close()
     control.close()
 """
 
@@ -181,15 +164,15 @@ class Fixture:
         self.listener.listen(8)
         self.listener.settimeout(6)
         self.peers, self.runner = [], None
-        self.expected = 1 if scenario == "readiness" else (3 if scenario == "reset" else 2)
+        self.expected = 2 if scenario == "reset" else 1
         self.scenario, self.verified = scenario, False
         for name in ["disk.raw", "vars.fd", "firmware.fd"]:
             (self.work / name).write_bytes(b"synthetic fixture bytes\n")
-        for role in ["helper", "swtpm"]:
+        for role in ["helper"]:
             text = CHILD.replace("__CONFIG__", repr((role,
-                "readiness" if scenario == "readiness" else "held",
+                "held",
                 str(self.work / "fixture.sock"), self.nonce, str(self.work))))
-            text = text.replace('ROLE + ".started"', 'ROLE + "-" + os.environ.get("BRIDGEVM_RESET_GENERATION", "tpm") + ".started"')
+            text = text.replace('ROLE + ".started"', 'ROLE + "-" + os.environ["BRIDGEVM_RESET_GENERATION"] + ".started"')
             if scenario == "reset":
                 text += '\nif ROLE == "helper" and os.environ["BRIDGEVM_RESET_GENERATION"] == "0" and not terminated: sys.exit(42)\n'
             path = self.work / (role + ".py")
@@ -208,10 +191,8 @@ class Fixture:
         self.base = [str(Path(executable).resolve()), "--launch-spec", str(self.work / "spec.json")]
         self.command = self.base + ["--helper", str(self.work / "helper.py"), "--helper-firmware",
             str(self.work / "firmware.fd"), "--helper-vtpm-state", str(self.work / "state"),
-            "--helper-swtpm-bin", str(self.work / "swtpm.py"),
             "--helper-evidence-dir", str(self.work / "surfaces"),
             "--owned-runtime-stdio"]
-        # Framed encrypted vTPM mode demands a key; fake swtpm never persists it.
         self.hello["keyHex"] = bytes(range(32)).hex()
 
     def launch(self, payload=None):

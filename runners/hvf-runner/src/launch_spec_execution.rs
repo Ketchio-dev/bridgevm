@@ -1,8 +1,6 @@
-//! Runs swtpm and the helper for one VM and tears both down before returning.
+//! Runs the helper for one VM.
 use anyhow::{Context, Result};
-use bridgevm_hvf_runtime::{
-    run_prepared_vm, start_swtpm_controlled, PreparedVm, RunTermination, RuntimeControl, VtpmConfig,
-};
+use bridgevm_hvf_runtime::{run_prepared_vm, PreparedVm, RunTermination, RuntimeControl};
 use std::path::Path;
 pub(crate) fn execute(
     prepared: &PreparedVm,
@@ -10,63 +8,22 @@ pub(crate) fn execute(
     helper: &Path,
     state_key: Option<Vec<u8>>,
     control: &RuntimeControl<'_>,
-) -> (
-    Result<RunTermination>,
-    Result<Option<std::process::ExitStatus>, bridgevm_hvf_runtime::RuntimeError>,
-) {
-    let mut launch = super::options::build(args, helper);
+) -> Result<RunTermination> {
+    let launch = super::options::build(args, helper, state_key);
+    let rollback = args.typed.helper_rollback_dir.as_deref();
+    let suspend_state = args.typed.helper_suspend_state.as_deref();
     // What a killed session left; a suspended one continues on its copies.
-    discard_rollback(
-        args.typed.helper_rollback_dir.as_deref(),
-        args.typed.helper_suspend_state.as_deref(),
-    );
-    let mut swtpm = None;
-    let result = (|| -> Result<_> {
-        if let Some(state_dir) = &args.typed.helper_vtpm_state {
-            let mut config = VtpmConfig {
-                state_dir: state_dir.clone(),
-                swtpm_bin: args
-                    .typed
-                    .helper_swtpm_bin
-                    .clone()
-                    .unwrap_or_else(|| "/opt/homebrew/bin/swtpm".into()),
-                state_key,
-            };
-            let process = start_swtpm_controlled(&config, control);
-            if let Some(key) = config.state_key.as_mut() {
-                key.fill(0);
-            }
-            let process = process
-                .map_err(anyhow::Error::new)
-                .context("vTPM start failed")?;
-            launch.swtpm_sockets = Some((
-                process.data_socket().to_path_buf(),
-                process.control_socket().to_path_buf(),
-            ));
-            swtpm = Some(process);
-        }
-        if control.is_cancelled() {
-            return Ok(RunTermination::Cancelled);
-        }
-        if let Some(surfaces) = &launch.surfaces {
-            std::fs::create_dir_all(surfaces.evidence_dir.join("ramfb"))
-                .context("create evidence dir")?;
-        }
-        run_prepared_vm(prepared, &launch, control)
-            .map_err(anyhow::Error::new)
-            .context("vm run failed")
-    })();
-    let cleanup = swtpm
-        .as_mut()
-        .map(|process| process.shutdown(control))
-        .transpose();
-    // Both exact Child handles have now been reaped, on success and failure.
-    drop(swtpm);
-    discard_rollback(
-        args.typed.helper_rollback_dir.as_deref(),
-        args.typed.helper_suspend_state.as_deref(),
-    );
-    (result, cleanup)
+    discard_rollback(rollback, suspend_state);
+    if let Some(surfaces) = &launch.surfaces {
+        std::fs::create_dir_all(surfaces.evidence_dir.join("ramfb"))
+            .context("create evidence dir")?;
+    }
+    // The exact Child handle has been reaped when this returns, on success and failure.
+    let result = run_prepared_vm(prepared, &launch, control)
+        .map_err(anyhow::Error::new)
+        .context("vm run failed");
+    discard_rollback(rollback, suspend_state);
+    result
 }
 
 /// Rollback mode: drop the session's copies of the disk and UEFI variables,

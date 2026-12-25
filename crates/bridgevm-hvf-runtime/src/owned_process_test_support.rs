@@ -1,4 +1,4 @@
-//! Harmless local subprocess fixtures; never run the HVF probe or real swtpm.
+//! Harmless local subprocess fixtures; never run the HVF probe.
 
 use crate::{HelperLaunch, LaunchManifest};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -46,7 +46,7 @@ impl Fixture {
             watchdog_ms: None,
             agent_control: None,
             surfaces: None,
-            swtpm_sockets: None,
+            tpm: None,
         }
     }
 }

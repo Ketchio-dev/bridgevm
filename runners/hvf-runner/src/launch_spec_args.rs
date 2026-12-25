@@ -22,8 +22,7 @@ pub(crate) struct LaunchSpecArgs {
     pub(crate) helper_evidence_dir: Option<PathBuf>,
     #[arg(long, requires_all = ["helper", "helper_evidence_dir"])]
     pub(crate) helper_host_diagnostic_stop: bool,
-    /// vTPM state directory for --launch-spec --helper: the supervisor runs
-    /// one swtpm across every helper generation (state survives resets).
+    /// The VM's TPM state directory, for --launch-spec --helper.
     #[arg(long, value_name = "DIR", requires = "helper")]
     pub(crate) helper_vtpm_state: Option<PathBuf>,
     /// The refresh rate of the Mac screen the VM window opens on, which the
@@ -68,10 +67,6 @@ pub(crate) struct LaunchSpecArgs {
     /// This app session's ID.
     #[arg(long, value_name = "ID", requires = "helper_agent_update")]
     pub(crate) helper_agent_update_session: Option<String>,
-    /// swtpm binary for --helper-vtpm-state (the app passes its
-    /// signature-validated choice; default is the homebrew install).
-    #[arg(long, value_name = "PATH", requires = "helper_vtpm_state")]
-    pub(crate) helper_swtpm_bin: Option<PathBuf>,
     /// Required with --helper: the app owns the run over stdin and stdout, and
     /// sends the vTPM state key there.
     #[arg(long, requires_all = ["helper", "helper_evidence_dir"])]

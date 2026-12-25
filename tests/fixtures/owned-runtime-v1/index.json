@@ -32,12 +32,6 @@
       "kind": "stopAck"
     },
     {
-      "file": "swtpm-started.json",
-      "sha256": "143511102a4f9c688ee81a065625ce388d2aa3f834bb73ba4ce3ef72ab09a7d1",
-      "payloadBytes": 266,
-      "kind": "childStarted"
-    },
-    {
       "file": "helper-started.json",
       "sha256": "0a33db881fb712c07667e4bd11f4aa2d9c76944d75e159997bad27cab65a4bbe",
       "payloadBytes": 264,
@@ -50,12 +44,6 @@
       "kind": "childReaped"
     },
     {
-      "file": "swtpm-reaped.json",
-      "sha256": "1b9c8a0e7cdea5cbc2b69ddc2013961477e7133e84b4805db9dc55930bc6ccf5",
-      "payloadBytes": 264,
-      "kind": "childReaped"
-    },
-    {
       "file": "cleanup-unconfirmed.json",
       "sha256": "fa7fda60b38732bb383d0b6ea6c78ec506f11fb97f624fe80bf4d164388ea2ad",
       "payloadBytes": 299,
@@ -63,14 +51,14 @@
     },
     {
       "file": "complete.json",
-      "sha256": "4a1a4b4235c02b502cf90aeb1a405559af5fe58c804d9c1965cb7b6365a33f11",
-      "payloadBytes": 640,
+      "sha256": "e9159fa753878e5792b10fc9a1f8c113c768c4782988aa984b88ebcb36bc6544",
+      "payloadBytes": 477,
       "kind": "complete"
     },
     {
       "file": "complete-not-admitted.json",
-      "sha256": "ac1ff86c6f713be0b1c08a5619db8618cff945974b6935b48d7c29e6c2dad17b",
-      "payloadBytes": 481,
+      "sha256": "d2df0b8118f67ab6ea45e8fc57def8a1d8df1ff05a5fc2e0ccda8db86f9652e2",
+      "payloadBytes": 383,
       "kind": "complete"
     }
   ]

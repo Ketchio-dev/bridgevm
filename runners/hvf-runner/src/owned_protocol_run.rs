@@ -54,14 +54,13 @@ pub(super) fn run(
     };
     let unconfirmed = |value: bridgevm_hvf_runtime::CleanupUnconfirmed| {
         eprintln!(
-            "owned cleanup unconfirmed: {:?} pid={}; retaining ownership",
-            value.role, value.pid
+            "owned cleanup unconfirmed: pid={}; retaining ownership",
+            value.pid
         );
     };
     let observe = |fact| {
-        if let Some(event) = ledger.borrow_mut().observe(fact) {
-            channel.emit(event);
-        }
+        let event = ledger.borrow_mut().observe(fact);
+        channel.emit(event);
     };
     let control = RuntimeControl::with_observer(&requested, &unconfirmed, &observe);
     let mut cause = "startupFailed";
@@ -83,7 +82,7 @@ pub(super) fn run(
                     kill_reap_millis: 2000,
                 });
                 channel.emit(ready);
-                let (result, cleanup) =
+                let result =
                     execution::execute(&prepared, args, helper, state_key.take(), &control);
                 // execute cannot return with an unreaped child. Both leases remain through it.
                 drop(prepared);
@@ -106,10 +105,6 @@ pub(super) fn run(
                         }
                     }
                 }
-                if let Err(error) = cleanup {
-                    eprintln!("swtpm cleanup failed: {error}");
-                    failure = Some("runtimeDirectoryCleanupFailed");
-                }
             }
         }
     }
@@ -120,9 +115,6 @@ pub(super) fn run(
     let cancelled = control.is_cancelled();
     let facts = ledger.into_inner();
     debug_assert!(!facts.helper_running());
-    if facts.directory_name() == "removeFailed" {
-        failure = Some("runtimeDirectoryCleanupFailed");
-    }
     let complete = dto::Complete {
         operation_id: None,
         cause: cause.into(),
@@ -136,14 +128,12 @@ pub(super) fn run(
         .into(),
         failure_code: failure.map(str::to_owned),
         helper: facts.helper.clone(),
-        swtpm: facts.swtpm.clone(),
         media_lease_disposition: if admitted {
             "releasedAfterReap"
         } else {
             "notAdmitted"
         }
         .into(),
-        runtime_directory_disposition: facts.directory_name().into(),
     };
     if !channel.finish(complete) {
         bail!("owned runtime channel failed; completion delivery unproven");

@@ -86,9 +86,7 @@ pub(super) struct Complete {
     pub outcome: String,
     pub failure_code: Option<String>,
     pub helper: Summary,
-    pub swtpm: Summary,
     pub media_lease_disposition: String,
-    pub runtime_directory_disposition: String,
 }
 impl Event {
     pub fn new(kind: &str) -> Self {

@@ -81,7 +81,7 @@ fn device_shape_lines(
         }),
         or_disabled(devices.tpm_tis_present, "tpm2-tis", || {
             format!(
-                "tpm2-tis: base={:#x} size={:#x} ACPI=TPM0/MSFT0101+TPM2-log backend=swtpm ppi=shared-memory+dsm-1.3",
+                "tpm2-tis: base={:#x} size={:#x} ACPI=TPM0/MSFT0101+TPM2-log backend=libtpms ppi=shared-memory+dsm-1.3",
                 machine::TPM_TIS.base,
                 machine::TPM_TIS.size
             )
@@ -112,7 +112,7 @@ mod tests {
         });
         for row in [
             "virtio-gpu-pci: 00:05.0 vendor=0x1af4 device=0x10f7 class=0x038000 bar1_msix_size=0x1000 bar4_modern_mmio_size=0x4000",
-            "tpm2-tis: base=0xc000000 size=0x5000 ACPI=TPM0/MSFT0101+TPM2-log backend=swtpm ppi=shared-memory+dsm-1.3",
+            "tpm2-tis: base=0xc000000 size=0x5000 ACPI=TPM0/MSFT0101+TPM2-log backend=libtpms ppi=shared-memory+dsm-1.3",
         ] {
             assert!(on.iter().any(|line| line == row), "{on:?}");
         }

@@ -23,14 +23,13 @@ def validate(fixture, events):
     assert all(e["runToken"] == fixture.token and e["runnerPID"] == fixture.runner.pid for e in events)
     assert events[0]["kind"] == "ready"
     assert events[0]["ready"]["manifestSHA256"] == fixture.hello["manifestSHA256"]
-    live, counts = {}, {"helper": [0, 0], "swtpm": [0, 0]}
+    live, counts = {}, {"helper": [0, 0]}
     for event in events:
         if event["kind"] == "childStarted":
             child = event["child"]
             role = child["role"]
             assert role not in live
-            if role == "helper":
-                assert child["generation"] == counts[role][0]
+            assert child["generation"] == counts[role][0]
             live[role] = child
             counts[role][0] += 1
         if event["kind"] == "childReaped":
@@ -42,7 +41,6 @@ def validate(fixture, events):
     assert not live and events[-1]["kind"] == "complete"
     complete = events[-1]["complete"]
     assert complete["mediaLeaseDisposition"] == "releasedAfterReap"
-    assert complete["runtimeDirectoryDisposition"] == "removed"
     for role in counts:
         assert counts[role][0] == counts[role][1] == complete[role]["spawnedCount"] == complete[role]["reapedCount"]
     expected = "ownerEOF" if fixture.scenario.startswith("eof") else "stopRequested"
@@ -71,7 +69,7 @@ def run(executable, scenario):
                 complete = events[0]["complete"]
                 assert complete["mediaLeaseDisposition"] == "notAdmitted"
                 assert complete["failureCode"] == "mediaAdmissionFailed"
-                assert complete["helper"]["spawnedCount"] == complete["swtpm"]["spawnedCount"] == 0
+                assert complete["helper"]["spawnedCount"] == 0
                 assert not list(fixture.work.glob("*.started"))
                 assert not (fixture.work / "state").exists() and not (fixture.work / "surfaces").exists()
                 assert not select.select([fixture.listener], [], [], 0)[0]
@@ -103,17 +101,11 @@ def run(executable, scenario):
             (fixture.work / "surfaces").mkdir(mode=0o700)
             (fixture.work / "surfaces" / "input.ctl").write_bytes(b"")
         fixture.launch()
-        tpm = fixture.accept()
-        assert tpm.role == "swtpm"
-        helper = None
-        if scenario != "readiness":
-            helper = fixture.accept()
-            assert helper.role == "helper"
+        helper = fixture.accept()
         if scenario == "reset":
             helper.finish()
             assert helper.watch.wait(2)
             helper = fixture.accept()
-            assert helper.role == "helper" and not tpm.watch.wait(0)
         fixture.leases(True)
         if scenario == "eof":
             # No input file: no press is possible, so the stop follows at once as before.
@@ -141,13 +133,8 @@ def run(executable, scenario):
         if helper:
             helper.receive("term", 4 if scenario == "partial" else 2)
             fixture.leases(True)
-            assert not tpm.watch.wait(0)
             helper.finish()
             assert helper.watch.wait(2)
-        if scenario != "readiness":
-            tpm.receive("term", 2)
-            fixture.leases(True)
-            tpm.finish()
         if scenario in ["output", "partial"]:
             assert fixture.runner.wait(timeout=7) == 1
             for peer in fixture.peers:
@@ -161,10 +148,6 @@ def run(executable, scenario):
             return
         events = fixture.finish()
         complete = validate(fixture, events)
-        if scenario == "readiness":
-            assert complete["helper"]["spawnedCount"] == 0
-            assert not list(fixture.work.glob("helper-*.started"))
-            assert not select.select([fixture.listener], [], [], 0)[0]
         fixture.verified = True
         print(json.dumps({"scenario": scenario, "result": "PASS", "frames": len(events),
                           "helperGenerations": complete["helper"]["reapedCount"],
@@ -176,6 +159,6 @@ def run(executable, scenario):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--runner", required=True)
-    parser.add_argument("--scenario", choices=["stop", "eof", "eof-shutdown", "eof-signal", "reset", "readiness", "invalid", "output", "partial", "admission", "handshake"], required=True)
+    parser.add_argument("--scenario", choices=["stop", "eof", "eof-shutdown", "eof-signal", "reset", "invalid", "output", "partial", "admission", "handshake"], required=True)
     args = parser.parse_args()
     run(args.runner, args.scenario)

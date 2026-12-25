@@ -22,7 +22,7 @@ fn run(scenario: &str) {
     );
 }
 #[test]
-fn stop_ack_precedes_both_reaps_and_media_release() {
+fn stop_ack_precedes_the_reap_and_media_release() {
     run("stop");
 }
 #[test]
@@ -40,10 +40,6 @@ fn a_signal_while_windows_shuts_down_after_owner_eof_stops_at_once() {
 #[test]
 fn every_reset_generation_has_a_matching_child_receipt() {
     run("reset");
-}
-#[test]
-fn cancellation_during_readiness_preserves_actual_tpm_cleanup() {
-    run("readiness");
 }
 #[test]
 fn invalid_hello_cannot_create_children_leases_or_surfaces() {

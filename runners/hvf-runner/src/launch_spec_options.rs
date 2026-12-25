@@ -1,6 +1,7 @@
 //! Builds the helper's launch configuration from the runner's arguments.
 use bridgevm_hvf_runtime::{
-    AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch, ShareSurface, VenusStack,
+    AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch, ShareSurface, TpmState,
+    VenusStack,
 };
 use std::path::{Path, PathBuf};
 
@@ -26,7 +27,7 @@ fn dev_prefix() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| Path::new(&home).join("BridgeVM/3d/prefix"))
 }
 
-pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
+pub(super) fn build(args: &crate::Args, helper: &Path, state_key: Option<Vec<u8>>) -> HelperLaunch {
     let firmware = args
         .typed
         .helper_firmware
@@ -89,7 +90,10 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             installer_iso: args.typed.helper_installer_iso.clone(),
             host_diagnostic_stop: args.typed.helper_host_diagnostic_stop,
         }),
-        swtpm_sockets: None,
+        tpm: args.typed.helper_vtpm_state.clone().map(|dir| TpmState {
+            dir,
+            key: state_key,
+        }),
     }
 }
 
@@ -106,7 +110,7 @@ mod tests {
     }
 
     fn surfaces(flags: &[&str]) -> bridgevm_hvf_runtime::DeviceSurfaces {
-        super::build(&parse(flags).unwrap(), Path::new("p"))
+        super::build(&parse(flags).unwrap(), Path::new("p"), None)
             .surfaces
             .unwrap()
     }

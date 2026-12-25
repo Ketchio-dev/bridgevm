@@ -1,4 +1,5 @@
 use super::*;
+use bridgevm_hvf::tpm_tis::TpmBackendError;
 use bridgevm_hvf::media::WritableMedia;
 
 #[test]
@@ -92,38 +93,36 @@ fn a_vm_suspended_by_an_earlier_version_still_loads() {
     assert_eq!(ram[4096], 7);
 }
 
-/// swtpm answers the CMD_INIT that loads the saved TPM state and, when it
-/// `fails`, is gone before the one that drops it: the guest has not run, so
-/// the suspended session has to be there for the next start.
+/// A TPM that `fails` to remove its saved state: the guest has not run, so the
+/// suspended session has to be there for the next start.
+#[derive(Debug)]
+struct SavedTpm {
+    fails: bool,
+}
+
+impl Tpm2Backend for SavedTpm {
+    fn execute(&mut self, _: u8, _: &[u8]) -> Result<Vec<u8>, TpmBackendError> {
+        unreachable!("the guest has not run")
+    }
+    fn drop_saved_volatile(&mut self) -> Result<(), TpmBackendError> {
+        match self.fails {
+            true => Err(TpmBackendError::Protocol("no".into())),
+            false => Ok(()),
+        }
+    }
+}
+
 #[test]
 fn a_tpm_that_fails_before_the_guest_runs_keeps_the_suspended_vm() {
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixListener;
     for fails in [true, false] {
-        let root = std::env::temp_dir().join(format!("bv-resume-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let state = root.join("suspend.state");
+        let state = std::env::temp_dir().join(format!("bv-resume-{}", std::process::id()));
         std::fs::write(&state, b"state").unwrap();
-        let data = UnixListener::bind(root.join("data")).unwrap();
-        let control = UnixListener::bind(root.join("control")).unwrap();
-        let swtpm = std::thread::spawn(move || {
-            let (mut stream, _) = control.accept().unwrap();
-            for _ in 0..if fails { 1 } else { 2 } {
-                stream.read_exact(&mut [0; 8]).unwrap();
-                stream.write_all(&[0; 4]).unwrap();
-            }
-        });
-        let tpm = SwtpmUnixBackend::connect_for_resume(root.join("data"), Some(root.join("control")));
         let mut config = ProbeConfig::from_env().platform_cfg;
         config.devices.tpm_tis_present = true;
-        let mut platform =
-            VirtPlatform::new_with_config_and_tpm_backend(config, Some(Box::new(tpm.unwrap())));
+        let tpm = Box::new(SavedTpm { fails });
+        let mut platform = VirtPlatform::new_with_config_and_tpm_backend(config, Some(tpm));
         let ready = commit(&state, &mut platform);
-        swtpm.join().unwrap();
-        drop(data);
         assert_eq!((ready.is_err(), state.exists()), (fails, fails));
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), if fails { 3 } else { 2 });
-        std::fs::remove_dir_all(&root).unwrap();
+        let _ = std::fs::remove_file(&state);
     }
 }

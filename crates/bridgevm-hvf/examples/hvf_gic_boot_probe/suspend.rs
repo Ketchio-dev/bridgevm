@@ -115,8 +115,8 @@ pub(crate) unsafe fn save(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .persist_vars(platform.flash_vars_image())?;
-    // Last: the TPM process keeps running, so nothing may fail after this
-    // but the file write, and a guest that runs on keeps using it.
+    // Last: nothing may fail after this but the file write, and a guest that
+    // runs on keeps using the TPM.
     platform.save_tpm_volatile()?;
     let saved = SavedVm {
         shape: shape(config),

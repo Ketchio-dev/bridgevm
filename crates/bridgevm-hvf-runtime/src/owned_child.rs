@@ -1,8 +1,8 @@
 //! Keep every spawned child owned until an actual wait result observes its exit.
 
-use crate::{ChildRole, CleanupUnconfirmed, RuntimeControl, RuntimeLifecycleEvent};
+use crate::{CleanupUnconfirmed, RuntimeControl, RuntimeLifecycleEvent};
 use std::io;
-use std::process::{Child, ChildStdin, ExitStatus};
+use std::process::{Child, ExitStatus};
 #[cfg(test)]
 use std::time::{Duration, Instant};
 #[path = "owned_child_signals.rs"]
@@ -13,7 +13,6 @@ mod wait;
 
 pub(crate) struct OwnedChild {
     child: Child,
-    role: ChildRole,
     reaped: Option<ExitStatus>,
     wait_uncertain: bool,
     generation: Option<u64>,
@@ -26,10 +25,9 @@ pub(crate) struct ChildExit {
 }
 
 impl OwnedChild {
-    pub(crate) fn new(child: Child, role: ChildRole) -> Self {
+    pub(crate) fn new(child: Child) -> Self {
         Self {
             child,
-            role,
             reaped: None,
             wait_uncertain: false,
             generation: None,
@@ -38,14 +36,12 @@ impl OwnedChild {
     }
     pub(crate) fn adopt(
         child: Child,
-        role: ChildRole,
         generation: Option<u64>,
         control: &RuntimeControl<'_>,
     ) -> Self {
-        let mut owned = Self::new(child, role);
+        let mut owned = Self::new(child);
         owned.generation = generation;
         control.observe(RuntimeLifecycleEvent::ChildStarted {
-            role,
             pid: owned.id(),
             generation,
         });
@@ -60,7 +56,6 @@ impl OwnedChild {
             if !self.reap_emitted {
                 self.reap_emitted = true;
                 control.observe(RuntimeLifecycleEvent::ChildReaped {
-                    role: self.role,
                     pid: self.id(),
                     generation: self.generation,
                     status,
@@ -71,9 +66,6 @@ impl OwnedChild {
     }
     pub(crate) fn id(&self) -> u32 {
         self.child.id()
-    }
-    pub(crate) fn take_stdin(&mut self) -> Option<ChildStdin> {
-        self.child.stdin.take()
     }
     pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         if let Some(status) = self.reaped {
@@ -106,7 +98,6 @@ impl OwnedChild {
         if !*reported {
             *reported = true;
             let value = CleanupUnconfirmed {
-                role: self.role,
                 pid: self.id(),
                 reason,
             };
