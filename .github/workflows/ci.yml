@@ -247,7 +247,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
       - name: BridgeVMControl XCTests, optimized (no live VM)
         run: |
-          bash scripts/run-app-tests.sh -c release --scratch-path apps/macos/.build/optimized-tests \
+          BRIDGEVM_TEST_NATIVE_CLI="$PWD/apps/macos/.build/optimized-tests/release/BridgeVMControl" \
+            bash scripts/run-app-tests.sh -c release --scratch-path apps/macos/.build/optimized-tests \
             -Xswiftc -enable-testing -Xswiftc -DDEBUG -Xswiftc -assert-config -Xswiftc Debug \
             --filter BridgeVMControlTests
 
