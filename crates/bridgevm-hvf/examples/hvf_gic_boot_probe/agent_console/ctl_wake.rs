@@ -44,10 +44,13 @@ pub(super) fn guest_replied(service: &ServiceSlot) {
 }
 
 /// Install the guest-reply hook and watch the control file, when service mode has one.
-pub(super) fn start(service: &Arc<ServiceSlot>) {
-    let hook = Arc::clone(service);
+pub(super) fn start(service: &Arc<ServiceSlot>, clipboard: &Arc<ServiceSlot>) {
+    let (hook, clipboard) = (Arc::clone(service), Arc::clone(clipboard));
     let _ = bridgevm_hvf::virtio_console::AGENT_INBOUND_HOOK
-        .set(Box::new(move || guest_replied(&hook)));
+        .set(Box::new(move || {
+            guest_replied(&hook);
+            guest_replied(&clipboard);
+        }));
     let Some(path) = std::env::var(CTL_ENV).ok().filter(|path| !path.is_empty()) else {
         return;
     };

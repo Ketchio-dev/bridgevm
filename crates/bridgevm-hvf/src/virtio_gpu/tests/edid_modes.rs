@@ -38,6 +38,15 @@ fn driver_timing(edid: &[u8]) -> ((u64, u64), f64) {
     panic!("no timing the driver reads: {edid:02x?}");
 }
 
+/// GNOME scales a desktop by the header's size: at 12 x 8 cm, 1280x800 was drawn
+/// at 167 %.
+#[test]
+fn the_header_and_the_detailed_timing_give_the_same_screen_size() {
+    let edid = build_edid(1280, 800, 60);
+    assert_eq!(edid[21..23], [33, 21]);
+    assert_eq!(edid[66..69], [(338 & 0xff) as u8, 211, 0x10]);
+}
+
 #[test]
 fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
     // The guest vsyncs at this rate, so a 60 Hz screen must not get 120 Hz

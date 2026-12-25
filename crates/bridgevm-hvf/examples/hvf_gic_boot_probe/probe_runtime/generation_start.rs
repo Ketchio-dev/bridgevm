@@ -4,7 +4,7 @@
 use super::{
     input_control_wake, BootAutomation, BootGeneration, Probe,
 };
-use crate::agent_console::QemuGuestAgent;
+use crate::agent_console::{Port, QemuGuestAgent, SpiceClipboard};
 use crate::*;
 
 impl BootGeneration {
@@ -89,10 +89,13 @@ impl BootAutomation {
         let wake = &mut services.agent_service_wake;
         let agent_console = if probe.config.qemu_guest_agent {
             QemuGuestAgent::from_env(probe.config.suspended().is_some())
-                .map(|agent| wake.spawn_service(vcpu, agent, probe.platform))
+                .map(|agent| wake.spawn_service(vcpu, agent, probe.platform, Port::Agent))
         } else {
-            agent_harness.map(|harness| wake.spawn_service(vcpu, harness, probe.platform))
+            agent_harness.map(|harness| wake.spawn_service(vcpu, harness, probe.platform, Port::Agent))
         };
+        let clipboard = probe.config.qemu_guest_agent.then(|| {
+            wake.spawn_service(vcpu, SpiceClipboard::from_env(), probe.platform, Port::Clipboard)
+        });
         services.input_control_wake.ensure_started(vcpu);
         // A finished NVMe flush completes at the next pre-run drain: run one now.
         // (vCPU0's live handle; the call only asks it to leave hv_vcpu_run.)
@@ -118,6 +121,7 @@ impl BootAutomation {
             live_display_exporter,
             setup_input_host_wake,
             agent_console,
+            clipboard,
         }
     }
 }

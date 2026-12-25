@@ -353,6 +353,8 @@ struct BootAutomation {
     /// Joined on drop, when the guest reboots or after the stop report:
     /// always before the next generation's from_env.
     agent_console: Option<ServiceThread>,
+    /// A Linux guest's (spice_clipboard.rs).
+    clipboard: Option<ServiceThread>,
 }
 
 impl BootGeneration {

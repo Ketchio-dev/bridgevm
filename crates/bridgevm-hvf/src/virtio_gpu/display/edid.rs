@@ -25,8 +25,10 @@ pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     edid[18] = 1;
     edid[19] = 4;
     edid[20] = 0xa5;
-    edid[21] = ((width / 100).clamp(1, 255)) as u8;
-    edid[22] = ((height / 100).clamp(1, 255)) as u8;
+    // Centimetres at 96 dpi, as the detailed timing's millimetres: GNOME
+    // scales the desktop by this size.
+    edid[21] = (width * 254 / 9_600).clamp(1, 255) as u8;
+    edid[22] = (height * 254 / 9_600).clamp(1, 255) as u8;
     edid[23] = 0x78;
     edid[24] = 0x0a;
     edid[25] = 0xcf;

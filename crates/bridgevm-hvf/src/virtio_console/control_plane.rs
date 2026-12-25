@@ -66,13 +66,23 @@ impl VirtioConsole {
             VIRTIO_CONSOLE_DEVICE_READY if control.value == 1 => {
                 self.enqueue_control(Control::new(0, VIRTIO_CONSOLE_DEVICE_ADD, 0));
                 self.enqueue_control(Control::new(1, VIRTIO_CONSOLE_DEVICE_ADD, 0));
+                if self.clipboard_port {
+                    self.enqueue_control(Control::new(
+                        CLIPBOARD_PORT_ID,
+                        VIRTIO_CONSOLE_DEVICE_ADD,
+                        0,
+                    ));
+                }
             }
             VIRTIO_CONSOLE_PORT_READY if control.value == 1 => {
                 if let Some(port) = self.ports.get_mut(control.id as usize) {
                     port.ready = true;
                 }
                 if control.id == AGENT_PORT_ID {
-                    self.enqueue_control(PendingControlMessage::port_name(self.port_name));
+                    self.enqueue_control(PendingControlMessage::port_name(
+                        AGENT_PORT_ID,
+                        self.port_name,
+                    ));
                     self.ports[1].host_open = true;
                     // A fresh PORT_READY means the port (re)entered D0; vioser
                     // clears HostConnected on every D0 exit, so treat this as a
@@ -81,6 +91,9 @@ impl VirtioConsole {
                     self.agent_connected_confirmed = false;
                     self.enqueue_control(Control::new(AGENT_PORT_ID, VIRTIO_CONSOLE_PORT_OPEN, 1));
                 }
+                if control.id == CLIPBOARD_PORT_ID && self.clipboard_port {
+                    self.open_clipboard_port();
+                }
             }
             VIRTIO_CONSOLE_PORT_OPEN => {
                 if let Some(port) = self.ports.get_mut(control.id as usize) {
@@ -88,6 +101,9 @@ impl VirtioConsole {
                 }
                 if control.id == AGENT_PORT_ID && control.value == 0 {
                     self.host_inbound.push(AGENT_PORT_CLOSED);
+                }
+                if control.id == CLIPBOARD_PORT_ID && control.value == 0 {
+                    self.clipboard_port_closed();
                 }
             }
             VIRTIO_CONSOLE_DEVICE_READY
@@ -128,7 +144,10 @@ impl VirtioConsole {
         // VIOSerialPortCreateName is idempotent (`if (!NameString.Buffer)`), so a
         // redundant PORT_NAME after the name is set is a harmless no-op. Bounded
         // to the PING heartbeat with one pair in flight, so no control-queue flood.
-        self.enqueue_control(PendingControlMessage::port_name(self.port_name));
+        self.enqueue_control(PendingControlMessage::port_name(
+            AGENT_PORT_ID,
+            self.port_name,
+        ));
         self.enqueue_control(Control::new(AGENT_PORT_ID, VIRTIO_CONSOLE_PORT_OPEN, 1));
     }
 

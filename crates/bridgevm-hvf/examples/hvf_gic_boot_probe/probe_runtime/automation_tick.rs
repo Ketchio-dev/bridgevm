@@ -41,7 +41,10 @@ impl BootGeneration {
             ) {
                 true
             } else {
-                if let Some(service) = automation.agent_console.as_mut() {
+                for service in [&mut automation.agent_console, &mut automation.clipboard]
+                    .into_iter()
+                    .flatten()
+                {
                     service.exchange(locked_platform, probe.guest_ram);
                 }
                 false
