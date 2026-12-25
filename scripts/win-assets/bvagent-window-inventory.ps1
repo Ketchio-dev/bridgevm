@@ -220,8 +220,14 @@ static class Controls {
                 try { value = Read(element, type); } catch (COMException) { } // Listed without its value.
                 if (value != null) row.Value = "+" + Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
             }
-            Rows.Add(row);
-            if (list != null) Write(row);
+            // Windows describes the commands of an open Explorer menu twice.
+            if (!Rows.Exists(delegate(Row other) {
+                return other.Type == type && other.Name == name && other.Id == row.Id && other.X == row.X && other.Y == row.Y &&
+                    other.Width == row.Width && other.Height == row.Height;
+            })) {
+                Rows.Add(row);
+                if (list != null) Write(row);
+            }
         }
         if (!secret) Children(element, name, depth + 1);
     }
