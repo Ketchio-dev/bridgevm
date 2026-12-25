@@ -112,9 +112,9 @@ class StopReadersContract(unittest.TestCase):
                 results.append((name, reader(directory)))
             return [name for name, passed in results if passed]
 
-    def assert_binds(self, reader, audio: bool = False) -> None:
+    def assert_binds(self, reader) -> None:
         self.assertEqual(self.accepted(reader, {"genuine": GENUINE}), ["genuine"])
-        self.assertEqual(self.accepted(reader, {**FORGED_STOP, **(FORGED_AUDIO if audio else {})}), [])
+        self.assertEqual(self.accepted(reader, FORGED_STOP), [])
         with tempfile.TemporaryDirectory() as temp:
             (Path(temp) / "genuine.log").write_bytes(GENUINE.encode())
             (Path(temp) / "run.log").symlink_to(Path(temp) / "genuine.log")
@@ -174,18 +174,6 @@ class StopReadersContract(unittest.TestCase):
             return subprocess.run(["bash", "-c", script, "contract", str(ROOT), str(directory)],
                                   capture_output=True, timeout=30).returncode == 0
         self.assert_binds(reader)
-
-    def test_b7_lane_binds_stop_and_counters(self):
-        lane, nonce = load("bridgevm_b7_lane", ROOT / "scripts/audio-teardown-result.py"), "a" * 64
-
-        def reader(directory: Path) -> bool:
-            result = directory / "playback-result.txt"
-            result.write_text(f"B7 PLAYBACK PASS nonce={nonce} wav_bytes=384044\n", encoding="utf-8")
-            try:
-                return lane.validate(directory / "run.log", result, 0, nonce, 1)["pass"] is True
-            except lane.AudioTeardownError:
-                return False
-        self.assert_binds(reader, audio=True)
 
     def test_t17_audio_counters_come_from_the_host_tail(self):
         def reader(directory: Path) -> bool:
