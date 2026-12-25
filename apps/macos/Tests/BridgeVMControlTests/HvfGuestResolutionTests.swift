@@ -43,7 +43,7 @@ final class HvfGuestResolutionTests: XCTestCase {
         defer { fixture.clean() }
         var config = fixture.config()
         config.retinaResolution = true
-        XCTAssertEqual(LibraryDashboardDetail.displayText(for: config), "Automatic at startup (1280 × 800 by default)")
+        XCTAssertEqual(LibraryDashboardDetail.displayText(for: config), "Automatic")
         config.guestResolution = " 1600x900\n"
         XCTAssertEqual(LibraryDashboardDetail.displayText(for: config), "1600 × 900 at startup")
         config.virtioDisplayDriverInstalled = true

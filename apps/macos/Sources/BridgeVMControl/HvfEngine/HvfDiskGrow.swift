@@ -180,11 +180,15 @@ enum HvfDiskGrow {
         return Plan(executable: executable, disk: disk, vars: vars)
     }
 
-    /// The selected disk's length (the generation a restore selected, not the logical original).
+    /// The selected disk's length, also while the VM runs: the file's size needs no lock. After a restore the
+    /// disk is `current/disk.raw` in the pair's folder beside the original, which stays only as a placeholder.
     static func currentBytes(_ plan: Plan) throws -> UInt64 {
-        let completion = try HvfHelperProcess.run(plan.executable, ["size", plan.disk.path, plan.vars.path])
-        guard completion.succeeded else { throw failure(completion, action: "read the disk size") }
-        return try diskBytes(completion.text)
+        let folder = plan.disk.deletingLastPathComponent()
+        let restored = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(".bridgevm-pair-") }
+            .map { $0.appendingPathComponent("current/disk.raw") }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        return UInt64(try (restored ?? plan.disk).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
     }
 
     /// Grows the selected disk to `bytes`, then sets the flag that makes every agent start extend

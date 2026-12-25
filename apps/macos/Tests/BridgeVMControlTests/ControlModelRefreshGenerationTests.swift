@@ -70,5 +70,4 @@ private final class DelayedRefreshBackend: VMBackend {
         }
         return false
     }
-    func resources() -> (memMiB: Int, cpu: Int) { (4096, 2) }
 }

@@ -9,7 +9,6 @@ enum BackendKind: String {
 
     init(savedKind: String) { self = BackendKind(rawValue: savedKind) == .hvfEngine ? .hvfEngine : .unsupported }
 
-    var shortLabel: String { self == .hvfEngine ? "BridgeVM" : "Unsupported" }
     var detailLabel: String { self == .hvfEngine ? "BridgeVM engine" : "Unsupported engine" }
 
     /// Shown for a VM saved with a removed engine.

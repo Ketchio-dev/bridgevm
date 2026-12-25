@@ -9,7 +9,7 @@ use std::{
 
 use crate::virtio_gpu_3d::{
     CapsetInfo, CompletedFence, Create3dArgs, CreateBlobArgs, MappedBlob, ScanoutMappedBlob,
-    ScanoutSource, Transfer3dArgs, VirtioGpu3dBackend,
+    ScanoutSource, Transfer3dArgs, TypedBlob, VirtioGpu3dBackend,
 };
 
 impl VirtioGpu3dBackend for VenusBackend {
@@ -80,6 +80,9 @@ impl VirtioGpu3dBackend for VenusBackend {
     fn ctx_detach_resource(&mut self, ctx_id: u32, resource_id: u32) {
         unsafe {
             virgl_renderer_ctx_detach_resource(ctx_id as c_int, resource_id as c_int);
+        }
+        if let Some(blob) = self.imported_blobs.get_mut(&resource_id) {
+            blob.contexts.remove(&ctx_id);
         }
     }
 
@@ -225,6 +228,7 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Result<(), i32> {
+        self.refresh_imported_blobs(ctx_id);
         self.submit_renderer_command(ctx_id, cmdbuf)
     }
 
@@ -272,6 +276,13 @@ impl VirtioGpu3dBackend for VenusBackend {
             self.resources.insert(args.resource_id);
         }
         ret == 0
+    }
+
+    fn import_blob(&mut self, ctx_id: u32, resource_id: u32, layout: TypedBlob, size: u64) {
+        // Windows copies its blobs itself (local_resource_copy.rs).
+        if linux_venus() {
+            self.import_blob_as_texture(ctx_id, resource_id, layout, size);
+        }
     }
 
     fn map_blob(&mut self, resource_id: u32) -> Option<MappedBlob> {
@@ -369,6 +380,7 @@ impl VirtioGpu3dBackend for VenusBackend {
         }
         self.resource_iovecs.remove(&resource_id);
         self.resources.remove(&resource_id);
+        self.imported_blobs.remove(&resource_id);
     }
 
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool {
@@ -416,6 +428,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             }
         }
         self.fence_capsets.clear();
+        self.imported_blobs.clear();
         self.shared.lock().unwrap().completed.clear();
     }
 }

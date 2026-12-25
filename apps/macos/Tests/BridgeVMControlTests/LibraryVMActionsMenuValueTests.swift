@@ -52,7 +52,8 @@ final class LibraryVMActionsMenuValueTests: XCTestCase {
         XCTAssertEqual(menuItems(in: row), [expected], "the row's actions menu")
         let bars: [(String, Any)] = [
             ("running controls", LibraryDashboardRuntimeControls(config: config, model: model, library: library,
-                session: session, showAdvanced: {}).body),
+                session: session, showAdvanced: {}).actionBar(restartEnabled: true, restart: {},
+                    pauseEnabled: true, paused: false, pause: {})),
             ("unavailable controls", LibraryDashboardUnavailableRuntimeControls(config: config, model: model,
                 library: library, showAdvanced: {}).body),
         ]

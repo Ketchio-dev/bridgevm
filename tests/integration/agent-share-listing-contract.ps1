@@ -26,7 +26,7 @@ if ([IO.Path]::DirectorySeparatorChar -ne '\') {
 }
 $lsr = [scriptblock]::Create($body)
 $verbs = @{}
-foreach ($verb in @('PUT', 'DEL', 'PUTBEG', 'PUTCHUNK', 'PUTDATA', 'PUTEND')) {
+foreach ($verb in @('PUT', 'DEL', 'PUTBEG', 'PUTCHUNK', 'PUTDATA', 'PUTEND', 'LPUTBEG')) {
     $one = [regex]::Matches($source, "(?s)\n                '$verb' \{(?<body>.*?)\r?\n                \}\r?\n")
     if ($one.Count -ne 1) { throw "expected exactly one $verb implementation" }
     $verbs[$verb] = [scriptblock]::Create($one[0].Groups['body'].Value)
@@ -367,6 +367,10 @@ try {
     & $verbs['PUT']
     Assert ($script:sent -clike 'PUTOK *' -and [IO.File]::ReadAllBytes($fresh).Length -eq 1) "new PUT: $script:sent"
     Assert ([IO.File]::ReadAllBytes((Join-Path $root 'fresh (Windows copy).txt')).Length -eq 0) 'PUT lost an unlisted empty file'
+    # The same contents are no Windows version of their own.
+    $arg = (& $b64 $fresh) + ' AQ== 1794096312999 0 -'
+    & $verbs['PUT']
+    Assert ($script:sent -clike 'PUTOK *' -and @([IO.Directory]::GetFiles($root, 'fresh*')).Count -eq 2) 'a file with the same contents was kept as a copy'
     $cases++
 
     # Past 260 characters: Win32 refuses the path unless it starts with \\?\. One such file used to
@@ -518,6 +522,7 @@ try {
 
     # Without the watcher every listing enumerates, as before, and a gen never comes back as LSSAME.
     $script:BvShareWatchReady = $false
+    $script:BvShareRootId = $null  # read another way without the watch helper
     Assert ((List).Enumerated -and (List).Enumerated) 'without the watcher every LSR enumerates'
     $unwatched = List '0'
     $again = List $unwatched.Gen
@@ -536,6 +541,9 @@ try {
         $arg = (& $b64 (Join-Path $root 'after.bin')) + ' 1 1'
         & $verbs['PUTBEG']
         Assert ($script:sent -clike 'ERR PUTBEG *') "PUTBEG into a missing shared folder: $script:sent"
+        $arg = (& $b64 (Join-Path $root 'after.bin')) + ' 1'
+        & $verbs['LPUTBEG']
+        Assert ($script:sent -clike 'ERR LPUTBEG *') "LPUTBEG into a missing shared folder: $script:sent"
         Assert (-not [IO.Directory]::Exists($root)) 'a PUT made the missing shared folder again'
     } finally {
         if ([IO.Directory]::Exists($root)) { Remove-Item -LiteralPath $root -Recurse -Force }
@@ -544,6 +552,28 @@ try {
     $arg = (& $b64 (Join-Path $root 'after.bin')) + ' ' + [Convert]::ToBase64String([byte[]](5))
     & $verbs['PUT']
     Assert ($script:sent -clike 'PUTOK *') "PUT once the folder is back: $script:sent"
+
+    # Another folder made in its place before a listing: the watcher followed the old one, and its
+    # listing came again. One failed listing tells the host, which then deletes nothing for it.
+    [void](List)
+    [IO.Directory]::Move($root, $moved)
+    [void][IO.Directory]::CreateDirectory($root)
+    $arg = & $b64 $root
+    & $lsr
+    Assert ($script:sent -clike 'ERR LSR *') "a replaced shared folder was listed: $script:sent"
+    & $lsr
+    Assert ($script:sent -ceq 'LSOK ') "the new folder is listed next: $script:sent"
+    [IO.Directory]::Delete($root)
+    [IO.Directory]::Move($moved, $root)
+    & $lsr  # says so again
+    if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+        # Volume serial and file ID, as Windows itself gives them.
+        $volume, $high, $low = [BridgeVM.BvShareWatch]::Id($root).Split(':')
+        Assert ([uint32]$volume -ne 0) 'the shared folder has no volume serial'
+        $id = '{0:x8}{1:x8}' -f [uint32]$high, [uint32]$low
+        $said = [string](& fsutil file queryfileid $root)
+        Assert ($said -match '0x([0-9a-f]+)' -and $Matches[1].TrimStart('0') -ceq $id.TrimStart('0')) "folder ID ${id}: $said"
+    }
     $cases++
 } finally {
     Remove-Item -LiteralPath (Get-IoPath $root $true) -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,5 +1,5 @@
 //! The host-renderer abstraction and the plain value types that cross it.
-use super::{ScanoutRead, ScanoutSource};
+use super::{ScanoutRead, ScanoutSource, TypedBlob};
 
 // Renderer capability and fence value types.
 
@@ -67,6 +67,8 @@ pub trait VirtioGpu3dBackend: Send {
     /// `Err` holds the renderer's status.
     fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Result<(), i32>;
     fn create_blob(&mut self, args: CreateBlobArgs<'_>) -> bool;
+    /// A context gave a HOST3D blob of `size` bytes, checked to hold it, this layout.
+    fn import_blob(&mut self, _ctx_id: u32, _resource_id: u32, _layout: TypedBlob, _size: u64) {}
     fn map_blob(&mut self, resource_id: u32) -> Option<MappedBlob>;
     fn unmap_blob(&mut self, resource_id: u32);
     fn scanout_map(&mut self, resource_id: u32) -> Option<ScanoutMappedBlob>;
