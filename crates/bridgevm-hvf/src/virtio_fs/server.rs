@@ -78,8 +78,9 @@ struct Entry {
 #[derive(Debug)]
 pub(super) struct FolderServer {
     folder: PathBuf,
-    /// `None` while the folder is missing (an unplugged drive): Linux sees an
-    /// empty one until it is there.
+    /// `None` while the folder is missing (an unplugged drive). Linux can mount it
+    /// and gets errors in it until it is there, not an empty folder, which a
+    /// sync could take for deleted files.
     root: Option<OwnedFd>,
     /// What the app was told last.
     ready: Option<bool>,
@@ -220,10 +221,7 @@ impl FolderServer {
     }
 
     fn root(&self) -> Result<i32, i32> {
-        self.root
-            .as_ref()
-            .map(OwnedFd::as_raw_fd)
-            .ok_or(libc::ENOENT)
+        self.root.as_ref().map(OwnedFd::as_raw_fd).ok_or(libc::EIO)
     }
 
     fn stat(&self, node: u64) -> Result<libc::stat, i32> {
@@ -456,9 +454,6 @@ impl FolderServer {
     }
 
     fn entries(&self, node: u64) -> Result<Vec<Entry>, i32> {
-        if self.root.is_none() && node == ROOT {
-            return Ok(Vec::new());
-        }
         let room = MAX_LIST_BYTES.saturating_sub(self.list_bytes);
         entries(self.open_node(node, libc::O_DIRECTORY)?, room)
     }

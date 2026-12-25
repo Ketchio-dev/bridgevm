@@ -188,14 +188,13 @@ fn what_linux_had_open_is_open_again_after_a_suspend() {
 }
 
 #[test]
-fn a_missing_folder_is_empty_until_it_is_there() {
+fn a_missing_folder_is_an_error_until_it_is_there() {
     let mut linux = Linux::new("missing");
     let later = linux.dir.join("later");
     linux.server = FolderServer::new(later.clone());
     assert_eq!(linux.ask(3, 1, &[0; 16]).unwrap().len(), 104);
-    assert_eq!(linux.look(1, "file"), Err(libc::ENOENT));
-    let handle = first(&linux.ask(27, 1, &[0; 8]).unwrap());
-    assert!(linux.ask(28, 1, &at(handle, 0)).unwrap().is_empty());
+    assert_eq!(linux.look(1, "file"), Err(libc::EIO));
+    assert_eq!(linux.ask(27, 1, &[0; 8]), Err(libc::EIO));
     std::fs::create_dir(&later).unwrap();
     std::fs::write(later.join("file"), "here").unwrap();
     let file = linux.look(1, "file").unwrap();
@@ -245,7 +244,7 @@ fn a_folder_made_again_at_its_path_is_the_one_shared() {
     linux.look(1, "sub").unwrap();
     std::fs::rename(&shared, linux.dir.join("away")).unwrap();
     linux.ask(3, 1, &[0; 16]).unwrap();
-    assert_eq!(linux.look(1, "sub"), Err(libc::ENOENT));
+    assert_eq!(linux.look(1, "sub"), Err(libc::EIO));
     std::fs::create_dir(&shared).unwrap();
     std::fs::write(shared.join("new"), "back").unwrap();
     linux.ask(3, 1, &[0; 16]).unwrap();
