@@ -192,7 +192,7 @@ extension HvfEngineSession {
         case .suspending where suspendSentAt.map({ ownedStartNow() - $0 >= Self.pauseAnswerTimeout }) == true:
             suspendSentAt = nil
             pause = .running
-            pauseNotice = "The VM didn’t respond to the suspend request and is still running."
+            pauseNotice = "The VM hasn’t responded to the suspend request. It is still running, but may still suspend."
         default:
             break
         }

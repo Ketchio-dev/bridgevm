@@ -38,6 +38,7 @@ final class HvfDiscTests: XCTestCase {
         session.handle(.unknown(HvfGuestResetRecord.processRecreation))
         XCTAssertNil(session.disc)
         XCTAssertFalse(session.serviceStarted)
+        XCTAssertFalse(session.vmmControlAvailable, "the new process would never read it")
         session.handle(.unknown("BVINPUT open"))
         XCTAssertEqual(try sent().count, 2)
         session.discReported("BVDISC inserted: \(iso.path)")

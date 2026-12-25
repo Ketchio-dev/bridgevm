@@ -21,7 +21,7 @@ final class HvfRestartBootGenerationTests: XCTestCase {
                 return XCTFail("the confirmation was for the boot that just ended")
             }
             XCTAssertNil(try fixture.bytes(fixture.input), "the new boot is not reset")
-            try fixture.appendLog("BVAGENT SERVICE start t=9\n")
+            try fixture.appendLog("BVINPUT open\nBVAGENT SERVICE start t=9\n")
             session.poll()
             XCTAssertEqual(session.requestRestart(), .requested(.windowsAsked), "Restart works for the new boot")
         }

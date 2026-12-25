@@ -83,6 +83,8 @@ extension HvfEngineSession {
             // A recreated VMM opens the Mac's sound, microphone, port forwards and 3D again.
             if recreated {
                 disc = nil
+                vmmListening = false
+                liveSaveReported("BVSAVE failed: the VM restarted")
                 helperLogGeneration += 1
                 deviceShape = HvfDeviceShape()
                 audioNotice.reset()
@@ -126,6 +128,7 @@ extension HvfEngineSession {
         case let .unknown(line) where line.hasPrefix(Self.pointerPrefix):
             guestShowsPointer = line == Self.pointerPrefix + "1"
         case .unknown("BVINPUT open"): // the VMM (probe_runtime.rs): what is written from here on is read
+            vmmListening = true
             restoreDisc()
         case let .unknown(line) where line.hasPrefix("BVDISC "):
             discReported(line)

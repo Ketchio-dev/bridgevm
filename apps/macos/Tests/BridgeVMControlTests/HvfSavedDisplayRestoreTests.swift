@@ -43,7 +43,7 @@ final class HvfSavedDisplayRestoreTests: XCTestCase {
             session.displayViewResized(to: CGSize(width: 1517, height: 931), scale: 2, settled: true)
             let before = "RESIZE 2560x1600\nRESIZE 3034x1862@200\n"
             XCTAssertEqual(try fixture.bytes(fixture.input), Data(before.utf8))
-            try append(HvfGuestResetRecord.processRecreation + "\nBVAGENT READY host=test t=3\nBVAGENT SERVICE start t=4\n", fixture)
+            try append(HvfGuestResetRecord.processRecreation + "\nBVINPUT open\nBVAGENT READY host=test t=3\nBVAGENT SERVICE start t=4\n", fixture)
             session.poll()
             XCTAssertEqual(try fixture.bytes(fixture.input), Data((before + "RESIZE 3034x1862@200\n").utf8))
         }

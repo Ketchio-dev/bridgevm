@@ -71,6 +71,9 @@ final class HvfEngineSession: ObservableObject {
     var snapshotDeletions = 0
     /// When `SUSPEND` was sent, until the probe says anything about it.
     var suspendSentAt: TimeInterval?
+    /// False from a Windows restart, or the start of a suspended VM, until the new VM process reads input.ctl:
+    /// a restart's process never sees what was written before that.
+    var vmmListening = true
     /// Where the VMM's mouse was last put on the first display.
     var lastLegacyPlace = "0x0"
     var liveSaveReply: CheckedContinuation<String, Never>?
@@ -388,6 +391,7 @@ final class HvfEngineSession: ObservableObject {
         resetObservedInput()
         runLog = HvfSessionRunLog()
         helperLogGeneration = 0
+        vmmListening = !isSuspended
         deviceShape = HvfDeviceShape()
         displayDriverUnboundDismissed = false
         displayDriverUnbound = false
@@ -439,7 +443,7 @@ final class HvfEngineSession: ObservableObject {
         case .booting, .connected: break
         case .stopped, .stopping, .timedOut: return false
         }
-        return !guiStartCleanupOnly && inputDriver.router.binding == inputBinding
+        return vmmListening && !guiStartCleanupOnly && inputDriver.router.binding == inputBinding
     }
 
     /// `RESIZE` and `RESET` are requests to the VMM, not guest input: they bypass the ordered input
