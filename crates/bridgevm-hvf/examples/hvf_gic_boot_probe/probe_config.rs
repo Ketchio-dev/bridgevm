@@ -28,7 +28,6 @@ pub(crate) struct ProbeConfig {
     pub(crate) hda_coreaudio: bool,
     pub(crate) virtio_gpu_3d: bool,
     #[cfg(feature = "venus")]
-    pub(crate) direct_renderer: bool,
     /// Where the battery reading comes from; followed when the VM has one.
     pub(crate) power_source: PowerSource,
     pub(crate) ram_size: usize,
@@ -127,7 +126,6 @@ impl ProbeConfig {
             hda_coreaudio: vars.flag("HDA_COREAUDIO"),
             virtio_gpu_3d,
             #[cfg(feature = "venus")]
-            direct_renderer: vars.flag("VIRTIO_GPU_DIRECT_RENDERER"),
             power_source,
             ram_size,
             watchdog_ms,

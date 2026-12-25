@@ -28,7 +28,6 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn capset_into(&mut self, capset_id: u32, version: u32, out: &mut Vec<u8>) -> bool {
-        host_gl::rebind_last_context();
         let Some(CapsetInfo {
             max_version,
             max_size,
@@ -53,7 +52,6 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn ctx_create(&mut self, ctx_id: u32, context_init: u32, name: &[u8]) -> bool {
-        host_gl::rebind_last_context();
         let name = CString::new(name).unwrap_or_else(|_| c"bridgevm-venus".to_owned());
         let flags = context_init & VIRGL_RENDERER_CONTEXT_FLAG_CAPSET_ID_MASK;
         let neptune = flags == VIRTIO_GPU_CAPSET_NEPTUNE;
@@ -77,7 +75,6 @@ impl VirtioGpu3dBackend for VenusBackend {
             {
                 self.fence_capsets.insert(ctx_id, flags);
             }
-            self.outstanding_fences.entry(ctx_id).or_default();
             true
         } else {
             eprintln!("venus: context_create_with_flags ctx={ctx_id} ret={ret}");
@@ -86,24 +83,20 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn ctx_destroy(&mut self, ctx_id: u32) {
-        host_gl::rebind_last_context();
         unsafe {
             virgl_renderer_context_destroy(ctx_id);
         }
         self.contexts.retain(|ctx| *ctx != ctx_id);
         self.fence_capsets.remove(&ctx_id);
-        self.outstanding_fences.remove(&ctx_id);
     }
 
     fn ctx_attach_resource(&mut self, ctx_id: u32, resource_id: u32) {
-        host_gl::rebind_last_context();
         unsafe {
             virgl_renderer_ctx_attach_resource(ctx_id as c_int, resource_id as c_int);
         }
     }
 
     fn ctx_detach_resource(&mut self, ctx_id: u32, resource_id: u32) {
-        host_gl::rebind_last_context();
         unsafe {
             virgl_renderer_ctx_detach_resource(ctx_id as c_int, resource_id as c_int);
         }
@@ -114,12 +107,8 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn create_3d(&mut self, args: Create3dArgs) -> bool {
-        host_gl::rebind_last_context();
-        // Resource creation is not tied to a guest renderer context.  On CGL,
-        // the current context is thread-local while a serialized virtio-gpu
-        // notification may arrive on any vCPU thread, so make ctx0 current
-        // before virglrenderer issues glGenBuffers/glBufferData or texture
-        // allocation calls.
+        // Resource creation is not tied to a guest renderer context: make ctx0
+        // current before virglrenderer allocates its buffer or texture.
         unsafe {
             virgl_renderer_force_ctx_0();
         }
@@ -159,7 +148,6 @@ impl VirtioGpu3dBackend for VenusBackend {
         resource_id: u32,
         host_iovecs: &[crate::virtio_gpu_3d::BlobHostIovec],
     ) -> bool {
-        host_gl::rebind_last_context();
         if !self.resources.contains(&resource_id)
             || self.resource_iovecs.contains_key(&resource_id)
             || host_iovecs.is_empty()
@@ -193,7 +181,6 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn detach_backing(&mut self, resource_id: u32) -> bool {
-        host_gl::rebind_last_context();
         if !self.resource_iovecs.contains_key(&resource_id) {
             return false;
         }
@@ -207,7 +194,6 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn transfer_3d(&mut self, args: Transfer3dArgs, to_host: bool) -> bool {
-        host_gl::rebind_last_context();
         let mut transfer_box = virgl_box {
             x: args.x,
             y: args.y,
@@ -266,7 +252,6 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn create_blob(&mut self, args: CreateBlobArgs<'_>) -> bool {
-        host_gl::rebind_last_context();
         let iovecs = args
             .iovecs
             .iter()
@@ -313,7 +298,6 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn map_blob(&mut self, resource_id: u32) -> Option<MappedBlob> {
-        host_gl::rebind_last_context();
         let mapped = self.map_resource_ref(resource_id)?;
         let map_info = match mapped.map_info {
             Ok(info) => info,
@@ -331,12 +315,10 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn unmap_blob(&mut self, resource_id: u32) {
-        host_gl::rebind_last_context();
         self.unmap_resource_ref(resource_id);
     }
 
     fn scanout_map(&mut self, resource_id: u32) -> Option<ScanoutMappedBlob> {
-        host_gl::rebind_last_context();
         let mapped = self.map_resource_ref(resource_id)?;
         Some(ScanoutMappedBlob {
             host_ptr: mapped.host_ptr.cast_const(),
@@ -345,13 +327,11 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn scanout_unmap(&mut self, resource_id: u32) {
-        host_gl::rebind_last_context();
         self.unmap_resource_ref(resource_id);
     }
 
     fn scanout_read(&mut self, resource_id: u32, source: ScanoutSource, out: &mut [u8]) -> bool {
         let (width, height) = (source.width, source.height);
-        host_gl::rebind_last_context();
         let Some(required) = (width as usize)
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(4))
@@ -399,12 +379,11 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn destroy_resource(&mut self, resource_id: u32) {
-        host_gl::rebind_last_context();
         while self.mapped_resources.contains_key(&resource_id) {
             self.unmap_resource_ref(resource_id);
         }
         // Resource destruction is global too and may delete a shared GL object.
-        // Rebind ctx0 for the same thread-local CGL reason as create_3d().
+        // Make ctx0 current, as create_3d() does.
         unsafe {
             virgl_renderer_force_ctx_0();
         }
@@ -416,7 +395,6 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool {
-        host_gl::rebind_last_context();
         let capset = self.fence_capsets.get(&ctx_id).copied().unwrap_or_default();
         if !fence_ring_allowed(ring_idx, capset) {
             eprintln!(
@@ -438,34 +416,14 @@ impl VirtioGpu3dBackend for VenusBackend {
             eprintln!(
                 "venus: context_create_fence ctx={ctx_id} ring={ring_idx} fence={fence_id} ret={ret}");
         }
-        if ret == 0 {
-            *self.outstanding_fences.entry(ctx_id).or_default() += 1;
-        }
         ret == 0
     }
 
-    fn poll_fences(&mut self) {
-        host_gl::rebind_last_context();
-        // Retires VirGL (vrend) fences and advances their queries, so it is
-        // not gated on outstanding fences. Venus and Neptune fences retire on
-        // the renderer's sync threads (VIRGL_RENDERER_ASYNC_FENCE_CB).
-        unsafe {
-            virgl_renderer_poll();
-        }
-    }
-
     fn drain_completed_fences_into(&mut self, out: &mut Vec<CompletedFence>) {
-        let start = out.len();
         out.append(&mut self.shared.lock().unwrap().completed);
-        for fence in &out[start..] {
-            if let Some(outstanding) = self.outstanding_fences.get_mut(&fence.ctx_id) {
-                *outstanding = outstanding.saturating_sub(1);
-            }
-        }
     }
 
     fn reset(&mut self) {
-        host_gl::rebind_last_context();
         self.resource_ids_scratch.clear();
         self.resource_ids_scratch
             .extend(self.mapped_resources.keys().copied());
@@ -494,7 +452,6 @@ impl VirtioGpu3dBackend for VenusBackend {
             }
         }
         self.fence_capsets.clear();
-        self.outstanding_fences.clear();
         self.shared.lock().unwrap().completed.clear();
     }
 }

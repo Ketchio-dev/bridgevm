@@ -36,7 +36,7 @@ enum VTPMLifecycleCommand {
       clone-reset --new-stable-vm-id ID --state-dir DIR
       run         --stable-vm-id ID --state-dir DIR --target FILE --vars FILE --evidence-dir DIR
                   [--ram-mib N] [--smp-cpus N] [--max-exits N] [--firmware-code FILE] [--no-network]
-                  [--virtio-gpu-3d] [--gpu-device-id 1050|10f7] [--performance-risk balanced|aggressive]
+                  [--virtio-gpu-3d] [--gpu-device-id 1050|10f7]
                   [--ephemeral-recovery --package FILE --recovery-code-file FILE]
 
     Recovery-code files are exclusively created with mode 0600. Key custody
@@ -72,7 +72,6 @@ enum VTPMLifecycleCommand {
             "--stable-vm-id", "--new-stable-vm-id", "--state-dir", "--package",
             "--recovery-code-file", "--target", "--vars", "--evidence-dir",
             "--ram-mib", "--smp-cpus", "--max-exits", "--firmware-code", "--gpu-device-id",
-            "--performance-risk",
         ]
         let flagOptions: Set<String> = [
             "--no-network", "--virtio-gpu-3d", "--ephemeral-recovery",
@@ -251,12 +250,7 @@ enum VTPMLifecycleCommand {
             guard deviceID == "1050" || deviceID == "10f7" else {
                 throw CommandError.usage("--gpu-device-id must be 1050 or 10f7")
             }
-            let risk = options.values["--performance-risk"] ?? "aggressive"
-            guard risk == "balanced" || risk == "aggressive" else {
-                throw CommandError.usage("--performance-risk must be balanced or aggressive")
-            }
             args.append(contentsOf: [
-                "--performance-risk", risk,
                 "--virtio-gpu-3d",
                 "--virtio-gpu-device-id", deviceID,
                 "--gpu-trace", evidence.appendingPathComponent("virtio-gpu.jsonl").path,

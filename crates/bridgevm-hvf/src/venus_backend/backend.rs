@@ -20,12 +20,19 @@ use crate::virtio_gpu_3d::{
 };
 
 impl VenusBackend {
+    /// Retires VirGL (vrend) fences and advances their queries. Venus and Neptune
+    /// fences retire on the renderer's sync threads (VIRGL_RENDERER_ASYNC_FENCE_CB).
+    pub(crate) fn poll_fences(&mut self) {
+        unsafe {
+            virgl_renderer_poll();
+        }
+    }
+
     pub(crate) fn submit_renderer_command(
         &mut self,
         ctx_id: u32,
         cmdbuf: &[u8],
     ) -> Result<(), i32> {
-        host_gl::rebind_last_context();
         let ndw = cmdbuf.len().div_ceil(4);
         let ret = if cmdbuf.is_empty() {
             unsafe { virgl_renderer_submit_cmd(std::ptr::null_mut(), ctx_id as c_int, 0) }
@@ -186,7 +193,6 @@ mod threaded_worker_tests {
             capsets: Vec::new(),
             contexts: Vec::new(),
             fence_capsets: BTreeMap::new(),
-            outstanding_fences: BTreeMap::new(),
             mapped_resources: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
@@ -244,26 +250,6 @@ mod threaded_worker_tests {
             .expect("forwarded fences asked for no vCPU exit");
         sender.send(VenusWorkerMessage::Shutdown).unwrap();
         worker.join().unwrap();
-    }
-
-    #[test]
-    fn vcpu_fence_poll_does_not_wait_for_a_busy_renderer() {
-        // The worker is inside a long renderer call: nothing serves its channel.
-        let (sender, _busy_worker) = mpsc::channel();
-        let (_fence_tx, fence_rx) = mpsc::channel();
-        let mut backend = ThreadedVenusBackend {
-            sender,
-            worker: None,
-            fence_rx,
-        };
-        let (polled_tx, polled_rx) = mpsc::channel();
-        thread::spawn(move || {
-            backend.poll_fences();
-            let _ = polled_tx.send(());
-        });
-        polled_rx
-            .recv_timeout(Duration::from_secs(1))
-            .expect("poll_fences waited for the renderer worker");
     }
 
     #[test]
@@ -603,8 +589,7 @@ unsafe extern "C" {
 pub(crate) struct VenusShared {
     pub(crate) completed: Vec<CompletedFence>,
     /// The threaded worker's channel, which `write_context_fence` wakes when
-    /// `completed` stops being empty. `None` in direct-renderer mode, where
-    /// vCPU exits drain `completed` themselves.
+    /// `completed` stops being empty.
     pub(crate) wake_worker: Option<Sender<VenusWorkerMessage>>,
 }
 
@@ -642,7 +627,6 @@ pub struct VenusBackend {
     /// VirGL, Neptune and Linux Venus. A context missing here gets no special
     /// treatment.
     pub(crate) fence_capsets: BTreeMap<u32, u32>,
-    pub(crate) outstanding_fences: BTreeMap<u32, usize>,
     pub(crate) mapped_resources: BTreeMap<u32, VenusMappedResource>,
     pub(crate) resources: BTreeSet<u32>,
     // virglrenderer retains the iovec-array pointer for the resource lifetime.
@@ -669,7 +653,6 @@ impl VenusBackend {
             capsets,
             contexts: Vec::new(),
             fence_capsets: BTreeMap::new(),
-            outstanding_fences: BTreeMap::new(),
             mapped_resources: BTreeMap::new(),
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
@@ -924,28 +907,11 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
         // instead, so the response parked on it still reaches the guest.
         self.dispatch(move |backend| {
             if !backend.create_fence(ctx_id, ring_idx, fence_id) {
-                // The drain counts it off like a renderer-retired fence.
-                *backend.outstanding_fences.entry(ctx_id).or_default() += 1;
                 let cookie = Arc::as_ptr(&backend.shared) as *mut c_void;
                 write_context_fence(cookie, ctx_id, ring_idx.into(), fence_id);
             }
         });
         true
-    }
-
-    fn poll_fences(&mut self) {
-        // Nothing to do on the vCPU, and it must not wait for the renderer
-        // here. The renderer's sync threads retire Venus and Neptune fences
-        // (VIRGL_RENDERER_ASYNC_FENCE_CB) and wake the worker, whose 1 ms
-        // poll retires VirGL ones. The worker sends them to `fence_rx` and
-        // then calls FENCE_DONE_HOOK, so a queue-thread pass or a vCPU exit
-        // always follows a forwarded fence and delivers the parked response.
-        //
-        // This used to be a blocking call because a fence completing after
-        // the exit that polled for it was never consumed while the guest
-        // KMD sat in WFI: firstboot stage1 wedged at create3d/flush=0
-        // (p1gate-20260809-213953 and -230715). The hook closes that
-        // window.
     }
 
     fn drain_completed_fences_into(&mut self, out: &mut Vec<CompletedFence>) {
