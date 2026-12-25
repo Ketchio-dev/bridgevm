@@ -12,6 +12,17 @@ pub(crate) fn refresh_hz_from_value(value: Option<&str>) -> u32 {
         .map_or(DEFAULT_REFRESH_HZ, |hz| hz.clamp(30, 240))
 }
 
+/// The header's centimetres at 96 dpi, as the detailed timing's millimetres:
+/// GNOME scales the desktop by them, and drew 1280x800 at 12 x 8 cm at 167 %.
+pub(crate) fn give_real_size(edid: &mut [u8], width: u32, height: u32) {
+    edid[21] = (width * 254 / 9_600).clamp(1, 255) as u8;
+    edid[22] = (height * 254 / 9_600).clamp(1, 255) as u8;
+    let sum = edid[..127]
+        .iter()
+        .fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+    edid[127] = sum.wrapping_neg();
+}
+
 /// The base block for `width`x`height` at `refresh_hz`, one CTA-861 extension
 /// and a DisplayID timing when it fits there but not in the base block.
 pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
@@ -25,10 +36,10 @@ pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     edid[18] = 1;
     edid[19] = 4;
     edid[20] = 0xa5;
-    // Centimetres at 96 dpi, as the detailed timing's millimetres: GNOME
-    // scales the desktop by this size.
-    edid[21] = (width * 254 / 9_600).clamp(1, 255) as u8;
-    edid[22] = (height * 254 / 9_600).clamp(1, 255) as u8;
+    // Too small, but Windows keeps each display's settings under its EDID.
+    // Linux gets the real size (`give_real_size`).
+    edid[21] = ((width / 100).clamp(1, 255)) as u8;
+    edid[22] = ((height / 100).clamp(1, 255)) as u8;
     edid[23] = 0x78;
     edid[24] = 0x0a;
     edid[25] = 0xcf;
