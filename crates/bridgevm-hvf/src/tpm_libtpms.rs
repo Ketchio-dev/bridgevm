@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::{fmt, io};
 
-const PERMANENT: &str = "permall";
+pub(super) const PERMANENT: &str = "permall";
 const VOLATILE: &str = "volatilestate";
 
 const TPM_SUCCESS: u32 = 0;
