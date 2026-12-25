@@ -42,7 +42,6 @@ struct LibrarySidebar: View {
     static func vmCountText(_ count: Int) -> String { count == 1 ? "1 VM" : "\(count) VMs" }
 
     func showOverview() {
-        library.proMode = false
         // A failed import is finished: going back shows Get Started without the old error.
         if library.vms.isEmpty, library.selectedID == LibraryModel.firstRunImportSelectionID,
            library.discardFirstRunImportFailure() {

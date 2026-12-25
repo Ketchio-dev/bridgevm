@@ -35,7 +35,7 @@ struct LibraryWorkspaceList: View {
                                 library: library,
                                 config: config,
                                 model: library.model(for: config),
-                                selected: library.selectedID == config.slug && !library.proMode,
+                                selected: library.selectedID == config.slug,
                                 didSelect: didSelect,
                                 registrationID: nameCounts[config.name, default: 0] > 1 ? config.slug : nil
                             )
@@ -167,7 +167,6 @@ struct LibraryWorkspaceRow: View {
     }
 
     private func select() {
-        library.proMode = false
         library.selectedID = config.slug
         didSelect?()
     }

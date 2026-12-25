@@ -5,7 +5,7 @@ struct LibraryDashboardRoute: View {
     @ObservedObject var library: LibraryModel
 
     var body: some View {
-        if !library.proMode, let detail = library.selectedDetail,
+        if let detail = library.selectedDetail,
            !library.shouldShowWindowsInstall(for: detail.config) {
             let dashboard = LibraryDashboardDetail(config: detail.config, model: detail.model, library: library)
             if let session = library.hvfRuntimeDetailSession(for: detail.config) {

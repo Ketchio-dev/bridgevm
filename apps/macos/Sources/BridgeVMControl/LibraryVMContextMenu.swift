@@ -17,7 +17,6 @@ struct LibraryVMContextMenu: View {
         if menuBar == nil {
             // The VM's dashboard opens its Settings sheet once it shows this VM.
             Button("Settings…", systemImage: "gearshape") {
-                library.proMode = false
                 library.selectedID = config.slug
                 presentation?.wrappedValue.settingsRequest = config.slug
             }
