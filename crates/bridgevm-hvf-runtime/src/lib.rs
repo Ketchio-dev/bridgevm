@@ -25,3 +25,10 @@ pub use vm_process::{
     ShareSurface, VenusStack,
 };
 pub use vtpm::{start_swtpm, SwtpmProcess, VtpmConfig};
+
+/// A line for the app's log. The app can be gone, and `eprintln!` would then panic, which skips
+/// Windows' shutdown and the final disk sync.
+pub fn report(line: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{line}");
+}

@@ -42,6 +42,7 @@ impl Run {
             .arg("--owned-runtime-stdio")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         Self { root, runner }
@@ -105,7 +106,8 @@ fn when_the_app_is_gone_windows_shuts_itself_down() {
          until grep -q POWERBUTTON \"$1/evidence/input.ctl\"; do sleep 0.05; done; sleep 0.3",
     );
     run.wait_for("up", "up\n");
-    drop(run.runner.stdin.take());
+    // All of its pipes to the app close.
+    drop((run.runner.stdin.take(), run.runner.stderr.take()));
     run.wait_for("evidence/input.ctl", "RESUME\nPOWERBUTTON\n");
     assert!(!run.root.join("term").exists());
     assert_eq!(run.finish(), ONE_HELPER);
