@@ -212,7 +212,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: swift build --package-path apps/macos
+      - run: swift build --package-path apps/macos --product BridgeVMControl
       - name: Native app CLI and runtime contracts (no GUI or VM)
         run: bash scripts/check-native-runtime.sh "$(swift build --package-path apps/macos --show-bin-path)/BridgeVMControl"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
@@ -223,7 +223,9 @@ jobs:
           key: ${{ matrix.os }}
       - run: bash scripts/run-swift-tests.sh
       - name: XCTest suites under the thread sanitizer (no live VM)
-        run: bash scripts/run-app-tests.sh --scratch-path apps/macos/.build/tsan --sanitize=thread
+        run: |
+          BRIDGEVM_TEST_NATIVE_CLI="$(swift build --package-path apps/macos --show-bin-path)/BridgeVMControl" \
+            bash scripts/run-app-tests.sh --scratch-path apps/macos/.build/tsan --sanitize=thread
       - name: Native-to-Swift input receipt contract (no live VM)
         run: bash scripts/check-input-receipt-transcript.sh
 
