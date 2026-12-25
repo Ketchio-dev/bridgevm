@@ -32,11 +32,13 @@ impl VirtioGpu3d {
         out: &mut Vec<u8>,
     ) -> Result<(), u32> {
         let [capset_id, version] = read_words(request, 24)?;
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_CAPSET, Some(hdr));
-        self.backend
+        let capset = self
+            .backend
             .as_mut()
-            .is_some_and(|backend| backend.capset_into(capset_id, version, out))
-            .then_some(())
-            .ok_or(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
+            .and_then(|backend| backend.capset(capset_id, version))
+            .ok_or(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)?;
+        response_hdr_into(out, VIRTIO_GPU_RESP_OK_CAPSET, Some(hdr));
+        out.extend_from_slice(&capset);
+        Ok(())
     }
 }
