@@ -41,6 +41,10 @@ final class HvfDragOutTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: out.path), "its bytes are still coming")
         try Data("hello".utf8).write(to: first.folder.appendingPathComponent("1/é.txt"))
         session.dragOutReported("BVAGENT DRAGOUT done \(first.id) files=2 bytes=5 t=1")
+        for _ in 0..<500 where landed < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        // Another drag meanwhile: the item Finder has not asked for yet stays.
+        session.askDragOut { XCTAssertNil($0) }
+        session.dragOutReported("BVAGENT DRAGOUT none \(try XCTUnwrap(session.dragOutAsked).id)")
         offer.deliver(offer.items[0], to: folder) { XCTAssertNil($0); landed += 1 }
         for _ in 0..<500 where landed < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(landed, 2)

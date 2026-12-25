@@ -43,6 +43,9 @@ final class HvfDragOutOffer {
     private var result: Result<Void, HvfDragOut.Failed>?
     private var waiting: [(Result<Void, HvfDragOut.Failed>) -> Void] = []
     private var undelivered: Set<String>
+    private(set) var asked = false
+    /// The Mac has asked for an item and does not have them all yet.
+    var delivering: Bool { asked && !undelivered.isEmpty }
 
     /// Reads `<folder>/items`, one `d <path>` or `f <path>` a line; nil without any.
     init?(id: String, folder: URL) {
@@ -66,6 +69,7 @@ final class HvfDragOutOffer {
 
     /// Moves the item to the place its drop chose, once every file has come.
     func deliver(_ item: Item, to destination: URL, completion: @escaping (Error?) -> Void) {
+        asked = true
         let move = { [self] (result: Result<Void, HvfDragOut.Failed>) in
             if case let .failure(error) = result { return completion(error) }
             Task {
@@ -125,9 +129,10 @@ extension HvfEngineSession {
     func askDragOut(path: String? = nil, _ answer: @escaping (HvfDragOutOffer?) -> Void) {
         guard guestDragOut, serviceStarted, !pause.holdsInput, dragOutAsked == nil else { return answer(nil) }
         let root = HvfDragOut.root(ctlFilePath: config.ctlFilePath)
+        dragOutsDone = dragOutsDone.filter(\.value.delivering)
         // Drops that nothing came to fetch.
         for left in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        where dragOuts[left.lastPathComponent] == nil { try? FileManager.default.removeItem(at: left) }
+        where dragOuts[left.lastPathComponent] == nil && dragOutsDone[left.lastPathComponent] == nil { try? FileManager.default.removeItem(at: left) }
         let id = UUID().uuidString, folder = root.appendingPathComponent(id, isDirectory: true)
         dragOutAsked = (id, folder, answer)
         let file = path.map { " " + Data($0.utf8).base64EncodedString() } ?? ""
@@ -158,6 +163,7 @@ extension HvfEngineSession {
         }
         guard what == "done" || what == "failed", let offer = dragOuts.removeValue(forKey: id) else { return }
         if what == "failed" { dragOutNotice = HvfDragOut.failedText(rest) }
+        if what == "done" { dragOutsDone[id] = offer }
         offer.finish(what == "done" ? .success(()) : .failure(.init(errorDescription: HvfDragOut.failedText(rest))))
     }
 
