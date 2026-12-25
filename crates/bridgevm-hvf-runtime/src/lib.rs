@@ -10,6 +10,7 @@ mod error;
 mod manifest;
 mod owned_child;
 mod run;
+mod swtpm_leftover;
 #[cfg(test)]
 mod test_support;
 mod vm_builder;
