@@ -28,27 +28,6 @@ final class HvfWindowsAgentAssetsTests: XCTestCase {
         }, expected)
     }
 
-    func testEveryAgentMutationInvalidatesCacheWithUnchangedSizeAndMtime() throws {
-        try fixture { root, iso in
-            let captured = plan(root: root, iso: iso)
-            for relative in HvfWindowsAgentAssets.requiredPaths {
-                let asset = root.appendingPathComponent(relative)
-                var changed = originalBytes
-                changed[0] ^= 0xff
-                try write(changed, to: asset)
-                let attributes = try FileManager.default.attributesOfItem(atPath: asset.path)
-                XCTAssertEqual((attributes[.size] as? NSNumber)?.intValue,
-                               originalBytes.count, relative)
-                XCTAssertEqual(attributes[.modificationDate] as? Date, fixedDate, relative)
-                XCTAssertNotEqual(plan(root: root, iso: iso).sourceCacheKey,
-                                  captured.sourceCacheKey, relative)
-                try write(originalBytes, to: asset)
-                XCTAssertEqual(plan(root: root, iso: iso).sourceCacheKey,
-                               captured.sourceCacheKey, relative)
-            }
-        }
-    }
-
     func testEveryAgentMissingBeforeCaptureFailsResourcePreflight() throws {
         try fixture { root, iso in
             for relative in HvfWindowsAgentAssets.requiredPaths {

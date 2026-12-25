@@ -44,7 +44,7 @@ enum HvfWindowsInstallStaging {
     static func discardMedia(_ plan: HvfWindowsInstallPlan) {
         let files = HvfWindowsInstallFiles(bundlePath: plan.bundlePath)
         guard owned(files.staging) else { return }
-        for url in [files.stagedDisk, files.stagedVars] { try? FileManager.default.removeItem(at: url) }
+        for url in [files.setupDisk, files.stagedDisk, files.stagedVars] { try? FileManager.default.removeItem(at: url) }
     }
 
     /// A real directory of this user, not a link to one.
@@ -58,22 +58,4 @@ enum HvfWindowsInstallStaging {
         let errorDescription: String?
         init(_ message: String) { errorDescription = message }
     }
-}
-
-/// Two VMs of one library can need the same setup-file image; only one builds it at a time.
-final class HvfWindowsInstallSourceLock {
-    private let descriptor: Int32
-
-    init(sourceImagePath: String) throws {
-        let lock = URL(fileURLWithPath: sourceImagePath + ".lock")
-        try FileManager.default.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true)
-        descriptor = open(lock.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
-        guard descriptor >= 0 else { throw DurableFile.posixError() }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            close(descriptor)
-            throw HvfWindowsInstallStaging.Failure("Another task is preparing the same Windows installation files.")
-        }
-    }
-
-    deinit { close(descriptor) }
 }

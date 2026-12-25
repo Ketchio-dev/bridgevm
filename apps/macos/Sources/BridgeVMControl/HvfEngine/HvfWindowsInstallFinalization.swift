@@ -8,11 +8,14 @@ struct HvfWindowsInstallFiles {
 
     var metadata: URL { bundle.appendingPathComponent("metadata", isDirectory: true) }
     var staging: URL { metadata.appendingPathComponent(HvfWindowsInstallStaging.directoryName, isDirectory: true) }
+    /// Windows PE with the installer, built from the ISO for this attempt.
+    var setupDisk: URL { staging.appendingPathComponent("setup.raw") }
     var stagedDisk: URL { staging.appendingPathComponent("target.raw") }
     var stagedVars: URL { staging.appendingPathComponent("vars.fd") }
     var evidence: URL { staging.appendingPathComponent(HvfWindowsInstallStaging.evidenceName, isDirectory: true) }
     /// Written once Windows Setup succeeded and the staged pair is on the drive.
     var installed: URL { staging.appendingPathComponent("installed") }
+    var iso: URL { bundle.appendingPathComponent(WindowsHVFProductPolicy.installerISO) }
     var disk: URL { bundle.appendingPathComponent("disks/hvf-target.raw") }
     var vars: URL { metadata.appendingPathComponent("hvf-vars.fd") }
     var receipt: URL { metadata.appendingPathComponent("secure-boot-provisioning.json") }
@@ -108,7 +111,7 @@ enum HvfWindowsInstallFinalization {
 
     /// `staging` goes last: while it exists a later scan comes back for the rest.
     private static func cleanUp(_ files: HvfWindowsInstallFiles) {
-        for url in [files.pendingRequest, files.earlierTransaction, files.staging] {
+        for url in [files.pendingRequest, files.iso, files.earlierTransaction, files.staging] {
             try? FileManager.default.removeItem(at: url)
         }
     }

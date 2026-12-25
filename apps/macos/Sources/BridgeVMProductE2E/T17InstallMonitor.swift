@@ -10,15 +10,16 @@ enum T17InstallMonitor {
         pause: (TimeInterval) -> Void = { RunLoop.current.run(until: Date().addingTimeInterval($0)) },
         applicationIsRunning: () -> Bool, installedRuntimeVisible: () -> Bool,
         stage: () -> String?,
-        failure: () -> String?
+        failure: () -> String?, whenInstalling: () throws -> Void = {}
     ) throws {
         let deadline = clock() + timeout
-        var phase = "unknown"
+        var phase = "unknown", sawInstalling = false
         repeat {
             guard applicationIsRunning() else {
                 throw T17Blocker(code: "installer-failed", detail: "product app exited during installation")
             }
             if let observed = stage().map(phaseToken) { phase = observed }
+            if phase == "installing", !sawInstalling { sawInstalling = true; try whenInstalling() }
             switch phase {
             case "done": return
             case "failed":

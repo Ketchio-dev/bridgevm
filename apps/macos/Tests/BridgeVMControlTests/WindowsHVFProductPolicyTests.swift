@@ -71,24 +71,6 @@ final class WindowsHVFProductPolicyTests: XCTestCase {
         XCTAssertFalse(plan.installCommand().contains("--vars-template"))
     }
 
-    func testAnotherISODriverOrRecipeMakesNewSetupFiles() throws {
-        let temp = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let iso = temp.appendingPathComponent("windows.iso")
-        let script = temp.appendingPathComponent("scripts/build-hvf-windows-scripted-source.sh")
-        let drivers = temp.appendingPathComponent("bundle/metadata/windows-guest-payload.tsv")
-        for folder in [script, drivers] {
-            try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
-        }
-        var keys: Set<String> = []
-        for file in [iso, script, drivers] {
-            try Data("changed \(file.lastPathComponent)".utf8).write(to: file)
-            keys.insert(HvfWindowsInstallPlan(repoRoot: temp, bundlePath: temp.appendingPathComponent("bundle").path, slug: "recipe",
-                request: .init(isoPath: iso.path, diskGiB: 64)).sourceCacheKey)
-        }
-        XCTAssertEqual(keys.count, 3)
-    }
-
     private func assertThreeDOff(_ config: HvfEngineConfig) throws {
         XCTAssertFalse(config.virtioGpu3d)
         let runner = config.runnerArguments(

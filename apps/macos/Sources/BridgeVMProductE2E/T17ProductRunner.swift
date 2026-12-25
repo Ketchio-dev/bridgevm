@@ -39,10 +39,10 @@ final class T17ProductRunner {
             try createVM(control)
             try verifyCreatedVM()
             try evidence.prove(.vmCreated)
-            try installWindows(control)
-            let source = try productInstallerSource()
-            sourcePath = source.path
-            try evidence.authenticate("installer_source_sha256", file: source)
+            try installWindows(control) {
+                try evidence.authenticate("installer_source_sha256", file: setupDisk)
+                sourcePath = setupDisk.path
+            }
             try evidence.prove(.sourcePrepared)
             try verifyInstalledVM()
             try evidence.authenticateSelectedMedia(disk: request.diskPath, vars: request.varsPath)
@@ -78,7 +78,7 @@ final class T17ProductRunner {
         try ui.waitFor("bridgevm.windows.install.view", timeout: 60)
     }
 
-    private func installWindows(_ ui: T17UIControlling) throws {
+    private func installWindows(_ ui: T17UIControlling, whenInstalling: () throws -> Void) throws {
         installationPending = true // Create started it
         try T17InstallMonitor.wait(
             applicationIsRunning: { self.application?.isRunning == true },
@@ -86,7 +86,7 @@ final class T17ProductRunner {
                 ["bridgevm.windows.runtime.view", "bridgevm.dashboard.advanced"].contains { (try? ui.waitFor($0, timeout: 1)) != nil }
             },
             stage: { try? ui.text(T17InstallMonitor.stageIdentifier, timeout: 1) },
-            failure: { try? ui.text(T17InstallMonitor.failureIdentifier, timeout: 1) })
+            failure: { try? ui.text(T17InstallMonitor.failureIdentifier, timeout: 1) }, whenInstalling: whenInstalling)
         installationPending = false
     }
 
@@ -127,24 +127,8 @@ final class T17ProductRunner {
             policy: URL(fileURLWithPath: request.secureBootPolicyPath))
     }
 
-    private func productInstallerSource() throws -> URL {
-        let directory = URL(fileURLWithPath: request.libraryRootPath)
-            .appendingPathComponent("Derived/WindowsInstallSources", isDirectory: true)
-        let candidates = (try? fileManager.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]
-        ))?.filter { regularFile($0) && $0.lastPathComponent.range(
-            of: #"^win11-[0-9a-f]{64}\.raw$"#, options: .regularExpression) != nil } ?? []
-        guard candidates.count == 1 else {
-            throw T17Blocker(code: "installer-failed", detail: "product source cache identity is missing or ambiguous")
-        }
-        let source = candidates[0]
-        let receipt = URL(fileURLWithPath: source.path + ".sha256")
-        guard regularFile(receipt),
-              (try String(contentsOf: receipt, encoding: .utf8)) == (try T17Evidence.sha256(source)) + "\n" else {
-            throw T17Blocker(code: "installer-failed", detail: "product source cache digest receipt is missing or stale")
-        }
-        return source
-    }
+    /// The app deletes it when the installation is saved.
+    private var setupDisk: URL { bundle.appendingPathComponent("metadata/hvf-install-staging/setup.raw") }
 
     private func stopOwnedApplication() -> Bool {
         return T17OwnedApplicationCleanup.stop(installationPending: installationPending,

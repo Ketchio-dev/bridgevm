@@ -11,13 +11,12 @@ final class NativeInstallOwnedAdoptionFixture {
     var session: HvfWindowsInstallSession?
     var onValidating: ((HvfWindowsInstallSession) -> Void)?
     var subscription: AnyCancellable?
-    var made = 0, sourceChecks = 0, mediaPreparations = 0, finalizations = 0
+    var made = 0, mediaPreparations = 0, finalizations = 0
 
     func library(refuseStart: Bool = false) -> LibraryModel {
         LibraryModel(rootURL: store.root, migrateLegacy: false, installSessionFactory: { [unowned self] plan in
             made += 1
             let execution = HvfWindowsInstallExecution(process: process,
-                verifySource: { [unowned self] _ in sourceChecks += 1; return false },
                 prepareMedia: { [unowned self] _ in mediaPreparations += 1 },
                 finalize: { [unowned self] _ in finalizations += 1 })
             let value = HvfWindowsInstallSession(plan: plan,

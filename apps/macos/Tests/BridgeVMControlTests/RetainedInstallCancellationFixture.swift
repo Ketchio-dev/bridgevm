@@ -13,14 +13,13 @@ final class RetainedInstallCancellationFixture {
     let buttons = InstallCancellationButtonProbe()
     let finalizing: Bool
     var preparations = 0, finalizations = 0
-    lazy var process = HvfWindowsInstallCancellationProcess(gate: gate, holdProcess: !finalizing)
+    lazy var process = HvfWindowsInstallCancellationProcess(gate: gate, heldRequest: finalizing ? 0 : 2)
     lazy var config = VMConfig(id: "pending", name: "Pending", displayName: "Pending", backendKind: "hvf-engine",
         bootMode: "windows-hvf", bundlePath: root.appendingPathComponent("bundle").path,
         runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "",
         leasesPath: "", guestName: "pending", displayWidth: 1280, displayHeight: 720, installPending: true)
     lazy var library = LibraryModel(rootURL: root, migrateLegacy: false, installSessionFactory: { [unowned self] plan in
-        let execution = HvfWindowsInstallExecution(process: process, verifySource: { _ in true },
-            prepareMedia: { [unowned self] _ in preparations += 1 },
+        let execution = HvfWindowsInstallExecution(process: process, prepareMedia: { [unowned self] _ in preparations += 1 },
             finalize: { [unowned self] _ in finalizations += 1; if finalizing { await gate.hold() } })
         return HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
             execution: execution)

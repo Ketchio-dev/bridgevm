@@ -193,38 +193,6 @@ extension HvfWindowsInstallSession {
 
     func run() async {
         guard !acknowledgeCancellation() else { return }
-        let sourceLock: HvfWindowsInstallSourceLock
-        do {
-            sourceLock = try HvfWindowsInstallSourceLock(sourceImagePath: plan.sourceImagePath)
-        } catch {
-            appendLog(WindowsFileFailureFeedback.diagnostic("source-lock", error))
-            finish(.failed(WindowsFileFailureFeedback.source))
-            return
-        }
-        defer { withExtendedLifetime(sourceLock) {} }
-        let sourceIsReady = await execution.verifySource(plan)
-        guard !acknowledgeCancellation() else { return }
-        if sourceIsReady {
-            appendLog("Reusing cached installation media at \(plan.sourceImagePath).")
-        } else {
-            stage = .preparingSource
-            let build = plan.sourceBuildCommand()
-            guard await runProcess(arguments: build.arguments, extraEnvironment: build.environment,
-                                   progressLog: nil) else {
-                try? FileManager.default.removeItem(atPath: plan.sourceImagePath)
-                if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
-                    failUnlessCancelled(Self.notArm64ISO, replacing: .installer)
-                } else if let message = Self.unusableDrivers(logLines) {
-                    failUnlessCancelled(message, replacing: .drivers)
-                } else {
-                    failUnlessCancelled(Self.setupFilesFailed, replacing: .installer)
-                }
-                return
-            }
-            guard !acknowledgeCancellation(cleanup: true) else { return }
-        }
-
-        stage = .installing
         do {
             try await execution.prepareMedia(plan)
         } catch {
@@ -233,6 +201,21 @@ extension HvfWindowsInstallSession {
             failUnlessCancelled(WindowsFileFailureFeedback.preparation)
             return
         }
+        guard !acknowledgeCancellation(cleanup: true) else { return }
+        let build = plan.sourceBuildCommand()
+        guard await runProcess(arguments: build.arguments, extraEnvironment: build.environment, progressLog: nil) else {
+            if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
+                failUnlessCancelled(Self.notArm64ISO, replacing: .installer)
+            } else if let message = Self.unusableDrivers(logLines) {
+                failUnlessCancelled(message, replacing: .drivers)
+            } else {
+                failUnlessCancelled(Self.setupFilesFailed, replacing: .installer)
+            }
+            return
+        }
+        guard !acknowledgeCancellation(cleanup: true) else { return }
+
+        stage = .installing
         if let refusal = continuationAdmission?() {
             failUnlessCancelled(refusal)
             return

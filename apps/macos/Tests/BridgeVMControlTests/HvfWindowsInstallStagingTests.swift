@@ -135,7 +135,7 @@ final class HvfWindowsInstallStagingTests: XCTestCase {
         defer { queue.discard() }
         let process = HvfWindowsInstallStagingProcess()
         let session = HvfWindowsInstallSession(plan: f.plan, validate: { _ in nil }, schedule: queue.enqueue,
-            execution: HvfWindowsInstallExecution(process: process, verifySource: { _ in true }))
+            execution: HvfWindowsInstallExecution(process: process, ))
 
         let acknowledgment = try XCTUnwrap(session.start())
         await acknowledgment.value

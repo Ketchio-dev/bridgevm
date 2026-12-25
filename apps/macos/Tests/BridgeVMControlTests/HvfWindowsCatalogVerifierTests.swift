@@ -24,14 +24,6 @@ final class HvfWindowsCatalogVerifierTests: XCTestCase {
         XCTAssertEqual(
             plan.sourceBuildCommand().environment["WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER"],
             helper.path)
-
-        let firstKey = plan.sourceCacheKey
-        try Data("helper-v2".utf8).write(to: helper)
-        let changed = HvfWindowsInstallPlan(
-            repoRoot: root, libraryRoot: root,
-            bundlePath: root.appendingPathComponent("bundle.vmbridge").path,
-            slug: "catalog", request: request)
-        XCTAssertNotEqual(changed.sourceCacheKey, firstKey)
     }
 
     func testResolverRejectsSymlink() throws {

@@ -40,7 +40,7 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
 
         """
         for path in payloadFiles {
-            let digest = try XCTUnwrap(HvfWindowsInstallCacheIdentity.sha256File(payload.appendingPathComponent(path).path))
+            let digest = try XCTUnwrap(FileSHA256.hex(payload.appendingPathComponent(path).path))
             expected += "file\t\(path)\t\(digest)\n"
         }
         XCTAssertEqual(try String(contentsOfFile: prepared.manifestPath, encoding: .utf8), expected)
@@ -212,7 +212,7 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
 
         func source() throws -> HvfWindowsDriverPayloadFetch.Source {
             let size = try XCTUnwrap(archive.resourceValues(forKeys: [.fileSizeKey]).fileSize)
-            let digest = try XCTUnwrap(HvfWindowsInstallCacheIdentity.sha256File(archive.path))
+            let digest = try XCTUnwrap(FileSHA256.hex(archive.path))
             return .init(url: archive.absoluteString, bytes: size, sha256: digest, folder: "Win11/ARM64/")
         }
 

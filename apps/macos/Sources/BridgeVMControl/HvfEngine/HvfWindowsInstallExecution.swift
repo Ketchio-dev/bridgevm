@@ -13,16 +13,13 @@ protocol HvfWindowsInstallProcessRunning: AnyObject {
 @MainActor
 struct HvfWindowsInstallExecution {
     let process: any HvfWindowsInstallProcessRunning
-    let verifySource: (HvfWindowsInstallPlan) async -> Bool
     let prepareMedia: (HvfWindowsInstallPlan) async throws -> Void
     let finalize: (HvfWindowsInstallPlan) async throws -> Void
 
     init(process: (any HvfWindowsInstallProcessRunning)? = nil,
-        verifySource: ((HvfWindowsInstallPlan) async -> Bool)? = nil,
         prepareMedia: ((HvfWindowsInstallPlan) async throws -> Void)? = nil,
         finalize: ((HvfWindowsInstallPlan) async throws -> Void)? = nil) {
         self.process = process ?? HvfWindowsInstallProcess()
-        self.verifySource = verifySource ?? { $0.sourceImageIsReady }
         self.prepareMedia = prepareMedia ?? { plan in
             try await Task.detached(priority: .utility) { try HvfWindowsInstallStaging.prepare(plan) }.value
         }

@@ -89,7 +89,6 @@ final class HvfWindowsInstallAdmissionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target), Data([1, 2, 3, 4]))
         XCTAssertEqual(try Data(contentsOf: vars), Data([1, 2, 3, 4]))
         XCTAssertEqual(try Data(contentsOf: plan.libraryRoot.appendingPathComponent("Derived")), Data("not a directory".utf8))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: plan.sourceImagePath + ".lock"))
     }
 
     func testCancelledAdmissionAllowsRetryOnlyAfterItsScheduledExit() async throws {

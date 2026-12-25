@@ -34,16 +34,15 @@ final class LibraryCacheInventoryTests: XCTestCase {
             .appendingPathComponent("cache-inventory-" + UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: root) }
-        let plan = HvfWindowsInstallPlan(repoRoot: root, libraryRoot: root,
-            bundlePath: root.appendingPathComponent("vm/bundle").path, slug: "vm",
-            request: .init(isoPath: "/synthetic.iso", diskGiB: 64))
-        let owner = try HvfWindowsInstallSourceLock(sourceImagePath: plan.sourceImagePath)
-        defer { withExtendedLifetime(owner) {} }
+        let cache = root.appendingPathComponent("Derived/WindowsInstallSources")
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
         let gui = VMLibrary.scan(rootURL: root)
         let cli = try NativeLibraryReader.snapshot(rootURL: root)
         XCTAssertTrue(gui.configs.isEmpty)
         XCTAssertTrue(cli.records.isEmpty)
         XCTAssertTrue(gui.issues.isEmpty, "Internal source cache is not a malformed VM: \(gui.issues)")
         XCTAssertTrue(cli.issues.isEmpty, "Internal source cache is not an unsafe VM: \(cli.issues)")
+        _ = LibraryInitialScan.perform(rootURL: root, migrateLegacy: false)
+        XCTAssertFalse(fm.fileExists(atPath: cache.path), "Setup disks of 0.1 take about 8 GB each")
     }
 }

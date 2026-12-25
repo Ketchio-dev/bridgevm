@@ -23,11 +23,10 @@ final class HvfWindowsInstallMemoryNoticeTests: XCTestCase {
         let plan = HvfWindowsInstallTestSupport.plan()
         defer { try? FileManager.default.removeItem(at: plan.repoRoot) }
         try FileManager.default.createDirectory(atPath: plan.bundlePath + "/metadata", withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: URL(fileURLWithPath: plan.sourceImagePath).deletingLastPathComponent(),
+        try FileManager.default.createDirectory(at: plan.files.setupDisk.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         let probe = Probe()
-        let execution = HvfWindowsInstallExecution(process: probe, verifySource: { _ in true },
-            prepareMedia: { plan in
+        let execution = HvfWindowsInstallExecution(process: probe, prepareMedia: { plan in
                 try FileManager.default.createDirectory(atPath: plan.stagingDirectory, withIntermediateDirectories: true)
                 try Data("prepared".utf8).write(to: URL(fileURLWithPath: plan.stagingVarsPath))
             }, finalize: { _ in })

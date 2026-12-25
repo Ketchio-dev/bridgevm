@@ -56,12 +56,11 @@ final class NativeInstallOwnedAdoptionTests: XCTestCase {
         XCTAssertEqual(fixture.process.cancellations, 1)
         XCTAssertEqual(fixture.validator.snapshot.calls, 0)
         XCTAssertTrue(fixture.queue.jobs.isEmpty, "Cancellation must not schedule any install pipeline")
-        XCTAssertEqual(fixture.sourceChecks, 0)
         XCTAssertEqual(fixture.mediaPreparations, 0)
         XCTAssertEqual(fixture.finalizations, 0)
         XCTAssertEqual(fixture.process.requests, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: session.plan.stagingDirectory))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: session.plan.sourceImagePath))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.plan.files.setupDisk.path))
         XCTAssertEqual(try Data(contentsOf: savedPath), saved)
         XCTAssertThrowsError(try library.requestOwnedInstall(cancel, validateOwner: {})) {
             XCTAssertEqual($0 as? NativeInstallControlRefusal, .cancellationUnavailable)

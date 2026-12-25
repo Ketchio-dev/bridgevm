@@ -43,7 +43,7 @@ final class HvfWindowsInstallTests: XCTestCase {
         let plan = try makePlan(slug: "plain")
         let source = plan.sourceBuildCommand()
         XCTAssertEqual(source.environment["ISO"], plan.request.isoPath)
-        XCTAssertEqual(source.environment["OUT"], plan.sourceImagePath)
+        XCTAssertEqual(source.environment["OUT"], plan.files.setupDisk.path)
     }
 
 

@@ -146,7 +146,7 @@ images, discarding changes, Parallels import, dragging files out of Windows and
 - Free disk space for the VM. Its disk is 64 GiB by default, the smallest size
   offered. Memory is 6 GiB by default (4 GiB on an 8 GiB Mac).
 
-BridgeVM copies the selected ISO into the VM bundle. When the ISO is
+BridgeVM copies the selected ISO into the VM bundle until installation finishes. When the ISO is
 on another drive, that copy needs the ISO’s size plus 1 GiB free on the VM’s
 drive. If the installer reports a missing ISO, choose **New VM…** there, or put the ISO back as
 `disks/installer.iso` in the VM’s bundle and click **Try Again**.

@@ -45,9 +45,6 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
     let bundlePath: String
     let slug: String
     let request: HvfWindowsInstallRequest
-    /// The setup files depend on the ISO (its size and date), the drivers' manifest, the answer file and BridgeVM's own parts.
-    let sourceCacheKey: String
-
     init(repoRoot: URL, libraryRoot: URL = VMLibrary.root, bundlePath: String,
          slug: String, request: HvfWindowsInstallRequest) {
         self.repoRoot = repoRoot
@@ -55,15 +52,6 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         self.bundlePath = bundlePath
         self.slug = slug
         self.request = request
-        let files = HvfWindowsInstallFiles(bundlePath: bundlePath)
-        let iso = try? FileManager.default.attributesOfItem(atPath: request.isoPath)
-        sourceCacheKey = HvfWindowsInstallCacheIdentity.key(
-            iso: "\(iso?[.size] ?? 0) \((iso?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)",
-            inputs: [files.driverManifest, files.answerFile], repoRoot: repoRoot)
-    }
-    var sourceImagePath: String {
-        libraryRoot.appendingPathComponent(
-            "Derived/WindowsInstallSources/\(sourceCacheKey).raw").path
     }
     var wimlibPath: String? { HvfWindowsWimlib.resolve(repoRoot: repoRoot) }
     var catalogVerifierPath: String? {
@@ -84,7 +72,7 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         (
             environment: [
                 "ISO": request.isoPath,
-                "OUT": sourceImagePath,
+                "OUT": files.setupDisk.path,
                 "WIMLIB": wimlibPath ?? "",
                 "WINDOWS_GUEST_PAYLOAD_DIR": files.drivers.path,
                 "WINDOWS_GUEST_PAYLOAD_MANIFEST": files.driverManifest.path,
@@ -105,7 +93,7 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
     func installCommand() -> [String] {
         let arguments = [
             "/bin/bash", "scripts/run-hvf-windows-scripted-install.sh",
-            "--source", sourceImagePath,
+            "--source", files.setupDisk.path,
             "--target", stagingTargetPath,
             "--vars", stagingVarsPath,
             "--evidence-dir", stagingEvidenceDir,
@@ -142,9 +130,4 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
 
 extension HvfWindowsInstallPlan {
     static let isoUnreadable = "BridgeVM can’t read this VM’s Windows ISO."
-
-    /// The builder writes the digest last, so a file with one is complete.
-    var sourceImageIsReady: Bool {
-        [sourceImagePath, sourceImagePath + ".sha256"].allSatisfy(FileManager.default.fileExists)
-    }
 }
