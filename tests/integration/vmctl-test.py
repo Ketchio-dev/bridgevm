@@ -783,12 +783,10 @@ class InputTests(Run):
         self.assertIn("--on", self.result(*drag[:2], status=1)["error"])
         self.assertEqual(self.ctl.read_text(), sent)
 
-    def text_answer(self, *, queued=True, unsupported=False, fail_at=None):
+    def text_answer(self, *, unsupported=False, fail_at=None):
         def answer(command):
             verb, request, *rest = command.split()
-            if verb == "INPUTCAPS":
-                return 0, f"BVINPUT_TEXT {request} QUEUED_DISPATCH" if queued else ""
-            if len(self.sent) - 1 == fail_at:
+            if len(self.sent) == fail_at:
                 return None
             if rest[1:] == ["S"]:
                 return 0, f"BVTEXT_UNSUPPORTED {request}" if unsupported else f"BVTEXT_DISPATCHED {request} 1"
@@ -813,13 +811,11 @@ class InputTests(Run):
             self.assertTrue(all(len(p.encode()) <= 65536 for p in pieces))
             self.assertEqual(sum(p.count("\r\n") for p in pieces), value.count("\r\n"))
 
-    def test_older_agents_and_unsupported_editors_get_one_character_per_receipt(self):
-        for options, expected in ((dict(queued=False), ["A", "한", "🙂"]), (dict(unsupported=True), ["A한🙂", "A", "한", "🙂"])):
-            self.ctl.write_text("")
-            self.sent.clear()
-            self.answer = self.text_answer(**options)
-            self.assertEqual(self.result("text", "A한🙂")["confirmedCodepoints"], 3)
-            self.assertEqual(self.pieces(), expected)
+    def test_unsupported_editors_get_one_character_per_receipt(self):
+        self.answer = self.text_answer(unsupported=True)
+        self.assertEqual(self.result("text", "A한🙂")["confirmedCodepoints"], 3)
+        self.assertEqual(self.pieces(), ["A한🙂", "A", "한", "🙂"])
+        self.assertNotIn("INPUTCAPS", self.ctl.read_text())  # It would let go of keys a script holds.
 
     def test_uncertain_text_reports_the_confirmed_prefix_and_is_not_replayed(self):
         first = "🙂" * 16384  # One 64 KiB chunk, 32768 UTF-16 units.
@@ -831,10 +827,10 @@ class InputTests(Run):
         # A restart between characters must not continue in the new session.
         self.ctl.write_text("")
         self.sent.clear()
-        self.statuses, self.answer = 0, self.text_answer(queued=False)
+        self.statuses, self.answer = 0, self.text_answer(unsupported=True)
         self.on_status = lambda count: count == 4 and self.write("BVAGENT re-READY guest\n")
         self.assertEqual(self.result("text", "AB", status=1)["confirmedCodepoints"], 1)
-        self.assertEqual(self.pieces(), ["A"])
+        self.assertEqual(self.pieces(), ["AB", "A"])
 
     def test_bad_text_is_never_sent(self):
         for data in (b"", b"secret\xff", b"secret" * 11000):

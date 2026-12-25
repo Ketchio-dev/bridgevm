@@ -41,8 +41,6 @@ pub struct MockBackend {
     pub destroyed_resources: Vec<u32>,
     pub fences: Vec<CompletedFence>,
     pub completed: Vec<CompletedFence>,
-    pub fence_polls: u64,
-    pub fence_after_queue_polls: u64,
     pub reject_fence_ring: Option<u8>,
     pub reject_legacy_3d: bool,
     /// Withhold answers until [`Self::finish_scanout_reads`], as a renderer
@@ -265,14 +263,6 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
             fence_id,
         });
         inner.reject_fence_ring != Some(ring_idx)
-    }
-
-    fn poll_fences(&mut self) {
-        self.lock().unwrap().fence_polls += 1;
-    }
-
-    fn poll_fences_after_queue(&mut self) {
-        self.lock().unwrap().fence_after_queue_polls += 1;
     }
 
     fn drain_completed_fences_into(&mut self, out: &mut Vec<CompletedFence>) {

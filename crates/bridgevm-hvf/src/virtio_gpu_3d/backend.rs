@@ -102,11 +102,6 @@ pub trait VirtioGpu3dBackend: Send {
     }
     fn destroy_resource(&mut self, resource_id: u32);
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool;
-    fn poll_fences(&mut self);
-    /// Poll after one complete virtqueue notification batch.
-    fn poll_fences_after_queue(&mut self) {
-        self.poll_fences();
-    }
     fn drain_completed_fences_into(&mut self, out: &mut Vec<CompletedFence>);
     fn drain_completed_fences(&mut self) -> Vec<CompletedFence> {
         let mut completed = Vec::new();

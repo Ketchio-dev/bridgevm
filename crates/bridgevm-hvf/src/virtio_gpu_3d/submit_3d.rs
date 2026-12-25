@@ -9,18 +9,7 @@ impl VirtioGpu3d {
         };
         backend
             .submit_3d(hdr.ctx_id, cmdbuf)
-            .map_err(|_| VIRTIO_GPU_RESP_ERR_UNSPEC)?;
-        if let Some(wake) = &self.venus_work_wake {
-            if !cmdbuf.is_empty()
-                && self
-                    .live_contexts
-                    .get(&hdr.ctx_id)
-                    .is_some_and(|&capset| capset_wakes_vcpu(capset))
-            {
-                wake.submitted();
-            }
-        }
-        Ok(())
+            .map_err(|_| VIRTIO_GPU_RESP_ERR_UNSPEC)
     }
 
     pub(crate) fn submit_3d(&mut self, request: &[u8], hdr: CtrlHdr3d) -> Result<(), u32> {

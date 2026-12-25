@@ -20,27 +20,9 @@ fn unref(dev: &mut VirtioPciGpu, mem: &mut TestMem, id: u32) -> u32 {
 }
 
 #[test]
-fn incomplete_transfer_preserves_readable_pixels() {
-    struct HoleMem;
-    impl crate::fwcfg::GuestMemoryMut for HoleMem {
-        fn read_bytes(&self, _: u64, _: usize) -> Option<Vec<u8>> {
-            panic!("use read_into")
-        }
-        fn write_bytes(&mut self, _: u64, _: &[u8]) -> bool {
-            false
-        }
-        fn read_into(&self, gpa: u64, dst: &mut [u8]) -> bool {
-            if gpa == 0 && dst.len() <= 4 {
-                dst.fill(0x11);
-                true
-            } else if gpa == 8 && dst.len() <= 4 {
-                dst.fill(0x33);
-                true
-            } else {
-                false
-            }
-        }
-    }
+fn a_short_backing_gives_the_pixels_it_has() {
+    let mut mem = TestMem::new(0, 16);
+    mem.write(0, &[0x11; 16]);
     let mut resource = GpuResource {
         format: FORMAT_B8G8R8A8_UNORM,
         width: 4,
@@ -50,7 +32,7 @@ fn incomplete_transfer_preserves_readable_pixels() {
         backing_len: 12,
     };
     resource::copy_backing_to_resource(
-        &HoleMem,
+        &mem,
         &mut resource,
         Rect {
             x: 0,
@@ -62,7 +44,7 @@ fn incomplete_transfer_preserves_readable_pixels() {
     );
     assert_eq!(
         resource.host_pixels,
-        [vec![0x11; 4], vec![0xaa; 4], vec![0x33; 4], vec![0xaa; 4]].concat()
+        [[0x11; 12].as_slice(), &[0xaa; 4]].concat()
     );
 }
 

@@ -264,8 +264,9 @@ final class HvfDisplayDriverInstallProgressTests: XCTestCase {
         HvfDisplayDriverInstall.progress(output: output, code: code)
     }
 
-    private func outcome(_ output: String, code: Int32 = 0) -> HvfDisplayDriverInstall.Outcome? {
-        guard case let .finished(outcome) = progress(output, code: code) else { return nil }
+    private func outcome(_ output: String, code: Int32 = 0,
+                         driver: HvfDisplayDriverInstall.Driver = .viogpudo) -> HvfDisplayDriverInstall.Outcome? {
+        guard case let .finished(outcome) = HvfDisplayDriverInstall.progress(output: output, code: code, driver: driver) else { return nil }
         return outcome
     }
 
@@ -284,6 +285,10 @@ final class HvfDisplayDriverInstallProgressTests: XCTestCase {
                        "Installed the display driver. Shut down Windows and start the VM again to finish.")
         XCTAssertEqual(outcome("BVDRIVER result=installed detail=Red Hat VirtIO GPU DOD controller status=Error")?.message,
                        "Installed the display driver. Windows reports a problem with the display device. If the display doesn’t change, shut down Windows and start the VM again.")
+
+        // The 3D driver cannot start on the 2D device it is installed on: that is no problem to report.
+        XCTAssertEqual(outcome("BVDRIVER result=installed detail=Red Hat VirtIO GPU 3D controller status=Error", driver: .viogpu3d)?.message,
+                       "Installed the 3D driver.")
 
         let staged = outcome("BVDRIVER result=staged detail=no 1AF4:1050 device yet; it binds on the next boot with one")
         XCTAssertEqual(staged?.status, .staged)

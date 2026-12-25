@@ -51,17 +51,9 @@ pub(crate) fn make_second_display() -> VirtioPciGpu {
 
 #[cfg(feature = "venus")]
 fn make_virtio_gpu_3d(width: u32, height: u32) -> Result<VirtioPciGpu, String> {
-    let direct = env_flag("BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER");
-    let backend: Box<dyn crate::virtio_gpu_3d::VirtioGpu3dBackend> = if direct {
-        Box::new(crate::venus_backend::VenusBackend::new()?)
-    } else {
-        Box::new(crate::venus_backend::ThreadedVenusBackend::new()?)
-    };
-    eprintln!(
-        "virtio-gpu: venus 3D backend enabled mode={}",
-        if direct { "direct-rebind" } else { "threaded" }
-    );
-    let mut gpu = VirtioPciGpu::with_3d_backend(width, height, backend);
+    let backend = crate::venus_backend::ThreadedVenusBackend::new()?;
+    eprintln!("virtio-gpu: venus 3D backend enabled");
+    let mut gpu = VirtioPciGpu::with_3d_backend(width, height, Box::new(backend));
     let interval = virtio_gpu_3d_scanout_readback_interval_from_value(
         std::env::var("BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS")
             .ok()

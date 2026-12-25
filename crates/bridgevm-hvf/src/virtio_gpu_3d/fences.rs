@@ -1,38 +1,21 @@
-//! Fence creation, backend polling, and completed-fence draining.
+//! Fence creation and completed-fence draining.
 
 use super::*;
+use std::sync::OnceLock;
+
+/// Set by the live VMM; the renderer worker calls it after it forwards retired
+/// fences or posts a CPU display readback, so the device need not wait for its
+/// next timer exit. The probe's hook wakes its virtio-gpu queue thread, whose
+/// pass delivers the parked responses, or else asks vCPU0 to leave
+/// `hv_vcpu_run` for its drain to, like `nvme::FLUSH_DONE_HOOK`. Nothing polls
+/// the renderer for fences.
+pub static FENCE_DONE_HOOK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 impl VirtioGpu3d {
-    pub fn drain_completed_fences(&mut self) -> Vec<CompletedFence> {
-        let mut completed = Vec::new();
-        self.drain_completed_fences_into(&mut completed);
-        completed
-    }
-
     pub fn drain_completed_fences_into(&mut self, out: &mut Vec<CompletedFence>) {
-        self.drain_completed_fences_inner(out, false);
-    }
-
-    pub fn drain_completed_fences_after_queue_into(&mut self, out: &mut Vec<CompletedFence>) {
-        self.drain_completed_fences_inner(out, true);
-    }
-
-    pub(crate) fn drain_completed_fences_inner(
-        &mut self,
-        out: &mut Vec<CompletedFence>,
-        after_queue: bool,
-    ) {
-        let Some(backend) = self.backend.as_mut() else {
-            return;
-        };
-        // A direct backend's poll may retire fences inline; the drain then
-        // takes everything retired so far, wherever it was retired.
-        if after_queue {
-            backend.poll_fences_after_queue();
-        } else {
-            backend.poll_fences();
+        if let Some(backend) = self.backend.as_mut() {
+            backend.drain_completed_fences_into(out);
         }
-        backend.drain_completed_fences_into(out);
     }
 
     pub fn create_fence(&mut self, fence: CompletedFence) -> bool {

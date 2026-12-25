@@ -18,16 +18,14 @@ mod resource_unref;
 mod scanout_present;
 mod scanout_types;
 mod submit_3d;
-mod venus_work_wake;
 
 pub use backend::*;
 pub use blob_resource::*;
 pub use device::*;
+pub use fences::FENCE_DONE_HOOK;
 pub(crate) use local_resource_copy::*;
 pub use protocol::*;
 pub use scanout_types::*;
-pub(crate) use venus_work_wake::capset_wakes_vcpu;
-pub use venus_work_wake::{VenusWorkWake, FENCE_DONE_HOOK};
 
 // The mocks are test-only; gating the module keeps the per-item
 // #[cfg(test)] attributes honest and keeps the re-export out of the lib build.
