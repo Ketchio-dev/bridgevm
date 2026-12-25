@@ -59,7 +59,6 @@ final class HvfSecondDisplayTests: XCTestCase {
         try withSession(negotiated: false) { session, _, root in
             let size = CGSize(width: 100, height: 100)
             let input = root.appendingPathComponent("input.ctl")
-            FileManager.default.createFile(atPath: input.path, contents: nil)
             func line() throws -> Substring? { try String(contentsOf: input, encoding: .utf8).split(separator: "\n").last }
             let pressed = session.sendPointerPress(location: CGPoint(x: 50, y: 50), viewSize: size, imageSize: size)
             XCTAssertTrue(pressed.hasPrefix("legacy-"), pressed)
@@ -139,8 +138,9 @@ final class HvfSecondDisplayTests: XCTestCase {
         }
     }
 
-    /// Windows had the display off its desktop: nothing was drawn, no window opened, and no size was ever sent.
-    func testADisplayWindowsDoesNotDrawOnGetsAFirstSizeWithoutAWindow() throws {
+    /// Windows had the display off its desktop, and only a window's size had the agent put it back. Drawn on during the
+    /// boot, as seen live, it still needs one.
+    func testTheDisplayGetsASizeAtEachAgentStartWithoutAWindow() throws {
         try withSession { session, _, root in
             let input = root.appendingPathComponent("input.ctl")
             if !FileManager.default.fileExists(atPath: input.path) { try Data().write(to: input) }
@@ -150,12 +150,12 @@ final class HvfSecondDisplayTests: XCTestCase {
             XCTAssertEqual(try sent(), ["DISPLAY2 1280 800"])
             XCTAssertTrue(try String(contentsOf: input, encoding: .utf8).contains("RESIZE2 1280x800\n"))
             XCTAssertNil(session.secondDisplay.window)
-            // Drawn on and without a window, because the user closed it: Windows keeps its size.
             try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(HvfGuestDisplay.second.framebuffer))
             session.secondDisplay.poll()
             session.secondDisplay.windowsStarted()
             session.secondDisplay.poll()
-            XCTAssertEqual(try sent().count, 1)
+            XCTAssertNil(session.secondDisplay.window)
+            XCTAssertEqual(try sent(), ["DISPLAY2 1280 800", "DISPLAY2 1280 800"])
         }
     }
 

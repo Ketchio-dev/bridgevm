@@ -82,11 +82,10 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         flushResize()
     }
 
-    /// The device reports the size, then the agent has Windows take it, and its scale. While Windows has the display off
-    /// its desktop it draws nothing there, so no window opens to give a size: the first one goes without, and the agent
-    /// puts the display back.
+    /// The device reports the size, then the agent has Windows take it, and its scale. Windows can have the display off its
+    /// desktop, and only the agent puts it back, when a size comes: at its start one goes out without a window too.
     func flushResize() {
-        let first = drawn ? nil : HvfDisplayResizeRequest.size(for: .init(points: Self.windowSize, scale: 1), retina: session.config.retinaResizeSetting)
+        let first = HvfDisplayResizeRequest.size(for: .init(points: Self.windowSize, scale: 1), retina: session.config.retinaResizeSetting)
         guard available, let size = resize.take(at: ProcessInfo.processInfo.systemUptime, fallback: first) else { return }
         let sent = session.appendVMMControl("RESIZE2 \(size.width)x\(size.height)")
             && session.sendCtl("DISPLAY2 \(size.width) \(size.height)" + (size.scale.map { " \($0)" } ?? ""))
