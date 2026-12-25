@@ -39,6 +39,31 @@ final class HvfSuspendTests: XCTestCase {
         session.suspendReported("BVSUSPEND failed: the Guest Tools drive is attached; restart Windows first")
         XCTAssertEqual(session.pause, .running)
         XCTAssertEqual(session.pauseNotice, "Windows can’t be suspended while the Guest Tools drive is attached. Restart Windows, then try again.")
+
+        // A request the VM never answers gives the input back; one it is working on waits.
+        var now: TimeInterval = 100
+        session.ownedStartNow = { now }
+        XCTAssertEqual(session.requestSuspend(), .requested)
+        session.suspendReported("BVSUSPEND saving")
+        now += 60
+        session.expireUnansweredPause()
+        XCTAssertEqual(session.pause, .suspending)
+        session.suspendReported("BVSUSPEND failed: x")
+        XCTAssertEqual(session.requestSuspend(), .requested)
+        now += 5
+        session.expireUnansweredPause()
+        XCTAssertEqual(session.pause, .running)
+
+        session.snapshotDeletions = 1
+        XCTAssertFalse(session.suspendAvailable, "a snapshot of the running VM is being made")
+    }
+
+    func testAStoppedVMWaitsForItsSnapshotBeforeItsFilesMove() throws {
+        let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
+        try FileManager.default.removeItem(at: state)
+        XCTAssertNil(library.libraryActionRefusal(for: saved))
+        session.snapshotDeletions = 1
+        XCTAssertEqual(library.libraryActionRefusal(for: saved), HvfEngineSession.snapshotBusy)
     }
 
     func testASuspendedVMContinuesFromItsFileAndItsDiskWaits() throws {
@@ -65,9 +90,9 @@ final class HvfSuspendTests: XCTestCase {
     /// The ISO deleted while the VM was suspended read as "settings changed", which nobody had.
     func testARefusedResumeNamesTheMissingFile() {
         let changed = "BVSUSPEND refused: the VM's settings changed since it was suspended"
-        XCTAssertTrue(HvfSuspend.refusedText(changed, installer: "/absent/ubuntu.iso")
+        XCTAssertTrue(HvfSuspend.refusedText(changed, files: ["/dev/null", "/absent/ubuntu.iso"])
             .contains("a file that is missing: /absent/ubuntu.iso. Put that file back, or choose Discard Suspended State"))
-        XCTAssertTrue(HvfSuspend.refusedText(changed, installer: "/dev/null").contains("settings changed"))
+        XCTAssertTrue(HvfSuspend.refusedText(changed, files: ["/dev/null"]).contains("settings changed"))
         XCTAssertTrue(HvfSuspend.refusedText("BVSUSPEND refused: a file the VM uses is missing: /absent/office.iso")
             .contains("missing: /absent/office.iso. Put"))
     }

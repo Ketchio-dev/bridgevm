@@ -69,6 +69,10 @@ final class HvfEngineSession: ObservableObject {
     var mutationReservation: HvfRuntimeMutationReservation?
     /// Snapshot work that needs no reservation: a delete, and a create while Windows runs (HvfLiveSnapshot).
     var snapshotDeletions = 0
+    /// When `SUSPEND` was sent, until the probe says anything about it.
+    var suspendSentAt: TimeInterval?
+    /// Where the VMM's mouse was last put on the first display.
+    var lastLegacyPlace = "0x0"
     var liveSaveReply: CheckedContinuation<String, Never>?
     var liveSaveTimeout: Task<Void, Never>?
     var ownedStartNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }

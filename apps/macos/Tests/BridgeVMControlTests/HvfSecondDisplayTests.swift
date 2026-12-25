@@ -55,6 +55,20 @@ final class HvfSecondDisplayTests: XCTestCase {
         try body(session, sent, root)
     }
 
+    func testADragLetGoOnTheSecondDisplayReleasesTheVMMsMouse() throws {
+        try withSession(negotiated: false) { session, _, root in
+            let size = CGSize(width: 100, height: 100)
+            let input = root.appendingPathComponent("input.ctl")
+            FileManager.default.createFile(atPath: input.path, contents: nil)
+            func line() throws -> Substring? { try String(contentsOf: input, encoding: .utf8).split(separator: "\n").last }
+            let pressed = session.sendPointerPress(location: CGPoint(x: 50, y: 50), viewSize: size, imageSize: size)
+            XCTAssertTrue(pressed.hasPrefix("legacy-"), pressed)
+            let press = try XCTUnwrap(line())
+            session.sendPointerRelease(location: CGPoint(x: 10, y: 10), viewSize: size, imageSize: size, display: .second)
+            XCTAssertEqual(try line().map(String.init), press.replacingOccurrences(of: "press", with: "release"))
+        }
+    }
+
     /// A resumed Windows starts the agent's service without a READY: the display still takes its size and the mouse.
     func testAResumedAgentStillTakesTheSecondDisplay() throws {
         try withSession(ready: "", caps: "| BVREADY TEST v3-share2 startapps dragout display2 appwindows\n") { session, _, _ in

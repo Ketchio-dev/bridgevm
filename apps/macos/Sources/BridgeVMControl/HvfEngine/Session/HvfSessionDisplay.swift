@@ -157,8 +157,10 @@ extension HvfEngineSession {
                                           binding: inputBinding)
         // The VMM's mouse has no `here`; a button the agent still holds goes up through its cleanup.
         if admission != .legacy || mouseCaptured { return admission == .queued ? "queued" : "refused-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess) }
-        guard display == .first else { return "refused-second-display" } // the VMM's mouse stays on the first
-        guard appendLiveInput("POINTER \(action.legacyVerb):\(point.x)x\(point.y)") else { return "refused-write" }
+        // The VMM's mouse stays on the first display; a drag let go on the second goes up where it left the first.
+        guard display == .first || action.releasesButton else { return "refused-second-display" }
+        if display == .first { lastLegacyPlace = "\(point.x)x\(point.y)" }
+        guard appendLiveInput("POINTER \(action.legacyVerb):\(lastLegacyPlace)") else { return "refused-write" }
         return "legacy-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess)
     }
 

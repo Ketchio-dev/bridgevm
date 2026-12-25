@@ -13,7 +13,7 @@ enum HvfPauseState: Equatable {
     case paused
     /// `RESUME` sent at `sentAt`; the probe has not answered yet.
     case resuming(sentAt: TimeInterval)
-    /// `SUSPEND` sent: the VM process ends once Windows is saved, or says why it runs on (HvfSuspend).
+    /// `SUSPEND` sent (`suspendSentAt`): the VM process ends once Windows is saved, or says why it runs on (HvfSuspend).
     case suspending
 
     /// Guest input is ignored from the press of Pause until the guest runs again.
@@ -175,6 +175,7 @@ extension HvfEngineSession {
     /// A guest reset or a run's start or end: nothing is paused any more.
     func pauseEnded() {
         diskFullPath = nil
+        suspendSentAt = nil
         if pause != .running { pause = .running }
         if pauseNotice != nil { pauseNotice = nil }
     }
@@ -188,6 +189,10 @@ extension HvfEngineSession {
         case let .resuming(sentAt) where ownedStartNow() - sentAt >= Self.pauseAnswerTimeout:
             pause = .paused
             pauseNotice = "The VM didn’t respond to the resume request. Try Resume again."
+        case .suspending where suspendSentAt.map({ ownedStartNow() - $0 >= Self.pauseAnswerTimeout }) == true:
+            suspendSentAt = nil
+            pause = .running
+            pauseNotice = "The VM didn’t respond to the suspend request and is still running."
         default:
             break
         }
