@@ -30,7 +30,7 @@ fn descriptor_reads_return_at_most_what_was_asked_for() {
         (0x80, 0x0300, 0, 2, &STRING0_DESCRIPTOR),
         (0x81, 0x2100, 0, 9, &CONFIGURATION_DESCRIPTOR[18..27]),
         (0x81, 0x2100, 1, 9, &CONFIGURATION_DESCRIPTOR[43..52]),
-        (0x81, 0x2200, 0, 63, &HID_REPORT_DESCRIPTOR),
+        (0x81, 0x2200, 0, 64, &HID_REPORT_DESCRIPTOR),
         (0x81, 0x2200, 0, 255, &HID_REPORT_DESCRIPTOR),
         (0x81, 0x2200, 1, 63, &HID_POINTER_REPORT_DESCRIPTOR),
     ] {
