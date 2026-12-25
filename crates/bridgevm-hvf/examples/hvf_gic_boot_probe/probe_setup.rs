@@ -16,6 +16,9 @@ pub(crate) unsafe fn prepare_platform(
     if config.qemu_guest_agent {
         platform.set_linux_guest();
         platform.add_wake_button(config.smp_cpus);
+        if let Some(folder) = &config.linux_share {
+            platform.add_shared_folder(folder.clone(), config.platform_cfg.fdt.cpu_count, config.ram_size as u64);
+        }
     }
     // Straight into the flash bank: a separate 64 MiB buffer stays resident after it is freed.
     read_file_into(&media.flash_vars.path, platform.flash_vars_mut())

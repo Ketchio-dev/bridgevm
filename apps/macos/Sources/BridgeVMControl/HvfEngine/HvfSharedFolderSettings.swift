@@ -12,7 +12,9 @@ struct HvfSharedFolderSettings: View {
     @FocusState private var focusedField: Field?
     private enum Field { case host, guest }
 
-    var isDisabled: Bool { !session.canChange(.saved) }
+    private var linux: Bool { session.isLinuxGuest }
+    /// In Linux the folder is a device of the machine a suspended VM continues on.
+    var isDisabled: Bool { !session.canChange(linux ? .machine : .saved) }
     /// The visible pair, or nil while either half is still empty.
     var draft: HvfSharedFolderSelection? {
         hostDir.isEmpty || guestDir.isEmpty ? nil : HvfSharedFolderSelection(hostPath: hostDir, guestPath: guestDir)
@@ -24,7 +26,8 @@ struct HvfSharedFolderSettings: View {
                 Toggle("Share a folder", isOn: Binding(get: { enabled }, set: setEnabled))
                     .accessibilityIdentifier("bridgevm.runtime.share.enabled")
                     .help(session.persistsLibraryPreferences ? "The folder you choose while the VM is stopped is saved for future starts." : "")
-                Text("Files sync both ways. Windows can delete or replace files in the shared folder on your Mac.")
+                Text(linux ? HvfLinuxGuest.sharedFolderText
+                    : "Files sync both ways. Windows can delete or replace files in the shared folder on your Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if enabled {
@@ -44,7 +47,7 @@ struct HvfSharedFolderSettings: View {
                         .accessibilityLabel("Choose Mac folder")
                         .help("Choose a Mac folder to share")
                 }
-                HStack {
+                if !linux { HStack {
                     Text("Windows folder").frame(width: 110, alignment: .leading)
                     TextField("Windows folder", text: $guestDir, prompt: Text("C:\\bridgevm-share"))
                         .labelsHidden()
@@ -52,7 +55,7 @@ struct HvfSharedFolderSettings: View {
                         .font(.body.monospaced()).accessibilityIdentifier("bridgevm.runtime.share.guest")
                         .focused($focusedField, equals: .guest)
                         .onSubmit(commitDraft)
-                }
+                } }
             }
         }
         .disabled(isDisabled)

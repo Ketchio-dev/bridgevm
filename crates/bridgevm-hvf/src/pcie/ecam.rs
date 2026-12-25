@@ -116,6 +116,11 @@ impl PcieEcam {
         }
     }
 
+    /// Before the guest runs.
+    pub(crate) fn add_virtio_fs(&mut self) {
+        self.functions.push(Function::virtio_fs());
+    }
+
     /// The size of the ECAM window this model decodes.
     pub const fn window() -> crate::machine::Region {
         PCIE_ECAM

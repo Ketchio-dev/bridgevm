@@ -23,6 +23,22 @@ final class HvfLinuxGuestTests: XCTestCase {
         return (root, config)
     }
 
+    func testALinuxVMSharesOnlyTheFolderTheUserChose() throws {
+        let (root, saved) = try importLinux(HvfQCOW2TestImage.make().1, named: "linux.raw")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel(rootURL: root.appendingPathComponent("library"), migrateLegacy: false)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertNil(session.config.shareHostDir)
+        let draft = HvfVMSettingsDraft(session: session)
+        draft.shareEnabled = true
+        draft.host = root.path
+        XCTAssertTrue(draft.commitShare(), draft.shareMessage ?? "")
+        XCTAssertEqual(session.config.shareHostDir, root.path)
+        let args = session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
+                                                  agentAssetsDir: "/assets")
+        XCTAssertEqual(args.firstIndex(of: "--agent-share-host").map { args[$0 + 1] }, root.path)
+    }
+
     func testAnImportedLinuxDiskBecomesALibraryVMThatStartsWithoutTheWindowsParts() throws {
         let (image, raw) = HvfQCOW2TestImage.make()
         for (bytes, file) in [(raw, "linux.raw"), (image, "linux.qcow2")] {
@@ -62,7 +78,7 @@ final class HvfLinuxGuestTests: XCTestCase {
 
     /// Linux has no other display: a copy of BridgeVM without the 3D stack must not leave it without one.
     func testThreeDIsAChoiceForLinuxAndItsDisplayStaysWithoutTheStack() throws {
-        let (root, imported) = try importLinux(HvfQCOW2TestImage.make().raw, named: "linux.raw")
+        let (root, imported) = try importLinux(HvfQCOW2TestImage.make().1, named: "linux.raw")
         defer { try? FileManager.default.removeItem(at: root) }
         var saved = imported
         saved.experimental3DAllowed = true

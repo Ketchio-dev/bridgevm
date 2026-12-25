@@ -15,6 +15,7 @@ const HANDLE_TYPE0: u16 = 0x0000;
 const HANDLE_TYPE1: u16 = 0x0100;
 const HANDLE_TYPE3: u16 = 0x0300;
 const HANDLE_TYPE4: u16 = 0x0400;
+const HANDLE_TYPE11: u16 = 0x0B00;
 const HANDLE_TYPE16: u16 = 0x1000;
 const HANDLE_TYPE17: u16 = 0x1100;
 const HANDLE_TYPE19: u16 = 0x1300;
@@ -58,14 +59,16 @@ const VIRT_PLATFORM: SmbiosPlatform = SmbiosPlatform {
     max_cpus: machine::MAX_CPUS,
 };
 
-/// Build BridgeVM's SMBIOS surface for a `cpu_count`-CPU guest.
-pub fn build_smbios(cpu_count: u64, ram_size: u64) -> SmbiosBlobs {
-    build_smbios_for_platform(cpu_count, ram_size, VIRT_PLATFORM)
+/// Build BridgeVM's SMBIOS surface for a `cpu_count`-CPU guest. `for_guest` is
+/// an OEM string, which the guest's own software may look for.
+pub fn build_smbios(cpu_count: u64, ram_size: u64, for_guest: Option<&str>) -> SmbiosBlobs {
+    build_smbios_for_platform(cpu_count, ram_size, for_guest, VIRT_PLATFORM)
 }
 
 fn build_smbios_for_platform(
     cpu_count: u64,
     ram_size: u64,
+    for_guest: Option<&str>,
     platform: SmbiosPlatform,
 ) -> SmbiosBlobs {
     assert!(cpu_count >= 1, "SMBIOS requires at least one CPU");
@@ -84,6 +87,9 @@ fn build_smbios_for_platform(
     append_type1(&mut tables, platform);
     append_type3(&mut tables, platform);
     append_type4(&mut tables, cpu_count, platform);
+    if let Some(text) = for_guest {
+        append_record(&mut tables, 11, HANDLE_TYPE11, &[1], &[text]);
+    }
     append_type16(&mut tables, ram_size);
     append_type17(&mut tables, ram_size, platform);
     append_type19(&mut tables, ram_size, platform.ram_base);

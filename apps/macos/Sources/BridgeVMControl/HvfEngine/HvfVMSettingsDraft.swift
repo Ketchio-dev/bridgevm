@@ -24,7 +24,7 @@ final class HvfVMSettingsDraft: ObservableObject {
         savedName = initialName
         shareEnabled = session.config.shareHostDir != nil
         host = session.config.shareHostDir ?? ""
-        guest = session.config.shareGuestDir ?? "C:\\bridgevm-share"
+        guest = session.config.shareGuestDir ?? session.defaultShareGuestDir
         let initialForwards = HvfPortForwards.text(session.config.portForwards)
         forwards = initialForwards
         savedForwards = initialForwards
@@ -51,7 +51,7 @@ final class HvfVMSettingsDraft: ObservableObject {
         savedShare = selection
         shareEnabled = selection != nil
         host = selection?.hostPath ?? ""
-        guest = selection?.guestPath ?? "C:\\bridgevm-share"
+        guest = selection?.guestPath ?? session.defaultShareGuestDir
     }
 
     func refreshName() {
