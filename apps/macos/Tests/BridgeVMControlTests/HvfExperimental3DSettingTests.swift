@@ -181,7 +181,7 @@ final class HvfExperimental3DSettingTests: XCTestCase {
         func log(_ lines: String...) {
             for event in runLog.events(in: lines) { session.handle(event) }
         }
-        let venus = "virtio-gpu: venus 3D backend enabled mode=threaded"
+        let venus = "virtio-gpu: venus 3D backend enabled"
         let retry = "virtio-gpu: Neptune initialization failed (ret=-1); retrying without Neptune"
         let advertised = "virtio-gpu: D3D11 forwarding advertised"
         log(venus, retry, "BVAGENT CMD guest exit=0", advertised, "BVAGENT END guest")

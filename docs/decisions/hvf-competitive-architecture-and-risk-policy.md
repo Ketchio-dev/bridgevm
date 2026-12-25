@@ -67,17 +67,10 @@ or mutation fails with a diagnostic instead of inventing a replacement.
 
 ### 3. Performance switches do not rewrite VM identity
 
-BridgeVM exposes two media-independent launch policies:
-
-- `balanced`: conservative renderer/presentation behavior and the recovery lane;
-- `aggressive`: the product 3D lane, enabling the direct renderer,
-  asynchronous scanout, IOSurface-backed presentation, and the current
-  high-performance I/O choices.
-
-`--performance-risk aggressive` requires the 3D path. Every run records the
-resolved policy in evidence. Moving from `aggressive` back to `balanced` must not
-rewrite the guest disk, UEFI variables, driver package, vTPM state, or recovery
-identity.
+A performance switch must not rewrite the guest disk, UEFI variables, driver
+package, vTPM state, or recovery identity. (The `--performance-risk` launch
+option and its direct renderer were removed in December 2026; the product always
+ran the renderer on its own thread.)
 
 A performance optimization is acceptable only when all of the following hold:
 

@@ -81,7 +81,7 @@ impl VirtioGpu {
                 self.pci.mark_queue_interrupt(queue_index);
             }
         }
-        self.drain_completed_fences_after_queue(mem);
+        self.drain_completed_fences(mem);
     }
 
     pub(crate) fn process_chain(

@@ -231,10 +231,11 @@ fn a_virgl_fence_after_a_poll_covers_the_submitted_drawing() {
         }
         // The fences still retire.
         let deadline = Instant::now() + Duration::from_secs(5);
-        while backend.outstanding_fences[&ctx] != 0 {
+        let mut retired = 0;
+        while retired != 20 {
             assert!(Instant::now() < deadline, "a VirGL fence never retired");
             backend.poll_fences();
-            backend.drain_completed_fences();
+            retired += backend.drain_completed_fences().len();
         }
         backend.destroy_resource(resource);
         backend.ctx_destroy(ctx);
