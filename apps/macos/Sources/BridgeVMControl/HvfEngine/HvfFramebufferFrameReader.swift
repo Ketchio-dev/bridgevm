@@ -12,8 +12,8 @@ struct HvfFramebufferFrame {
     let damage: HvfFramebufferDamage?
 }
 
-/// Where the reader copies a frame: the display's IOSurfaces (HvfFramebufferSurfaces.swift), or a buffer
-/// for a CGImage (HvfFramebufferImageFactory.swift).
+/// Where the reader copies a frame: the display's IOSurfaces (HvfFramebufferSurfaces.swift), or the Linux
+/// development viewer's image (scripts/linux/viewer-image.swift).
 protocol HvfFramebufferFrameDestination {
     /// Copies the frame's pixels; false when it cannot, which keeps what is shown.
     mutating func copy(_ frame: HvfFramebufferFrame) -> Bool

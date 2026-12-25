@@ -6,13 +6,25 @@ final class HvfWindowsInstallSessionStore {
     typealias Factory = @MainActor (HvfWindowsInstallPlan) -> HvfWindowsInstallSession
     private var entries: [String: HvfWindowsInstallSessionRecord] = [:]
     private let makeSession: Factory
-    let cliOperations = NativeInstallOperationStore()
+    /// The install that finished each VM, whose record is gone once the VM is no longer pending.
+    private var finished: [String: HvfWindowsInstallSession] = [:]
 
     init(makeSession: @escaping Factory) { self.makeSession = makeSession }
 
     var sessions: [HvfWindowsInstallSession] { entries.values.map(\.session) }
 
     func record(for slug: String) -> HvfWindowsInstallSessionRecord? { entries[slug] }
+
+    func finish(_ session: HvfWindowsInstallSession, slug: String) { finished[slug] = session }
+
+    /// The install the CLI reports: the one that runs or ended in this app, or the one that finished this VM.
+    func sessionToFollow(slug: String, _ config: VMConfig?) -> HvfWindowsInstallSession? {
+        if let session = entries[slug]?.session, session.stage != .idle { return session }
+        // An unchanged vm.json does not prove the bundle at that path is still the same directory.
+        guard let session = finished[slug], let config, config.installPending == false,
+              session.admittedBundle == NativeRuntimeFileIdentity(directoryAt: config.bundlePath) else { return nil }
+        return session
+    }
 
     func isActive(slug: String) -> Bool { entries[slug]?.session.isRunning == true }
 
@@ -40,7 +52,6 @@ final class HvfWindowsInstallSessionStore {
     }
 
     func reconcile(with configs: [VMConfig]) {
-        cliOperations.reconcile(with: configs)
         let pendingSlugs = Set(configs.filter {
             $0.engineKind == .hvfEngine && $0.installPending == true
         }.map(\.slug))

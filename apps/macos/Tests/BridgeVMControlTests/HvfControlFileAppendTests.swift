@@ -5,26 +5,15 @@ import XCTest
 @testable import BridgeVMRuntimeIO
 
 final class HvfControlFileAppendTests: XCTestCase {
-    func testConcurrentOwnedShutdownRetainsBothCompleteCommands() throws {
+    func testAWriterThatOpenedTheFileFirstKeepsAnothersCommand() throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let control = root.appendingPathComponent("agent.ctl")
         try Data("existing\n".utf8).write(to: control)
-        let owner = HvfOwnedGuestShutdown(path: control.path)
-        defer { owner.close() }
-        let finished = DispatchSemaphore(value: 0)
-        var writes = 0
         try HvfControlFileAppend.append(Data("KEYINPUT fixture enter\n".utf8), to: control) { descriptor, bytes, count in
-            writes += 1
-            // The GUI writer is ready. Let the real background owner append shutdown before its write.
-            owner.request(.shutdown) { delivered in
-                XCTAssertTrue(delivered)
-                finished.signal()
-            }
-            XCTAssertEqual(finished.wait(timeout: .now() + 10), .success)
+            try? HvfControlFileAppend.appendLine("shutdown.exe /s /t 0", to: control.path)
             return Darwin.write(descriptor, bytes, count)
         }
-        XCTAssertEqual(writes, 1)
         XCTAssertEqual(try String(contentsOf: control, encoding: .utf8),
                        "existing\nshutdown.exe /s /t 0\nKEYINPUT fixture enter\n")
     }

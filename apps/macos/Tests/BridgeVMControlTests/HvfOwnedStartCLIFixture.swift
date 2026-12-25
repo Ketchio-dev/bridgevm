@@ -6,9 +6,7 @@ import XCTest
 final class HvfOwnedStartCLIFixture {
     let runner: HvfOwnedStartRunnerFixture
     let model: LibraryModel
-    let library: NativeRuntimeLibraryHandle
     let owner: NativeRuntimeOwner
-    let handlers: NativeRuntimeAppRequestHandlers
     let appInstanceID = UUID().uuidString
     private var cli: Process?
     private var paired: URL?
@@ -17,14 +15,7 @@ final class HvfOwnedStartCLIFixture {
         self.runner = runner
         model = LibraryModel(rootURL: runner.libraryRoot, migrateLegacy: false,
             runtimeSessionFactory: { runner.makeSession($0) }, startsModelsAutomatically: false)
-        library = try NativeRuntimeLibraryHandle.open(rootURL: runner.libraryRoot, create: false)
-        owner = try NativeRuntimeOwner(library: library)
-        handlers = NativeRuntimeAppRequestHandlers(appInstanceID: appInstanceID, library: library.identity,
-            validateOwner: { [owner] in try owner.validateCurrentOwnership() }, retainedModel: { [model] in model })
-        try handlers.serve(owner: owner) { [model, appInstanceID, library] request in
-            try await NativeRuntimeAppObservation.response(request, library: library.identity,
-                appInstanceID: appInstanceID, retainedModel: model)
-        }
+        owner = try NativeRuntimeControlTestSupport.owner(model, app: appInstanceID)
     }
 
     func command(_ verb: String, pairedRust: Bool) async throws -> (Int32, [String: Any]) {
@@ -48,14 +39,6 @@ final class HvfOwnedStartCLIFixture {
         let bytes = try Data(contentsOf: outputURL)
         XCTAssertTrue(bytes.count <= 65_536, "CLI response must stay within its 64 KiB bound")
         return (process.terminationStatus, try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any]))
-    }
-
-    func startStatus(operationID: String) async throws -> NativeRuntimeStartResponse {
-        let request = NativeRuntimeStartRequest(schema: NativeRuntimeStartCodec.requestSchema, operation: .startStatus,
-            requestID: UUID().uuidString, library: library.identity, vmID: runner.config.slug, appInstanceID: appInstanceID,
-            operationID: operationID)
-        let root = runner.libraryRoot
-        return try await Task.detached { try NativeRuntimeClient.query(rootURL: root, request: request) }.value
     }
 
     private func pairedCLI(native: String) throws -> URL {

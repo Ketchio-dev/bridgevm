@@ -4,17 +4,16 @@ import XCTest
 
 @MainActor
 final class LibraryStartupCompatibilityTests: XCTestCase {
-    func testOrdinaryOwnerFactoryAdoptsRecoveredLibraryOnce() async throws {
+    func testStartupAdoptsRecoveredLibraryOnce() async throws {
         let fixture = try LibraryStartupFixture()
         defer { fixture.clean() }
         try fixture.recovery.stageInterruption()
-        let startup = NativeRuntimeLibraryStartup.make(rootURL: fixture.recovery.library,
-            owner: fixture.owner, cache: fixture.cache,
-            options: .init(e2eLibraryRoot: fixture.recovery.library, e2eUnattendedPath: nil))
-        XCTAssertNil(fixture.cache.retainedValue)
+        let probe = LibraryStartupProbe()
+        probe.release()
+        let startup = fixture.coordinator(probe: probe)
         await startup.load()
         let model = try XCTUnwrap(startup.model)
-        XCTAssertTrue(model === fixture.cache.retainedValue)
+        XCTAssertTrue(model === fixture.model)
         XCTAssertEqual(model.vms.first?.installPending, false)
         XCTAssertEqual(model.selectedID, fixture.recovery.plan.slug)
         XCTAssertTrue(model.libraryIssues.isEmpty)

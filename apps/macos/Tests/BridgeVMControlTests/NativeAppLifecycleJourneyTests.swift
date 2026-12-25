@@ -3,39 +3,25 @@ import XCTest
 
 @MainActor
 final class NativeAppLifecycleJourneyTests: XCTestCase {
-    func testPendingFailureRetryAndInstalledStartBoundaryShareExactIdentity() throws {
+    func testAPendingInstallIsNotStartedAndAnInstalledVMIs() throws {
         let fixture = try HvfRuntimeWorkAdmissionFixture()
         defer { fixture.clean() }
         let pending = fixture.config(pending: true)
         fixture.save(pending); fixture.saveRequest(pending)
         let model = fixture.library()
-        let store = model.windowsInstallSessions.cliOperations
-        let firstID = UUID(), retryID = UUID()
-
-        guard case let .accepted(first) = store.reserve(vmID: pending.slug, operationID: firstID)
-        else { return XCTFail("initial install was not admitted") }
-        first.fail("synthetic host validation failure")
-        guard case let .existing(replayed) = store.reserve(vmID: pending.slug, operationID: firstID)
-        else { return XCTFail("terminal operation was not replayed") }
-        guard case let .accepted(retry) = store.reserve(vmID: pending.slug, operationID: retryID)
-        else { return XCTFail("explicit retry was not admitted") }
-        XCTAssertTrue(first === replayed); XCTAssertFalse(first === retry)
-        XCTAssertEqual(retry.observation().phase, .preparingPlan)
-
         let pendingReadiness = try NativeCLIReadiness.snapshot(rootURL: fixture.root,
             id: pending.slug, repoRoot: fixture.runtimeRepo)
         XCTAssertFalse(pendingReadiness.engineChecksPerformed)
         XCTAssertEqual(pendingReadiness.launchBlockers.map(\.code), ["installation-pending"])
         guard case .refused = model.requestCLIStart(vmID: pending.slug) else { return XCTFail("pending install started") }
 
-        XCTAssertTrue(retry.cancel())
         var installed = pending; installed.installPending = false
         fixture.save(installed); model.reload()
         XCTAssertFalse(try NativeCLIReadiness.snapshot(rootURL: fixture.root,
             id: installed.slug, repoRoot: fixture.runtimeRepo).launchBlockers
             .contains { $0.code == "installation-pending" })
-        guard case .failure(.targetUnavailable) = store.operation(vmID: pending.slug) else {
-            return XCTFail("completed registration retained stale install lookup")
+        XCTAssertThrowsError(try model.requestOwnedInstall(vmID: pending.slug, .installStatus)) {
+            XCTAssertEqual($0 as? NativeInstallRefusal, .targetUnavailable)
         }
 
         guard case let .accepted(ticket, _) = model.requestCLIStart(vmID: installed.slug) else {

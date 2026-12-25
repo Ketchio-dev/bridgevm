@@ -28,13 +28,9 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
                     }))
         }, installRepoRoot: fixture.root, startsModelsAutomatically: false)
         let handle = try NativeRuntimeLibraryHandle.open(rootURL: fixture.root, create: false)
-        let app = UUID()
-        let router = NativeRuntimeAppInstallRouter(appInstanceID: app.uuidString, library: handle.identity,
-            validateOwner: handle.validateCurrentIdentity, retainedModel: { library })
-        func ask(_ operation: NativeInstallControlRequest.Operation = .installStatus) throws -> NativeInstallControlResponse {
-            try router.handle(.init(schema: NativeInstallControlCodec.requestSchema, operation: operation,
-                requestID: UUID().uuidString, library: handle.identity, vmID: config.slug,
-                appInstanceID: app.uuidString, operationID: nil))
+        func ask(_ operation: NativeRuntimeCall.Install = .installStatus) throws -> NativeInstallResponse {
+            do { return try library.requestOwnedInstall(vmID: config.slug, operation) }
+            catch let refusal as NativeInstallRefusal { return .init(disposition: .refused, refusal: refusal) }
         }
 
         let session = library.windowsInstallSession(for: config)
@@ -66,7 +62,6 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
         let running = try XCTUnwrap(ask().observation)
         XCTAssertEqual(running.phase, .preparingSource)
         XCTAssertEqual(running.operationID, failed.operationID)
-        let tracked = try XCTUnwrap(library.windowsInstallSessions.cliOperations.records[config.slug])
         guard queue.jobs.count == 1 else { return XCTFail("Expected one synthetic pipeline job") }
         await queue.runNext()
         XCTAssertEqual(process.requests, 1)
@@ -76,8 +71,6 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(NativeCLIStatusConfigReader.read(library: handle, id: config.slug).installPending))
         XCTAssertTrue(fm.fileExists(atPath: bundle.appendingPathComponent(HvfWindowsInstallRequest.doneFileName).path))
         XCTAssertNil(library.windowsInstallSessions.record(for: config.slug))
-        XCTAssertNil(tracked.session)
-        XCTAssertEqual(tracked.observation().phase, .done)
         XCTAssertEqual(NativeRuntimeFileIdentity(directoryAt: config.bundlePath), retryIdentity)
 
         let status = try ask()

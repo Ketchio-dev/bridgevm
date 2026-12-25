@@ -76,43 +76,35 @@ final class HvfEngineSessionGuestResetGateTests: XCTestCase {
 
     func testOwnedStopDuringRebootDefersShutdownUntilNextServiceStart() throws {
         for reset in Self.resets {
-            let queue = DispatchQueue(label: "owned-reset-gate-guest")
-            let f = try HvfOwnedRuntimeControllerTests.Fixture(guestQueue: queue); defer { f.clean() }
+            let f = try HvfOwnedRuntimeControllerTests.Fixture(); defer { f.clean() }
             let session = try Self.ownedSession(f)
             try Self.append(Self.boot, f.base.root); session.poll()
             try Self.append(reset, f.base.root); session.poll()
-            f.controller.receive(.message(try f.event("ready", sequence: 1)))
+            f.controller.receive(.ready)
             let ticket = try Self.stop(session, f)
-            queue.sync {}
             XCTAssertEqual(try Self.control(f.base.root), "", "shutdown must not enter the reboot gap: \(reset)")
             XCTAssertEqual(ticket.observation.phase, .guestGrace, reset)
             try Self.append(Self.boot, f.base.root); session.poll()
-            queue.sync {}
             XCTAssertEqual(try Self.control(f.base.root), Self.shutdown, reset)
         }
     }
 
     func testOwnedStopAfterAgentReReadyStillRequestsShutdown() throws {
-        let queue = DispatchQueue(label: "owned-reready-guest")
-        let f = try HvfOwnedRuntimeControllerTests.Fixture(guestQueue: queue); defer { f.clean() }
+        let f = try HvfOwnedRuntimeControllerTests.Fixture(); defer { f.clean() }
         let session = try Self.ownedSession(f)
         try Self.append(Self.boot + "BVAGENT re-READY t t=40\n", f.base.root); session.poll()
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         _ = try Self.stop(session, f)
-        queue.sync {}
         XCTAssertEqual(try Self.control(f.base.root), Self.shutdown)
     }
 
     func testResetAfterOwnedShutdownResendsOnceForTheNewBoot() throws {
-        let queue = DispatchQueue(label: "owned-sent-guest")
-        let f = try HvfOwnedRuntimeControllerTests.Fixture(guestQueue: queue); defer { f.clean() }
+        let f = try HvfOwnedRuntimeControllerTests.Fixture(); defer { f.clean() }
         let session = try Self.ownedSession(f)
         try Self.append(Self.boot, f.base.root); session.poll()
-        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.ready)
         _ = try Self.stop(session, f)
-        queue.sync {}
         try Self.append(Self.resets[1] + Self.boot + Self.boot, f.base.root); session.poll()
-        queue.sync {}
         XCTAssertEqual(try Self.control(f.base.root), Self.shutdown + Self.shutdown,
                        "The next boot gets one request; duplicate SERVICE start does not resend")
     }

@@ -12,9 +12,6 @@ pub(super) fn validate(args: &super::Args) -> Result<()> {
     if swtpm.is_some_and(|path| !path.is_absolute()) {
         bail!("release helper executable path must be absolute: --helper-swtpm-bin");
     }
-    if args.typed.helper_vtpm_state.is_some() && swtpm.is_none() {
-        bail!("release vTPM requires explicit packaged --helper-swtpm-bin");
-    }
     let Some(helper) = helper else { return Ok(()) };
     let (app, expected_helper, expected_swtpm) = bundled_paths()?;
     require_exact(helper, &expected_helper, "--helper")?;

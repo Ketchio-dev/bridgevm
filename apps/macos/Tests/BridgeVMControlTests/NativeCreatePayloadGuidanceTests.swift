@@ -42,13 +42,11 @@ final class NativeCreatePayloadGuidanceTests: XCTestCase {
         XCTAssertTrue(result.text.contains("can’t install Windows"))
         XCTAssertTrue(result.text.contains("create it again with --fetch-drivers"))
         // Its install fails on the missing drivers; the next step names the way out, not a retry.
-        let failed = NativeInstallObservation(operationID: "op", phase: .failed, acceptedUptime: 0,
-            workerPending: false, sessionRunning: false, canCancel: false, logTail: [],
+        let failed = NativeInstallObservation(operationID: "op", phase: .failed, sessionRunning: false, canCancel: false, logTail: [],
             failure: HvfWindowsInstallPlan.missingDriverFiles)
         XCTAssertFalse(failed.cliNextAction(vmID: config.slug).contains("retry installation"))
         XCTAssertTrue(failed.cliNextAction(vmID: config.slug).contains("--fetch-drivers"))
-        let wrongISO = NativeInstallObservation(operationID: "op", phase: .failed, acceptedUptime: 0,
-            workerPending: false, sessionRunning: false, canCancel: false, logTail: [],
+        let wrongISO = NativeInstallObservation(operationID: "op", phase: .failed, sessionRunning: false, canCancel: false, logTail: [],
             failure: HvfWindowsInstallSession.notArm64ISO)
         XCTAssertTrue(wrongISO.cliNextAction(vmID: config.slug).contains("Trying again won’t help"))
         XCTAssertTrue(NativeCLI.help.contains("Without them the VM can't install Windows"))

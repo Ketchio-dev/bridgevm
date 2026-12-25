@@ -95,8 +95,8 @@ final class ControlAppPowerTests: XCTestCase {
         session.attachedToExistingProcess = false; session.markStopped()
         XCTAssertNil(power.keepAwakeNotice(for: runtime))
     }
-    func testRealSessionExitHandlingReleasesForGuestExitRunnerDeathAndForceStop() async throws {
-        for kind in ["guest", "runner", "force"] {
+    func testRealSessionExitHandlingReleasesForGuestExitAndRunnerDeath() async throws {
+        for kind in ["guest", "runner"] {
             let f = try HvfOwnedRuntimeControllerTests.Fixture(); defer { f.clean() }
             let session = f.base.session(), power = ControlAppPower(api: API())
             session.sleepPrevention = power
@@ -105,17 +105,10 @@ final class ControlAppPowerTests: XCTestCase {
             f.controller.onChange = { [weak session] in session?.ownedRuntimeChanged(token: f.controller.identity.token) }
             defer { f.controller.onChange = nil; power.shutdown() }
             session.connectionState = .booting
-            f.controller.receive(.message(try f.event("ready", sequence: 1)))
+            f.controller.receive(.ready)
             XCTAssertTrue(power.held)
-            if kind == "guest" {
-                f.controller.receive(.message(try f.event("complete-not-admitted", sequence: 2, success: true)))
-            } else {
-                f.controller.receive(.failed(.channelClosed))
-                if kind == "force" {
-                    XCTAssertEqual(session.requestForceStop(try XCTUnwrap(session.forceStopTarget)), .requested)
-                }
-            }
-            try await f.exit(); f.controller.receive(.eof)
+            if kind == "guest" { f.controller.receive(.complete(failure: nil)) }
+            try await f.exit(); f.controller.outputDidEnd()
             session.poll()
             XCTAssertFalse(power.held, "Exited runner must release sleep prevention: \(kind)")
             if kind != "guest" { XCTAssertNotNil(session.process, "Keep unconfirmed cleanup ownership, not sleep prevention") }

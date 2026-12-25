@@ -22,33 +22,14 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn capset(&mut self, capset_id: u32, version: u32) -> Option<Vec<u8>> {
-        let mut capset = Vec::new();
-        self.capset_into(capset_id, version, &mut capset)
-            .then_some(capset)
-    }
-
-    fn capset_into(&mut self, capset_id: u32, version: u32, out: &mut Vec<u8>) -> bool {
-        let Some(CapsetInfo {
-            max_version,
-            max_size,
-            ..
-        }) = self.advertised_capset(capset_id)
-        else {
-            return false;
-        };
-        if version > max_version {
-            return false;
-        }
-        let start = out.len();
-        out.resize(start + max_size as usize, 0);
+        let info = self
+            .advertised_capset(capset_id)
+            .filter(|info| version <= info.max_version)?;
+        let mut capset = vec![0; info.max_size as usize];
         unsafe {
-            virgl_renderer_fill_caps(
-                capset_id,
-                version,
-                out[start..].as_mut_ptr().cast::<c_void>(),
-            );
+            virgl_renderer_fill_caps(capset_id, version, capset.as_mut_ptr().cast::<c_void>());
         }
-        true
+        Some(capset)
     }
 
     fn ctx_create(&mut self, ctx_id: u32, context_init: u32, name: &[u8]) -> bool {
@@ -100,10 +81,6 @@ impl VirtioGpu3dBackend for VenusBackend {
         unsafe {
             virgl_renderer_ctx_detach_resource(ctx_id as c_int, resource_id as c_int);
         }
-    }
-
-    fn supports_legacy_3d_resources(&self) -> bool {
-        true
     }
 
     fn create_3d(&mut self, args: Create3dArgs) -> bool {
@@ -424,28 +401,15 @@ impl VirtioGpu3dBackend for VenusBackend {
     }
 
     fn reset(&mut self) {
-        self.resource_ids_scratch.clear();
-        self.resource_ids_scratch
-            .extend(self.mapped_resources.keys().copied());
-        let mut resource_ids = std::mem::take(&mut self.resource_ids_scratch);
-        for resource_id in resource_ids.drain(..) {
-            while self.mapped_resources.contains_key(&resource_id) {
-                self.unmap_resource_ref(resource_id);
-            }
+        while let Some(&resource_id) = self.mapped_resources.keys().next() {
+            self.unmap_resource_ref(resource_id);
         }
-        self.resource_ids_scratch = resource_ids;
-        self.resource_ids_scratch.clear();
-        self.resource_ids_scratch
-            .extend(self.resources.iter().copied());
-        let mut resource_ids = std::mem::take(&mut self.resource_ids_scratch);
-        for resource_id in resource_ids.drain(..) {
+        for resource_id in std::mem::take(&mut self.resources) {
             unsafe {
                 virgl_renderer_resource_unref(resource_id);
             }
             self.resource_iovecs.remove(&resource_id);
         }
-        self.resource_ids_scratch = resource_ids;
-        self.resources.clear();
         for ctx_id in std::mem::take(&mut self.contexts) {
             unsafe {
                 virgl_renderer_context_destroy(ctx_id);

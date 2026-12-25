@@ -65,7 +65,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     /// While the install VM runs (stage c), its memory counts in the Mac's shared-memory notice, so a VM
     /// running beside the install says when the two use more than the Mac can spare.
     private var installVMRunning = false { didSet { updatePower() } }
-    let sleepPreventionID = UUID()
+    let id = UUID()
     var sleepPrevention = ControlAppPower.shared
     var cancelled = false
     var commitStarted = false
@@ -129,7 +129,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     }
 
     private func updatePower() {
-        sleepPrevention.update(sleepPreventionID, active: attemptActive,
+        sleepPrevention.update(id, active: attemptActive,
                                ramMiB: installVMRunning ? HvfWindowsInstallPlan.installVMMemoryMiB : nil)
     }
 
@@ -156,12 +156,12 @@ extension HvfWindowsInstallSession {
     /// Acknowledges validation and pipeline scheduling, not completion.
     /// Use cancel(); cancelling this task handle does not cancel the installation.
     @discardableResult
-    func start(admit: () -> Bool = { true }) -> Task<Void, Never>? {
+    func start() -> Task<Void, Never>? {
         guard !admissionPending, !isRunning, stage != .done else { return nil }
         // Existing library admission must not see its own attempt as a conflict.
         admissionPending = true
         defer { admissionPending = false }
-        guard workAdmission?(true) == nil, admit() else { return nil }
+        guard workAdmission?(true) == nil else { return nil }
         admittedBundle = NativeRuntimeFileIdentity(directoryAt: plan.bundlePath)
         attemptActive = true
         cancelled = false

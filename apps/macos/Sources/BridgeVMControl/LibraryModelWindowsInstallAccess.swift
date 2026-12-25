@@ -28,17 +28,12 @@ extension LibraryModel {
         return session
     }
 
-    /// Resolve CLI ownership at check time: detail-view adoption may rebind this
-    /// session, and operation.start installs its session before checking admission.
     func bindInstallAdmissions(_ session: HvfWindowsInstallSession, slug: String) {
         let admission: @MainActor (Bool, Bool) -> String? = { [weak self, weak session] continuing, report in
             guard let self, let session else {
                 return LibraryModel.unavailableMessage
             }
-            let candidate = self.windowsInstallSessions.cliOperations.records[slug]
-            let operation = candidate?.session === session ? candidate : nil
-            let refusal = self.libraryWorkRefusal(slug: slug, excludingInstall: operation,
-                excludingWindowsInstall: continuing ? session : nil,
+            let refusal = self.libraryWorkRefusal(slug: slug, excludingWindowsInstall: continuing ? session : nil,
                 owns: { owner, current in
                     current.engineKind == .hvfEngine && current.installPending == true
                         && owner.windowsInstallSessions.owns(session, for: current)
@@ -50,7 +45,7 @@ extension LibraryModel {
         session.continuationAdmission = { admission(true, false) }
         session.onCompleted = { [weak self, weak session] in
             guard let self, let session else { return }
-            windowsInstallSessions.cliOperations.complete(vmID: slug, session: session)
+            windowsInstallSessions.finish(session, slug: slug)
             reload()
         }
     }

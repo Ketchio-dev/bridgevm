@@ -243,6 +243,10 @@ All notable changes to BridgeVM are documented in this file.
 - If the Mac's sound output stops asking for sound during playback, BridgeVM now
   reopens it after 2 to 3 seconds instead of staying silent.
 
+### Removed
+
+- `bridgevm hvf`, two developer reports for the experimental 3D graphics.
+
 ## [0.1.3] - 2026-12-07
 
 A General Preview fix release built from main at `70d424f3b`. It fixes

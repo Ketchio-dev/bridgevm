@@ -1446,7 +1446,7 @@ static class DragOut {
         string[] files = null;
         bool entered = false, left = false, released = false;
         int tick = 0;
-        DateTime started = DateTime.UtcNow;
+        DateTime started = DateTime.MaxValue;
         Target form = new Target();
         form.FormBorderStyle = FormBorderStyle.None;
         form.StartPosition = FormStartPosition.Manual;
@@ -1471,6 +1471,7 @@ static class DragOut {
         form.Shown += delegate {
             // HWND_TOPMOST, SWP_NOACTIVATE; the size is below a form's smallest.
             SetWindowPos(form.Handle, new IntPtr(-1), at.X - Size / 2, at.Y - Size / 2, Size, Size, 0x10);
+            started = DateTime.UtcNow;
             timer.Start();
         };
         Application.Run(form);
@@ -1571,7 +1572,7 @@ function Invoke-BvDragOut([string]$Arg = '') {
         $program = Get-BvProgram 'bvdragout' $script:BvDragOutProgram @('System.Windows.Forms', 'System.Drawing')
         if (-not [BridgeVM.BvDragOut]::Dragging()) { return 'OK DRAGOUT 0 -' }
         $list = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'bvdragout-' + [guid]::NewGuid().ToString('N') + '.txt')
-        $failed = Start-BvProgram ('"' + $program + '" "' + $list + '"') 3000
+        $failed = Start-BvProgram ('"' + $program + '" "' + $list + '"') 10000 # its first start can take several seconds
         if ($failed) { throw $failed }
         $text = [System.IO.File]::ReadAllText($list)
         $dragged = @(if ($text) { $text.Split("`n") })

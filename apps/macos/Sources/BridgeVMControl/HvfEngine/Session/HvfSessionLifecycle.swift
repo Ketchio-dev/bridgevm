@@ -47,7 +47,7 @@ extension HvfEngineSession {
             markStopped()
             controller.typedInput.forget() // the runner and its helper are gone
         }
-        else if controller.failure != nil, !(controller.supervisionLost && controller.operation == nil && controller.process.isRunning) {
+        else if controller.failure != nil {
             if connectionState != .timedOut { connectionState = .timedOut }
         }
         else if controller.operation != nil { if connectionState != .stopping { connectionState = .stopping } }
