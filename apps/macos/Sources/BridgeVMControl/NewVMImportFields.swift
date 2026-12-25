@@ -10,7 +10,7 @@ struct NewVMImportFields: View {
                 detail: "Choose an installer ISO for ARM64 (aarch64) Linux, or a RAW or QCOW2 disk with it installed that starts with UEFI. For an installed disk, you need its user name and password.",
                 accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.diskPath)
             Text((draft.isInstallerISO ? "Keep the ISO where it is until Linux is installed. " : "")
-                 + "Clipboard and shared folders don’t work in Linux yet.")
+                 + "Shared folders don’t work in Linux yet.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
             LibraryFileField(title: "Windows disk",

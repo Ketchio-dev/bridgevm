@@ -346,3 +346,30 @@ fn a_full_device_the_service_drained_wakes_vcpu0_to_poll_the_ring() {
     service.exchange_with(&mut *wire);
     assert!(wire.ring.is_empty(), "the chain stayed in the ring");
 }
+
+/// While the VM is paused vCPU0 sends nothing, but the service's ticks go on.
+#[test]
+fn a_service_nobody_sends_for_stops_making_more() {
+    struct Talker;
+    impl HostService for Talker {
+        fn take_inbound(&mut self, _rx: &mut Vec<u8>) -> usize {
+            0
+        }
+        fn advance(&mut self, _now: Instant, send: &mut dyn FnMut(&[u8])) {
+            send(&vec![0; MAX_WAITING_TX / 2]);
+        }
+        fn note_vm_pause(&mut self, _paused: Duration) {}
+    }
+    let (woke, wakes) = channel();
+    let tick = Duration::from_millis(1);
+    let mut service = ServiceThread::start(Talker, Device::default(), &Arc::default(), move || _ = woke.send(()), tick);
+    let mut wire = Wire::default();
+    for _ in 0..2 {
+        wakes.recv_timeout(WAIT).unwrap();
+        wakes.recv_timeout(WAIT).unwrap();
+        assert!(wakes.recv_timeout(QUIET).is_err());
+        wire.sent.clear();
+        service.exchange_with(&mut wire);
+        assert_eq!(wire.sent.len(), MAX_WAITING_TX);
+    }
+}

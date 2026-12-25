@@ -81,7 +81,7 @@ fn a_finder_copy_goes_as_its_puts_then_one_clipsetfiles_and_never_comes_back() {
     let put = |rel: &str, bytes: &[u8]| {
         [
             format!("PUTBEG {} {} 1", b64(&format!(r"{root}\{rel}")), bytes.len()),
-            format!("PUTCHUNK 0 {}", base64_encode(bytes)),
+            format!("PUTDATA 0 {}", bytes.len().div_ceil(3) * 4),
             "PUTEND 1".to_owned(),
         ]
     };
@@ -132,10 +132,7 @@ fn a_copy_over_the_limits_goes_as_its_names_without_files_or_icon() {
     let mut rig = rig();
     let dir = mac_dir("many");
     let many = dir.join("many");
-    std::fs::create_dir(&many).unwrap();
-    for index in 0..CLIP_FILES_MAX_ENTRIES {
-        std::fs::write(many.join(format!("{index}.txt")), b"").unwrap();
-    }
+    std::fs::File::create(&many).unwrap().set_len(CLIP_FILES_BIG_MAX_BYTES + 1).unwrap();
     rig.mac.copy_files("many", vec![many]);
     rig.mac.image = Some(PasteboardImage::Png(png(32, 32, 0, 1)));
     rig.settle();
@@ -145,7 +142,7 @@ fn a_copy_over_the_limits_goes_as_its_names_without_files_or_icon() {
     assert_eq!(
         take_lines(&mut Vec::new()),
         [
-            "BVAGENT CLIPSYNC skip host-files too-large files=257 bytes=0 limit-files=256 limit-bytes=67108864 copy=a",
+            "BVAGENT CLIPSYNC skip host-files too-large files=1 bytes=17179869185 limit-files=4096 limit-bytes=17179869184 copy=a",
             "BVAGENT CLIPSYNC host->guest bytes=4 copy=a",
         ]
     );
@@ -207,7 +204,7 @@ fn a_newer_mac_copy_mid_push_ends_it_and_goes_alone() {
     rig.mac.copy_files("보고서.txt\na folder", two_items(&dir));
     let putbeg = start_push(&mut rig);
     let chunk = answer(&mut rig, &putbeg);
-    assert!(chunk[0].starts_with(b"PUTCHUNK 0 "));
+    assert!(chunk[0].starts_with(b"PUTDATA 0 "));
     rig.mac.copy(Some("newer"), None);
     assert!(rig.worker.poll(&mut rig.mac));
     rig.h.service_enqueue(rig.now);
@@ -231,7 +228,7 @@ fn agent_restart_mid_push_starts_it_over_from_the_first_file() {
     for _ in 0..4 {
         line = answer(&mut rig, &line).remove(0);
     }
-    assert!(line.starts_with(b"PUTCHUNK 0 "));
+    assert!(line.starts_with(b"PUTDATA 0 "));
     rig.h.handle_service_reply_with_sender("READY GUEST v3-share2", rig.now, &mut |_| {});
     rig.settle();
     std::fs::remove_dir_all(&dir).unwrap();

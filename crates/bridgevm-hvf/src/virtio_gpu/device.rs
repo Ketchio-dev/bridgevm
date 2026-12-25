@@ -97,6 +97,8 @@ pub struct VirtioGpu {
     pub(crate) fb_sink: Option<FbSink>,
     /// The second display: its EDID says so, and it has files of its own.
     pub(crate) second_display: bool,
+    /// Its EDID tells the real screen size (`give_real_size`).
+    pub(crate) linux_guest: bool,
     /// The guest's hardware cursor, published next to the display file (cursor.rs).
     pub(crate) cursor: GuestCursor,
     pub(crate) three_d: VirtioGpu3d,
@@ -189,6 +191,7 @@ impl VirtioGpu {
             scanout_lag: None,
             fb_sink: FbSink::from_env(),
             second_display: false,
+            linux_guest: false,
             cursor: GuestCursor::from_env(),
             three_d: VirtioGpu3d::new(),
             pending_fenced: VecDeque::new(),

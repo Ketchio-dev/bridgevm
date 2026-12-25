@@ -175,19 +175,17 @@ fn host_guest_round_trip_does_not_ping_pong() {
 }
 
 #[test]
-fn timed_put_stamp_requires_exact_guest_ticks_but_legacy_still_adopts() {
-    for (capable, stamp, fetch) in [
-        (true, "2026-11-08T00:05:12.1230000Z", false),
-        (true, "2026-11-08T00:05:12.1230001Z", true),
-        (true, "2026-11-08T00:05:13.1230000Z", true),
-        (false, "2026-11-08T00:05:13.1230000Z", false),
+fn timed_put_stamp_requires_exact_guest_ticks() {
+    for (stamp, fetch) in [
+        ("2026-11-08T00:05:12.1230000Z", false),
+        ("2026-11-08T00:05:12.1230001Z", true),
+        ("2026-11-08T00:05:13.1230000Z", true),
     ] {
         let mut sync = ShareSync::new(1);
-        sync.set_guest_applies_put_mtime(capable);
         sync.on_put_ok_with_mtime("a.txt".into(), 3, fnv1a64(b"old"), Some(1_794_096_312_123));
-        assert_eq!(sync.synced_guest_stat("a.txt"), capable.then_some((3, "2026-11-08T00:05:12.1230000Z")));
+        assert_eq!(sync.synced_guest_stat("a.txt"), Some((3, "2026-11-08T00:05:12.1230000Z")));
         let actions = sync.on_guest_listing(vec![ls_file("a.txt", 3, stamp)]);
-        assert_eq!(actions, if fetch { vec![SyncAction::Get { name: "a.txt".into() }] } else { vec![] }, "{capable} {stamp}");
+        assert_eq!(actions, if fetch { vec![SyncAction::Get { name: "a.txt".into() }] } else { vec![] }, "{stamp}");
         if !fetch { assert!(sync.on_guest_listing(vec![ls_file("a.txt", 3, stamp)]).is_empty()); }
     }
 }

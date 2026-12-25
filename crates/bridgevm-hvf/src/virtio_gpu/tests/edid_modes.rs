@@ -38,6 +38,34 @@ fn driver_timing(edid: &[u8]) -> ((u64, u64), f64) {
     panic!("no timing the driver reads: {edid:02x?}");
 }
 
+/// GNOME scales the desktop by the header's centimetres. Windows keeps each
+/// display's settings under its EDID, so there they stay as they always were.
+#[test]
+fn only_linux_is_told_the_real_screen_size() {
+    use super::*;
+    let windows = VirtioGpu::new(1280, 800);
+    let mut linux = VirtioGpu::new(1280, 800);
+    linux.linux_guest = true;
+    let edid = |gpu: &VirtioGpu| {
+        let mut out = Vec::new();
+        let hdr = CtrlHdr::parse(&ctrl_req(VIRTIO_GPU_CMD_GET_EDID)).unwrap();
+        gpu.response_edid_into(hdr, &mut out);
+        out[32..32 + 256].to_vec()
+    };
+    let (windows, linux) = (edid(&windows), edid(&linux));
+    assert_eq!(windows[21..23], [12, 8]);
+    assert_eq!(linux[21..23], [33, 21]);
+    assert_eq!(linux[66..69], [(338 & 0xff) as u8, 211, 0x10]);
+    assert_eq!(
+        linux[..128]
+            .iter()
+            .fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
+        0
+    );
+    assert_eq!(windows[..21], linux[..21]);
+    assert_eq!(windows[23..127], linux[23..127]);
+}
+
 #[test]
 fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
     // The guest vsyncs at this rate, so a 60 Hz screen must not get 120 Hz

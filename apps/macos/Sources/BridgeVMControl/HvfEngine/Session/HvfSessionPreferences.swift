@@ -10,17 +10,17 @@ extension HvfEngineSession {
         // While Windows runs the probe switches at once, and vm.json is saved at the stop.
         if let slug = HvfHostSettingLiveSave.liveSlug(self) {
             guard sendLiveControl("BVCLIPSYNC " + (enabled ? "on" : "off"), verb: "BVCLIPSYNC") else {
-                return (config.clipboardSync, "BridgeVM couldn’t change clipboard sharing while Windows runs. Shut down Windows, then try again.")
+                return (config.clipboardSync, guestText("BridgeVM couldn’t change clipboard sharing while Windows runs. Shut down Windows, then try again."))
             }
-            HvfHostSettingLiveSave.record("Share clipboard", for: slug) { $0.clipboardSyncEnabled = enabled ? nil : false }
+            HvfHostSettingLiveSave.record("Share clipboard", for: slug) { $0.setSharesClipboard(enabled) }
             config.clipboardSync = enabled
             return (enabled, nil)
         }
         // Through saveNow, so a live choice whose save at the stop failed can't come back at the next stop.
         let message = HvfHostSettingLiveSave.saveNow("Share clipboard", session: self, publish: publish) {
-            $0.clipboardSyncEnabled = enabled ? nil : false
+            $0.setSharesClipboard(enabled)
         }
-        config.clipboardSync = config.libraryContext?.config.clipboardSyncEnabled ?? true
+        config.clipboardSync = config.libraryContext?.config.sharesClipboard ?? true
         return (config.clipboardSync, message)
     }
 }

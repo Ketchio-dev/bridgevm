@@ -6,14 +6,14 @@
 use super::*;
 use crate::agent_console::agent_console_tests::tests::harness;
 
-/// A chunked PUT whose `PUTCHUNK 0` is on the wire, awaiting its acknowledgement.
+/// A chunked PUT whose `PUTDATA 0` is on the wire, awaiting its acknowledgement.
 fn chunk_zero_in_flight(t0: Instant) -> AgentConsoleHarness {
     let mut h = harness();
     h.state = AgentConsoleState::Service;
-    let bytes = vec![7u8; SHARE_PUT_CHUNK_BYTES * 2 + 1];
+    let bytes = vec![7u8; SHARE_PUT_DATA_CHUNK_BYTES * 2 + 1];
     h.in_flight = Some((share_put_req("big.bin".into(), bytes, 1, None), t0));
     h.handle_service_reply("OK PUTBEG", None, None, t0);
-    assert!(h.service_line_scratch.starts_with("PUTCHUNK 0 "));
+    assert!(h.service_line_scratch.starts_with("PUTDATA 0 "));
     h
 }
 
@@ -45,7 +45,7 @@ fn putchunk_ack_for_a_chunk_not_on_the_wire_is_ignored_even_at_usize_max() {
         // The genuine acknowledgement still advances the same transfer.
         h.handle_service_reply("OK PUTCHUNK 0", None, None, t0 + Duration::from_millis(2));
         assert!(
-            h.service_line_scratch.starts_with("PUTCHUNK 1 "),
+            h.service_line_scratch.starts_with("PUTDATA 1 "),
             "after {reply}"
         );
         assert_eq!(chunk_progress(&h).0, 2, "after {reply}");

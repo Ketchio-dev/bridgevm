@@ -91,7 +91,7 @@ fn an_image_copy_carries_no_html_either_way() {
     rig.mac.copy(Some("caption"), Some(PasteboardImage::Png(image.clone())));
     rig.mac.html = Some("<img src=x>".into());
     rig.settle();
-    assert_eq!(rig.verbs(), verbs(&["CLIPSET", "PUTBEG", "PUTCHUNK", "PUTEND", "CLIPSETIMG"]));
+    assert_eq!(rig.verbs(), verbs(&["CLIPSET", "PUTBEG", "PUTDATA", "PUTEND", "CLIPSETIMG"]));
     assert_eq!(rig.mac.html_reads, 0, "not read beside an image");
     rig.guest.image = Some(png(6, 6, 200, 8));
     rig.guest.html = Some(cf_html_from_mac("<img src=y>"));

@@ -42,7 +42,12 @@ struct NativeCLIRuntimeStatus: Encodable {
             if savedConfiguration.state == .unreadable { lines.append("BridgeVM couldn’t read this VM’s saved settings.") }
             if sessions.isEmpty { lines.append("BridgeVM isn’t running this VM.") }
         }
-        for session in sessions { lines += session.cliLines }
+        let library = URL(fileURLWithPath: libraryPath)
+        let linux = (try? NativeLibraryReader.readConfig(rootURL: library, id: vmID))?.isLinux == true
+        for line in sessions.flatMap(\.cliLines) {
+            // As in the app's dashboard: no agent says when Linux is up.
+            lines.append(linux && line == "State: Booting Windows" ? "State: Running" : HvfLinuxGuest.text(line, linux: linux))
+        }
         return lines.joined(separator: "\n") + "\n"
     }
 }

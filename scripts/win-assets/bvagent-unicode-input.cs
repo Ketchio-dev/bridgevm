@@ -57,6 +57,12 @@ namespace BridgeVM {
             }
             Input[] inputs = new Input[text.Length * 2];
             for (int i = 0; i < text.Length; i++) {
+                if (text[i] == '\r' || text[i] == '\n') {
+                    // Rich text boxes take a line break from the Enter key only.
+                    inputs[i * 2] = KeyEvent(0x0D, false, false);
+                    inputs[i * 2 + 1] = KeyEvent(0x0D, true, false);
+                    continue;
+                }
                 Input down = new Input();
                 down.Type = 1; // INPUT_KEYBOARD
                 down.Data.Keyboard.Scan = text[i];
