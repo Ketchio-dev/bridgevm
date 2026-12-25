@@ -228,6 +228,31 @@ impl Function {
         )
     }
 
+    /// Modern-only virtio-fs endpoint at `00:09.0`.
+    pub(crate) fn virtio_fs() -> Self {
+        Self::virtio(
+            Identity {
+                bdf: VIRTIO_FS_BDF,
+                vendor: VIRTIO_CONSOLE_VENDOR_ID,
+                device: VIRTIO_FS_DEVICE_ID,
+                class: VIRTIO_FS_CLASS_CODE,
+                revision: VIRTIO_CONSOLE_REVISION,
+                subsystem_vendor: VIRTIO_CONSOLE_SUBSYSTEM_VENDOR_ID,
+                subsystem: VIRTIO_CONSOLE_SUBSYSTEM_ID,
+            },
+            VIRTIO_CONSOLE_BAR1_SIZE,
+            VIRTIO_CONSOLE_BAR4_SIZE,
+            VIRTIO_CONSOLE_MSIX_CAP_OFFSET,
+            MsixCapability::new(
+                VIRTIO_FS_MSIX_VECTOR_COUNT,
+                1,
+                VIRTIO_FS_MSIX_TABLE_OFFSET,
+                VIRTIO_FS_MSIX_PBA_OFFSET,
+            ),
+            None,
+        )
+    }
+
     pub(crate) fn xhci() -> Self {
         let msix = MsixCapability::new(
             XHCI_MSIX_VECTOR_COUNT,

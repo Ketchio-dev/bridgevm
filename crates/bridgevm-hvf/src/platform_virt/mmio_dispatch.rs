@@ -10,6 +10,7 @@ use crate::pcie::NVME_BDF;
 use crate::pcie::SECOND_DISPLAY_BDF;
 use crate::pcie::VIRTIO_BLK_BDF;
 use crate::pcie::VIRTIO_CONSOLE_BDF;
+use crate::pcie::VIRTIO_FS_BDF;
 use crate::pcie::VIRTIO_GPU_BDF;
 use crate::pcie::VIRTIO_NET_BDF;
 use crate::pcie::XHCI_BDF;
@@ -150,6 +151,7 @@ impl VirtPlatform {
                 self.flush_virtio_gpu_pending_msix();
                 self.flush_second_display_pending_msix();
                 self.flush_virtio_console_pending_msix();
+                self.flush_virtio_fs_pending_msix();
                 MmioOutcome::WriteAck
             }
         }
@@ -230,7 +232,27 @@ impl VirtPlatform {
             }
             (VIRTIO_CONSOLE_BDF, 1) => self.virtio_console_msix_access(target.offset, op),
             (VIRTIO_CONSOLE_BDF, 4) => self.virtio_console_access(target.offset, op, mem),
+            (VIRTIO_FS_BDF, bar @ (1 | 4)) => self.virtio_fs_access(bar, target.offset, op, mem),
             _ => MmioOutcome::KnownUnimplemented(aperture),
         }
+    }
+
+    fn virtio_fs_access(
+        &mut self,
+        bar: usize,
+        offset: u64,
+        op: MmioOp,
+        mem: &mut dyn GuestMemoryMut,
+    ) -> MmioOutcome {
+        let Some(dev) = self.virtio_fs.as_mut() else {
+            return MmioOutcome::KnownUnimplemented("virtio-fs-pci");
+        };
+        let result = if bar == 1 {
+            dev.msix_bar_access(offset, op)
+        } else {
+            dev.access(offset, op, mem)
+        };
+        self.flush_virtio_fs_pending_msix();
+        result
     }
 }

@@ -253,8 +253,14 @@ Copied text goes both ways between your Mac and a Linux desktop that has
 `spice-vdagent`, which Fedora Workstation and Ubuntu Desktop install by default. Turn
 off **Share clipboard** in the VM's settings to stop it. Images and files are not copied.
 
-Linux has no Guest Tools, so there is no shared folder or disc image, and there is no
-TPM. Text is typed as US keyboard keys, so keep the US layout in Linux.
+To share a Mac folder, shut Linux down and turn on **Share a folder** in the VM's
+settings. From the next start a Linux with systemd 254 or later, such as current Fedora
+and Ubuntu, has it at `/media/Mac`. Linux can read and copy the files there but not
+change them, and links in the folder that lead out of it don't reach your Mac. A file
+that is open in Linux stays readable there if you move or delete it on the Mac. If the
+folder is on an external drive, shut the VM down before you eject the drive.
+
+Linux has no Guest Tools, so there is no disc image, and there is no TPM. Text is typed as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images
 

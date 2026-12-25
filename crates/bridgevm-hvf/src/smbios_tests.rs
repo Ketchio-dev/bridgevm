@@ -42,7 +42,7 @@ fn split_records(tables: &[u8]) -> Vec<&[u8]> {
 
 #[test]
 fn anchor_has_smbios30_entry_point_shape() {
-    let blobs = build_smbios(1, 512 * MB);
+    let blobs = build_smbios(1, 512 * MB, None);
     assert_eq!(&blobs.anchor[..5], b"_SM3_");
     assert_eq!(blobs.anchor[5], 0, "firmware owns final checksum");
     assert_eq!(blobs.anchor[6], 24);
@@ -55,7 +55,7 @@ fn anchor_has_smbios30_entry_point_shape() {
 
 #[test]
 fn tables_have_expected_required_records() {
-    let blobs = build_smbios(1, 512 * MB);
+    let blobs = build_smbios(1, 512 * MB, None);
     let records = split_records(&blobs.tables);
     let types: Vec<u8> = records.iter().map(|record| record[0]).collect();
     assert_eq!(types, [0, 1, 3, 4, 16, 17, 19, 32, 127]);
@@ -65,7 +65,7 @@ fn tables_have_expected_required_records() {
 
 #[test]
 fn memory_records_describe_guest_ram() {
-    let blobs = build_smbios(1, 512 * MB);
+    let blobs = build_smbios(1, 512 * MB, None);
     let records = split_records(&blobs.tables);
     let type16 = records.iter().find(|record| record[0] == 16).unwrap();
     let type17 = records.iter().find(|record| record[0] == 17).unwrap();
@@ -83,7 +83,7 @@ fn memory_records_describe_guest_ram() {
 
 #[test]
 fn processor_record_scales_with_cpu_count() {
-    let blobs = build_smbios(4, 512 * MB);
+    let blobs = build_smbios(4, 512 * MB, None);
     let records = split_records(&blobs.tables);
     let type4 = records.iter().find(|record| record[0] == 4).unwrap();
     assert_eq!(type4[35], 4, "core count");
