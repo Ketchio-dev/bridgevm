@@ -18,7 +18,7 @@ struct HvfWindowsEdition: Equatable, Hashable, Sendable {
         guard (1...4_194_304).contains(size), (try? file.seek(toOffset: offset)) != nil,
               let xml = try? file.read(upToCount: Int(size)), xml.count == Int(size),
               let text = String(data: xml, encoding: .utf16),
-              let images = try? XMLDocument(xmlString: text).nodes(forXPath: "/WIM/IMAGE") else { return [] }
+              let images = try? XMLDocument(xmlString: text, options: .nodeLoadExternalEntitiesNever).nodes(forXPath: "/WIM/IMAGE") else { return [] }
         return images.compactMap { node in
             guard let image = node as? XMLElement, let index = image.attribute(forName: "INDEX")?.stringValue.flatMap({ Int($0) }),
                   let name = (image.elements(forName: "DISPLAYNAME").first ?? image.elements(forName: "NAME").first)?.stringValue,
