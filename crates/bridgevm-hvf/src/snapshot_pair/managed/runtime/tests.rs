@@ -252,6 +252,7 @@ fn a_rollback_session_writes_only_its_clones() {
         .unwrap()
         .restore(&snapshot)
         .unwrap();
+    let own_state = s.write("vars.share-sync", b"as the disk was");
     media.rollback_dir = Some(s.path("rollback"));
     restarted.rollback_dir = media.rollback_dir.clone();
 
@@ -259,6 +260,10 @@ fn a_rollback_session_writes_only_its_clones() {
     let session_disk = &media.nvme_disk.as_ref().unwrap().path;
     assert_eq!(fs::read(session_disk).unwrap(), b"new-disk");
     fs::write(session_disk, b"changed!").unwrap();
+    // The shared folder's state goes with the disk it describes (share_sync_file.rs).
+    let session_state = s.path("rollback").join("vars.fd.share-sync");
+    assert_eq!(fs::read(&session_state).unwrap(), b"as the disk was");
+    fs::write(&session_state, b"changed!").unwrap();
     guard.persist_vars(b"changed!").unwrap();
     assert!(LockedPair::open(&disk, &vars).is_err(), "the VM is in use");
     drop(guard);
@@ -267,6 +272,8 @@ fn a_rollback_session_writes_only_its_clones() {
     let session_disk = &restarted.nvme_disk.as_ref().unwrap().path;
     assert_eq!(fs::read(session_disk).unwrap(), b"changed!");
     assert_eq!(restarted.flash_vars.read_bounded(128).unwrap(), b"changed!");
+    assert_eq!(fs::read(&session_state).unwrap(), b"changed!");
+    assert_eq!(fs::read(&own_state).unwrap(), b"as the disk was");
     drop(guard);
 
     let (disk, vars) = LockedPair::open(&disk, &vars).unwrap().paths().unwrap();

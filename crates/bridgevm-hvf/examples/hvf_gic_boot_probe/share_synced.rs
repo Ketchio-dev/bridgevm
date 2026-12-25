@@ -195,14 +195,20 @@ impl ShareSync {
             let unknown = synced.is_none_or(|file| {
                 file.last.size != mac.size || file.mac_mtime_ms.unwrap_or(file.last.mtime_ms) != mac.mtime_ms
             });
-            if (marked && !self.previous_unclean) || (!marked && unknown) {
-                continue;
-            }
             let Some(mtime_ms) = share_mtime::guest_mtime_ms(&entry.mtime) else {
                 continue;
             };
             let guest = SyncedVersion { size: entry.size, mtime_ms };
             if guest == mac || synced.is_some_and(|synced| guest == synced.last || Some(guest) == synced.prev) {
+                continue;
+            }
+            if (marked && !self.previous_unclean) || (!marked && unknown) {
+                // The Mac copy wins, but this Windows version never reached the Mac: its PUT names no
+                // version it may replace, so the agent keeps it as "(Windows copy)". Without a synced
+                // version (the first start, a restored snapshot) only one newer than the Mac's is.
+                if synced.is_some() || mtime_ms > host.mtime_ms {
+                    self.new_puts.insert(name.clone());
+                }
                 continue;
             }
             self.pending_host_changed.remove(name);

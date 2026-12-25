@@ -241,7 +241,8 @@ fn an_unconfirmed_put_under_a_third_spelling_cannot_replace_the_complete_mac_cop
     rig.run(24);
     assert_eq!(rig.host("Doc.bin").as_deref(), Some(&b"old version"[..]));
     assert_eq!(rig.guest.content("doc.bin"), Some(&b"old version"[..]));
-    assert_eq!(rig.host_names(), ["Doc.bin"]);
+    // The host cannot tell what is there from a Windows edit: it stays beside.
+    assert_eq!(rig.host_names(), ["Doc.bin", "doc (Windows copy).bin"]);
     rig.assert_settled();
 }
 
@@ -1062,4 +1063,60 @@ fn a_preferred_copy_the_guest_stops_listing_after_a_failed_publish_gives_way_to_
     rig.run(16);
     assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"edited on the Mac afterwards"[..]), "the guest copy replaced the Mac edit");
     assert_eq!(rig.guest.content("doc.bin"), Some(&b"edited on the Mac afterwards"[..]), "the Mac edit was not sent");
+}
+
+/// Before 2026-12-25 a Discard changes session wrote its versions beside the VM's own vars, which stayed when its
+/// disk went: Windows was back at v0, the state at v2, and v0 went over the Mac's v2 as a Windows edit.
+#[test]
+fn a_state_a_discarded_session_left_behind_never_brings_an_old_windows_file_to_the_mac() {
+    let v0 = now_ms() - 3 * HOUR_MS;
+    let (mut rig, vars) = synced_from_guest("discarded", v0, true);
+    for (text, ms) in [("version one", v0 + HOUR_MS), ("version two!", v0 + 2 * HOUR_MS)] {
+        rig.guest.write("doc.bin", text.as_bytes());
+        rig.guest.stamps.insert("DOC.BIN".into(), ms);
+        settle(&mut rig);
+    }
+    new_session(&mut rig, Some(&vars));
+    rig.h.share = None;
+    let mut versions = vars.as_os_str().to_owned();
+    versions.push(".share-sync");
+    let text = std::fs::read_to_string(&versions).unwrap().replace("session unclean", "session clean");
+    let (_, rest) = text.split_once('\n').unwrap();
+    std::fs::write(&versions, format!("bridgevm-share-sync 2\n{rest}")).unwrap();
+    rig.guest.write("doc.bin", b"old version");
+    rig.guest.stamps.insert("DOC.BIN".into(), v0);
+    new_session(&mut rig, Some(&vars));
+    rig.run(16);
+    assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"version two!"[..]), "the discarded disk's file replaced the Mac's");
+    assert_eq!(rig.host_names(), ["doc.bin"], "an old Windows version was kept as a copy");
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"version two!"[..]));
+}
+
+/// Both sides changed while no session ran: the Mac's version takes the name, the Windows one stays beside it,
+/// with a saved state, after an upload Windows refused, and without a state when the Windows file is the newer.
+#[test]
+fn a_windows_edit_the_mac_never_saw_is_kept_beside_when_the_mac_file_changed_too() {
+    for case in ["state", "refused", "no-state"] {
+        let (mut rig, vars) = synced_from_guest(&format!("both-{case}"), now_ms() - HOUR_MS, true);
+        settle(&mut rig);
+        if case == "refused" {
+            rig.guest.failing.insert("doc.bin".into());
+        }
+        std::fs::write(rig.dir.join("doc.bin"), b"edited on the Mac").unwrap();
+        if case == "refused" {
+            rig.run(4);
+            rig.guest.failing.clear();
+        }
+        rig.guest.write("doc.bin", b"edited in Windows");
+        rig.guest.stamps.insert("DOC.BIN".into(), now_ms() + HOUR_MS);
+        new_session(&mut rig, (case != "no-state").then_some(vars.as_path()));
+        rig.run(24);
+        assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"edited on the Mac"[..]), "{case}");
+        assert_eq!(rig.guest.content("doc.bin"), Some(&b"edited on the Mac"[..]), "{case}");
+        assert_eq!(rig.host("doc (Windows copy).bin").as_deref(), Some(&b"edited in Windows"[..]), "{case}: the Windows edit was lost");
+        let names = rig.host_names();
+        new_session(&mut rig, Some(&vars));
+        rig.run(16);
+        assert_eq!(rig.host_names(), names, "{case}: another copy at the next start");
+    }
 }

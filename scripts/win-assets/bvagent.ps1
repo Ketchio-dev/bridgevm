@@ -824,14 +824,22 @@ function Get-PutError($err) {
     return $err.Exception.Message
 }
 
-function Save-WindowsCopy([string]$io, [string[]]$seen) {
+function Save-WindowsCopy([string]$io, [string[]]$seen, [string]$new) {
     # PUT, PUTBEG and LPUTBEG end with the size and listed time of the Windows file the host last
     # synced at that name, when it knows it (as DEL). A file there that is not that version is a
     # Windows save the Mac has not seen: it is kept as "<stem> (Windows copy)<ext>" before the Mac
-    # file takes the name, and the next listing takes it to the Mac.
+    # file takes the name, and the next listing takes it to the Mac. One that holds what $new does is not.
     if ($seen.Count -lt 2 -or -not [System.IO.File]::Exists($io)) { return }
     $file = New-Object System.IO.FileInfo($io)
     if ($file.Length -eq [int64]$seen[0] -and $file.LastWriteTimeUtc.ToString('o') -ceq $seen[1]) { return }
+    if ($file.Length -eq (New-Object System.IO.FileInfo($new)).Length) {
+        $sums = foreach ($one in $io, $new) {
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $read = [System.IO.File]::Open($one, 'Open', 'Read', 'ReadWrite, Delete')
+            try { [System.BitConverter]::ToString($sha.ComputeHash($read)) } finally { $read.Close(); $sha.Dispose() }
+        }
+        if ($sums[0] -ceq $sums[1]) { return }
+    }
     $stem = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($io), [System.IO.Path]::GetFileNameWithoutExtension($io))
     $n = 1
     do {
@@ -3954,7 +3962,7 @@ while ($true) {
                             $stage.Stream.Write($data, 0, $data.Length)
                             $stage.Stream.Close()
                             if ($parts.Length -ge 3) { Set-PutTime $stage.Temp $parts[2] }
-                            Save-WindowsCopy $io $parts[3..4]
+                            Save-WindowsCopy $io $parts[3..4] $stage.Temp
                             Move-Replace $stage.Temp $io
                         } finally {
                             $stage.Stream.Close()
@@ -4048,7 +4056,7 @@ while ($true) {
                             Write-Line $h 'ERR PUTEND short' 'ERR'
                         } else {
                             Set-PutTime $script:BvPutTemp $time
-                            Save-WindowsCopy (Get-IoPath $path) $script:BvPutSeen
+                            Save-WindowsCopy (Get-IoPath $path) $script:BvPutSeen $script:BvPutTemp
                             Move-Replace $script:BvPutTemp (Get-IoPath $path)
                             Write-Line $h ('PUTOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($path)) + ' ' + $written) 'PUTOK'
                         }
@@ -4068,8 +4076,6 @@ while ($true) {
                         $path = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($parts[0]))
                         $total = [int64]$parts[1]
                         $io = Get-IoPath $path
-                        $dir = [System.IO.Path]::GetDirectoryName($io)
-                        if ($dir) { [void][System.IO.Directory]::CreateDirectory($dir) }
                         $free = [int64]::MaxValue
                         try { $free = (New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($path)))).AvailableFreeSpace } catch { }
                         if ($free -lt $total + 2GB) { throw 'disk-full' }
@@ -4119,7 +4125,7 @@ while ($true) {
                         $put.Stream.Flush($true)
                         $put.Stream.Close()
                         Set-PutTime $put.Temp $put.Time
-                        Save-WindowsCopy $put.Io $put.Seen
+                        Save-WindowsCopy $put.Io $put.Seen $put.Temp
                         Move-Replace $put.Temp $put.Io
                         $script:BvLPut = $null
                         Write-Line $h ('PUTOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($put.Path)) + ' ' + $put.Written) 'PUTOK'

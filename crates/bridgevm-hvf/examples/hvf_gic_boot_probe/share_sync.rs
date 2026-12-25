@@ -105,7 +105,8 @@ pub struct ShareSync {
     guest_file_entries_scratch: HashMap<String, GuestFileStat>,
     host_files_scratch: HashMap<String, HostFileStat>,
     put_rejected: HashMap<String, share_put_outcome::RefusedPut>,
-    /// Names absent from Windows at their first PUT. A retry may see them listed.
+    /// Names whose PUT may replace no Windows file: absent from Windows at their first PUT (a retry
+    /// may see them listed), or listed first with a version the Mac never had (share_synced.rs).
     new_puts: HashSet<String>,
     host_unseen: HashSet<String>,
     /// Directory rows with size 1: the guest listed but did not enter a reparse point.
@@ -114,6 +115,8 @@ pub struct ShareSync {
     refused_names_seen: (usize, u64),
     fetched_over_cap: HashMap<String, String>,
     refused_writes: share_write_failures::RefusedWrites,
+    /// The Windows folder was missing: the next listing may be of another one.
+    guest_root_lost: bool,
     /// This session has had a guest listing reply, even a refused one (share_adopt.rs).
     listed: bool,
     /// Guest listings applied this session; only the first one is adopted from.
@@ -172,6 +175,11 @@ impl ShareSync {
     pub fn set_previous_unclean(&mut self, unclean: bool) { self.previous_unclean = unclean; }
     pub fn recovery_copy(&self, name: &str) -> bool { self.recovery_copies.contains_key(name) }
     pub fn recovery_pending(&self) -> bool { !self.recovery_puts.is_empty() }
+
+    pub fn note_guest_root_lost(&mut self) {
+        self.guest_root_lost = true;
+        self.pass_changed = true;
+    }
 
     /// The size and time the last guest listing gave `name`.
     pub fn listed_file(&self, name: &str) -> Option<(u64, &str)> {
@@ -292,6 +300,12 @@ impl ShareSync {
         }
         self.retain_guest_skips();
 
+        // The folder that came back need not be the one that went: files it lacks were not deleted in
+        // Windows. They are unknown again, and the next scan sends the Mac's.
+        if std::mem::take(&mut self.guest_root_lost) {
+            let present = &self.present_scratch;
+            self.records.retain(|name, _| present.contains(name));
+        }
         let mut flagged = false;
         for (name, record) in &self.records {
             flagged |= record.flagged();

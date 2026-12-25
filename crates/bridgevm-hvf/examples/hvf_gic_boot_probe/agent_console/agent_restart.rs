@@ -29,6 +29,10 @@ impl AgentConsoleHarness {
             // never taken for a guest edit.
             Some((put @ ServiceReq::SharePut { .. }, _)) => {
                 self.queue.push_front(rewind_share_put_for_retransmit(put));
+                // First a listing, which tells the new agent the shared folder: a PUT makes any
+                // other missing folder, and the shared one may have been renamed meanwhile.
+                self.queue.retain(|req| !matches!(req, ServiceReq::ShareLs));
+                self.queue.push_front(ServiceReq::ShareLs);
             }
             // Like a text push: re-learn the guest, resend from the first PUTBEG
             // unless a newer copy waits.

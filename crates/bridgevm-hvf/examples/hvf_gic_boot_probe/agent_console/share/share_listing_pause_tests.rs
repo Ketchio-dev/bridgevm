@@ -223,3 +223,24 @@ fn a_windows_folder_that_went_away_holds_the_share_instead_of_emptying_the_mac_f
     assert_eq!(rig.guest.content("a.txt"), Some(&b"mac edit"[..]));
     assert_eq!(rig.host("b.txt").as_deref(), Some(&b"two"[..]));
 }
+
+#[test]
+fn a_new_folder_in_place_of_the_missing_one_does_not_empty_the_mac_folder() {
+    // Renamed in Explorer, sync paused, then a new folder of that name made: its listing named
+    // none of the files, and all of them were deleted on the Mac.
+    let mut rig = Rig::synced("folder-replaced", "a.txt", b"one");
+    rig.guest.files.clear();
+    rig.guest.root_missing = true;
+    rig.run(4);
+    rig.guest.root_missing = false;
+    rig.guest.write("new.txt", b"made in Windows");
+    rig.run(16);
+    assert_eq!(rig.host("a.txt").as_deref(), Some(&b"one"[..]), "deleted on the Mac");
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"one"[..]), "the new folder gets the Mac's files");
+    assert_eq!(rig.host("new.txt").as_deref(), Some(&b"made in Windows"[..]));
+    // From then on a deletion in Windows is one again.
+    let i = rig.guest.find("a.txt").unwrap();
+    rig.guest.files.remove(i);
+    rig.run(8);
+    assert_eq!(rig.host("a.txt"), None);
+}

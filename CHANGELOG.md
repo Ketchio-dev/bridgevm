@@ -123,6 +123,14 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Shared folders no longer lose files in these cases:
+  - With **Discard changes at shutdown** on, a file that changed several times came back
+    on the Mac in its old version at the next start.
+  - Renaming the shared folder in Windows and then making a new one with that name, or saving a
+    file over 8 MB on the Mac just then, deleted the other files on the Mac. The new
+    folder now gets the Mac's files. Needs the Guest Tools of this version.
+  - A file changed on both sides while Windows was off kept only the Mac's version. The
+    Windows version now stays next to it as "<name> (Windows copy)".
 - Korean text copied on the Mac from a Finder name or a PDF no longer pastes
   in Windows as separate letters (ㅎㅏㄴ).
 - One folder that Windows can't open, or that a program deletes while the
