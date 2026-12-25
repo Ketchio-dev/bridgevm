@@ -85,7 +85,7 @@ final class HvfVMSettingsSheetLayoutTests: XCTestCase {
 
         // Both nil and false show the switch as off. The nearby text distinguishes
         // unmanaged scaling from an explicit request for 100% on every window resize.
-        for (value, phrase) in [(nil, "keeps its own scaling"), (true, "native pixels"), (false, "requests 100% scaling")] as [(Bool?, String)] {
+        for (value, phrase) in [(nil, "sharper text"), (true, "200% scaling"), (false, "100% scaling")] as [(Bool?, String)] {
             session.config.retinaResolution = value
             await FirstRunOptionalRecoveryFixture.settle(host)
             let display = try XCTUnwrap(Self.group(containing: "bridgevm.runtime.retina-resolution", in: host))
