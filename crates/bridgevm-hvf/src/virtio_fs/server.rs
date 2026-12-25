@@ -4,8 +4,10 @@
 //! Linux's root writes every request. A node is a path below the folder, built
 //! only from names Linux looked up one at a time, each a single component, and
 //! every use opens it from the folder's descriptor with no symbolic link
-//! allowed anywhere in it. So no request reaches outside, whatever the Mac or
-//! Linux changes meanwhile. Symbolic links are Linux's to follow, on its side.
+//! allowed anywhere in it. So no request reaches outside by name, whatever the
+//! Mac or Linux changes meanwhile. What is already open, the folder itself
+//! included, stays readable if the Mac moves it. Symbolic links are Linux's to
+//! follow, on its side.
 
 use crate::checkpoint::{StateReader, StateWriter};
 use std::collections::HashMap;
@@ -26,13 +28,16 @@ const MAX_READ: usize = MAX_PAGES as usize * 4096;
 const VALID_SECONDS: u64 = 1;
 /// Handles Linux may hold; the Mac limits this process's open files.
 const MAX_HANDLES: usize = 1024;
-/// What the names Linux knows may take, and the listings it has open. Linux's
-/// root could otherwise fill the Mac's memory: `a` and `A` are one file here.
-const MAX_NAME_BYTES: usize = 128 * 1024 * 1024;
+/// What the names Linux knows may take: some two million files. Linux's root
+/// could otherwise fill the Mac's memory: `a` and `A` are one file here.
+const MAX_NAME_BYTES: usize = 512 * 1024 * 1024;
+/// What the listings Linux has open may take.
+const MAX_LIST_BYTES: usize = 128 * 1024 * 1024;
 /// A name's own memory beside its bytes, roughly.
 const NAME_COST: usize = 128;
 
 const FUSE_ASYNC_READ: u32 = 1 << 0;
+const FUSE_AUTO_INVAL_DATA: u32 = 1 << 12;
 const FUSE_PARALLEL_DIROPS: u32 = 1 << 18;
 const FUSE_MAX_PAGES: u32 = 1 << 22;
 
@@ -44,18 +49,23 @@ const LINUX_ESTALE: i32 = 116;
 
 type Reply = Result<Vec<u8>, i32>;
 
+/// Device and inode: another file at the same path is another file.
+type Identity = (i32, u64);
+
 #[derive(Debug)]
 struct Node {
     path: CString,
+    file: Identity,
     lookups: u64,
 }
 
 #[derive(Debug)]
 enum Handle {
-    /// `None`: gone when the VM continued after a suspend.
-    File(CString, Option<File>),
-    /// The listing as it was when Linux opened the folder.
-    Folder(CString, Vec<Entry>),
+    /// Of a node. `None`: gone when the VM continued after a suspend.
+    File(u64, Option<File>),
+    /// The listing as it was when Linux opened the folder. `None` after a
+    /// suspend: a new one could miss or repeat what Linux has not read yet.
+    Folder(Option<Vec<Entry>>),
 }
 
 #[derive(Debug)]
@@ -71,6 +81,8 @@ pub(super) struct FolderServer {
     /// `None` while the folder is missing (an unplugged drive): Linux sees an
     /// empty one until it is there.
     root: Option<OwnedFd>,
+    /// What the app was told last.
+    ready: Option<bool>,
     nodes: HashMap<u64, Node>,
     ids: HashMap<CString, u64>,
     name_bytes: usize,
@@ -84,6 +96,7 @@ impl FolderServer {
         let mut server = Self {
             folder,
             root: None,
+            ready: None,
             nodes: HashMap::new(),
             ids: HashMap::new(),
             name_bytes: 0,
@@ -92,22 +105,20 @@ impl FolderServer {
             next: ROOT + 1,
         };
         server.reset();
-        if !server.find_root() {
-            println!("BVAGENT SHARE root-state blocked");
-        }
         server
     }
 
-    fn find_root(&mut self) -> bool {
-        if self.root.is_none() {
-            let folder = File::open(&self.folder).ok();
-            let folder = folder.filter(|file| file.metadata().is_ok_and(|file| file.is_dir()));
-            self.root = folder.map(OwnedFd::from);
-            if self.root.is_some() {
-                println!("BVAGENT SHARE root-state ready");
-            }
+    /// Open what is at the folder's path now: a drive may have come or gone, or
+    /// the folder been made again.
+    fn open_root(&mut self) {
+        let folder = File::open(&self.folder).ok();
+        let folder = folder.filter(|file| file.metadata().is_ok_and(|file| file.is_dir()));
+        self.root = folder.map(OwnedFd::from);
+        let ready = self.root.is_some();
+        if self.ready.replace(ready) != Some(ready) {
+            let state = if ready { "ready" } else { "blocked" };
+            println!("BVAGENT SHARE root-state {state}");
         }
-        self.root.is_some()
     }
 
     /// Linux starts again, with no nodes or handles.
@@ -118,7 +129,12 @@ impl FolderServer {
         self.nodes.clear();
         self.name_bytes = 0;
         let path = CString::from(c".");
-        self.nodes.insert(ROOT, Node { path, lookups: 1 });
+        let root = Node {
+            path,
+            file: (0, 0),
+            lookups: 1,
+        };
+        self.nodes.insert(ROOT, root);
     }
 
     /// The whole reply, or `None` where Linux expects none. `room` is what
@@ -155,7 +171,19 @@ impl FolderServer {
     }
 
     fn reply(&mut self, opcode: u32, node: u64, args: &[u8], room: usize) -> Reply {
-        self.find_root();
+        // INIT and DESTROY start over, and do not wait for the folder: the
+        // firmware sends them too, and would not start Linux meanwhile.
+        if matches!(opcode, 26 | 38) {
+            self.reset();
+            return if opcode == 26 {
+                init(args)
+            } else {
+                Ok(Vec::new())
+            };
+        }
+        if self.root.is_none() || node == ROOT && matches!(opcode, 3 | 27) {
+            self.open_root();
+        }
         match opcode {
             1 => self.lookup(node, args),
             3 => {
@@ -169,13 +197,12 @@ impl FolderServer {
             17 => self.space(),
             18 | 29 => {
                 let closed = self.handles.remove(&u64_at(args, 0).ok_or(libc::EINVAL)?);
-                if let Some(Handle::Folder(_, entries)) = closed {
+                if let Some(Handle::Folder(Some(entries))) = closed {
                     self.list_bytes -= listing_cost(&entries);
                 }
                 Ok(Vec::new())
             }
             25 => Ok(Vec::new()),
-            26 => init(args),
             27 => self.open_folder(node),
             28 => self.list(args, room),
             // SETATTR, SYMLINK, MKNOD, MKDIR, UNLINK, RMDIR, RENAME, LINK,
@@ -207,7 +234,19 @@ impl FolderServer {
             empty.st_nlink = 2;
             return Ok(empty);
         }
-        self.stat_path(self.path(node)?)
+        let known = self.nodes.get(&node).ok_or(libc::ENOENT)?;
+        let found = self.stat_path(&known.path);
+        if found.is_ok_and(|stat| node == ROOT || identity(&stat) == known.file) {
+            return found;
+        }
+        // Replaced or deleted on the Mac: while Linux has it open it lives on.
+        let open = self.handles.values().find_map(|handle| match handle {
+            Handle::File(id, Some(file)) if *id == node => Some(file),
+            _ => None,
+        });
+        open.map_or(Err(found.err().unwrap_or(LINUX_ESTALE)), |file| {
+            stat_open(file.as_raw_fd())
+        })
     }
 
     fn stat_path(&self, path: &CStr) -> Result<libc::stat, i32> {
@@ -267,6 +306,17 @@ impl FolderServer {
         }
     }
 
+    /// Open the file or folder Linux knows as `node`, not another one that is at
+    /// its path now.
+    fn open_node(&self, node: u64, flags: i32) -> Result<OwnedFd, i32> {
+        let known = self.nodes.get(&node).ok_or(libc::ENOENT)?;
+        let opened = self.open_path(&known.path, flags)?;
+        if node != ROOT && identity(&stat_open(opened.as_raw_fd())?) != known.file {
+            return Err(LINUX_ESTALE);
+        }
+        Ok(opened)
+    }
+
     fn lookup(&mut self, parent: u64, args: &[u8]) -> Reply {
         let name = CStr::from_bytes_until_nul(args).map_err(|_| libc::EINVAL)?;
         let name = name.to_bytes();
@@ -280,13 +330,15 @@ impl FolderServer {
         path.extend_from_slice(name);
         let path = CString::new(path).map_err(|_| libc::EINVAL)?;
         let stat = self.stat_path(&path)?;
-        let id = match self.ids.get(&path) {
-            Some(id) => *id,
+        let file = identity(&stat);
+        let known = self.ids.get(&path).copied();
+        let id = match known.filter(|id| self.nodes[id].file == file) {
+            Some(id) => id,
             None => {
                 if self.name_bytes >= MAX_NAME_BYTES {
                     return Err(libc::ENOMEM);
                 }
-                self.add_node(self.next, path, 0);
+                self.add_node(self.next, path, file, 0);
                 self.next += 1;
                 self.next - 1
             }
@@ -299,10 +351,17 @@ impl FolderServer {
         Ok(out)
     }
 
-    fn add_node(&mut self, id: u64, path: CString, lookups: u64) {
+    fn add_node(&mut self, id: u64, path: CString, file: Identity, lookups: u64) {
         self.name_bytes += name_cost(&path);
-        self.ids.insert(path.clone(), id);
-        self.nodes.insert(id, Node { path, lookups });
+        // The path is the newest node's.
+        let newest = self.ids.entry(path.clone()).or_insert(id);
+        *newest = id.max(*newest);
+        let node = Node {
+            path,
+            file,
+            lookups,
+        };
+        self.nodes.insert(id, node);
     }
 
     fn forget(&mut self, id: u64, lookups: u64) {
@@ -313,7 +372,9 @@ impl FolderServer {
             node.lookups = node.lookups.saturating_sub(lookups);
             if node.lookups == 0 {
                 self.name_bytes -= name_cost(&node.path);
-                self.ids.remove(&node.path);
+                if self.ids.get(&node.path) == Some(&id) {
+                    self.ids.remove(&node.path);
+                }
                 self.nodes.remove(&id);
             }
         }
@@ -350,13 +411,12 @@ impl FolderServer {
         if u32_at(args, 0).ok_or(libc::EINVAL)? & 3 != 0 {
             return Err(libc::EROFS);
         }
-        let path = self.path(node)?.to_owned();
-        let file = self.open_regular(&path)?;
-        self.keep(Handle::File(path, Some(file)))
+        let file = self.open_regular(node)?;
+        self.keep(Handle::File(node, Some(file)))
     }
 
-    fn open_regular(&self, path: &CStr) -> Result<File, i32> {
-        let file = File::from(self.open_path(path, 0)?);
+    fn open_regular(&self, node: u64) -> Result<File, i32> {
+        let file = File::from(self.open_node(node, 0)?);
         if !file.metadata().map_err(|error| linux(&error))?.is_file() {
             return Err(libc::EINVAL);
         }
@@ -388,20 +448,19 @@ impl FolderServer {
     }
 
     fn open_folder(&mut self, node: u64) -> Reply {
-        let path = self.path(node)?.to_owned();
-        let entries = self.entries(&path)?;
+        let entries = self.entries(node)?;
         let cost = listing_cost(&entries);
-        let kept = self.keep(Handle::Folder(path, entries))?;
+        let kept = self.keep(Handle::Folder(Some(entries)))?;
         self.list_bytes += cost;
         Ok(kept)
     }
 
-    fn entries(&self, path: &CStr) -> Result<Vec<Entry>, i32> {
-        if self.root.is_none() && path == c"." {
+    fn entries(&self, node: u64) -> Result<Vec<Entry>, i32> {
+        if self.root.is_none() && node == ROOT {
             return Ok(Vec::new());
         }
-        let room = MAX_NAME_BYTES.saturating_sub(self.list_bytes);
-        entries(self.open_path(path, libc::O_DIRECTORY)?, room)
+        let room = MAX_LIST_BYTES.saturating_sub(self.list_bytes);
+        entries(self.open_node(node, libc::O_DIRECTORY)?, room)
     }
 
     /// For a suspend, with no request under way.
@@ -409,50 +468,56 @@ impl FolderServer {
         let mut out = StateWriter::new();
         out.write_u32(1);
         out.write_u64(self.next);
+        out.write_u32(self.device() as u32);
         out.write_u32(self.nodes.len() as u32);
         for (id, node) in &self.nodes {
             out.write_u64(*id);
             out.write_u64(node.lookups);
+            out.write_u32(node.file.0 as u32);
+            out.write_u64(node.file.1);
             out.write_blob(node.path.to_bytes());
         }
         out.write_u32(self.handles.len() as u32);
         for (id, handle) in &self.handles {
-            let (folder, path) = match handle {
-                Handle::File(path, _) => (false, path),
-                Handle::Folder(path, _) => (true, path),
-            };
             out.write_u64(*id);
-            out.write_bool(folder);
-            out.write_blob(path.to_bytes());
+            out.write_u64(match handle {
+                Handle::File(node, _) => *node,
+                Handle::Folder(_) => 0,
+            });
         }
         out.into_inner()
     }
 
-    /// Open again what Linux had open. The Mac may have changed any of it, so
-    /// each path is opened as carefully as the first time.
+    /// The number macOS gives the folder's drive until it is unplugged or the
+    /// Mac restarts.
+    fn device(&self) -> i32 {
+        let root = self.root().and_then(stat_open);
+        root.map_or(0, |root| root.st_dev)
+    }
+
+    /// Open again the files Linux had open. The Mac may have changed any of
+    /// them, so each is opened as carefully as the first time.
     pub fn restore(&mut self, state: &[u8]) {
         let mut input = StateReader::new(state);
         assert_eq!(input.read_u32(), 1, "unsupported shared folder snapshot");
-        let path = |bytes: Vec<u8>| CString::new(bytes).expect("a path in a snapshot");
+        self.open_root();
         self.reset();
         self.nodes.clear();
         self.next = input.read_u64();
+        let (before, now) = (input.read_u32() as i32, self.device());
         for _ in 0..input.read_u32() {
             let (id, lookups) = (input.read_u64(), input.read_u64());
-            self.add_node(id, path(input.read_blob()), lookups);
+            let (device, inode) = (input.read_u32() as i32, input.read_u64());
+            let device = if device == before { now } else { device };
+            let path = CString::new(input.read_blob()).expect("a path in a snapshot");
+            self.add_node(id, path, (device, inode), lookups);
         }
         for _ in 0..input.read_u32() {
-            let (id, folder) = (input.read_u64(), input.read_bool());
-            let path = path(input.read_blob());
-            let handle = if folder {
-                let entries = self.entries(&path).unwrap_or_default();
-                self.list_bytes += listing_cost(&entries);
-                Handle::Folder(path, entries)
-            } else {
-                let file = self.open_regular(&path).ok();
-                Handle::File(path, file)
+            let handle = match (input.read_u64(), input.read_u64()) {
+                (id, 0) => (id, Handle::Folder(None)),
+                (id, node) => (id, Handle::File(node, self.open_regular(node).ok())),
             };
-            self.handles.insert(id, handle);
+            self.handles.insert(handle.0, handle.1);
         }
         input.finish();
     }
@@ -463,9 +528,10 @@ impl FolderServer {
         else {
             return Err(libc::EINVAL);
         };
-        let Some(Handle::Folder(_, entries)) = self.handles.get(&handle) else {
+        let Some(Handle::Folder(entries)) = self.handles.get(&handle) else {
             return Err(libc::EBADF);
         };
+        let entries = entries.as_ref().ok_or(LINUX_ESTALE)?;
         let room = room.min(size as usize);
         let mut out = Vec::new();
         for (index, entry) in entries
@@ -523,7 +589,8 @@ fn init(args: &[u8]) -> Reply {
     if major != 7 {
         return Err(libc::EPROTO);
     }
-    let flags = offered & (FUSE_ASYNC_READ | FUSE_PARALLEL_DIROPS | FUSE_MAX_PAGES);
+    let flags =
+        offered & (FUSE_ASYNC_READ | FUSE_AUTO_INVAL_DATA | FUSE_PARALLEL_DIROPS | FUSE_MAX_PAGES);
     let mut out = Vec::new();
     // max_write is never used, but Linux wants at least a page.
     for word in [
@@ -582,6 +649,19 @@ fn attributes(stat: &libc::stat, out: &mut Vec<u8>) {
     }
 }
 
+fn identity(stat: &libc::stat) -> Identity {
+    (stat.st_dev, stat.st_ino)
+}
+
+fn stat_open(fd: i32) -> Result<libc::stat, i32> {
+    // SAFETY: a plain C struct, filled by the call.
+    unsafe {
+        let mut stat = std::mem::zeroed();
+        check(libc::fstat(fd, &mut stat))?;
+        Ok(stat)
+    }
+}
+
 fn name_cost(path: &CStr) -> usize {
     2 * path.count_bytes() + NAME_COST
 }
@@ -604,26 +684,38 @@ fn entries(folder: OwnedFd, mut room: usize) -> Result<Vec<Entry>, i32> {
         if dir.is_null() {
             return Err(linux(&io::Error::last_os_error()));
         }
-        while let Some(entry) = libc::readdir(dir).as_ref() {
-            // Numbered alike in Linux. The rest (FIFOs, sockets, devices) are
-            // not shared.
-            if matches!(entry.d_type, libc::DT_REG | libc::DT_DIR | libc::DT_LNK) {
-                let name = CStr::from_ptr(entry.d_name.as_ptr()).to_bytes().to_vec();
-                let Some(left) = room.checked_sub(name.len() + NAME_COST) else {
-                    libc::closedir(dir);
-                    return Err(libc::ENOMEM);
+        let result = loop {
+            // NULL is the end, or an error: a drive pulled out meanwhile.
+            *libc::__error() = 0;
+            let Some(entry) = libc::readdir(dir).as_ref() else {
+                break match *libc::__error() {
+                    0 => Ok(entries),
+                    _ => Err(linux(&io::Error::last_os_error())),
                 };
-                room = left;
-                entries.push(Entry {
-                    name,
-                    inode: entry.d_ino,
-                    kind: entry.d_type.into(),
-                });
+            };
+            let name = CStr::from_ptr(entry.d_name.as_ptr()).to_bytes();
+            // Numbered alike in Linux; some drives leave it unknown. The rest
+            // (FIFOs, sockets, devices) are not shared.
+            let shared = matches!(
+                entry.d_type,
+                libc::DT_REG | libc::DT_DIR | libc::DT_LNK | libc::DT_UNKNOWN
+            );
+            if !shared || name == b"." || name == b".." {
+                continue;
             }
-        }
+            let Some(left) = room.checked_sub(name.len() + NAME_COST) else {
+                break Err(libc::ENOMEM);
+            };
+            room = left;
+            entries.push(Entry {
+                name: name.to_vec(),
+                inode: entry.d_ino,
+                kind: entry.d_type.into(),
+            });
+        };
         libc::closedir(dir);
+        result
     }
-    Ok(entries)
 }
 
 fn check(result: i32) -> Result<i32, i32> {

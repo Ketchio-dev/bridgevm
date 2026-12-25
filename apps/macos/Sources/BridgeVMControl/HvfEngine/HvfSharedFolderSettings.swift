@@ -13,8 +13,9 @@ struct HvfSharedFolderSettings: View {
     private enum Field { case host, guest }
 
     private var linux: Bool { session.isLinuxGuest }
-    /// In Linux the folder is a device of the machine a suspended VM continues on.
-    var isDisabled: Bool { !session.canChange(linux ? .machine : .saved) }
+    /// Also while suspended: Linux continues only with sharing as it was, which a restored snapshot can
+    /// need turned on or off again.
+    var isDisabled: Bool { !session.canChange(.saved) }
     /// The visible pair, or nil while either half is still empty.
     var draft: HvfSharedFolderSelection? {
         hostDir.isEmpty || guestDir.isEmpty ? nil : HvfSharedFolderSelection(hostPath: hostDir, guestPath: guestDir)

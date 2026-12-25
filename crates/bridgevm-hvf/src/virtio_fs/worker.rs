@@ -30,7 +30,7 @@ pub(super) type Answered = (Request, Option<Vec<u8>>);
 enum Job {
     Answer(Request, usize),
     Save(Sender<Vec<u8>>),
-    Restore(Vec<u8>, u64),
+    Restore(Vec<u8>),
 }
 
 /// Dropping it lets the thread end; one that waits for a file ends after that.
@@ -72,8 +72,8 @@ impl Worker {
             .map_err(|_| io::Error::other("the shared folder does not answer"))
     }
 
-    pub(super) fn restore(&self, state: Vec<u8>, resets: u64) {
-        self.send(Job::Restore(state, resets));
+    pub(super) fn restore(&self, state: Vec<u8>) {
+        self.send(Job::Restore(state));
     }
 }
 
@@ -82,13 +82,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn run(mut server: FolderServer, jobs: &Receiver<Job>, answers: &Mutex<Vec<Answered>>) {
-    let mut resets = 0;
     while let Ok(job) = jobs.recv() {
         match job {
             Job::Answer(mut request, room) => {
-                if std::mem::replace(&mut resets, request.resets) != request.resets {
-                    server.reset();
-                }
                 let reply = server.answer(&request.bytes, room);
                 request.bytes = Vec::new();
                 lock(answers).push((request, reply));
@@ -99,10 +95,7 @@ fn run(mut server: FolderServer, jobs: &Receiver<Job>, answers: &Mutex<Vec<Answe
             Job::Save(reply) => {
                 let _ = reply.send(server.save());
             }
-            Job::Restore(state, at) => {
-                server.restore(&state);
-                resets = at;
-            }
+            Job::Restore(state) => server.restore(&state),
         }
     }
 }

@@ -61,6 +61,8 @@ struct Device {
 pub struct VirtioPciFs {
     device: Device,
     msix: MsixTable,
+    /// The thread's part of a snapshot, from [`Self::finish_requests`].
+    folder_state: Vec<u8>,
 }
 
 impl VirtioPciFs {
@@ -74,6 +76,7 @@ impl VirtioPciFs {
                 left: false,
             },
             msix: MsixTable::new(VIRTIO_FS_MSIX_VECTOR_COUNT),
+            folder_state: Vec::new(),
         }
     }
 
@@ -91,7 +94,7 @@ impl VirtioPciFs {
         self.device.finish(mem)
     }
 
-    /// Before a suspend: answer what is under way.
+    /// Before a suspend: answer what is under way, and note what is open.
     pub fn finish_requests(&mut self, mem: &mut dyn GuestMemoryMut) -> io::Result<()> {
         let until = Instant::now() + SUSPEND_WAIT;
         // Without taking more, whatever waits in the queue.
@@ -102,6 +105,7 @@ impl VirtioPciFs {
             self.device.give_answers(mem);
             std::thread::sleep(Duration::from_millis(1));
         }
+        self.folder_state = self.device.worker.save(SUSPEND_WAIT)?;
         Ok(())
     }
 
@@ -148,8 +152,8 @@ impl VirtioPciDevice<(), QUEUE_COUNT> for Device {
 
     fn reset_device(&mut self) {
         self.pci.reset();
-        // The thread starts over with the next request, and what it still
-        // answers before that is dropped.
+        // What the thread still answers is dropped, and the next driver's INIT
+        // starts it over.
         self.resets += 1;
     }
 

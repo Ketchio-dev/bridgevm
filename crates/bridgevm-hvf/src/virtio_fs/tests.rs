@@ -70,7 +70,8 @@ fn linux_lists_and_reads_the_folder_and_writes_nothing() {
 
     let handle = first(&linux.ask(27, sub, &[0; 8]).unwrap());
     let list = linux.ask(28, sub, &at(handle, 0)).unwrap();
-    assert!(list.windows(5).any(|name| name == b"hello"));
+    assert_eq!(list.len(), 32, "hello, without . and ..");
+    assert_eq!(&list[24..29], b"hello");
     assert!(linux.ask(28, sub, &at(handle, 3)).unwrap().is_empty());
 
     assert_eq!(linux.ask(14, file, &1u64.to_le_bytes()), Err(libc::EROFS));
@@ -165,16 +166,22 @@ fn what_linux_had_open_is_open_again_after_a_suspend() {
     let open = |linux: &mut Linux, opcode, node| first(&linux.ask(opcode, node, &[0; 8]).unwrap());
     let (hello, lost) = (open(&mut linux, 14, file), open(&mut linux, 14, gone));
     let list = open(&mut linux, 27, sub);
+    std::fs::write(shared.join("saved"), "before").unwrap();
+    let old = linux.look(1, "saved").unwrap();
+    let half_read = open(&mut linux, 14, old);
 
     let saved = linux.server.save();
     std::fs::remove_file(shared.join("gone")).unwrap();
     symlink("../secret", shared.join("gone")).unwrap();
+    replace(&shared.join("saved"), "after");
     linux.server = FolderServer::new(shared);
     linux.server.restore(&saved);
 
     assert_eq!(linux.ask(15, file, &at(hello, 6)).unwrap(), b"from the Mac");
     assert_eq!(linux.ask(15, gone, &at(lost, 0)), Err(116));
-    assert!(!linux.ask(28, sub, &at(list, 0)).unwrap().is_empty());
+    assert_eq!(linux.ask(15, old, &at(half_read, 0)), Err(116));
+    // Not a listing with something missing, which a sync would delete.
+    assert_eq!(linux.ask(28, sub, &at(list, 0)), Err(116));
     assert_eq!(linux.look(sub, "hello").unwrap(), file);
     let new = open(&mut linux, 14, file);
     assert!(new > list, "a number Linux knows is not given twice");
@@ -193,4 +200,75 @@ fn a_missing_folder_is_empty_until_it_is_there() {
     std::fs::write(later.join("file"), "here").unwrap();
     let file = linux.look(1, "file").unwrap();
     assert_eq!(linux.read(file).unwrap(), b"here");
+}
+
+/// As an app on the Mac saves: a new file takes the old one's name.
+fn replace(file: &std::path::Path, text: &str) {
+    let new = file.with_extension("new");
+    std::fs::write(&new, text).unwrap();
+    std::fs::rename(new, file).unwrap();
+}
+
+#[test]
+fn a_file_replaced_on_the_mac_is_another_file_in_linux() {
+    let mut linux = Linux::new("replaced");
+    let file = linux.dir.join("shared/file");
+    std::fs::write(&file, "the old one").unwrap();
+    let old = linux.look(1, "file").unwrap();
+    let handle = first(&linux.ask(14, old, &[0; 8]).unwrap());
+    replace(&file, "new");
+
+    let new = linux.look(1, "file").unwrap();
+    assert_ne!(new, old);
+    assert_eq!(linux.read(new).unwrap(), b"new");
+    // A copy under way goes on to the old one's end.
+    let size = |reply: Vec<u8>| u64::from_le_bytes(reply[24..32].try_into().unwrap());
+    assert_eq!(size(linux.ask(3, old, &[0; 16]).unwrap()), 11);
+    assert_eq!(linux.ask(15, old, &at(handle, 4)).unwrap(), b"old one");
+    assert_eq!(linux.ask(14, old, &[0; 8]), Err(116));
+
+    linux.ask(18, old, &at(handle, 0)).unwrap();
+    assert_eq!(linux.ask(3, old, &[0; 16]), Err(116));
+    let mut forget = vec![0; 40];
+    forget[4] = 2;
+    forget[16..24].copy_from_slice(&old.to_le_bytes());
+    forget.extend_from_slice(&1u64.to_le_bytes());
+    assert!(linux.server.answer(&forget, 0).is_none());
+    assert_eq!(linux.look(1, "file").unwrap(), new);
+}
+
+/// As when a drive is unplugged and comes back.
+#[test]
+fn a_folder_made_again_at_its_path_is_the_one_shared() {
+    let mut linux = Linux::new("again");
+    let shared = linux.dir.join("shared");
+    linux.look(1, "sub").unwrap();
+    std::fs::rename(&shared, linux.dir.join("away")).unwrap();
+    linux.ask(3, 1, &[0; 16]).unwrap();
+    assert_eq!(linux.look(1, "sub"), Err(libc::ENOENT));
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(shared.join("new"), "back").unwrap();
+    linux.ask(3, 1, &[0; 16]).unwrap();
+    let new = linux.look(1, "new").unwrap();
+    assert_eq!(linux.read(new).unwrap(), b"back");
+}
+
+/// The firmware waits for INIT, so a drive that does not answer must not hold
+/// it up. Opening a FIFO waits like such a drive.
+#[test]
+fn linux_starts_while_the_folder_does_not_answer() {
+    let folder = Linux::new("stalled");
+    let fifo = std::ffi::CString::new(folder.dir.join("fifo").to_str().unwrap()).unwrap();
+    // SAFETY: a NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let path = folder.dir.join("fifo");
+    let (done, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut request = vec![0; 40 + 64];
+        request[4] = 26;
+        request[40] = 7;
+        done.send(FolderServer::new(path).answer(&request, 8192))
+    });
+    let reply = answered.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(reply.unwrap()[4..8], [0; 4]);
 }

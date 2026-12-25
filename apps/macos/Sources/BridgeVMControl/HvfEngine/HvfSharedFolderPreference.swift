@@ -123,7 +123,7 @@ extension HvfEngineSession {
             URL(fileURLWithPath: $0.hostPath).deletingLastPathComponent().standardizedFileURL.path
                 == VMConfig.sharedFoldersParent(home: home).standardizedFileURL.path
         } ?? false
-        return saveLibraryPreference("Shared folder", machine: isLinuxGuest, publish: publish) {
+        return saveLibraryPreference("Shared folder", publish: publish) {
             if $0.sharedFolderHostPath != selection?.hostPath { $0.createSharedFolderOnStart = ownFolder ? true : nil }
             $0.sharedFolderHostPath = selection?.hostPath
             $0.sharedFolderGuestPath = selection?.guestPath

@@ -37,6 +37,14 @@ final class HvfLinuxGuestTests: XCTestCase {
         let args = session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
                                                   agentAssetsDir: "/assets")
         XCTAssertEqual(args.firstIndex(of: "--agent-share-host").map { args[$0 + 1] }, root.path)
+
+        // A snapshot taken without sharing is restored: it continues only once sharing is off again.
+        try Data().write(to: HvfSuspend.stateURL(bundlePath: saved.bundlePath))
+        XCTAssertTrue(session.isSuspended)
+        XCTAssertFalse(HvfSharedFolderSettings(session: session, enabled: .constant(true), hostDir: .constant(""),
+                                               guestDir: .constant("")).isDisabled)
+        XCTAssertNil(session.saveSharedFolderPreference(nil))
+        XCTAssertNil(session.config.shareHostDir)
     }
 
     func testAnImportedLinuxDiskBecomesALibraryVMThatStartsWithoutTheWindowsParts() throws {

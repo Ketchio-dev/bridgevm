@@ -256,7 +256,8 @@ off **Share clipboard** in the VM's settings to stop it. Images and files are no
 To share a Mac folder, shut Linux down and turn on **Share a folder** in the VM's
 settings. From the next start a Linux with systemd 254 or later, such as current Fedora
 and Ubuntu, has it at `/media/Mac`. Linux can read and copy the files there but not
-change them, and links in the folder that lead out of it don't reach your Mac.
+change them, and links in the folder that lead out of it don't reach your Mac. A file
+that is open in Linux stays readable there if you move or delete it on the Mac.
 
 Linux has no Guest Tools, so there is no disc image, and there is no TPM. Text is typed as US keyboard keys, so keep the US layout in Linux.
 

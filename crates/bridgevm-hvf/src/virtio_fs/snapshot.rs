@@ -29,8 +29,7 @@ impl VirtioPciFs {
             out.write_u16(queue.last_avail_idx);
         }
         out.write_blob(&self.msix.snapshot_state());
-        // Nothing is under way, so the thread answers at once.
-        out.write_blob(&self.device.worker.save(SUSPEND_WAIT).unwrap_or_default());
+        out.write_blob(&self.folder_state);
         out.into_inner()
     }
 
@@ -61,8 +60,7 @@ impl VirtioPciFs {
             queue.last_avail_idx = input.read_u16();
         }
         self.msix.restore_state(&input.read_blob());
-        let folder = input.read_blob();
-        self.device.worker.restore(folder, self.device.resets);
+        self.device.worker.restore(input.read_blob());
         self.device.left = true;
         input.finish();
     }

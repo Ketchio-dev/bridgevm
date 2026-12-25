@@ -256,11 +256,13 @@ impl VirtPlatform {
 
     /// Before a suspend.
     pub fn finish_shared_folder(&mut self, mem: &mut dyn GuestMemoryMut) -> std::io::Result<()> {
-        if let Some(dev) = self.virtio_fs.as_mut() {
-            dev.finish_requests(mem)?;
-        }
+        let finished = match self.virtio_fs.as_mut() {
+            Some(dev) => dev.finish_requests(mem),
+            None => Ok(()),
+        };
+        // Also after a failure: the VM runs on with the answers it got.
         self.flush_virtio_fs_pending_msix();
-        Ok(())
+        finished
     }
 
     /// Give a Linux VM its wake button ([`crate::wake_gpio`]), before it boots.
