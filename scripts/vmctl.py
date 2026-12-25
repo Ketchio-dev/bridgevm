@@ -274,7 +274,10 @@ class Guest:
                 self.acted = False
                 raise ControlError(refusal[1])
             if self.linux and line.startswith(f"BVQGA failed {label[6:]}: ".encode()):
-                raise ControlError("Linux: " + line.decode("utf-8", "replace").partition(": ")[2].strip() + ". It was not retried.")
+                reason = line.decode("utf-8", "replace").partition(": ")[2].strip()
+                if reason == "not finished at the time limit":
+                    raise ControlError("The time is up, but the script may still be running in Linux. Check what it did before running it again.")
+                raise ControlError(f"Linux: {reason}. It was not retried.")
         code, output, size = int(line[len(header):]), [], 0
         while (line := self.next_line()).rstrip(b"\r") != end:
             size += len(line)
