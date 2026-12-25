@@ -1412,7 +1412,7 @@ function Invoke-BvDropAt([string]$Arg, [scriptblock]$Call = $null) {
 # held. A small program puts its window below the pointer as the drag's drop target, then ends it there without a drop, so
 # the files stay where they are. 'OK DRAGOUT <count> <b64(list)|->' as CLIPXF lists a copy, 0 when no files are
 # being dragged; 'ERR DRAGOUT <why>'. DRAGOUT <b64(path)> lists that file instead ("Open on Mac"). The program is compiled once and kept, named by its source.
-# It starts with the agent and stays, hidden: a start takes seconds in a busy Windows, longer than a drag.
+# It starts after the agent's first answers and stays, hidden: a start takes seconds in a busy Windows, longer than a drag.
 $script:BvDragOutProgram = @'
 // The drag under way in Windows, taken as its drop target. Its own program because the agent runs elevated, and
 // Windows gives no elevated window a drag from an ordinary app: the agent starts it with Explorer's token.
@@ -1456,9 +1456,9 @@ static class DragOut {
             timer.Tick += delegate { Step(); };
         }
         protected override bool ShowWithoutActivation { get { return true; } }
-        // WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE
+        // WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE without WS_EX_APPWINDOW: never listed as an app's window.
         protected override CreateParams CreateParams {
-            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000088; return p; }
+            get { CreateParams p = base.CreateParams; p.ExStyle = (p.ExStyle | 0x08000088) & ~0x40000; return p; }
         }
         protected override void WndProc(ref Message m) {
             if (m.Msg == 0x8000) Take((int)m.WParam); // WM_APP from the agent
@@ -1483,14 +1483,15 @@ static class DragOut {
         protected override void OnDragLeave(EventArgs e) { left = true; }
         void Step() {
             // Released over a target that takes nothing, the drag ends as if cancelled. A drag without files goes on.
-            if (files != null && !released) { released = true; Mouse(0, LeftUp); }
+            if (files != null && !left && !released) { released = true; Mouse(0, LeftUp); }
             // The drag loop asks its target again on a move. Moves are counted, not time: a busy Windows is slow at both.
             Mouse(tick++ % 2 == 0 ? 1 : -1, Moved);
-            if (!left && !(entered && files == null) && tick <= 45) return;
+            // Once released, the window stays until the drag has left it: moved away earlier, the drop lands in Windows.
+            if (!left && (released || (!(entered && files == null) && tick <= 45))) return;
             timer.Stop();
             SetWindowPos(Handle, new IntPtr(-1), -32000, -32000, Side, Side, 0x10);
-            // The dragged files' paths, one per line; an empty file when the drag has none.
-            File.WriteAllText(answer + ".new", files == null ? "" : string.Join("\n", files), new UTF8Encoding(false));
+            // The dragged files' paths, one per line; an empty file when it took none.
+            File.WriteAllText(answer + ".new", released ? string.Join("\n", files) : "", new UTF8Encoding(false));
             File.Move(answer + ".new", answer + request);
         }
     }
@@ -1542,21 +1543,25 @@ namespace BridgeVM {
             return GetGUIThreadInfo(0, ref info) && GetClassName(info.Capture, name, name.Capacity) > 0 && name.ToString() == "CLIPBRDWNDCLASS";
         }
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
-        static IntPtr Catcher() { return FindWindow(null, "BridgeVM drag out"); }
-        public static bool Ready() { return Catcher() != IntPtr.Zero; }
-        public static void Take(int request) { PostMessage(Catcher(), 0x8000, new IntPtr(request), IntPtr.Zero); }
-        public static void End() {
+        static Started catcher;
+        static IntPtr Window() {
+            IntPtr window = IntPtr.Zero;
             uint pid;
-            if (!Ready()) return;
-            GetWindowThreadProcessId(Catcher(), out pid);
-            IntPtr process = OpenProcess(0x1, false, pid);
-            TerminateProcess(process, 1);
-            CloseHandle(process);
+            do {
+                window = FindWindowEx(IntPtr.Zero, window, null, "BridgeVM drag out");
+                GetWindowThreadProcessId(window, out pid);
+            } while (window != IntPtr.Zero && pid != catcher.Pid);
+            return window;
         }
+        public static bool Alive() { return catcher.Process != IntPtr.Zero && WaitForSingleObject(catcher.Process, 0) != 0; }
+        public static bool Ready() { return Alive() && Window() != IntPtr.Zero; }
+        public static void Take(int request) { PostMessage(Window(), 0x8000, new IntPtr(request), IntPtr.Zero); }
+        public static void End() { TerminateProcess(catcher.Process, 1); }
+        public static bool Explorer() { return GetShellWindow() != IntPtr.Zero; }
 
-        // Runs `command` with Explorer's token and waits for it, or with 0 ms leaves it running; null, or what failed.
+        // Runs `command` with Explorer's token and waits for it, or with 0 ms keeps it as the catcher; null, or what failed.
         public static string Run(string command, uint ms) {
             uint pid;
             IntPtr token = IntPtr.Zero, copy = IntPtr.Zero;
@@ -1570,7 +1575,13 @@ namespace BridgeVM {
                 startup.Size = Marshal.SizeOf(typeof(Startup));
                 if (!CreateProcessWithTokenW(copy, 0, null, new StringBuilder(command), 0x08000000, IntPtr.Zero, null, ref startup, out started))
                     return "start " + Marshal.GetLastWin32Error();
-                if (ms == 0 || WaitForSingleObject(started.Process, ms) == 0) return null;
+                if (ms == 0) {
+                    if (catcher.Process != IntPtr.Zero) CloseHandle(catcher.Process);
+                    catcher = started;
+                    started.Process = IntPtr.Zero;
+                    return null;
+                }
+                if (WaitForSingleObject(started.Process, ms) == 0) return null;
                 TerminateProcess(started.Process, 1);
                 return "timeout";
             } finally {
@@ -1602,12 +1613,18 @@ function Get-BvProgram([string]$Name, [string]$Source, [string[]]$References) {
 }
 $script:BvDragOutAnswer = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'bvdragout-' + $PID + '-')
 $script:BvDragOutRequest = 0
+$script:BvDragCatcherStarted = $false
 function Start-BvDragCatcher {
     Initialize-BvLauncher
-    [BridgeVM.BvDragOut]::End()
+    if ([BridgeVM.BvDragOut]::Alive()) { return }
+    $script:BvDragCatcherStarted = $true
+    # One an earlier agent left.
+    $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    Get-Process -Name 'bvdragout-*' -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session } | Stop-Process -Force
     $program = Get-BvProgram 'bvdragout' $script:BvDragOutProgram @('System.Windows.Forms', 'System.Drawing')
     $failed = Start-BvProgram ('"' + $program + '" "' + $script:BvDragOutAnswer + '"') 0
     if ($failed) { throw $failed }
+    Log 'drag catcher started'
 }
 function Invoke-BvDragOut([string]$Arg = '') {
     $list = $null
@@ -1626,7 +1643,7 @@ function Invoke-BvDragOut([string]$Arg = '') {
             Start-Sleep -Milliseconds 25
         }
         $asked.Restart()
-        if (-not [BridgeVM.BvDragOut]::Ready()) { Start-BvDragCatcher }
+        Start-BvDragCatcher
         while (-not [BridgeVM.BvDragOut]::Ready() -and $asked.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 15 }
         $script:BvDragOutRequest++
         $list = $script:BvDragOutAnswer + $script:BvDragOutRequest
@@ -3488,6 +3505,8 @@ function Get-FilesPart([string[]]$files, [int]$max) {
         $path = [string]$entry[0]
         $io = Get-IoPath $path
         if ([System.IO.Directory]::Exists($io)) {
+            # Windows' hidden links to old folder names, such as My Music in Documents: listing one is denied.
+            if (([int][System.IO.File]::GetAttributes($io) -band 0x406) -eq 0x406) { continue }
             [void]$sb.Append('1|').Append($entry[1]).Append('|0|0|').Append($path).Append("`n")
             $children = @([System.IO.Directory]::GetFileSystemEntries($io))
             [System.Array]::Sort($children, [System.StringComparer]::OrdinalIgnoreCase)
@@ -3629,7 +3648,6 @@ while ($true) {
 $bvReady = Get-BvReady $PSScriptRoot $bvAgentId
 Write-Line $h $bvReady 'READY'
 Log 'READY sent'
-try { Start-BvDragCatcher; Log 'drag catcher started' } catch { Log ('drag catcher: ' + $_.Exception.Message) }
 Log-PortInfo $h 'after-ready'
 
 # Service loop: run forever. A single failure must not tear the port down, so
@@ -4366,6 +4384,11 @@ while ($true) {
                     } catch { Write-Line $h ('ERR DEL ' + $_.Exception.Message) 'ERR' }
                 }
                 default { Write-Line $h ("OUT 255 " + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes("unknown token: $tok"))) 'OUT' }
+            }
+            # Not before the first answer, nor with a request waiting: its start takes a moment.
+            if (-not $script:BvDragCatcherStarted -and $script:BvLines.Count -eq 0) {
+                Initialize-BvLauncher
+                if ([BridgeVM.BvDragOut]::Explorer()) { Start-BvDragCatcher }
             }
         }
     } catch {
