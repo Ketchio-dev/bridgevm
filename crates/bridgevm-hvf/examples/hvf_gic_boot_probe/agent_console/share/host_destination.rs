@@ -312,6 +312,10 @@ impl Destination {
             && snapshot::version(&before) == snapshot::version(&after))
     }
 
+    pub(super) fn stat(&self) -> Option<(u64, u128)> {
+        file_stat(&self.existing(libc::O_RDONLY).ok()??)
+    }
+
     /// Whether the destination is the plain file `mac` says (size and time, as the scan saw it)
     /// and holds exactly `bytes`, the same file before and after it is read.
     pub(super) fn same_content(&self, bytes: &[u8], mac: (u64, u128)) -> bool {
@@ -379,6 +383,18 @@ impl Destination {
         self.delete()
     }
 
+    /// Where the pinned parent is now, and the name in it.
+    fn path(&self) -> io::Result<std::path::PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut path = [0u8; libc::PATH_MAX as usize];
+        // SAFETY: a live descriptor and the PATH_MAX buffer F_GETPATH asks for.
+        if unsafe { libc::fcntl(self.parent.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let parent = CStr::from_bytes_until_nul(&path).map_err(io::Error::other)?;
+        Ok(Path::new(std::ffi::OsStr::from_bytes(parent.to_bytes())).join(std::ffi::OsStr::from_bytes(self.leaf.to_bytes())))
+    }
+
     pub(super) fn delete(&self) -> io::Result<()> {
         let mut meta = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: writable stat storage, live parent and NUL-terminated name.
@@ -388,6 +404,15 @@ impl Destination {
         // SAFETY: successful fstatat initialized the storage.
         if unsafe { meta.assume_init() }.st_mode & libc::S_IFMT != libc::S_IFREG {
             return Err(io::ErrorKind::InvalidInput.into());
+        }
+        // A deletion in Windows, or one BridgeVM took for that, can be undone in the Mac's Trash.
+        // Not of apps' temporary files: Office deletes its "~$" file each time a document closes.
+        let leaf = self.leaf.to_bytes();
+        if !leaf.starts_with(b"~$") && !leaf.to_ascii_lowercase().ends_with(b".tmp") {
+            match crate::agent_console::host_pasteboard::trash::move_to_trash(&self.path()?) {
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {} // a volume without one
+                done => return done,
+            }
         }
         // SAFETY: pinned parent, one validated name, and no recursive directory deletion.
         if unsafe { libc::unlinkat(self.parent.as_raw_fd(), self.leaf.as_ptr(), 0) } < 0 {

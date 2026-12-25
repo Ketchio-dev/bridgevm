@@ -824,14 +824,22 @@ function Get-PutError($err) {
     return $err.Exception.Message
 }
 
-function Save-WindowsCopy([string]$io, [string[]]$seen) {
+function Save-WindowsCopy([string]$io, [string[]]$seen, [string]$new) {
     # PUT, PUTBEG and LPUTBEG end with the size and listed time of the Windows file the host last
     # synced at that name, when it knows it (as DEL). A file there that is not that version is a
     # Windows save the Mac has not seen: it is kept as "<stem> (Windows copy)<ext>" before the Mac
-    # file takes the name, and the next listing takes it to the Mac.
+    # file takes the name, and the next listing takes it to the Mac. One that holds what $new does is not.
     if ($seen.Count -lt 2 -or -not [System.IO.File]::Exists($io)) { return }
     $file = New-Object System.IO.FileInfo($io)
     if ($file.Length -eq [int64]$seen[0] -and $file.LastWriteTimeUtc.ToString('o') -ceq $seen[1]) { return }
+    if ($file.Length -eq (New-Object System.IO.FileInfo($new)).Length) {
+        $sums = foreach ($one in $io, $new) {
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $read = [System.IO.File]::Open($one, 'Open', 'Read', 'ReadWrite, Delete')
+            try { [System.BitConverter]::ToString($sha.ComputeHash($read)) } finally { $read.Close(); $sha.Dispose() }
+        }
+        if ($sums[0] -ceq $sums[1]) { return }
+    }
     $stem = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($io), [System.IO.Path]::GetFileNameWithoutExtension($io))
     $n = 1
     do {
@@ -2607,9 +2615,11 @@ $script:BvShareWatchSource = @'
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
 namespace BridgeVM {
     public static class BvShareWatch {
         static FileSystemWatcher watcher;
@@ -2638,6 +2648,29 @@ namespace BridgeVM {
             watcher = next;
             root = path;
             return true;
+        }
+
+        public static void Forget() { broken = true; }
+
+        // BY_HANDLE_FILE_INFORMATION: its times are FILETIMEs, aligned to 4 bytes.
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        struct FileInformation {
+            public uint Attributes; public long Created, Accessed, Written;
+            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+
+        // The folder itself, whatever its name: volume serial and file ID.
+        public static string Id(string path) {
+            // No access asked for, all sharing, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS (a folder).
+            using (SafeFileHandle folder = CreateFile(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+                FileInformation information;
+                if (folder.IsInvalid || !GetFileInformationByHandle(folder, out information)) { return null; }
+                return information.Volume + ":" + information.IndexHigh + ":" + information.IndexLow;
+            }
         }
 
         static void Bump(object sender, FileSystemEventArgs e) { Interlocked.Increment(ref changes); }
@@ -2746,6 +2779,12 @@ function Pin-ShareQuickAccess([string]$root) {
 }
 # <<< share quick access
 
+# `<root><id>` of the shared folder there now, $null without one (contract tests off Windows: its creation time).
+function Get-ShareRootId([string]$root) {
+    if (-not [System.IO.Directory]::Exists($root)) { return $null }
+    if ($script:BvShareWatchReady -and [System.IO.Path]::DirectorySeparatorChar -eq '\') { return $root + [BridgeVM.BvShareWatch]::Id($root) }
+    return $root + [System.IO.Directory]::GetCreationTimeUtc($root).Ticks
+}
 function Watch-ShareRoot([string]$root) {
     if ($null -eq $script:BvShareWatchReady) {
         try {
@@ -3850,6 +3889,16 @@ while ($true) {
                         Pin-ShareQuickAccess $rootFull
                         # Unchanged since the last listing (share watch): the same reply again.
                         $watched = Watch-ShareRoot $rootFull
+                        # Renamed, moved or deleted, and maybe another folder made in its place: the watcher
+                        # went with the old one. One failed listing tells the host, which then takes no
+                        # file the next one lacks for deleted.
+                        $was = $script:BvShareRootId
+                        $script:BvShareRootId = Get-ShareRootId $rootFull
+                        if ($was -and $was.StartsWith($rootFull) -and $was -cne $script:BvShareRootId) {
+                            $script:BvLsrChanges = [long]-1
+                            if ($script:BvShareWatchReady) { [BridgeVM.BvShareWatch]::Forget() }
+                            throw 'The shared folder was renamed, moved or deleted.'
+                        }
                         $changes = if ($watched) { [BridgeVM.BvShareWatch]::Changes } else { [long]-1 }
                         $now = [System.Diagnostics.Stopwatch]::GetTimestamp()
                         if ($watched -and $script:BvLsrRoot -eq $rootFull -and $script:BvLsrChanges -eq $changes -and ($now - $script:BvLsrAt) -lt $script:BvLsrMaxAgeTicks) {
@@ -3954,7 +4003,7 @@ while ($true) {
                             $stage.Stream.Write($data, 0, $data.Length)
                             $stage.Stream.Close()
                             if ($parts.Length -ge 3) { Set-PutTime $stage.Temp $parts[2] }
-                            Save-WindowsCopy $io $parts[3..4]
+                            Save-WindowsCopy $io $parts[3..4] $stage.Temp
                             Move-Replace $stage.Temp $io
                         } finally {
                             $stage.Stream.Close()
@@ -4048,7 +4097,7 @@ while ($true) {
                             Write-Line $h 'ERR PUTEND short' 'ERR'
                         } else {
                             Set-PutTime $script:BvPutTemp $time
-                            Save-WindowsCopy (Get-IoPath $path) $script:BvPutSeen
+                            Save-WindowsCopy (Get-IoPath $path) $script:BvPutSeen $script:BvPutTemp
                             Move-Replace $script:BvPutTemp (Get-IoPath $path)
                             Write-Line $h ('PUTOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($path)) + ' ' + $written) 'PUTOK'
                         }
@@ -4068,8 +4117,6 @@ while ($true) {
                         $path = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($parts[0]))
                         $total = [int64]$parts[1]
                         $io = Get-IoPath $path
-                        $dir = [System.IO.Path]::GetDirectoryName($io)
-                        if ($dir) { [void][System.IO.Directory]::CreateDirectory($dir) }
                         $free = [int64]::MaxValue
                         try { $free = (New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($path)))).AvailableFreeSpace } catch { }
                         if ($free -lt $total + 2GB) { throw 'disk-full' }
@@ -4119,7 +4166,7 @@ while ($true) {
                         $put.Stream.Flush($true)
                         $put.Stream.Close()
                         Set-PutTime $put.Temp $put.Time
-                        Save-WindowsCopy $put.Io $put.Seen
+                        Save-WindowsCopy $put.Io $put.Seen $put.Temp
                         Move-Replace $put.Temp $put.Io
                         $script:BvLPut = $null
                         Write-Line $h ('PUTOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($put.Path)) + ' ' + $put.Written) 'PUTOK'
