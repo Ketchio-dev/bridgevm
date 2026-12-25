@@ -87,7 +87,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
     func testASurfaceWindowServerStillReadsIsNeverWritten() throws {
         try withDisplay { view, publish in
             let busy = InUse()
-            view.frameSource.surfaces?.inUse = { surface in busy.surfaces.contains { $0 === surface } }
+            view.frameSource.surfaces.inUse = { surface in busy.surfaces.contains { $0 === surface } }
             let first = try publish(Frame(Array(repeating: Self.gray, count: 8), sequence: 2))
             let firstSurface = try Fixture.contents(view)
             let second = try publish(first.changing([1: 0xb1], sequence: 4, damage: [1, 0, 1, 1]))
@@ -106,7 +106,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
             busy.surfaces = []
             guard case .presented = view.refreshFrame(at: 101) else { return XCTFail("frame 8 was not shown") }
             XCTAssertTrue(try Fixture.contents(view) === secondSurface, "the free surface with the newest frame")
-            XCTAssertEqual(view.frameSource.surfaces?.copied, HvfFramebufferDamage(x: 1, y: 1, width: 2, height: 1),
+            XCTAssertEqual(view.frameSource.surfaces.copied, HvfFramebufferDamage(x: 1, y: 1, width: 2, height: 1),
                            "frame 4's surface lacks frames 6 and 8: their damage, nothing else")
             XCTAssertEqual(try Self.shown(view), fourth.pixels.enumerated().map { $0.offset == 0 ? Self.gray : $0.element })
         }
@@ -115,7 +115,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
     func testStoppedDisplayTakesTheLastFrameEvenWhenAllSurfacesAreBusy() throws {
         try withDisplay { view, publish in
             let session = try XCTUnwrap(view.session)
-            view.frameSource.surfaces?.inUse = { IOSurfaceIsInUse($0) }
+            view.frameSource.surfaces.inUse = { IOSurfaceIsInUse($0) }
             var held: [IOSurfaceRef] = []
             defer { held.forEach { IOSurfaceDecrementUseCount($0) } }
             for sequence: UInt64 in [2, 4, 6] {
@@ -141,29 +141,15 @@ final class HvfFramebufferDamageTests: XCTestCase {
     func testTheCopiedRegionsAndOpaquePixels() throws {
         try withDisplay { view, publish in
             _ = try publishTrustedFrames(publish)
-            XCTAssertEqual(view.frameSource.surfaces?.copied, HvfFramebufferDamage(x: 1, y: 0, width: 2, height: 2))
+            XCTAssertEqual(view.frameSource.surfaces.copied, HvfFramebufferDamage(x: 1, y: 0, width: 2, height: 2))
             let raw = try Fixture.pixels(view)
-            XCTAssertEqual(raw[3], 0xff, "the fourth byte, which the CGImage skipped, is opaque alpha")
+            XCTAssertEqual(raw[3], 0xff, "the fourth byte is opaque alpha")
             let contents = try XCTUnwrap(view.layer?.contents) as CFTypeRef
             XCTAssertEqual(CFGetTypeID(contents), IOSurfaceGetTypeID())
         }
         let damage = HvfFramebufferDamage(x: 2, y: 1, width: 1, height: 1)
         XCTAssertEqual(HvfFramebufferDamage(x: 0, y: 0, width: 0, height: 0).union(damage), damage)
         XCTAssertEqual(damage.union(HvfFramebufferDamage(x: 5, y: 5, width: 0, height: 3)), damage)
-    }
-
-    func testFramesAreShownAsImagesWhenNoSurfaceCanBeMade() throws {
-        try withDisplay { view, publish in
-            view.frameSource.surfaces?.make = { _, _ in nil }
-            let frame = Frame([Self.gray, 0xb1, 0, 0, 0, 0, 0, 0], sequence: 2)
-            try frame.write(try XCTUnwrap(view.frameSource.framebufferPath))
-            XCTAssertEqual(view.refreshFrame(at: 0), .busy)
-            XCTAssertNil(view.frameSource.surfaces)
-            XCTAssertNil(view.layer?.contents)
-            XCTAssertEqual(try publish(frame).pixels, try Self.shown(view))
-            let contents = try XCTUnwrap(view.layer?.contents) as CFTypeRef
-            XCTAssertEqual(CFGetTypeID(contents), CGImage.typeID)
-        }
     }
 
     // MARK: - Fixture
@@ -206,7 +192,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
         session.connectionState = .booting
         let view = FBLayerView(session: session)
         defer { view.teardown() }
-        view.frameSource.surfaces?.inUse = { _ in false }  // the tests decide when WindowServer holds a surface
+        view.frameSource.surfaces.inUse = { _ in false }  // the tests decide when WindowServer holds a surface
         var tick = 0.0
         let path = root.appendingPathComponent("display.fb").path
         try body(view) { frame in

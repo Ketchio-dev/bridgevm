@@ -289,7 +289,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         return frameSource.refresh(for: self, at: timestamp, target: target)
     }
 
-    /// A frame of the session's frame source: the same IOSurface or image in each of its views.
+    /// A frame of the session's frame source: the same IOSurface in each of its views.
     func show(_ contents: Any, guestSize size: CGSize) {
         layer?.contents = contents
         guestSize = size
