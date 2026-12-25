@@ -17,7 +17,7 @@ final class LibraryStartupAdmissionTests: XCTestCase {
             let answer = try handlers.answer(call, expires: .infinity)
             return try XCTUnwrap(answer as? Reply)
         }
-        let start = NativeRuntimeCall.start(vmID: "missing", operationID: UUID())
+        let start = NativeRuntimeCall.start(vmID: "missing", operationID: UUID(), appInstanceID: "app")
         let stop = NativeRuntimeCall.stop(vmID: "missing", run: .init(token: UUID().uuidString, processID: 123))
         let install = NativeRuntimeCall.install(vmID: "missing", .installStatus)
         let status = NativeRuntimeCall.status(vmID: "missing", savedDigest: nil)

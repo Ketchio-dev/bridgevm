@@ -46,6 +46,38 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
         XCTAssertEqual(ticket.outcome?.failureText?.hasSuffix("fixture runner is absent"), true)
     }
 
+    /// The CLI repeats its start for 30 s. The user can stop the VM, start it from another CLI or
+    /// reopen BridgeVM in that time.
+    func testARepeatedCLIStartNeverStartsTheVMAgain() async throws {
+        let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }
+        let config = f.config(); f.save(config)
+        var launches = 0
+        let model = LibraryModel(rootURL: f.root, migrateLegacy: false, runtimeSessionFactory: { launch in
+            let value = HvfEngineSession(config: launch, repoRoot: f.runtimeRepo,
+                processIsRunning: { _ in false }, vtpmKeyProvider: f.access)
+            value.guiStartWorker = { _ in launches += 1; return .init(result: .failed(.processLaunch, "ended")) }
+            return value
+        }, startsModelsAutomatically: false)
+        model.reload()
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { model })
+        let reopened = NativeRuntimeAppHandlers(appInstanceID: "reopened", validateOwner: {}, library: { model })
+        let first = NativeRuntimeCall.start(vmID: config.slug, operationID: UUID(), appInstanceID: "app")
+        let second = NativeRuntimeCall.start(vmID: config.slug, operationID: UUID(), appInstanceID: "app")
+        func ask(_ app: NativeRuntimeAppHandlers, _ call: NativeRuntimeCall) async throws -> String? {
+            let reply = try app.answer(call, expires: .infinity) as? NativeRuntimeReply<NativeRuntimeStartObservation>
+            for _ in 0..<400 where model.hvfRuntimeSession(for: config)?.hasPendingRuntimeStart == true {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            return try XCTUnwrap(reply).reason
+        }
+        for (app, call, refusal, total) in [(handlers, first, nil, 1), (handlers, first, nil, 1), (handlers, second, nil, 2),
+            (handlers, first, NativeRuntimeAppHandlers.startReplaced, 2),
+            (reopened, second, NativeRuntimeAppHandlers.startReplaced, 2)] as [(NativeRuntimeAppHandlers, NativeRuntimeCall, String?, Int)] {
+            let reason = try await ask(app, call)
+            XCTAssertEqual(reason, refusal); XCTAssertEqual(launches, total)
+        }
+    }
+
     func testRetainedRuntimeWorkRefusesTheCLIStartLikeTheStartButton() throws {
         let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }
         let config = f.config(); f.save(config); let model = f.library()

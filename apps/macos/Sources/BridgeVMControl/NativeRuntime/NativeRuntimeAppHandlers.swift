@@ -8,6 +8,7 @@ final class NativeRuntimeAppHandlers {
     private let library: () -> LibraryModel?
     /// Each VM's last CLI start, which the CLI follows by asking again.
     private var starts: [String: (id: UUID, ticket: HvfGUIStartOperation, session: HvfEngineSession)] = [:]
+    private var usedStarts: Set<UUID> = []
     /// Each VM's last CLI stop. It outlives the library's record of the run.
     private var stops: [String: HvfOwnedStopOperation] = [:]
 
@@ -26,7 +27,7 @@ final class NativeRuntimeAppHandlers {
             guard let model = library() else { throw NativeRuntimeError.snapshotUnavailable }
             return NativeRuntimeResponse(appInstanceID: appInstanceID, observedAt: Date().timeIntervalSince1970,
                 sessions: try model.runtimeObservations(slug: id, requestedConfigurationIdentity: digest))
-        case let .start(id, operation): return start(id, operation)
+        case let .start(id, operation, app): return start(id, operation, app)
         case let .stop(id, run): return stop(id, run)
         case let .pause(id, run, change): return try pause(id, run, change, admit: admit)
         case let .install(id, operation):
@@ -40,16 +41,20 @@ final class NativeRuntimeAppHandlers {
         }
     }
 
-    private func start(_ vmID: String, _ operation: UUID) -> NativeRuntimeReply<NativeRuntimeStartObservation> {
+    private func start(_ vmID: String, _ operation: UUID, _ app: String) -> NativeRuntimeReply<NativeRuntimeStartObservation> {
         if let known = starts[vmID], known.id == operation { return .init(observation: observe(known.ticket, known.session)) }
+        // The VM may have been stopped since, so a repeat never starts it again.
+        guard app == appInstanceID, !usedStarts.contains(operation) else { return .init(reason: Self.startReplaced) }
         guard let model = library() else { return .init(reason: "Open the VM library in BridgeVM, then try again.") }
         switch model.requestCLIStart(vmID: vmID) {
         case let .refused(reason): return .init(reason: reason)
         case let .accepted(ticket, session):
-            starts[vmID] = (operation, ticket, session)
+            starts[vmID] = (operation, ticket, session); usedStarts.insert(operation)
             return .init(observation: observe(ticket, session))
         }
     }
+
+    static let startReplaced = "BridgeVM was reopened or got another start of this VM. Check `bridgevm app status`, then try again."
 
     private func observe(_ ticket: HvfGUIStartOperation, _ session: HvfEngineSession) -> NativeRuntimeStartObservation {
         guard let outcome = ticket.outcome else { return .init(phase: .preparing) }

@@ -19,9 +19,10 @@ struct NativeCLIRuntimeStart: Encodable {
         do {
             let target = try NativeCLITarget(rootURL: rootURL, id: id)
             libraryPath = target.library.identity.canonicalPath
-            appInstanceID = try target.status().appInstanceID
+            let app = try target.status().appInstanceID
+            appInstanceID = app
             (observation, failure) = NativeCLIWaiter.wait(seconds: 30, query: {
-                try NativeRuntimeClient.query(library: target.library, .start(vmID: id, operationID: operationID))
+                try NativeRuntimeClient.query(library: target.library, .start(vmID: id, operationID: operationID, appInstanceID: app))
             }, ended: { observation in
                 switch observation.phase {
                 case .preparing, .awaitingStartup: return nil
