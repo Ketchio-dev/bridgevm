@@ -52,7 +52,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var virtioDisplayDriverInstalled: Bool? = nil  // nil == false; true: the Microsoft-signed virtio-win display driver is installed or staged in this guest, so a 3D-off launch attaches the 2D virtio-gpu (HVF only)
     var waitingDisplayDriver: HvfDisplayDriverFlag.Pending? = nil  // installed or removed before a suspend: applied to the two flags above at the next full stop
     var hardwareCursor: Bool? = nil  // nil == true: with that driver, Windows' pointer shows as the Mac cursor (the app sets viogpudo's HWCursor=1); false: the app writes HWCursor=0 instead (HVF only)
-    var clipboardSyncEnabled: Bool? = nil  // nil == default on; false keeps two-way clipboard sync off (HVF only)
+    var clipboardSyncEnabled: Bool? = nil  // nil == on for Windows, off for Linux (sharesClipboard; HVF only)
     var secondDisplayEnabled: Bool? = nil  // nil == off; true: with the 2D display driver Windows gets a second monitor (HVF only, HvfSecondDisplay.swift)
     var rollbackEnabled: Bool? = nil  // nil == off; true: changes to the disk are discarded when Windows shuts down (HVF only, HvfRollback.swift)
     var durableDiskWritesEnabled: Bool? = nil  // nil == off: guest flushes are ordered, durable within ~1 s; true: every flush waits for F_FULLFSYNC (HVF only)

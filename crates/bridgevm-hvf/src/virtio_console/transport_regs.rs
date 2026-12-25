@@ -23,6 +23,10 @@ impl VirtioPciDevice<QueueCounters, QUEUE_COUNT> for VirtioConsole {
         }
     }
 
+    fn queue_count(&self) -> usize {
+        self.port_count() * 2 + 2
+    }
+
     fn reset_device(&mut self) {
         self.reset_runtime_state();
     }
@@ -33,7 +37,7 @@ impl VirtioPciDevice<QueueCounters, QUEUE_COUNT> for VirtioConsole {
 
     fn config_read(&self, offset: u64, size: u8) -> u64 {
         let mut config = [0u8; 12];
-        config[4..8].copy_from_slice(&(PORT_COUNT as u32).to_le_bytes());
+        config[4..8].copy_from_slice(&(self.port_count() as u32).to_le_bytes());
         config[8..12].copy_from_slice(&self.emerg_wr.to_le_bytes());
         read_le_from_bytes(&config, offset, size).unwrap_or(0)
     }

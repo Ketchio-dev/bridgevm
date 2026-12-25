@@ -7,9 +7,9 @@ use crate::virtio_console::VirtioPciConsole;
 
 impl VirtPlatform {
     /// Not part of the device config: a suspended VM's file compares that text.
-    pub fn use_qemu_guest_agent_port(&mut self) {
+    pub fn use_linux_console_ports(&mut self) {
         if let Some(dev) = self.virtio_console.as_mut() {
-            dev.use_qemu_guest_agent_port();
+            dev.use_linux_ports();
         }
     }
 
@@ -31,6 +31,19 @@ impl VirtPlatform {
             return;
         };
         dev.drain_inbound_into(out);
+    }
+
+    pub fn virtio_console_clipboard_send(&mut self, data: &[u8], mem: &mut dyn GuestMemoryMut) {
+        if let Some(dev) = self.virtio_console.as_mut() {
+            dev.clipboard_send(data);
+        }
+        self.poll_virtio_console(mem);
+    }
+
+    pub fn virtio_console_clipboard_drain_into(&mut self, out: &mut Vec<u8>) {
+        if let Some(dev) = self.virtio_console.as_mut() {
+            dev.drain_clipboard_into(out);
+        }
     }
 
     pub fn poll_virtio_console(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {

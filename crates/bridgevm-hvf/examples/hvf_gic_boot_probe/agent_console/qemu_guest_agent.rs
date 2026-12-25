@@ -14,6 +14,7 @@
 //!   `BVQGA get <id> <seconds> <base64 Linux path> <base64 new Mac file>` copy
 //!   one file to a new path (qemu_guest_copy.rs): `BVQGA done <id> bytes=<n>`
 //!   or `BVQGA failed <id>: <reason>`.
+//! - `BVCLIPSYNC on` and `BVCLIPSYNC off` are for spice_clipboard.rs.
 //! - `BVQGA shutdown` asks Linux to power off, if the agent can be asked soon.
 //!
 //! Linux has no other source for its clock after a suspend, a pause or a Mac
@@ -140,6 +141,8 @@ impl QemuGuestAgent {
         for line in lines {
             let words: Vec<_> = line.split_whitespace().collect();
             match words[..] {
+                ["BVCLIPSYNC", "on"] => super::spice_clipboard::switch(true),
+                ["BVCLIPSYNC", "off"] => super::spice_clipboard::switch(false),
                 ["BVQGA", "shutdown"] => self.shutdown = Some(now + SHUTDOWN_WAIT),
                 ["BVQGA", verb, id, seconds, ref fields @ ..] => {
                     let id = escape_guest_text(id.as_bytes());

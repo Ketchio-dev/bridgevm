@@ -5,7 +5,7 @@ use super::super::*;
 #[test]
 fn the_linux_port_has_the_agents_name_and_takes_nothing_until_it_is_open() {
     let mut dev = VirtioPciConsole::new();
-    dev.use_qemu_guest_agent_port();
+    dev.use_linux_ports();
     dev.reset_runtime_state();
     let console = &mut dev.console;
     console.handle_control_tx(&Control::new(1, VIRTIO_CONSOLE_PORT_READY, 1).bytes());
@@ -18,4 +18,42 @@ fn the_linux_port_has_the_agents_name_and_takes_nothing_until_it_is_open() {
     console.handle_control_tx(&Control::new(1, VIRTIO_CONSOLE_PORT_OPEN, 1).bytes());
     console.agent_send(b"sync");
     assert_eq!(console.host_to_guest, *b"sync");
+}
+
+#[test]
+fn a_linux_guest_has_the_clipboard_port_and_an_older_saved_one_resumes_without_it() {
+    let mut dev = VirtioPciConsole::new();
+    dev.use_linux_ports();
+    dev.reset_runtime_state();
+    assert_eq!(
+        (dev.console.port_count(), dev.console.queue_count()),
+        (3, 8)
+    );
+    dev.console
+        .handle_control_tx(&Control::new(2, VIRTIO_CONSOLE_PORT_READY, 1).bytes());
+    let name = dev.console.pending_control[0].as_slice();
+    assert_eq!(&name[CONTROL_LEN..], b"com.redhat.spice.0");
+    dev.clipboard_send(b"early");
+    dev.console
+        .handle_control_tx(&Control::new(2, VIRTIO_CONSOLE_PORT_OPEN, 1).bytes());
+    dev.clipboard_send(b"grab");
+    let mut out = Vec::new();
+    dev.drain_clipboard_into(&mut out);
+    dev.console.clipboard_write(b"text");
+
+    let mut resumed = VirtioPciConsole::new();
+    resumed.use_linux_ports();
+    resumed.restore_state(&dev.snapshot_state());
+    assert_eq!(resumed.console.clipboard_to_guest, *b"grab");
+    out.clear();
+    resumed.drain_clipboard_into(&mut out);
+    assert_eq!(out, b"\x04\0\0\0text");
+
+    // Saved before BridgeVM had the port, as a Windows VM still is.
+    let saved = VirtioPciConsole::new().snapshot_state();
+    resumed.restore_state(&saved);
+    assert_eq!(
+        (resumed.console.port_count(), resumed.console.queue_count()),
+        (2, 6)
+    );
 }

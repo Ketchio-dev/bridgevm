@@ -3,6 +3,7 @@
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::virtio_queue::pending_entries;
+use std::collections::VecDeque;
 
 impl VirtioConsole {
     pub fn agent_send(&mut self, data: &[u8]) {
@@ -28,9 +29,21 @@ impl VirtioConsole {
         // guest PORT_OPEN we can observe (its VIOSerialPortCreate can
         // short-circuit), yet it still posts RX buffers once the app opens the
         // port. Gating on an unobservable guest_open deadlocked the channel.
+        let mut bytes = std::mem::take(&mut self.host_to_guest);
+        let delivered = self.deliver_port_rx(QUEUE_AGENT_RX, &mut bytes, mem);
+        self.host_to_guest = bytes;
+        delivered
+    }
+
+    pub(crate) fn deliver_port_rx(
+        &mut self,
+        queue_index: usize,
+        bytes: &mut VecDeque<u8>,
+        mem: &mut dyn GuestMemoryMut,
+    ) -> bool {
         let mut delivered = false;
-        while !self.host_to_guest.is_empty() {
-            let (front, back) = self.host_to_guest.as_slices();
+        while !bytes.is_empty() {
+            let (front, back) = bytes.as_slices();
             let Some(written) = Self::deliver_partial_slices_to_rx_queue(
                 RxQueueDeliveryState {
                     queues: &mut self.pci.queues,
@@ -38,21 +51,29 @@ impl VirtioConsole {
                     interrupt_status: &mut self.pci.interrupt_status,
                     descriptor_scratch: &mut self.descriptor_scratch,
                 },
-                QUEUE_AGENT_RX,
+                queue_index,
                 front,
                 back,
                 mem,
             ) else {
                 break;
             };
-            self.host_to_guest.drain(..written);
+            bytes.drain(..written);
             delivered = true;
         }
         delivered
     }
 
     pub(crate) fn process_agent_tx_queue(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
-        let queue_index = QUEUE_AGENT_TX;
+        self.process_port_tx_queue(QUEUE_AGENT_TX, mem)
+    }
+
+    pub(crate) fn process_port_tx_queue(
+        &mut self,
+        queue_index: usize,
+        mem: &mut dyn GuestMemoryMut,
+    ) -> bool {
+        let clipboard = queue_index == QUEUE_CLIPBOARD_TX;
         let queue = self.pci.queues[queue_index];
         if !queue.ready || queue.size == 0 || queue.desc == 0 {
             return false;
@@ -65,7 +86,12 @@ impl VirtioConsole {
         let mut descs = std::mem::take(&mut self.descriptor_scratch);
         let mut bytes = std::mem::take(&mut self.read_scratch);
         for _ in 0..pending_entries(queue.last_avail_idx, avail_idx, queue.size) {
-            if !self.host_inbound_has_room() {
+            let waiting = if clipboard {
+                &self.clipboard_inbound
+            } else {
+                &self.host_inbound
+            };
+            if waiting.len() >= MAX_HOST_INBOUND_LEN {
                 break;
             }
             let last_avail_idx = self.pci.queues[queue_index].last_avail_idx;
@@ -81,13 +107,17 @@ impl VirtioConsole {
                 &mut bytes,
                 MAX_AGENT_MESSAGE_LEN,
             ) {
-                // Any guest TX proves vioser latched HostConnected (its
-                // WillWriteBlock gate blocks writes until then), so we can stop
-                // re-asserting PORT_OPEN from here on.
-                if !bytes.is_empty() {
-                    self.agent_connected_confirmed = true;
+                if clipboard {
+                    self.clipboard_write(&bytes);
+                } else {
+                    // Any guest TX proves vioser latched HostConnected (its
+                    // WillWriteBlock gate blocks writes until then), so we can stop
+                    // re-asserting PORT_OPEN from here on.
+                    if !bytes.is_empty() {
+                        self.agent_connected_confirmed = true;
+                    }
+                    self.host_inbound.extend_from_slice(&bytes);
                 }
-                self.host_inbound.extend_from_slice(&bytes);
             } else {
                 self.agent_tx_dropped += 1;
                 let dropped = self.agent_tx_dropped;
@@ -114,7 +144,7 @@ impl VirtioConsole {
         self.descriptor_scratch = descs;
         self.read_scratch = bytes;
         if progressed {
-            self.notify_agent_inbound();
+            notify_inbound(&self.host_inbound, &self.clipboard_inbound);
         }
         progressed
     }

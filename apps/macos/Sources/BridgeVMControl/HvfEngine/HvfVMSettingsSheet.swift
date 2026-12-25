@@ -45,8 +45,8 @@ struct HvfVMSettingsSheet: View {
             }
         }
 
-        /// A Linux VM has no guest agent, so what needs one is not offered. Its display has only the 3D choice.
-        func isShown(linux: Bool, offers3D: Bool) -> Bool { !linux || (self == .display ? offers3D : self != .sharing) }
+        /// A Linux VM's display has only the 3D choice.
+        func isShown(linux: Bool, offers3D: Bool) -> Bool { !linux || self != .display || offers3D }
 
         static func matches(_ query: String, displayTerms: String = "") -> [Self] {
             let words = query.split(whereSeparator: \.isWhitespace)
@@ -199,9 +199,13 @@ struct HvfVMSettingsSheet: View {
             .id(Destination.disk)
             if !session.isLinuxGuest {
                 displayAndSharing
-            } else if isShown(.display) {
-                Section("Display") { HvfGraphics3DSetting(session: session) }
-                    .id(Destination.display)
+            } else {
+                if isShown(.display) {
+                    Section("Display") { HvfGraphics3DSetting(session: session) }
+                        .id(Destination.display)
+                }
+                Section("Sharing") { clipboardToggle }
+                    .id(Destination.sharing)
             }
             Section("Network") {
                 networkToggle

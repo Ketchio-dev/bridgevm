@@ -79,6 +79,22 @@ impl HostService for AgentConsoleHarness {
     }
 }
 
+/// The virtio-console port a service talks through.
+#[derive(Clone, Copy)]
+pub enum Port {
+    Agent,
+    Clipboard,
+}
+
+impl Port {
+    fn drain_into(self, platform: &mut VirtPlatform, out: &mut Vec<u8>) {
+        match self {
+            Self::Agent => platform.virtio_console_agent_drain_inbound_into(out),
+            Self::Clipboard => platform.virtio_console_clipboard_drain_into(out),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     /// Guest bytes drained from the device (`drain`), for the service.
@@ -98,6 +114,7 @@ pub struct ServiceThread {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
     slot: Arc<ServiceSlot>,
+    port: Port,
     /// The desktop mode and scale requests as `exchange` last saw them.
     desktop_seen: (u64, u32),
 }
@@ -108,10 +125,13 @@ impl ServiceThread {
     pub(super) fn spawn(
         harness: impl HostService,
         platform: Arc<Mutex<VirtPlatform>>,
+        port: Port,
         slot: &Arc<ServiceSlot>,
         wake: impl Fn() + Send + 'static,
     ) -> Self {
-        Self::start(harness, platform, slot, wake, SERVICE_TICK)
+        let mut service = Self::start(harness, (platform, port), slot, wake, SERVICE_TICK);
+        service.port = port;
+        service
     }
 
     fn start(
@@ -134,6 +154,7 @@ impl ServiceThread {
             shared,
             thread: Some(thread),
             slot: Arc::clone(slot),
+            port: Port::Agent,
             desktop_seen: (0, 0),
         }
     }
@@ -141,7 +162,7 @@ impl ServiceThread {
     /// Under the platform guard: hand the guest's bytes to the service, poll
     /// the ring a full device left, and send what the service queued.
     pub fn exchange(&mut self, platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMut) {
-        self.exchange_with(&mut (platform, mem));
+        self.exchange_with(&mut (platform, mem, self.port));
     }
 
     fn exchange_with(&mut self, wire: &mut impl AgentWire) {
@@ -291,10 +312,10 @@ trait AgentDevice: Send + 'static {
     fn drain_into(&self, rx: &Mutex<Vec<u8>>) -> usize;
 }
 
-impl AgentDevice for Arc<Mutex<VirtPlatform>> {
+impl AgentDevice for (Arc<Mutex<VirtPlatform>>, Port) {
     fn drain_into(&self, rx: &Mutex<Vec<u8>>) -> usize {
-        let mut platform = crate::lock_platform(self, crate::HoldSite::AgentService);
-        drain(rx, |out| platform.virtio_console_agent_drain_inbound_into(out))
+        let mut platform = crate::lock_platform(&self.0, crate::HoldSite::AgentService);
+        drain(rx, |out| self.1.drain_into(&mut platform, out))
     }
 }
 
@@ -306,15 +327,18 @@ trait AgentWire {
     fn dns_server_changes(&self) -> Option<u64>;
 }
 
-impl AgentWire for (&mut VirtPlatform, &mut dyn GuestMemoryMut) {
+impl AgentWire for (&mut VirtPlatform, &mut dyn GuestMemoryMut, Port) {
     fn drain_inbound_into(&mut self, out: &mut Vec<u8>) {
-        self.0.virtio_console_agent_drain_inbound_into(out);
+        self.2.drain_into(self.0, out);
     }
     fn poll(&mut self) {
         self.0.poll_virtio_console(&mut *self.1);
     }
     fn send(&mut self, bytes: &[u8]) {
-        self.0.virtio_console_agent_send(bytes, &mut *self.1);
+        match self.2 {
+            Port::Agent => self.0.virtio_console_agent_send(bytes, &mut *self.1),
+            Port::Clipboard => self.0.virtio_console_clipboard_send(bytes, &mut *self.1),
+        }
     }
     fn dns_server_changes(&self) -> Option<u64> {
         self.0

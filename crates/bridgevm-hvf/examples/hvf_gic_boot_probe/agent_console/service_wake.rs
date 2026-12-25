@@ -1,6 +1,6 @@
 //! Host-driven vCPU0 wakes: a periodic ticker, and the agent service's wakes.
 
-use super::service_thread::{HostService, ServiceSlot, ServiceThread};
+use super::service_thread::{HostService, Port, ServiceSlot, ServiceThread};
 use super::*;
 
 /// vCPU0's wakes for host-driven work. The probe's main loop blocks inside
@@ -21,6 +21,7 @@ pub struct ServiceWake {
     agent_started: bool,
     /// The current boot's agent service thread, for the ctl watcher.
     service: Arc<ServiceSlot>,
+    clipboard: Arc<ServiceSlot>,
 }
 
 impl ServiceWake {
@@ -30,6 +31,7 @@ impl ServiceWake {
             started: false,
             agent_started: false,
             service: Arc::default(),
+            clipboard: Arc::default(),
         }
     }
     /// Idempotently start the ticker thread. Runs for the probe's lifetime
@@ -57,12 +59,17 @@ impl ServiceWake {
         vcpu: HvVcpuT,
         harness: impl HostService,
         platform: &Arc<std::sync::Mutex<VirtPlatform>>,
+        port: Port,
     ) -> ServiceThread {
         if !std::mem::replace(&mut self.agent_started, true) {
-            super::ctl_wake::start(&self.service);
+            super::ctl_wake::start(&self.service, &self.clipboard);
         }
         let fired = Arc::clone(&self.fired);
-        ServiceThread::spawn(harness, Arc::clone(platform), &self.service, move || {
+        let slot = match port {
+            Port::Agent => &self.service,
+            Port::Clipboard => &self.clipboard,
+        };
+        ServiceThread::spawn(harness, Arc::clone(platform), port, slot, move || {
             super::ctl_wake::request_wake(vcpu, &fired);
         })
     }

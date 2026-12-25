@@ -34,7 +34,7 @@ extension HvfEngineConfig {
             watchdogMs: nil,
             ramMiB: config.hvfRAMMiB,
             smpCpus: config.hvfCPUs,
-            clipboardSync: !linux && config.clipboardSyncEnabled ?? true,
+            clipboardSync: config.sharesClipboard,
             shareHostDir: linux ? nil : config.sharedFolderHostPath,
             shareGuestDir: linux ? nil : config.sharedFolderGuestPath,
             virtioNet: config.networkEnabled ?? true,

@@ -46,11 +46,15 @@ final class HvfLinuxGuestTests: XCTestCase {
             let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: library))
             let args = launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
                                               agentAssetsDir: "/assets")
-            for flag in ["--helper-linux-guest", "--helper-agent-control", "--helper-suspend-state", "--virtio-gpu", "--virtio-net", "--helper-hda"] {
+            for flag in ["--helper-linux-guest", "--helper-agent-control", "--helper-suspend-state", "--virtio-gpu", "--virtio-net", "--helper-hda",
+                         "--agent-clipboard-sync"] {
                 XCTAssertTrue(args.contains(flag), flag)
             }
+            var older = saved
+            older.clipboardSyncEnabled = nil
+            XCTAssertEqual(HvfEngineConfig.libraryVM(older, rootURL: library)?.clipboardSync, false)
             for flag in ["--helper-agent-update", "--helper-vtpm-state",
-                         "--agent-clipboard-sync", "--agent-share-host", "--virtio-gpu-3d"] {
+                         "--agent-share-host", "--virtio-gpu-3d"] {
                 XCTAssertFalse(args.contains(flag), flag)
             }
         }
@@ -286,6 +290,8 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertNil(session.pauseNotice)
         XCTAssertTrue(session.askLinuxAgentToShutDown())
         XCTAssertEqual(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8), "BVQGA shutdown\n")
+        XCTAssertTrue(session.sendLiveControl("BVCLIPSYNC off", verb: "BVCLIPSYNC"))
+        XCTAssertEqual(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8), "BVQGA shutdown\nBVCLIPSYNC off\n")
         session.guestBootChanged()
         XCTAssertFalse(session.linuxAgentReady)
     }
@@ -328,7 +334,7 @@ final class HvfLinuxGuestTests: XCTestCase {
 
     func testSettingsOfferOnlyWhatLinuxTakes() {
         let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true, offers3D: false) }
-        XCTAssertEqual(shown, [.general, .hardware, .disk, .network, .keyboard, .snapshots, .allVMs])
+        XCTAssertEqual(shown, [.general, .hardware, .disk, .sharing, .network, .keyboard, .snapshots, .allVMs])
         XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false, offers3D: false) },
                        HvfVMSettingsSheet.Destination.allCases)
         XCTAssertEqual(HvfLinuxGuest.text("Windows waits. The Windows key opens it.", linux: true),

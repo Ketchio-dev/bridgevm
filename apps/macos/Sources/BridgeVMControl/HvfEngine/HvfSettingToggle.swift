@@ -94,7 +94,8 @@ extension HvfVMSettingsSheet {
 
     var clipboardToggle: HvfSettingToggle {
         HvfSettingToggle(title: "Share clipboard", id: "clipboard", isOn: session.config.clipboardSync,
-            caption: "The clipboard syncs both ways. Turning sharing back on can send your Mac’s current clipboard to Windows.",
+            caption: (session.isLinuxGuest ? "Copied text syncs both ways if Linux has spice-vdagent." : "The clipboard syncs both ways.")
+                + " Turning sharing back on can send your Mac’s current clipboard to Windows.",
             enabled: session.canChange(.live)) { session.applyClipboardSyncToggle($0).message }
     }
 

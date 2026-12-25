@@ -249,9 +249,12 @@ signed in. The notice names the folder. Nothing in Linux is replaced.
 **Use microphone** in the VM's settings, off by default, lets Linux record from your
 Mac's default input from the next start.
 
-Linux has no Guest Tools, so there is no clipboard sharing, shared folder or disc
-image, and there is no TPM. Text is typed
-as US keyboard keys, so keep the US layout in Linux.
+Copied text goes both ways between your Mac and a Linux desktop that has
+`spice-vdagent`, which Fedora Workstation and Ubuntu Desktop install by default. Turn
+off **Share clipboard** in the VM's settings to stop it. Images and files are not copied.
+
+Linux has no Guest Tools, so there is no shared folder or disc image, and there is no
+TPM. Text is typed as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images
 

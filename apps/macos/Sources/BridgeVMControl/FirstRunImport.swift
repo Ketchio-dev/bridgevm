@@ -172,7 +172,10 @@ extension FirstRunImport {
             displayWidth: 1280,
             displayHeight: 720
         )
-        if inputs.linux { config.bootMode = HvfLinuxGuest.bootMode }
+        if inputs.linux {
+            config.bootMode = HvfLinuxGuest.bootMode
+            config.setSharesClipboard(true)
+        }
         if installs { config.isoPath = URL(fileURLWithPath: inputs.diskPath).standardizedFileURL.path }
         config.diskPath = layout.diskURL.path
         config.memMiB = inputs.memMiB

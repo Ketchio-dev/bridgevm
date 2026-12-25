@@ -6,7 +6,9 @@ extension HvfEngineSession {
     /// Sends a setting's control line now, or at the service start when the agent hasn't started yet, and
     /// again after each Windows restart (liveControlLines).
     func sendLiveControl(_ line: String, verb: String) -> Bool {
-        if serviceStarted { guard sendCtl(line) else { return false } }
+        if isLinuxGuest {
+            guard (try? HvfControlFileAppend.appendLine(line, to: config.ctlFilePath)) != nil else { return false }
+        } else if serviceStarted { guard sendCtl(line) else { return false } }
         liveControlLines[verb] = line
         return true
     }
