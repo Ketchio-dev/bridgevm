@@ -58,7 +58,38 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: mount.appendingPathComponent("efi/boot/bootaa64.efi").path))
     }
 
-    private func image(_ name: String, bootFile: String) throws -> URL {
+    /// The menu's names and numbers come from the image itself; an install.esd has the same header.
+    func testTheEditionsAreReadFromTheImageAndTheChosenOneReachesTheSetupScript() throws {
+        let xml = "<WIM><IMAGE INDEX=\"1\"><NAME>Windows 11 Home</NAME></IMAGE>"
+            + "<IMAGE INDEX=\"3\"><NAME>Pro</NAME><DISPLAYNAME>Windows 11 Pro</DISPLAYNAME></IMAGE></WIM>"
+        let block = Data([0xff, 0xfe]) + xml.data(using: .utf16LittleEndian)!
+        var wim = Data("MSWIM\0\0\0".utf8) + Data(count: 200)
+        withUnsafeBytes(of: UInt64(block.count).littleEndian) { wim.replaceSubrange(72..<80, with: $0) }
+        withUnsafeBytes(of: UInt64(208).littleEndian) { wim.replaceSubrange(80..<88, with: $0) }
+        let both = [HvfWindowsEdition(index: 1, name: "Windows 11 Home"), .init(index: 3, name: "Windows 11 Pro")]
+
+        for name in ["install.wim", "install.esd"] {
+            let iso = try image("two-" + name, bootFile: "efi/boot/bootaa64.efi", windows: "sources/" + name, wim + block)
+            XCTAssertEqual(HvfWindowsInstallISOCheck.inspect(isoPath: iso.path), .init(problem: nil, editions: both))
+        }
+        let empty = try image("empty", bootFile: "efi/boot/bootaa64.efi", windows: "sources/other")
+        XCTAssertEqual(HvfWindowsInstallISOCheck.problem(isoPath: empty.path), HvfWindowsInstallISOCheck.noWindows)
+
+        XCTAssertNil(try NativeCLICreateWindows.edition(nil, in: both))
+        XCTAssertEqual(try NativeCLICreateWindows.edition("windows 11 pro", in: both), 3)
+        XCTAssertThrowsError(try NativeCLICreateWindows.edition("Pro", in: both)) {
+            XCTAssertTrue($0.localizedDescription.contains("Windows 11 Home, Windows 11 Pro"))
+        }
+        let plan = HvfWindowsInstallPlan(repoRoot: root, bundlePath: root.path, slug: "vm",
+                                         request: .init(isoPath: "/w.iso", diskGiB: 64, edition: 3))
+        XCTAssertEqual(plan.sourceBuildCommand().environment["WINDOWS_IMAGE_INDEX"], "3")
+    }
+
+    private func image(_ name: String, bootFile: String, windows: String = "sources/install.wim",
+                       _ content: Data = Data("wim".utf8)) throws -> URL {
+        let image = root.appendingPathComponent(name, isDirectory: true).appendingPathComponent(windows)
+        try FileManager.default.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try content.write(to: image)
         let file = root.appendingPathComponent(name, isDirectory: true).appendingPathComponent(bootFile)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("boot".utf8).write(to: file)

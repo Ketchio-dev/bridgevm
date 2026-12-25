@@ -5,9 +5,9 @@ extension NativeCLI {
     static func executeCreateWindows(_ request: NativeCLICreateWindowsOptions, _ cli: NativeCLIOptions) throws -> Int32 {
         // Before the driver download and the copy, not at install time.
         // Wrong or unreadable media is invalid input (exit 2): nothing was created.
-        if let problem = HvfWindowsInstallISOCheck.problem(isoPath: request.isoPath) {
-            throw NativeCLIError.invalid(problem)
-        }
+        let iso = HvfWindowsInstallISOCheck.inspect(isoPath: request.isoPath)
+        if let problem = iso.problem { throw NativeCLIError.invalid(problem) }
+        let edition = try NativeCLICreateWindows.edition(request.edition, in: iso.editions)
         let drivers: HvfWindowsDriverPayloadFetch.Prepared
         do {
             drivers = try HvfWindowsDriverPayloadFetch.prepare { percent in
@@ -17,16 +17,26 @@ extension NativeCLI {
             throw NativeCLIError.unavailable((error as? HvfWindowsDriverPayloadFetch.Failure)?.message ?? error.localizedDescription)
         }
         write("Copying the ISO into the new VM.\n", to: .standardError)
-        let result = try NativeCLICreateWindows.create(request, drivers: drivers, libraryRoot: cli.libraryRoot)
+        let result = try NativeCLICreateWindows.create(request, edition: edition, drivers: drivers, libraryRoot: cli.libraryRoot)
         try output(result, json: cli.json, text: result.text)
         return 0
     }
 }
 
 enum NativeCLICreateWindows {
-    static func create(_ request: NativeCLICreateWindowsOptions, drivers: HvfWindowsDriverPayloadFetch.Prepared,
+    /// --edition takes the name as the ISO has it, in any letter case; without it, the first one is installed.
+    static func edition(_ name: String?, in editions: [HvfWindowsEdition]) throws -> Int? {
+        guard let name else { return nil }
+        guard let edition = editions.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw NativeCLIError.invalid(editions.isEmpty ? "BridgeVM can’t read the editions in this ISO. Leave out --edition to install the first one."
+                : "This ISO has no edition “\(name)”. It has: " + editions.map(\.name).joined(separator: ", ") + ".")
+        }
+        return edition.index
+    }
+
+    static func create(_ request: NativeCLICreateWindowsOptions, edition: Int? = nil, drivers: HvfWindowsDriverPayloadFetch.Prepared,
                        libraryRoot: URL) throws -> NativeCLICreateWindowsOutput {
-        let saved = try requireCreated(VMLibrary.createWindowsHVFInstall(name: request.name, isoPath: request.isoPath,
+        let saved = try requireCreated(VMLibrary.createWindowsHVFInstall(name: request.name, isoPath: request.isoPath, edition: edition,
             diskGiB: request.diskGiB, drivers: drivers, width: request.resolution.width, height: request.resolution.height,
             guestResolution: request.resolution.text, memMiB: request.memoryMiB, cpuCount: request.cpuCount,
             networkEnabled: request.networkEnabled, libraryRoot: libraryRoot))
@@ -82,6 +92,7 @@ struct NativeCLICreateWindowsOptions: Equatable {
     let cpuCount: Int
     let resolution: Resolution
     let networkEnabled: Bool
+    var edition: String?
 
     static let diskChoices = [64, 96, 128, 256, 512]
     static let memoryChoices = [2_048, 4_096, 6_144, 8_192, 12_288, 16_384, 24_576, 32_768]
@@ -108,7 +119,7 @@ enum NativeCLICreateWindowsParser {
     static func parse(arguments: [String], defaultLibrary: URL,
                       hostCPU: Int = ProcessInfo.processInfo.activeProcessorCount,
                       hostMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) throws -> NativeCLIOptions {
-        var name: String?, iso: String?, library: URL?
+        var name: String?, iso: String?, edition: String?, library: URL?
         // The Create sheet's recommendation: 6 GiB, or 4 GiB on an 8 GiB Mac.
         var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB, cpus = 4
         var resolution = NativeCLICreateWindowsOptions.resolutions["1440x900"]!
@@ -119,6 +130,7 @@ enum NativeCLICreateWindowsParser {
             switch argument {
             case "create-windows" where !seen.contains("command"): try once("command", seen: &seen)
             case "--iso": iso = try value(argument, arguments, index: &index, seen: &seen)
+            case "--edition": edition = try value(argument, arguments, index: &index, seen: &seen)
             case "--disk-gib": disk = try integer(argument, arguments, index: &index, seen: &seen)
             case "--memory-mib": memory = try integer(argument, arguments, index: &index, seen: &seen)
             case "--cpus": cpus = try integer(argument, arguments, index: &index, seen: &seen)
@@ -166,7 +178,7 @@ enum NativeCLICreateWindowsParser {
             throw NativeCLIError.invalid("--cpus must be between 1 and \(maximumCPUs) on this Mac.")
         }
         let request = NativeCLICreateWindowsOptions(name: name, isoPath: iso, diskGiB: disk,
-            memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: network)
+            memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: network, edition: edition)
         return .init(command: .createWindows(request), libraryRoot: library ?? defaultLibrary,
                      json: json, showHelp: false)
     }

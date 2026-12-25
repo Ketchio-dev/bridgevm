@@ -21,6 +21,8 @@ pub(crate) struct ProbeConfig {
     pub(crate) suspend_state: Option<PathBuf>,
     /// The console is for a Linux guest's own agent.
     pub(crate) qemu_guest_agent: bool,
+    /// The Mac folder a Linux VM shares.
+    pub(crate) linux_share: Option<PathBuf>,
     pub(crate) smp_cpus: u64,
     pub(crate) tpm_state_dir: Option<PathBuf>,
     pub(crate) tpm_key_stdin: bool,
@@ -118,6 +120,7 @@ impl ProbeConfig {
             guest_resolution: vars.text("GUEST_RESOLUTION"),
             suspend_state,
             qemu_guest_agent: wants_agent && console,
+            linux_share: vars.path("LINUX_SHARE"),
             smp_cpus,
             tpm_state_dir,
             tpm_key_stdin: vars.flag("TPM_KEY_STDIN"),

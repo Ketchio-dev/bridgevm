@@ -8,17 +8,17 @@ import SwiftUI
 /// and it is off while the VM is paused, stopping or restarting (HvfEngineSessionAgentSilence).
 @MainActor
 final class HvfAgentSilenceNotice: ObservableObject {
-    enum Kind: Equatable { case notConnected, notResponding, missingTools, awaitingFirstConnection }
+    enum Kind: Equatable { case notConnected, notResponding, missingTools, awaitingFirstConnection, missingToolsAfterInstall }
 
     /// The scoreboards measured READY 7-26 s after launch (vm_bench medians, T16-T42) on images that
     /// log on by themselves. A product VM starts its agent at the user's logon, and the agent's task
     /// starts it again within a minute when that start fails (bvagent-task.ps1): 30 s, plus that
     /// minute, plus 30 s.
     static let readyTimeout: TimeInterval = 120
-    /// A product install's first sign-in installs the agent (unattend.xml FirstLogonCommands), well
-    /// within this. Past it, that setup most likely failed (the first sign-in was cut short, or the
-    /// script threw), and Windows runs it only once: "Waiting for Windows to connect" then stayed on
-    /// every boot with nothing to do. The Install Guest Tools strip takes over.
+    /// A product install's first sign-in installs the agent (unattend.xml FirstLogonCommands).
+    /// Past this, Windows is still at its setup pages (they took over 25 minutes on a busy Mac), or that
+    /// setup failed, and Windows runs it only once: "Waiting for Windows to connect" then stayed on
+    /// every boot with nothing to do. The Install Guest Tools strip takes over and names both cases.
     static let firstConnectionTimeout: TimeInterval = 600
     /// The probe repeats the overdue line every 20 s (SERVICE_OVERDUE_INTERVAL) while a request
     /// waits, and prints `SERVICE alive` every 30 s: an overdue line 30 s of probe time behind the
@@ -53,11 +53,14 @@ final class HvfAgentSilenceNotice: ObservableObject {
         switch shown {
         case .awaitingFirstConnection: return "Waiting for Windows to connect. Complete any setup or sign-in steps in the VM window."
         case .missingTools: return HvfGuestTools.missing
+        case .missingToolsAfterInstall: return HvfGuestTools.missingAfterInstall
         case .notConnected: return Self.notConnectedText
         case .notResponding: return Self.notRespondingText
         case nil: return nil
         }
     }
+
+    var toolsMissing: Bool { shown == .missingTools || shown == .missingToolsAfterInstall }
 
     /// Missing tools have their own install strip; the first connection uses the window subtitle.
     var windowConnectionWarning: String? {
@@ -102,7 +105,7 @@ final class HvfAgentSilenceNotice: ObservableObject {
                 if agentSeen == true { kind = .notConnected }
                 else {
                     kind = firstConnection()
-                    if kind == .awaitingFirstConnection, now - since >= Self.firstConnectionTimeout { kind = .missingTools }
+                    if kind == .awaitingFirstConnection, now - since >= Self.firstConnectionTimeout { kind = .missingToolsAfterInstall }
                 }
             }
         }

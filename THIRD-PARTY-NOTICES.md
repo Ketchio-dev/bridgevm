@@ -68,7 +68,6 @@ digest-bound modification record beside the resulting binaries.
 | Locked Rust crate dependencies | licenses recorded per package (permissive allowlist enforced by `deny.toml`) | statically linked into BridgeVM executables as permitted by each package license | ship the generated `rust-dependencies.tsv` inventory and applicable attribution |
 | libtpms 0.10.2 (the TPM 2.0 itself; Copyright IBM Corporation, with TCG reference code) | BSD-3-Clause and the TCG licence | bundled dynamic library (`libtpms.0.dylib`), loaded by the VMM process | ship license text (`Resources/licenses/libtpms-LICENSE.txt`) |
 | swtpm 0.10.1 (upstream `https://github.com/stefanberger/swtpm`, Copyright IBM Corporation) | BSD-3-Clause | not shipped. BridgeVM keeps TPM state in the file format swtpm defines, taken from its source; the implementation (`crates/bridgevm-hvf/src/tpm_state.rs`) is BridgeVM's | ship license text (`docs/licenses/swtpm-BSD-3-Clause.txt`) |
-| wimlib-imagex 1.14.5 | GPL-3.0-or-later | separately executed bundled command-line helper; not linked into BridgeVM | ship the exact GPL text, complete corresponding source archive and build recipe beside the binary; preserve the user's right to replace and redistribute it |
 | OpenSSL (libcrypto) | Apache-2.0 | bundled dynamic library | ship license + notice |
 | libepoxy | MIT | bundled dynamic library | ship license text |
 | TianoCore EDK2 secure firmware volume (with the registered TPM PPI patch) | BSD-2-Clause-Patent | bundled firmware image (`Resources/firmware`) | ship license text and exact build/patch receipt |
@@ -113,7 +112,7 @@ path is a developer convenience that is excluded by `.gitignore`.
   render server or MoltenVK. Shipping DXMT in a public build, with its source
   offer, is an operator licensing decision that has not been made.
 
-No release build contains an LGPL component. A development build that carries
+No release build contains a GPL or LGPL component. A development build that carries
 DXMT has it as a separate `.dylib` under `Contents/Frameworks/`, loaded by name
 at runtime, so the user can replace it as LGPL requires.
 
@@ -125,10 +124,6 @@ explained in [`docs/licensing-and-attribution.md`](docs/licensing-and-attributio
 - Host linkage is audited with `scripts/verify-app-third-party-notices.sh`:
   the app may carry only the libraries listed above (a bundled DXMT must be
   named by the render server that loads it); static archives are rejected.
-- The standalone wimlib helper is audited with
-  `scripts/verify-bundled-wimlib-runtime.sh`: its signed binary, version,
-  system-only dynamic dependencies, GPL text, exact source archive and build
-  receipts must agree.
 - Locked Rust package names, versions, license expressions and registry sources
   are generated into `Contents/Resources/licenses/rust-dependencies.tsv`; their
   source license/notice files are bundled in `rust-license-texts.txt`.

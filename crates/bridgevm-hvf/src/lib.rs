@@ -46,6 +46,7 @@ pub mod uefi_resolution;
 pub mod venus_backend;
 pub mod virtio_blk;
 pub mod virtio_console;
+pub mod virtio_fs;
 pub mod virtio_gpu;
 pub mod virtio_gpu_3d;
 mod virtio_gpu_trace;

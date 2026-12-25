@@ -22,6 +22,14 @@ final class HvfDisplaySurfaceAccessibilityTests: XCTestCase {
         XCTAssertEqual(view.accessibilityValue() as? String, "Waiting for Windows to show a picture")
     }
 
+    func testALinuxDisplayNamesLinux() {
+        let view = makeView(linux: true)
+        defer { view.teardown() }
+        XCTAssertEqual(view.accessibilityLabel(), "Linux display")
+        XCTAssertEqual(view.accessibilityHelp(), "Keys and clicks go to Linux. Use the Virtual Machine menu to pause, restart or shut down.")
+        XCTAssertEqual(view.accessibilityValue() as? String, "Waiting for Linux to show a picture")
+    }
+
     /// App Windows: an app window's view shows part of the guest image, so VoiceOver gets the size of that part, the
     /// window's visible frame (else its crop), not the whole Windows desktop's; the VM window's view keeps the latter.
     func testAnAppWindowReportsTheSizeItShows() {
@@ -65,13 +73,14 @@ final class HvfDisplaySurfaceAccessibilityTests: XCTestCase {
         XCTAssertEqual(view.accessibilityHelp(), "presses=2 last=no-guest-size")
     }
 
-    private func makeView(crop: CGRect? = nil) -> FBLayerView {
+    private func makeView(crop: CGRect? = nil, linux: Bool = false) -> FBLayerView {
         let root = URL(fileURLWithPath: "/tmp/bridgevm-surface-" + UUID().uuidString)
-        let config = HvfEngineConfig(
+        var config = HvfEngineConfig(
             targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: root.path,
             watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: true,
             shareHostDir: nil, shareGuestDir: nil, virtioNet: true, virtioGpu3d: false,
             nvmeBufferedIO: true, ctlFilePath: root.appendingPathComponent("agent.ctl").path)
+        config.linuxGuest = linux
         return FBLayerView(session: HvfEngineSession(config: config, repoRoot: root) { _ in true }, crop: crop)
     }
 }

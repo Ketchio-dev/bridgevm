@@ -253,8 +253,14 @@ Copied text goes both ways between your Mac and a Linux desktop that has
 `spice-vdagent`, which Fedora Workstation and Ubuntu Desktop install by default. Turn
 off **Share clipboard** in the VM's settings to stop it. Images and files are not copied.
 
-Linux has no Guest Tools, so there is no shared folder or disc image, and there is no
-TPM. Text is typed as US keyboard keys, so keep the US layout in Linux.
+To share a Mac folder, shut Linux down and turn on **Share a folder** in the VM's
+settings. From the next start a Linux with systemd 254 or later, such as current Fedora
+and Ubuntu, has it at `/media/Mac`. Linux can read and copy the files there but not
+change them, and links in the folder that lead out of it don't reach your Mac. A file
+that is open in Linux stays readable there if you move or delete it on the Mac. If the
+folder is on an external drive, shut the VM down before you eject the drive.
+
+Linux has no Guest Tools, so there is no disc image, and there is no TPM. Text is typed as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images
 
@@ -473,7 +479,7 @@ first.
 ### Prepare the native dependencies
 
 - Install the Homebrew packages `meson`, `ninja`, `pkgconf`, `libepoxy`,
-  `molten-vk`, `vulkan-loader`, `vulkan-headers`, `openssl@3` and `zig`. Ensure
+  `molten-vk`, `vulkan-loader`, `vulkan-headers` and `openssl@3`. Ensure
   the `python3` on your PATH can import PyYAML (`python3 -c 'import yaml'`). The
   [3D host stack build script](../scripts/build-3d-host-stack.sh) checks its
   inputs before fetching and building its pinned renderer.
@@ -496,10 +502,7 @@ export BRIDGEVM_3D_DIR="$PWD/target/native-host"
 export BRIDGEVM_VENUS_PREFIX="$BRIDGEVM_3D_DIR/prefix"
 scripts/build-3d-host-stack.sh --renderer-only
 scripts/verify-venus-native-artifacts.sh
-scripts/build-pinned-wimlib-runtime.sh --output "$PWD/target/wimlib-runtime"
-apps/macos/scripts/package-hvf-control-app.sh \
-  --output target/BridgeVM.app \
-  --wimlib-runtime "$PWD/target/wimlib-runtime"
+apps/macos/scripts/package-hvf-control-app.sh --output target/BridgeVM.app
 open target/BridgeVM.app
 ```
 
@@ -516,12 +519,8 @@ Packaging with `BRIDGEVM_BUNDLE_3D_STACK=1` adds the render server, DXMT and
 MoltenVK to that development build. Release builds never carry them: DXMT is
 LGPL-licensed, and shipping it publicly is an operator licensing decision.
 
-The [wimlib builder](../scripts/build-pinned-wimlib-runtime.sh) downloads the
-pinned wimlib source, checks its SHA-256 and builds the `wimlib-imagex` helper
-the app uses for Windows ISO installation; pass `--source-archive` with an
-absolute path to build from a tarball you already have. Neither script
-overwrites existing output, so delete `target/wimlib-runtime` or
-`target/BridgeVM.app` before building them again.
+The packager does not overwrite existing output, so delete `target/BridgeVM.app`
+before building again.
 
 The result is an ad-hoc-signed app; the packager refuses to finish if a resource
 the app requires for ISO installation is missing. Choose your own Windows ISO,

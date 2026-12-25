@@ -164,6 +164,8 @@ class Fixture:
         fields = [base64.b64decode(field).decode() for field in fields]
         if action == "exec" and fields == ["refused"]:
             answer = f"BVQGA failed {request}: not run: disabled"
+        elif action == "exec" and fields == ["slow"]:
+            answer = f"BVQGA failed {request}: not finished at the time limit"
         elif action == "exec":
             output = EXEC_OUTPUT
             if "mktemp" in fields[0]:

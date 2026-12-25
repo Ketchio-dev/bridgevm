@@ -15,7 +15,6 @@ cmp -s "$ROOT/THIRD-PARTY-NOTICES.md" "$notice" || {
   exit 1
 }
 "$ROOT/scripts/verify-bundled-firmware-provenance.sh" "$APP"
-"$ROOT/scripts/verify-bundled-wimlib-runtime.sh" "$APP"
 "$ROOT/apps/macos/scripts/bundle-windows-catalog-verifier.sh" --verify-only "$APP" >/dev/null
 for license in virglrenderer-MIT.txt libepoxy-MIT.txt libtpms-LICENSE.txt openssl-Apache-2.0.txt \
   swtpm-BSD-3-Clause.txt; do
