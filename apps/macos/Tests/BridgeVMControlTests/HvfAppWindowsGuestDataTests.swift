@@ -54,8 +54,8 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
         XCTAssertEqual(rig.notices, [HvfAppWindows.listFailedNotice])
     }
 
-    /// A minimized window's Dock tile: its app's icon, asked for once. Only a picture of the right size is shown.
-    func testAMinimizedWindowGetsItsAppsIconOnce() throws {
+    /// A minimized window's Dock tile: its app's icon, asked for until it comes. Only a picture of the right size is shown.
+    func testAMinimizedWindowGetsItsAppsIcon() throws {
         let rig = try Rig(); defer { rig.clean() }
         XCTAssertTrue(rig.controller.enter())
         defer { rig.controller.leave() }
@@ -79,6 +79,9 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
             try rig.log("BVAGENT CMD WINICON 43 exit=1\n| \(bad)\nBVAGENT END WINICON 43\n")
             XCTAssertNil(mail.icon)
         }
+        // Windows had none in time (its shell answers slowly at first): asked again with the next list.
+        try rig.log("BVAGENT WINCHANGED\n"); try rig.answer(rows, tokens: ["43": "min=1"])
+        XCTAssertEqual(asked, 2)
         try rig.log("BVAGENT CMD WINICON 43 exit=0\n| \(try packed(size))\nBVAGENT END WINICON 43\n")
         let icon = NSBitmapImageRep(cgImage: try XCTUnwrap(mail.icon))
         let corner = try XCTUnwrap(icon.colorAt(x: 0, y: 0)), rest = try XCTUnwrap(icon.colorAt(x: 5, y: 5))
