@@ -137,11 +137,14 @@ pub(crate) unsafe fn save(
 
 /// For a snapshot of the running VM, whose vCPUs are all stopped: `save` its
 /// state (which makes the disks durable), then clone the disk and the UEFI
-/// variables beside it. The clones keep the length and modification time the
+/// variables beside it, and move the TPM's part of the state there from
+/// `tpm_state`: once Windows runs on, its restart or a suspend would use up or
+/// replace that file. The clones keep the length and modification time the
 /// state names, so restored they are the disks it continues on. On an error
 /// nothing is left behind.
 pub(crate) fn copy_disks(
     media: &VirtBootMediaConfig,
+    tpm_state: Option<&Path>,
     directory: &Path,
     save: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
@@ -163,6 +166,9 @@ pub(crate) fn copy_disks(
             // Only a clone is quick enough to wait for with the VM stopped.
             bridgevm_hvf::snapshot_pair::clone_file(from, to)
                 .ok_or_else(|| io::Error::other("the VM's drive can't clone files"))
+        })?;
+        tpm_state.map_or(Ok(()), |state| {
+            std::fs::rename(state.join("tpm2-00.volatilestate"), directory.join("tpm"))
         })
     });
     if result.is_err() {

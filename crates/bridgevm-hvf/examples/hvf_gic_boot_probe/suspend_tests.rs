@@ -13,9 +13,16 @@ fn a_running_vms_copies_match_the_state_and_a_failure_leaves_nothing() {
     std::fs::write(root.join("disk"), b"windows").unwrap();
     std::fs::write(root.join("vars"), b"boot order").unwrap();
     let live = root.join("live");
-    let save = || std::fs::write(live.join("suspend.state"), b"state");
+    let tpm = root.join("tpm2-00.volatilestate");
+    let save = || {
+        std::fs::write(&tpm, b"pcrs")?;
+        std::fs::write(live.join("suspend.state"), b"state")
+    };
 
-    copy_disks(&media, &live, save).unwrap();
+    copy_disks(&media, Some(&root), &live, save).unwrap();
+    // Before Windows runs on: it must not find this moment's TPM state.
+    assert_eq!(std::fs::read(live.join("tpm")).unwrap(), b"pcrs");
+    assert!(!tpm.exists());
     // The state names its disk by this stamp.
     assert_eq!(
         DiskStamp::of(&root.join("disk")).unwrap(),
@@ -25,12 +32,12 @@ fn a_running_vms_copies_match_the_state_and_a_failure_leaves_nothing() {
     std::fs::remove_dir_all(&live).unwrap();
 
     std::fs::remove_file(root.join("vars")).unwrap();
-    assert!(copy_disks(&media, &live, save).is_err());
+    assert!(copy_disks(&media, Some(&root), &live, save).is_err());
     assert_eq!(std::fs::read_dir(&live).unwrap().count(), 0);
 
     media.data_disks = vec![root.join("data")];
     let never = || panic!("a VM with data disks is refused before it is saved");
-    assert!(copy_disks(&media, &live, never).is_err());
+    assert!(copy_disks(&media, None, &live, never).is_err());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
