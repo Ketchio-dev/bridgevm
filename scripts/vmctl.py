@@ -475,6 +475,8 @@ def screen_state(guest, rows=None, title=None):
             state["controls"], state["complete"] = read_controls(guest, state["controlsWindow"])
             if state["controls"]:
                 break
+        else:
+            state["stateError"] = NO_CONTROLS
     except OPERATION_ERRORS as error:
         state["stateError"] = str(error) if isinstance(error, ControlError) else "Could not read the windows and controls."
     return state
@@ -508,6 +510,8 @@ def list_windows(guest, options):
         except ControlError as error:
             return report(options, 1, error=str(error), windows=rows)
         state = dict(windows=rows, controlsWindow=options.target, controls=found, complete=complete)
+        if not found:
+            state["stateError"] = NO_CONTROLS
     else:
         state = screen_state(guest, rows, title)
     lines = state_lines(state)
@@ -552,6 +556,10 @@ CONTROL_ERRORS = {
     "elevated": "Windows runs its desktop as administrator, so controls can't be read. Use screenshots.",
     "timeout": "Windows or the app was too slow to answer. Wait a few seconds and try again, or use a screenshot.",
 }
+
+
+# Windows reports none, and no error, for a program run as administrator, such as most installers.
+NO_CONTROLS = "This window runs as administrator or doesn't describe its controls. Use a screenshot and a click."
 
 
 def query_controls(guest, request, **how):
