@@ -139,6 +139,7 @@ final class HvfEngineSession: ObservableObject {
     var guestLinksOffSent = false
     var guestFilesOffSent = false
     var guestFilesWaiting: [String] = [] // paths Windows asked the Mac to open (HvfGuestFiles)
+    var guestFilesComing: Set<String> = [] // the places in it that files still coming have
     var guestFilesFolder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     var revealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     var lastGuestLinkOpen: Date?
