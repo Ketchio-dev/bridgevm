@@ -250,13 +250,16 @@ main section, .close { padding-block: clamp(64px, 7vw, 118px); }
 h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
 .share, .close { text-align: center; }
 .lead { font-size: 1.175rem; color: var(--muted); max-width: 35em; margin: 20px auto 28px; }
-.viewer { margin: 0; border: 0; padding: 0; min-inline-size: 0; }
+.viewer fieldset { margin: 0; border: 0; padding: 0; min-inline-size: 0; }
 .viewer label { display: inline-block; padding: 10px 18px; border: 1px solid var(--control-border); border-radius: 2em; font-weight: 610; font-size: 1rem; cursor: pointer; }
 .viewer input:checked + label { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .viewer label:hover { border-color: currentColor; }
 .viewer figure { width: min(100%, 1000px); margin: 30px auto 0; }
 .viewer figure > a { display: block; cursor: zoom-in; }
-#detail:checked ~ figure .desktop, #full:checked ~ figure picture { display: none; }
+@supports selector(:has(*)) {
+  .viewer:has(#detail:checked) figure .desktop,
+  .viewer:has(#full:checked) figure picture { display: none; }
+}
 .viewer figcaption { margin-top: 26px; }
 #setup { background: var(--shore, #eef6f9); }
 .pair { display: grid; grid-template-columns: 2fr 3fr; gap: clamp(42px, 7vw, 120px); align-items: center; }
@@ -377,8 +380,11 @@ h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .media-choice input:checked + label { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.path-panel { display: none; }
-#iso:checked ~ .iso-panel, #disk:checked ~ .disk-panel { display: block; }
+@supports selector(:has(*)) {
+  .path-panel { display: none; }
+  .media-choice:has(#iso:checked) ~ .iso-panel,
+  .media-choice:has(#disk:checked) ~ .disk-panel { display: block; }
+}
 .path-panel h2 { margin-top: 28px; }
 .setup-shot { margin: 40px 0 0; }
 .setup-shot img { width: 100%; height: auto; border-radius: 10px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 18px 36px -20px rgba(0, 0, 0, 0.35); }

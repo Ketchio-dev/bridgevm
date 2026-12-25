@@ -123,6 +123,17 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Shared folders no longer lose files in these cases:
+  - With **Discard changes at shutdown** on, a file that changed several times came back
+    on the Mac in its old version at the next start.
+  - Renaming the shared folder in Windows and then making a new one with that name, or saving a
+    file over 8 MB on the Mac just then, deleted the other files on the Mac. The new
+    folder now gets the Mac's files. Needs the Guest Tools of this version.
+  - A file changed on both sides while Windows was off kept only the Mac's version. The
+    Windows version now stays next to it as "<name> (Windows copy)".
+  - A file deleted in Windows now goes to the Mac's Trash instead of being deleted for good.
+    Drives without a Trash, such as some network drives, still delete it, and apps' temporary files
+    ("~$…" and ".tmp") don't go there either.
 - Installing Windows from an ISO works on macOS 27. Every installation stopped at "couldn't
   prepare the setup files from the Windows ISO", because macOS took too long to mount
   the setup disk. v0.1.2 has the same defect.

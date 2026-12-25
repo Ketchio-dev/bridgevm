@@ -65,7 +65,7 @@ struct LibraryVMContextMenu: View {
 
     /// Checks the VM process and reads the library again: messages tell users to choose Refresh Library.
     func refresh() {
-        library.model(for: config).refresh()
+        library.model(for: config).refreshStatus()
         library.reload()
     }
 

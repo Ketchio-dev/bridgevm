@@ -36,7 +36,7 @@ final class GenericOwnedControlFixture {
     }
 }
 
-/// Counts liveness probes; `resources()` is the library's only other backend call.
+/// Counts liveness probes.
 final class GenericOwnedControlBackend: VMBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var externalRunning = true
@@ -44,5 +44,4 @@ final class GenericOwnedControlBackend: VMBackend, @unchecked Sendable {
     var calls: Int { lock.withLock { probes } }
     func isRunning() -> Bool { lock.withLock { probes += 1; return externalRunning } }
     func setExternalRunning(_ value: Bool) { lock.withLock { externalRunning = value } }
-    func resources() -> (memMiB: Int, cpu: Int) { (4096, 2) }
 }

@@ -79,45 +79,6 @@ final class HvfProductBackendConfigurationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: moved.bundlePath))
     }
 
-    func testReportedImplicitAndMixedResourcesMatchLaunchConfiguration() {
-        let cases: [(memory: Int?, cpu: Int?)] = [(nil, nil), (8192, nil), (nil, 8)]
-        for values in cases {
-            let fixture = Fixture()
-            let config = fixture.config(memory: values.memory, cpu: values.cpu)
-            let access = AccessRecorder()
-            let backend = fixture.backend(config, access: access)
-            let launch = backend.makeHvfEngineConfig()
-
-            let reported = backend.resources()
-
-            XCTAssertEqual(reported.memMiB, launch.ramMiB, "memory=\(String(describing: values.memory))")
-            XCTAssertEqual(reported.cpu, launch.smpCpus, "cpu=\(String(describing: values.cpu))")
-            XCTAssertEqual(backend.config, config, "Reporting must not persist default values")
-            XCTAssertEqual(access.processLookups, 0)
-            XCTAssertEqual(access.keyRequests, 0)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.path))
-        }
-    }
-
-    func testReportedExplicitResourcesRemainExact() {
-        let fixture = Fixture()
-        let config = fixture.config(memory: 8192, cpu: 16)
-        let access = AccessRecorder()
-        let backend = fixture.backend(config, access: access)
-
-        let reported = backend.resources()
-        let launch = backend.makeHvfEngineConfig()
-
-        XCTAssertEqual(reported.memMiB, 8192)
-        XCTAssertEqual(reported.cpu, 16)
-        XCTAssertEqual(launch.ramMiB, reported.memMiB)
-        XCTAssertEqual(launch.smpCpus, reported.cpu)
-        XCTAssertEqual(backend.config, config)
-        XCTAssertEqual(access.processLookups, 0)
-        XCTAssertEqual(access.keyRequests, 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.path))
-    }
-
     func testPendingInstallFallbackKeepsExistingLaunchValues() {
         let cases: [(memory: Int?, cpu: Int?)] = [(nil, nil), (8192, 8)]
         for values in cases {
@@ -128,13 +89,10 @@ final class HvfProductBackendConfigurationTests: XCTestCase {
             let backend = fixture.backend(config, access: access)
 
             let launch = backend.makeHvfEngineConfig()
-            let reported = backend.resources()
 
             XCTAssertNil(launch.libraryContext)
             XCTAssertEqual(launch.ramMiB, values.memory ?? 6144)
             XCTAssertEqual(launch.smpCpus, values.cpu ?? 4)
-            XCTAssertEqual(reported.memMiB, launch.ramMiB)
-            XCTAssertEqual(reported.cpu, launch.smpCpus)
             XCTAssertEqual(backend.config, config)
             XCTAssertEqual(access.processLookups, 0)
             XCTAssertEqual(access.keyRequests, 0)

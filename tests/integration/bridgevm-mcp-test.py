@@ -700,8 +700,8 @@ else:
 
         async with self.client("--vm", self.vm, "--allow", "input") as client:
             with patch.object(vmctl_fixture, "reply", lose_second):
-                result = await self.call(client, "text", vm=self.vm, text="🙂" * 16384 + "한", error=True)
-            self.assertEqual(result["confirmedCodepoints"], 16384)
+                result = await self.call(client, "text", vm=self.vm, text="🙂" * 1000 + "한", error=True)
+            self.assertEqual(result["confirmedCodepoints"], 1000)
             self.assertEqual(len(self.fixture.commands), 3)  # refused, taken as keys, unconfirmed rest; no replay
 
     async def test_scoped_runtime_and_guest_round_trip(self):

@@ -195,14 +195,20 @@ impl ShareSync {
             let unknown = synced.is_none_or(|file| {
                 file.last.size != mac.size || file.mac_mtime_ms.unwrap_or(file.last.mtime_ms) != mac.mtime_ms
             });
-            if (marked && !self.previous_unclean) || (!marked && unknown) {
-                continue;
-            }
             let Some(mtime_ms) = share_mtime::guest_mtime_ms(&entry.mtime) else {
                 continue;
             };
             let guest = SyncedVersion { size: entry.size, mtime_ms };
             if guest == mac || synced.is_some_and(|synced| guest == synced.last || Some(guest) == synced.prev) {
+                continue;
+            }
+            if (marked && !self.previous_unclean) || (!marked && unknown) {
+                // The Mac copy wins, but this Windows version never reached the Mac: its PUT names no
+                // version it may replace, so the agent keeps it as "(Windows copy)". Without a synced
+                // version (the first start, a restored snapshot) only one newer than the Mac's is.
+                if (synced.is_some() || mtime_ms > host.mtime_ms) && !self.kept_beside(name, guest) {
+                    self.new_puts.insert(name.clone());
+                }
                 continue;
             }
             self.pending_host_changed.remove(name);
@@ -212,6 +218,17 @@ impl ShareSync {
                 self.recovery_puts.insert(name.clone());
             }
         }
+    }
+
+    /// The Mac folder already has this Windows version as "<stem> (Windows copy)<ext>" or a numbered
+    /// one: with Discard changes on, every start brings the same old Windows file back.
+    fn kept_beside(&self, name: &str, guest: SyncedVersion) -> bool {
+        let leaf = name.rfind('/').map_or(0, |slash| slash + 1);
+        let dot = name[leaf..].rfind('.').map_or(name.len(), |dot| leaf + dot);
+        let (stem, extension) = (format!("{} (Windows copy", &name[..dot]), &name[dot..]);
+        self.host_files_scratch.iter().any(|(copy, file)| {
+            file.size == guest.size && file.mtime_ms == guest.mtime_ms && copy.starts_with(&stem) && copy.ends_with(extension)
+        })
     }
 
     /// A guest edit preferred at the first listing: the Mac copy is not sent over it.

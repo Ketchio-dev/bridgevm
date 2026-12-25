@@ -118,8 +118,9 @@ fn run_vm(
 }
 
 /// Rollback mode: drop the session's copies of the disk and UEFI variables,
-/// unless Windows is suspended on them. Only the two files go, then the
-/// directory if nothing else is in it.
+/// unless Windows is suspended on them, and the shared folder's state that
+/// describes that disk. Only these go, then the directory if nothing else is
+/// in it.
 fn discard_rollback(directory: Option<&Path>, suspend_state: Option<&Path>) {
     let Some(directory) = directory else {
         return;
@@ -127,7 +128,12 @@ fn discard_rollback(directory: Option<&Path>, suspend_state: Option<&Path>) {
     if suspend_state.is_some_and(Path::exists) {
         return;
     }
-    for name in ["disk.raw", "vars.fd"] {
+    for name in [
+        "disk.raw",
+        "vars.fd",
+        "vars.fd.share-sync",
+        "vars.fd.share-sync-puts",
+    ] {
         let _ = std::fs::remove_file(directory.join(name));
     }
     let _ = std::fs::remove_dir(directory);
@@ -148,7 +154,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("bridgevm-rollback-{}", std::process::id()));
         let (directory, state) = (root.join("rollback"), root.join("suspend.state"));
         std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("disk.raw"), b"disk").unwrap();
+        for name in [
+            "disk.raw",
+            "vars.fd",
+            "vars.fd.share-sync",
+            "vars.fd.share-sync-puts",
+        ] {
+            std::fs::write(directory.join(name), b"copy").unwrap();
+        }
         std::fs::write(&state, b"state").unwrap();
         discard_rollback(None, Some(&state));
         discard_rollback(Some(&directory), Some(&state));

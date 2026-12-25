@@ -24,11 +24,6 @@ final class HvfWindowsBackend: VMBackend {
     func isRunning() -> Bool { processIsRunning(targetDiskPath) }
     func diskHelperIsRunning() -> Bool { Shell.isDiskHelperRunning(matching: targetDiskPath) }
 
-    func resources() -> (memMiB: Int, cpu: Int) {
-        let launch = makeHvfEngineConfig()
-        return (launch.ramMiB, launch.smpCpus)
-    }
-
     func makeHvfEngineConfig() -> HvfEngineConfig {
         HvfEngineConfig.libraryVM(config, rootURL: libraryRoot) ?? HvfEngineConfig(
             targetDiskPath: targetDiskPath,

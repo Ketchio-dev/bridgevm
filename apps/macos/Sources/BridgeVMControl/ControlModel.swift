@@ -7,8 +7,6 @@ import Combine
 @MainActor
 final class ControlModel: ObservableObject {
     @Published var running = false
-    @Published var memGiB: Double = 8
-    @Published var cpu: Int = 4
     @Published var statusNote = ""
 
     let config: VMConfig
@@ -21,7 +19,7 @@ final class ControlModel: ObservableObject {
         self.config = config
         self.backend = backend ?? config.makeBackend()
         if startsAutomatically {
-            refresh()
+            refreshStatus()
             startPolling()
         }
     }
@@ -45,8 +43,6 @@ extension ControlModel {
         if running || tick % 4 == 0 { refreshStatus() }
     }
 
-    /// Lean periodic refresh: process liveness only. Skips the static resources
-    /// spec, which changes only when the VM's settings are saved.
     func refreshStatus() {
         refreshGeneration &+= 1
         let generation = refreshGeneration
@@ -56,23 +52,6 @@ extension ControlModel {
             await MainActor.run {
                 guard self.refreshGeneration == generation else { return }
                 self.applyRuntimeStatus(running: running)
-            }
-        }
-    }
-
-    /// Full refresh including the resources spec — for init and explicit refreshes.
-    func refresh() {
-        refreshGeneration &+= 1
-        let generation = refreshGeneration
-        let backend = self.backend
-        Task.detached {
-            let running = backend.isRunning()
-            let res = backend.resources()
-            await MainActor.run {
-                guard self.refreshGeneration == generation else { return }
-                self.applyRuntimeStatus(running: running)
-                if res.memMiB > 0 { self.memGiB = Double(res.memMiB) / 1024.0 }
-                if res.cpu > 0 { self.cpu = res.cpu }
             }
         }
     }

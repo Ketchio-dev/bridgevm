@@ -815,6 +815,12 @@ class InputTests(Run):
         self.answer = self.text_answer(unsupported=True)
         self.assertEqual(self.result("text", "A한\r\n🙂\n")["confirmedCodepoints"], 6)
         self.assertEqual(self.pieces(), ["A한\r\n🙂\n", "A한\r🙂\n"])
+        # Windows confirms keys as queued, not typed: little at a time, so what follows doesn't overtake much.
+        self.ctl.write_text("")
+        self.sent.clear()
+        long = "한" * 999 + "\r\n" + "b" * 1500
+        self.assertEqual(self.result("text", "--stdin", stdin=long.encode())["confirmedCodepoints"], len(long))
+        self.assertEqual(self.pieces()[1:], ["한" * 999, "\r" + "b" * 998, "b" * 502])
         self.assertNotIn("INPUTCAPS", self.ctl.read_text())  # It would let go of keys a script holds.
 
     def test_uncertain_text_reports_the_confirmed_prefix_and_is_not_replayed(self):
@@ -830,8 +836,8 @@ class InputTests(Run):
         self.statuses, self.answer = 0, self.text_answer(unsupported=True)
         self.on_status = lambda count: count == 4 and self.write("BVAGENT re-READY guest\n")
         result = self.result("text", "--stdin", status=1, stdin=(first + "한").encode())
-        self.assertEqual(result["confirmedCodepoints"], 16384)
-        self.assertEqual(self.pieces(), [first, first])
+        self.assertEqual(result["confirmedCodepoints"], 1000)
+        self.assertEqual(self.pieces(), [first, first[:1000]])
 
     def test_bad_text_is_never_sent(self):
         for data in (b"", b"secret\xff", b"secret" * 11000):
