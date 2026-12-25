@@ -16,8 +16,9 @@ This repository audit can establish what is present in the current tree and
 what the build ships. It cannot provide a legal guarantee about every past
 development session. Current work derives owned behavior from public
 specifications, BridgeVM's declared contracts, tests and live receipts. For QEMU
-and other GPL-licensed VMMs it uses documentation, bug reports and observed
-behaviour, not source. Permissively licensed projects may be read to understand
+and other GPL-licensed VMMs it uses documentation, bug reports, observed
+behaviour, and behaviour notes written without code by a separate reader who
+does not write BridgeVM code; the writers do not open that source. Permissively licensed projects may be read to understand
 a design; code taken from one would be listed in the notices.
 
 Implementing a published interface is not derivation from a particular
