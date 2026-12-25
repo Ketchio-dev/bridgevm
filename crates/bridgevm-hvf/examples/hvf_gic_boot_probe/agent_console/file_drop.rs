@@ -2,7 +2,7 @@
 //! cleaned for Windows) and appends `BVDROP <id> <b64(staging folder)>` to the control file; this
 //! streams that tree into the guest user's Desktop. Jobs run one at a time in arrival order.
 //! `BVDROP <id> <b64> open` (Finder's Open With, a drop on the Dock icon) then opens each
-//! top-level item in Windows, once all are copied, when the agent's READY carries `openfile`.
+//! top-level item in Windows, once all are copied.
 //! `BVDROP <id> <b64> at=<x>,<y>` (a drop on the display, guest pixels) then drops the top-level
 //! items on the window at that point (DROPAT), as a drag from Explorer would: a folder window
 //! moves them in, an app opens them. Whatever the window does not take stays on the Desktop.
@@ -87,9 +87,8 @@ struct ActiveDrop {
     /// Chunk round trips (send to reply) for the done line's per-chunk timing.
     chunks: u64,
     chunk_wire: Duration,
-    /// `BVDROP ... open`, and whether the agent takes OPENFILE.
+    /// `BVDROP ... open`.
     open: bool,
-    agent_opens: bool,
     /// `BVDROP ... at=<x>,<y>`: drop the items there once all are copied, and how that went.
     at: Option<(u32, u32)>,
     placed: Option<String>,
@@ -117,8 +116,6 @@ struct DropJob {
 pub(super) struct FileDrops {
     waiting: VecDeque<DropJob>,
     active: Option<ActiveDrop>,
-    /// The agent's READY carries `openfile`.
-    pub(super) agent_opens: bool,
 }
 
 impl FileDrops {
@@ -239,9 +236,6 @@ impl ActiveDrop {
         }
         let Some(entry) = self.entries.get(self.next) else {
             if self.open {
-                if !self.agent_opens {
-                    return Ok(None);
-                }
                 let name = self.top.get(self.open_next).cloned();
                 self.open_next += 1;
                 return Ok(name.map(|name| DropReq::Open { name }));
@@ -278,7 +272,7 @@ impl ActiveDrop {
     }
 }
 
-/// The done line's ` opened=<ok>/<asked>`, or ` opened=old-agent` when the agent has no OPENFILE;
+/// The done line's ` opened=<ok>/<asked>`;
 /// ` placed=<what the window did>` for a drop at a point; ` name=<b64(final name)>` for a named one;
 /// nothing for a plain drop.
 fn opened_field(active: &ActiveDrop) -> String {
@@ -288,11 +282,7 @@ fn opened_field(active: &ActiveDrop) -> String {
     if let Some(name) = active.top.first().filter(|_| active.name) {
         return format!(" name={}", base64_encode(name.as_bytes()));
     }
-    match (active.open, active.agent_opens) {
-        (false, _) => String::new(),
-        (true, true) => format!(" opened={}/{}", active.opened, active.top.len()),
-        (true, false) => " opened=old-agent".into(),
-    }
+    if active.open { format!(" opened={}/{}", active.opened, active.top.len()) } else { String::new() }
 }
 
 enum DropReply {
@@ -446,7 +436,6 @@ impl AgentConsoleHarness {
                 chunks: 0,
                 chunk_wire: Duration::ZERO,
                 open,
-                agent_opens: self.drops.agent_opens,
                 at,
                 placed: None,
                 name,

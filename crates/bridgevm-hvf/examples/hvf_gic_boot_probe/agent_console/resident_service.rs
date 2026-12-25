@@ -368,7 +368,7 @@ impl AgentConsoleHarness {
                 self.service_line_scratch.push('\n');
                 true
             }
-            ServiceReq::ShareGet { name } if self.share_big => {
+            ServiceReq::ShareGet { name } => {
                 // A file the listing shows larger than a range needs room on the Mac first.
                 let listed = self.share.as_ref().and_then(|share| share.engine.listed_file(name));
                 if let Some((size, _)) = listed.filter(|(size, _)| *size > SHARE_RANGE_BYTES) {
@@ -380,25 +380,6 @@ impl AgentConsoleHarness {
             }
             ServiceReq::ShareRange { name, offset } => self.write_share_range_line(name, *offset),
             ServiceReq::ShareBigPut(step) => self.write_big_put_line(step),
-            ServiceReq::ShareGet { name } => {
-                let Some(share) = self.share.as_ref() else {
-                    return false;
-                };
-                // A new resident GET cannot inherit an earlier request's fragments.
-                self.get_accum = None;
-                write_share_guest_path_into(
-                    share,
-                    name,
-                    &mut self.share_guest_path_scratch,
-                );
-                self.service_line_scratch.push_str("GET ");
-                base64_encode_into(
-                    self.share_guest_path_scratch.as_bytes(),
-                    &mut self.service_line_scratch,
-                );
-                self.service_line_scratch.push('\n');
-                true
-            }
             ServiceReq::SharePut {
                 name,
                 bytes,
@@ -419,7 +400,7 @@ impl AgentConsoleHarness {
                     SharePutPhase::Beg => "PUTBEG ",
                     SharePutPhase::Chunk | SharePutPhase::End => return false,
                 };
-                let chunk = self.share_put_chunk_bytes();
+                let chunk = SHARE_PUT_DATA_CHUNK_BYTES;
                 let line = &mut self.service_line_scratch;
                 line.push_str(verb);
                 base64_encode_into(self.share_guest_path_scratch.as_bytes(), line);
@@ -429,7 +410,6 @@ impl AgentConsoleHarness {
                 } else {
                     let _ = write!(line, " {} {}", bytes.len(), bytes.len().div_ceil(chunk));
                 }
-                // Agents before the modification time ignore the extra tokens.
                 if let Some(mtime_ms) = mtime_ms {
                     let _ = write!(line, " {mtime_ms}");
                     write_put_guest_version(share, name, line);

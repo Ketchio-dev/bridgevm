@@ -59,7 +59,7 @@ fn advance_sends_every_chunk_and_end_before_completing_the_put() {
     let directory = HostDirectory::new("put");
     let now = Instant::now();
     let mut h = resident(&directory, now);
-    let source: Vec<u8> = (0..SHARE_PUT_CHUNK_BYTES + 17)
+    let source: Vec<u8> = (0..SHARE_PUT_DATA_CHUNK_BYTES + 17)
         .map(|i| (i % 251) as u8)
         .collect();
     let path = base64_encode(b"C:\\share\\big.bin");
@@ -72,15 +72,16 @@ fn advance_sends_every_chunk_and_end_before_completing_the_put() {
     assert_eq!(
         advance(&mut h, "OK PUTBEG\n", now),
         [format!(
-            "PUTCHUNK 0 {}\n",
-            base64_encode(&source[..SHARE_PUT_CHUNK_BYTES])
+            "PUTDATA 0 {}\n{}\n",
+            SHARE_PUT_DATA_CHUNK_BYTES.div_ceil(3) * 4,
+            base64_encode(&source[..SHARE_PUT_DATA_CHUNK_BYTES])
         )]
     );
     assert_eq!(
         advance(&mut h, "OK PUTCHUNK 0\n", now),
         [format!(
-            "PUTCHUNK 1 {}\n",
-            base64_encode(&source[SHARE_PUT_CHUNK_BYTES..])
+            "PUTDATA 1 24\n{}\n",
+            base64_encode(&source[SHARE_PUT_DATA_CHUNK_BYTES..])
         )]
     );
     assert_eq!(advance(&mut h, "OK PUTCHUNK 1\n", now), ["PUTEND 2\n"]);
@@ -109,11 +110,11 @@ fn advance_writes_the_completed_get_before_sending_queued_control() {
     h.queue.push_back(ServiceReq::ShareGet {
         name: "received.txt".into(),
     });
-    assert_eq!(advance(&mut h, "", now), [format!("GET {path}\n")]);
+    assert_eq!(advance(&mut h, "", now), [format!("GETRANGE {path} 0 8388608\n")]);
     h.queue.push_back(ServiceReq::Ctl("PING".into()));
     h.inbound_scratch.extend_from_slice(
         format!(
-            "GETBEG {path} {} 1\nGETCHUNK 0 {}\nGETEND 1\n",
+            "GETBEG {path} {0} 1 0 {0} m1\nGETCHUNK 0 {1}\nGETEND 1\n",
             content.len(),
             base64_encode(content)
         )

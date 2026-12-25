@@ -1,5 +1,4 @@
-//! Clipboard file copies past the old limits (64 MiB, 256 entries), with an agent whose READY
-//! carries `bigfile`: Windows files come in GETRANGE ranges written as they arrive, Mac files go
+//! Clipboard file copies past the small limits (64 MiB, 256 entries): Windows files come in GETRANGE ranges written as they arrive, Mac files go
 //! in LPUT chunks read as they are sent, every step its own request, against the Rig's Mac and
 //! guest (clip_image_tests.rs).
 
@@ -10,14 +9,12 @@ const MIB: u64 = 1 << 20;
 /// Past the old limit by one range: nine ranges or 72 chunks.
 const BIG: u64 = CLIP_FILES_MAX_BYTES + SHARE_RANGE_BYTES;
 
-/// A service whose agent has `bigfile` and announced both file verbs, its startup traffic cleared.
+/// A service whose agent announced both file verbs, its startup traffic cleared.
 fn rig() -> Rig {
     let mut rig = Rig::unsettled(true);
     rig.guest.html_caps = true;
     rig.guest.files_caps = true;
     rig.guest.set_files_caps = true;
-    rig.h.share_big = true;
-    rig.h.put_data = true;
     rig.settle();
     assert!(rig.h.clip_files && rig.h.clip_files_push);
     rig.verbs();
@@ -327,51 +324,6 @@ fn a_large_copy_needs_room_on_the_receiving_side() {
         [
             format!("BVAGENT CLIPSYNC refused guest-files low-space files=1 bytes={bytes} copy=a"),
             format!("BVAGENT CLIPSYNC skip host-files guest-full files=1 bytes={bytes} copy=b"),
-        ]
-    );
-    let _ = std::fs::remove_dir_all(&rig.h.clip_files_stage.dir);
-}
-
-#[test]
-fn an_agent_without_bigfile_keeps_whole_file_gets_and_puts_and_their_limits() {
-    let mut rig = rig();
-    rig.h.share_big = false;
-    rig.h.put_data = false;
-    // Within the old limits: one GET.
-    let small = r"C:\s\a.txt";
-    rig.guest.files.insert(small.into(), b"abc".to_vec());
-    rig.guest.listing = Some(listing(&[(0, 1, 3, small)]));
-    rig.settle();
-    assert_eq!(rig.verbs(), verbs(&["GET"]));
-    // Over them: refused with the limits it was over.
-    let big = r"C:\s\big.bin";
-    rig.guest.big.insert(big.into(), CLIP_FILES_MAX_BYTES + 1);
-    rig.guest.listing = Some(listing(&[(0, 1, CLIP_FILES_MAX_BYTES + 1, big)]));
-    rig.settle();
-    assert!(rig.verbs().is_empty());
-    // A Mac copy over them goes as its names; one within them as whole-file PUTs.
-    let dir = mac_dir("old");
-    let path = dir.join("big.bin");
-    std::fs::File::create(&path).unwrap().set_len(CLIP_FILES_MAX_BYTES + 1).unwrap();
-    rig.mac.copy_files("big.bin", vec![path]);
-    rig.settle();
-    assert_eq!(rig.verbs(), verbs(&["CLIPSET"]));
-    std::fs::write(dir.join("a.txt"), b"abc").unwrap();
-    rig.mac.copy_files("a.txt", vec![dir.join("a.txt")]);
-    rig.settle();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(rig.verbs(), verbs(&["PUTBEG", "PUTCHUNK", "PUTEND", "CLIPSETFILES"]));
-    let lines = take_lines(&mut Vec::new());
-    let limits = "limit-files=256 limit-bytes=67108864";
-    let bytes = CLIP_FILES_MAX_BYTES + 1;
-    assert_eq!(
-        lines,
-        [
-            "BVAGENT CLIPSYNC guest->host files=1 bytes=3 copy=a".to_owned(),
-            format!("BVAGENT CLIPSYNC refused guest-files too-large files=1 bytes={bytes} {limits} copy=b"),
-            format!("BVAGENT CLIPSYNC skip host-files too-large files=1 bytes={bytes} {limits} copy=c"),
-            "BVAGENT CLIPSYNC host->guest bytes=7 copy=c".to_owned(),
-            "BVAGENT CLIPSYNC host->guest files=1 bytes=3 copy=d".to_owned(),
         ]
     );
     let _ = std::fs::remove_dir_all(&rig.h.clip_files_stage.dir);

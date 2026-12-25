@@ -46,9 +46,6 @@ fn ready_agent_id_reads_only_a_well_formed_id() {
     ] {
         assert_eq!(ready_agent_id(old), None, "{old}");
     }
-    assert!(ready_has_file_verbs("BRIDGEVM v3-share2"));
-    assert!(ready_has_file_verbs("BRIDGEVM v3-share2 agent=0123456789abcdef"));
-    assert!(!ready_has_file_verbs("BRIDGEVM"));
 }
 
 #[test]
@@ -187,6 +184,11 @@ impl Guest {
                 let (seq, b64) = rest.split_once(' ').unwrap();
                 self.put.as_mut().unwrap().2.extend(base64_decode(b64).unwrap());
                 vec![format!("OK PUTCHUNK {seq}")]
+            }
+            "PUTDATA" => {
+                let (header, payload) = rest.split_once('\n').unwrap();
+                self.put.as_mut().unwrap().2.extend(base64_decode(payload).unwrap());
+                vec![format!("OK PUTCHUNK {}", header.split(' ').next().unwrap())]
             }
             "PUTEND" => {
                 let (path, total, bytes) = self.put.take().unwrap();
@@ -635,18 +637,6 @@ fn a_put_the_agent_cannot_take_fails_without_an_arm() {
     assert_eq!(phase(&h), UpdatePhase::Done);
     assert_eq!(bundle.marker_state().as_deref(), Some("failed"));
     assert!(h.queue.is_empty() && h.in_flight.is_none());
-}
-
-#[test]
-fn an_agent_without_file_verbs_is_skipped() {
-    let bundle = Bundle::new("old");
-    let mut h = resident(&bundle, "session-1");
-    let mut guest = Guest::default();
-    let t0 = h.start;
-    h.note_agent_ready("BRIDGEVM", t0);
-    run(&mut h, &mut guest, t0 + SETTLE);
-    assert_eq!(phase(&h), UpdatePhase::Done);
-    assert!(guest.verbs.is_empty());
 }
 
 #[test]

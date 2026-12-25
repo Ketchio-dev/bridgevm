@@ -110,8 +110,8 @@ impl AgentConsoleHarness {
             return;
         }
         let destination = Destination::from_root(root, name, true);
-        // A preferred copy holding the very bytes of the Mac file it was preferred to (an agent
-        // without putmtime keeps its own write time on the upload) is not published: it would
+        // A preferred copy holding the very bytes of the Mac file it was preferred to (saved
+        // unchanged in Windows, say) is not published: it would
         // only date the Mac file anew and mark it quarantined. Anything else goes on to the write.
         if let (false, Some(stat), Ok(d)) = (recovery, preferred, &destination) {
             if d.same_content(&bytes, stat) {
@@ -224,15 +224,11 @@ pub(in crate::agent_console) mod get_test_fixture {
             .expect("share GET wire")
             .to_owned();
         h.in_flight = Some((request, now));
-        let path = wire
-            .strip_prefix("GET ")
-            .and_then(|line| line.strip_suffix('\n'))
-            .expect("GET path argument");
-        // bvagent.ps1 GET replies use 24 KiB raw chunks.
+        let path = wire.split(' ').nth(1).expect("GETRANGE path argument");
         let chunk_bytes = 24 * 1024;
         let chunks = bytes.len().div_ceil(chunk_bytes);
         h.handle_service_reply(
-            &format!("GETBEG {path} {} {chunks}", bytes.len()),
+            &format!("GETBEG {path} {0} {chunks} 0 {0} m1", bytes.len()),
             None,
             None,
             now,

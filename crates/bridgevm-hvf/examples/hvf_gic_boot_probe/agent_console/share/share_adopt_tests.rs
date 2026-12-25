@@ -550,9 +550,8 @@ fn a_guest_edit_after_the_last_transfer_settled_is_still_fetched() {
 
 #[test]
 fn a_windows_copy_fetched_with_the_mac_files_own_bytes_leaves_the_mac_file_as_it_is() {
-    // #651: an agent from before putmtime (no READY here says putmtime) keeps its own write time
-    // on an upload, so the next session took its copy for a Windows edit and fetched it: the
-    // same bytes, yet the Mac file was replaced, dated with Windows' time and quarantined.
+    // #651: a Windows copy with a new time but the same bytes (saved unchanged, say) is fetched,
+    // yet the Mac file is not replaced, dated with Windows' time or quarantined.
     let mut rig = Rig::new("same-bytes");
     let vars = vars(&rig);
     new_session(&mut rig, Some(&vars));
@@ -564,9 +563,8 @@ fn a_windows_copy_fetched_with_the_mac_files_own_bytes_leaves_the_mac_file_as_it
         }
     }
     assert_eq!(rig.guest.content("doc.bin"), Some(&b"the Mac's version"[..]));
-    // Windows' own write time, before the next listing.
-    rig.guest.stamps.insert("DOC.BIN".into(), now_ms() - HOUR_MS);
     settle(&mut rig);
+    rig.guest.stamps.insert("DOC.BIN".into(), now_ms() - HOUR_MS);
     let mac = |rig: &Rig| (rig.inode("doc.bin"), std::fs::metadata(rig.dir.join("doc.bin")).unwrap().modified().unwrap());
     let quarantined = |rig: &Rig| {
         let path = std::ffi::CString::new(rig.dir.join("doc.bin").into_os_string().into_encoded_bytes()).unwrap();

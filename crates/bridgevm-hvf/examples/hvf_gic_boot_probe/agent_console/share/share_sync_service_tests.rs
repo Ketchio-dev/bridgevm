@@ -190,19 +190,27 @@ impl NtfsGuest {
                 let (listing, gen) = self.last_listing.as_ref().unwrap();
                 vec![format!("LSOK {} {gen}", b64(listing.as_bytes()))]
             }
-            "GET" => {
-                self.gets.push(Self::rel(&text(arg)));
+            "GETRANGE" => {
+                let mut parts = arg.split(' ');
+                let path = parts.next().unwrap();
+                let (offset, want): (usize, usize) = (parts.next().unwrap().parse().unwrap(), parts.next().unwrap().parse().unwrap());
+                let rel = Self::rel(&text(path));
+                self.gets.push(rel.clone());
                 if let Some(hook) = self.on_get.as_mut() {
-                    hook(&Self::rel(&text(arg)));
+                    hook(&rel);
                 }
-                match self.find(&Self::rel(&text(arg))) {
-                    Some(i) => vec![
-                        format!("GETBEG {arg} {} 1", self.files[i].1.len()),
-                        format!("GETCHUNK 0 {}", b64(&self.files[i].1)),
-                        "GETEND 1".into(),
-                    ],
-                    None => vec!["ERR GET Could not find file".into()],
+                let Some(i) = self.find(&rel) else { return vec!["ERR GETRANGE Could not find file".into()] };
+                let (name, bytes, clock) = &self.files[i];
+                let part = &bytes[offset..bytes.len().min(offset + want)];
+                let time = self.listed_time(name, *clock);
+                if part.is_empty() {
+                    return vec![format!("GETBEG {path} 0 0 {offset} {} {time}", bytes.len()), "GETEND 0".into()];
                 }
+                vec![
+                    format!("GETBEG {path} {} 1 {offset} {} {time}", part.len(), bytes.len()),
+                    format!("GETCHUNK 0 {}", b64(part)),
+                    "GETEND 1".into(),
+                ]
             }
             "PUT" => {
                 // As the agent: by position, the Mac time and the version seen after the data.
@@ -402,7 +410,6 @@ fn same_size_guest_edit_before_first_post_put_listing_is_fetched() {
 /// a deletion can go out before that listing, too.
 fn edited_before_post_put_listing(label: &str) -> Rig {
     let mut rig = Rig::new(label);
-    rig.h.note_agent_ready("GUEST v3-share2 putmtime delcheck", rig.now);
     // The host scan gets the next turn (the listing is not overdue).
     rig.h.share.as_mut().unwrap().interval = Duration::from_secs(3);
     std::fs::write(rig.dir.join("a.txt"), b"host").unwrap();
@@ -841,19 +848,16 @@ fn vanished_share_root_never_deletes_guest_copies() {
 }
 
 #[test]
-fn an_agent_that_takes_putdata_gets_large_files_in_mib_chunks_and_others_as_before() {
-    for put_data in [false, true] {
-        let mut rig = Rig::new(if put_data { "putdata" } else { "putchunk" });
-        rig.h.share = Some(ShareState::new(ShareSync::new(4096), rig.dir.clone(), ROOT.into(), Duration::from_millis(500)));
-        rig.h.put_data = put_data;
-        let bytes: Vec<u8> = (0..2 * SHARE_PUT_DATA_CHUNK_BYTES + 7).map(|i| (i * 31 % 251) as u8).collect();
-        std::fs::write(rig.dir.join("big.bin"), &bytes).unwrap();
-        std::fs::write(rig.dir.join("small.txt"), b"one line").unwrap();
-        rig.run(8);
-        assert_eq!(rig.guest.content("big.bin"), Some(&bytes[..]));
-        assert_eq!(rig.guest.content("small.txt"), Some(&b"one line"[..]));
-        assert_eq!(rig.guest.data_chunks, if put_data { 3 } else { 0 });
-    }
+fn a_file_past_one_line_goes_in_mib_chunks() {
+    let mut rig = Rig::new("putdata");
+    rig.h.share = Some(ShareState::new(ShareSync::new(4096), rig.dir.clone(), ROOT.into(), Duration::from_millis(500)));
+    let bytes: Vec<u8> = (0..2 * SHARE_PUT_DATA_CHUNK_BYTES + 7).map(|i| (i * 31 % 251) as u8).collect();
+    std::fs::write(rig.dir.join("big.bin"), &bytes).unwrap();
+    std::fs::write(rig.dir.join("small.txt"), b"one line").unwrap();
+    rig.run(8);
+    assert_eq!(rig.guest.content("big.bin"), Some(&bytes[..]));
+    assert_eq!(rig.guest.content("small.txt"), Some(&b"one line"[..]));
+    assert_eq!(rig.guest.data_chunks, 3);
 }
 
 #[test]

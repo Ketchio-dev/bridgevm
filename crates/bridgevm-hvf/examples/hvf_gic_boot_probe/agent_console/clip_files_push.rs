@@ -12,9 +12,9 @@
 //! without following links, and only while it has the size and times the copy's
 //! walk found (host_pasteboard_files.rs): a file changed since ends the push.
 //!
-//! A copy within the old limits (`CLIP_FILES_MAX_*`) goes with the chunked PUT
+//! A copy within the small limits (`CLIP_FILES_MAX_*`) goes with the chunked PUT
 //! a clipboard image uses, and the push holds the wire, as an image push does.
-//! A larger one, to an agent whose READY carries `bigfile`, goes with the
+//! A larger one goes with the
 //! shared folder's large PUT (LPUTBEG/LPUTDATA/LPUTEND, share_big_put.rs): each
 //! file lands at its name only whole, the agent refuses one its disk has no room
 //! for, and every step is its own request, so clipboard polls, control and
@@ -98,26 +98,18 @@ impl ClipFilesPush {
         self.files.entries[self.entry].file.as_ref().expect("a file entry")
     }
 
-    fn chunk_bytes(&self, put_chunk: usize) -> usize {
-        if self.large {
-            SHARE_PUT_DATA_CHUNK_BYTES
-        } else {
-            put_chunk
-        }
-    }
-
-    fn chunks(&self, chunk: usize) -> usize {
-        self.source().bytes().div_ceil(chunk as u64) as usize
+    fn chunks(&self) -> usize {
+        self.source().bytes().div_ceil(SHARE_PUT_DATA_CHUNK_BYTES as u64) as usize
     }
 
     /// The step after the one just acknowledged; false once CLIPSETFILES is.
-    fn advance(&mut self, chunk: usize) -> bool {
+    fn advance(&mut self) -> bool {
         self.phase = match self.phase {
             ClipImagePhase::Beg | ClipImagePhase::Chunk => {
                 if self.phase == ClipImagePhase::Chunk {
                     self.next_chunk += 1;
                 }
-                if self.next_chunk < self.chunks(chunk) {
+                if self.next_chunk < self.chunks() {
                     ClipImagePhase::Chunk
                 } else {
                     ClipImagePhase::End
@@ -138,11 +130,11 @@ impl ClipFilesPush {
     }
 
     /// The entry's next chunk, read now from a file still as the walk found it.
-    fn read_chunk(&self, chunk: usize) -> std::io::Result<Vec<u8>> {
+    fn read_chunk(&self) -> std::io::Result<Vec<u8>> {
         let source = self.source();
         let file = open_unchanged(source)?;
-        let start = self.next_chunk as u64 * chunk as u64;
-        let mut bytes = vec![0; (source.bytes() - start).min(chunk as u64) as usize];
+        let start = self.next_chunk as u64 * SHARE_PUT_DATA_CHUNK_BYTES as u64;
+        let mut bytes = vec![0; (source.bytes() - start).min(SHARE_PUT_DATA_CHUNK_BYTES as u64) as usize];
         file.read_exact_at(&mut bytes, start)?;
         Ok(bytes)
     }
@@ -163,19 +155,18 @@ impl AgentConsoleHarness {
     pub(super) fn enqueue_host_files(&mut self, text: Option<String>, files: HostFileCopy, now: Instant) {
         let text = self.host_text_that_fits(text, now);
         self.drop_queued_host_pushes();
-        let large = self.share_big && over_old_limits(files.entries.len(), files.bytes);
+        let large = over_old_limits(files.entries.len(), files.bytes);
         let push = ClipFilesPush::new(self.last_synced.host_copy, files, text, large, now);
         self.queue.push_back(ServiceReq::ClipFilesPush(push));
     }
 
     /// The wire line of the push's current step; false drops the push.
     pub(super) fn write_clip_files_push_line(&mut self, push: &ClipFilesPush, now: Instant) -> bool {
-        let chunk = push.chunk_bytes(self.share_put_chunk_bytes());
         let Some(dir) = self.clip_images.as_ref().map(|images| images.dir.clone()) else {
             return false;
         };
         let (out, crlf) = (&mut self.service_line_scratch, &mut self.clip_crlf_scratch);
-        if let Err(error) = write_files_push_step(out, crlf, self.put_data, &dir, push, chunk) {
+        if let Err(error) = write_files_push_step(out, crlf, &dir, push) {
             self.end_files_push(push, &error, now);
             return false;
         }
@@ -186,11 +177,9 @@ impl AgentConsoleHarness {
     pub(super) fn handle_clip_files_push_reply(&mut self, line: &str, now: Instant, send: &mut dyn FnMut(&[u8])) {
         // Sharing switched off stops it as a newer Mac copy does.
         let newer = !self.clipsync || self.queue.iter().any(is_host_push);
-        let put_chunk = self.share_put_chunk_bytes();
         let Some((ServiceReq::ClipFilesPush(push), sent_at)) = self.in_flight.as_mut() else {
             return;
         };
-        let chunk = push.chunk_bytes(put_chunk);
         let (error, acked) = match (push.phase, push.large) {
             (ClipImagePhase::Beg, false) => ("ERR PUTBEG", line == "OK PUTBEG"),
             (ClipImagePhase::Beg, true) => ("ERR LPUTBEG", line == "OK LPUTBEG"),
@@ -233,7 +222,7 @@ impl AgentConsoleHarness {
             return;
         };
         *sent_at = now;
-        if push.advance(chunk) {
+        if push.advance() {
             if push.large {
                 // Its own request again: what waits goes first (service_queue.rs).
                 let Some((push, _)) = self.in_flight.take() else {
@@ -244,7 +233,7 @@ impl AgentConsoleHarness {
             }
             self.service_line_scratch.clear();
             let (out, crlf) = (&mut self.service_line_scratch, &mut self.clip_crlf_scratch);
-            if let Err(error) = write_files_push_step(out, crlf, self.put_data, &dir, push, chunk) {
+            if let Err(error) = write_files_push_step(out, crlf, &dir, push) {
                 let Some((ServiceReq::ClipFilesPush(push), _)) = self.in_flight.take() else {
                     return;
                 };
@@ -358,10 +347,8 @@ impl AgentConsoleHarness {
 fn write_files_push_step(
     out: &mut String,
     crlf: &mut String,
-    put_data: bool,
     dir: &str,
     push: &ClipFilesPush,
-    chunk: usize,
 ) -> std::io::Result<()> {
     match push.phase {
         ClipImagePhase::Set => {
@@ -391,24 +378,24 @@ fn write_files_push_step(
             if push.large {
                 let _ = writeln!(out, " {bytes}");
             } else {
-                let _ = writeln!(out, " {bytes} {}", push.chunks(chunk));
+                let _ = writeln!(out, " {bytes} {}", push.chunks());
             }
         }
         ClipImagePhase::Chunk => {
-            let bytes = push.read_chunk(chunk)?;
+            let bytes = push.read_chunk()?;
             if push.large {
                 let _ = writeln!(out, "LPUTDATA {} {}", push.next_chunk, bytes.len().div_ceil(3) * 4);
                 base64_encode_into(&bytes, out);
                 out.push('\n');
             } else {
-                put_chunk_line_into(out, put_data, push.next_chunk, &bytes);
+                put_chunk_line_into(out, push.next_chunk, &bytes);
             }
         }
         ClipImagePhase::End => {
             // The file is the one the walk found up to its last byte.
             open_unchanged(push.source())?;
             let verb = if push.large { "LPUTEND" } else { "PUTEND" };
-            let _ = writeln!(out, "{verb} {}", push.chunks(chunk));
+            let _ = writeln!(out, "{verb} {}", push.chunks());
         }
     }
     Ok(())

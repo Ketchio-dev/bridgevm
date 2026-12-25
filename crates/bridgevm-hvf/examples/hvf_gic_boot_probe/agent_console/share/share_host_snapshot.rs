@@ -37,19 +37,17 @@ pub(in crate::agent_console::share) fn snapshot_source(
     Ok((source, share.engine.max_bytes()))
 }
 
-/// A Mac file read whole, or `Err(size)` when it exceeds `max_bytes` but not the share's cap
-/// (`streams`: an agent that takes large files in pieces, share_big_put.rs).
+/// A Mac file read whole, or `Err(size)` when it is larger than one range but not than the share's cap: it goes in
+/// pieces (share_big_put.rs).
 pub(super) fn read_share_snapshot_or_skip(
     share: &mut ShareState,
     name: &str,
-    streams: bool,
     read: &mut impl FnMut(&mut ShareState, &str, u64) -> Result<HostSnapshot, ShareFileReadError>,
 ) -> Option<Result<HostSnapshot, u64>> {
     let cap = share.engine.max_bytes();
-    let max_bytes = if streams { cap.min(SHARE_RANGE_BYTES) } else { cap };
-    match read(share, name, max_bytes) {
+    match read(share, name, cap.min(SHARE_RANGE_BYTES)) {
         Ok(snapshot) => Some(Ok(snapshot)),
-        Err(ShareFileReadError::TooLarge(size)) if streams && size <= cap => Some(Err(size)),
+        Err(ShareFileReadError::TooLarge(size)) if size <= cap => Some(Err(size)),
         Err(ShareFileReadError::TooLarge(size)) => {
             if let Some(mtime_ms) = file_mtime_ms(&share.host_dir.join(name)) {
                 print_host_skip_once(share, name, mtime_ms, HostSkipKind::TooLarge, size);
