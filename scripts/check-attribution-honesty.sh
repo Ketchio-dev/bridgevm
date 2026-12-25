@@ -22,7 +22,7 @@ claims=$(git grep -niE '(derived from|based on|ported from|adapted from|copied f
 
 for text in docs/licenses/virglrenderer-MIT.txt docs/licenses/libepoxy-MIT.txt \
   docs/licenses/Mesa-patched-files-MIT.txt docs/licenses/DXVK-zlib.txt \
-  docs/licenses/virtio-win-BSD-3-Clause.txt crates/bridgevm-hvf/firmware/edk2-licenses.txt \
+  docs/licenses/swtpm-BSD-3-Clause.txt docs/licenses/virtio-win-BSD-3-Clause.txt crates/bridgevm-hvf/firmware/edk2-licenses.txt \
   docs/licenses/DXMT-LGPL-2.1-or-later.txt docs/licenses/LLVM-Apache-2.0-WITH-LLVM-exception.txt \
   docs/licenses/MoltenVK-Apache-2.0.txt docs/licenses/directx-native-Apache-2.0.txt; do
   [[ -s "$text" ]] || fail "a promised licence text is missing: $text"

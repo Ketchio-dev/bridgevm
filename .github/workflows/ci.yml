@@ -106,7 +106,7 @@ jobs:
         with:
           toolchain: 1.97.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
-      - run: brew install qemu && cargo test --workspace --locked
+      - run: brew install qemu libtpms && cargo test --workspace --locked
       - name: Deterministic runner example contracts (no live VM)
         run: cargo test -p bridgevm-hvf --example hvf_gic_boot_probe --locked
 
@@ -124,7 +124,7 @@ jobs:
         with:
           toolchain: 1.97.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
-      - run: brew install qemu && cargo test --workspace --locked
+      - run: brew install qemu libtpms && cargo test --workspace --locked
       - name: Deterministic runner example contracts (no live VM)
         run: cargo test -p bridgevm-hvf --example hvf_gic_boot_probe --locked
 
@@ -169,7 +169,7 @@ jobs:
       # molten-vk and vulkan-loader are the Vulkan driver the host probe runs on.
       - name: Install Venus build dependencies
         run: |
-          brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers
+          brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers libtpms
           python3 -m pip install --break-system-packages pyyaml
       - name: Build the pinned renderer
         run: scripts/build-3d-host-stack.sh --renderer-only
@@ -232,7 +232,7 @@ jobs:
     # with Expand disk never enabled: optimized, `allSatisfy(digits.contains)`
     # rejected every digit, and the debug suites above passed (#1363).
     # -DDEBUG and -assert-config Debug keep the debug-only paths the tests use
-    # (checkout repository root, legacy wrapper, swtpm override) and do not
+    # (checkout repository root, legacy wrapper) and do not
     # hide that bug; without them 65 tests fail on those paths alone.
     name: macOS app tests (optimized)
     needs: [changes, test]

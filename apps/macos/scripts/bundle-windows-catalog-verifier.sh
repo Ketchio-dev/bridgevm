@@ -24,8 +24,6 @@ HELPER="$APP/Contents/Resources/helpers/bridgevm-catalog-verify"
 FRAMEWORKS="$APP/Contents/Frameworks"
 RUNTIME="$APP/Contents/Resources/catalog-verifier"
 MANIFEST="$RUNTIME/manifest.txt"
-SWTPM_MANIFEST="$APP/Contents/Resources/swtpm/manifest.txt"
-SWTPM_LICENSES="$APP/Contents/Resources/swtpm/licenses"
 
 verify_runtime() {
   [[ -f "$HELPER" && -x "$HELPER" && ! -L "$HELPER" ]] || {
@@ -37,7 +35,7 @@ verify_runtime() {
     echo 'catalog verifier manifest has the wrong format' >&2
     exit 1
   }
-  local crypto_name dependency expected actual openssl_version formula_version
+  local crypto_name dependency expected actual openssl_version
   crypto_name="$(awk -F= '$1 == "libcrypto" { print $2; exit }' "$MANIFEST")"
   [[ "$crypto_name" == 'libcrypto.3.dylib' && -f "$FRAMEWORKS/$crypto_name" ]] || {
     echo 'catalog verifier app-local libcrypto is missing' >&2
@@ -67,15 +65,6 @@ verify_runtime() {
     echo 'catalog verifier version differs from its manifest' >&2
     exit 1
   }
-  formula_version="$(awk -F'|' '$1 == "component" && $2 == "openssl@3" { print $3; exit }' "$SWTPM_MANIFEST")"
-  [[ -n "$formula_version" && "$openssl_version" == *"OpenSSL $formula_version "* ]] || {
-    echo 'catalog verifier and bundled OpenSSL component versions differ' >&2
-    exit 1
-  }
-  find "$SWTPM_LICENSES" -type f -name "openssl@3-$formula_version-LICENSE*" -print -quit | grep -q . || {
-    echo 'bundled OpenSSL license is missing for the catalog verifier' >&2
-    exit 1
-  }
 }
 
 if [[ "$VERIFY_ONLY" == 1 ]]; then
@@ -94,7 +83,7 @@ source_crypto="$(otool -L "$SOURCE" | awk 'NR > 1 { print $1 }' | grep '/libcryp
 other_non_system="$(otool -L "$SOURCE" | awk 'NR > 1 { print $1 }' | grep -Ev '^(/usr/lib/|/System/Library/)' | grep -v '/libcrypto\.3\.dylib$' || true)"
 [[ -z "$other_non_system" ]] || { echo 'catalog verifier has an unexpected non-system dependency' >&2; exit 1; }
 [[ -f "$FRAMEWORKS/libcrypto.3.dylib" ]] || {
-  echo 'bundle swtpm and its libcrypto closure before the catalog verifier' >&2
+  echo 'bundle libtpms and its libcrypto before the catalog verifier' >&2
   exit 1
 }
 install -d "$(dirname "$HELPER")" "$RUNTIME"

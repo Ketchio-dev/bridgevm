@@ -8,7 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 bin=$(swift build --package-path apps/macos -c release --show-bin-path)
 for product in BridgeVMControl BridgeVMProductE2E; do
   text=$(strings -a "$bin/$product")
-  if grep -E 'BRIDGEVM_REPO_ROOT|BRIDGEVM_SWTPM_BIN|/usr/local/bin/swtpm' <<< "$text"; then
+  if grep -E 'BRIDGEVM_REPO_ROOT' <<< "$text"; then
     echo "release overrides: FAIL ($product can be redirected)" >&2
     exit 1
   fi

@@ -133,8 +133,8 @@ The tier reports `cleanup-failed` and keeps its job tree when `mount` or
 `hdiutil info` cannot be read within 20 seconds or still lists the tree, or
 when the harvest did not prove its release. A queue cancel sends SIGTERM to the
 tier's process group. The tier then ends every process whose command line names
-its lane tree (the helper runs under LaunchServices, so it and the app, runner
-and swtpm it starts are outside that group) and runs this cleanup; T17 and T19
+its lane tree (the helper runs under LaunchServices, so it and the app and
+runner it starts are outside that group) and runs this cleanup; T17 and T19
 get 2 minutes before the worker's SIGKILL, which can still stop the harvest
 before it detaches. The job's work tree then remains and the worker
 fences the queue. Before clearing that fence, look in `hdiutil info` and
