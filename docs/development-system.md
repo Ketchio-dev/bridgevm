@@ -32,7 +32,7 @@ observations.
 
 ## 1a. Working rules and the deterministic check
 
-[`AGENTS.md`](../AGENTS.md) holds the binding working rules: autonomy, keeping
+[`AGENTS.md`](../AGENTS.md) holds the binding working rules: what needs the operator, keeping
 it simple, measuring performance, honest product claims, data and secret
 handling, and pull-request and CI discipline, including where deterministic
 checks and live VM runs execute
