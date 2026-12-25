@@ -22,7 +22,7 @@ struct HvfWindowsInstallExecution {
         prepareMedia: ((HvfWindowsInstallPlan) async throws -> Void)? = nil,
         finalize: ((HvfWindowsInstallPlan) async throws -> Void)? = nil) {
         self.process = process ?? HvfWindowsInstallProcess()
-        self.verifySource = verifySource ?? { await $0.sourceImageCacheIsVerified() }
+        self.verifySource = verifySource ?? { $0.sourceImageIsReady }
         self.prepareMedia = prepareMedia ?? { plan in
             try await Task.detached(priority: .utility) { try HvfWindowsInstallStaging.prepare(plan) }.value
         }

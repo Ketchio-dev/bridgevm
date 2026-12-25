@@ -24,7 +24,7 @@ struct HvfWindowsInstallStagingFixture {
             at: bundle.appendingPathComponent("metadata", isDirectory: true), withIntermediateDirectories: true)
         let request = HvfWindowsInstallRequest(
             isoPath: root.appendingPathComponent("windows.iso").path,
-            diskGiB: diskGiB, injectViogpu3d: false, driverPackageDir: nil)
+            diskGiB: diskGiB)
         plan = HvfWindowsInstallPlan(repoRoot: root, libraryRoot: library, bundlePath: bundle.path,
                                      slug: slug, request: request)
     }

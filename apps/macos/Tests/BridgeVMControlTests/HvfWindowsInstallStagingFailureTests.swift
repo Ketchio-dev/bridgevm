@@ -17,7 +17,7 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
 
         let result = try await runFreshAttempt(f.plan, builder, sourceVerified: false)
 
-        XCTAssertEqual(result.stage, .failed("The driver files for this VM can’t be used (driver binary is not ARM64: storage/viostor.sys). Create a new VM and choose Download Drivers."))
+        XCTAssertEqual(result.stage, .failed("The driver files for this VM can’t be used (driver binary is not ARM64: storage/viostor.sys). Create a new VM and let BridgeVM download the drivers."))
         XCTAssertEqual(result.replacement, .drivers)
         XCTAssertNil(HvfWindowsInstallSession.unusableDrivers(["BLOCKER[guest-payload-signature-tool]: osslsigncode missing"]),
                      "BridgeVM's own tool is not the user's drivers")
@@ -70,18 +70,15 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.diskFullMessage))
     }
 
-    /// Only Try Again was offered for files sealed into the VM that are gone or changed, and it failed the same way.
-    func testLostSetupInputsOfferANewVM() async throws {
+    /// Only Try Again was offered for files of the VM that are gone, and it failed the same way.
+    func testALostISOOffersANewVM() async throws {
         let f = try Fixture(diskGiB: 1)
         defer { f.remove() }
-        for (failure, replacement, useless) in [
-            (HvfWindowsInstallPlan.isoUnreadable + " hint", HvfWindowsInstallSession.Replacement.installer, false),
-            (HvfWindowsInstallPlan.setupFilesChanged, .drivers, true)] {
-            let result = try await runFreshAttempt(f.plan, FailingInstaller(), invalid: failure)
-            XCTAssertEqual(result.stage, .failed(failure))
-            XCTAssertEqual(result.replacement, replacement)
-            XCTAssertEqual(HvfWindowsInstallSession.retryIsUseless(failure), useless)
-        }
+        let failure = HvfWindowsInstallPlan.isoUnreadable + " hint"
+        let result = try await runFreshAttempt(f.plan, FailingInstaller(), invalid: failure)
+        XCTAssertEqual(result.stage, .failed(failure))
+        XCTAssertEqual(result.replacement, .installer)
+        XCTAssertFalse(HvfWindowsInstallSession.retryIsUseless(failure))
     }
 
     func testBundleOrMetadataOthersCanWriteIsRefusedWithThePermissionCause() async throws {

@@ -12,12 +12,11 @@ final class WindowsHVFProductPolicyTests: XCTestCase {
         try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
         guard case .created(let config)? = VMLibrary.createWindowsHVFInstall(
             name: "E2E \(UUID().uuidString.prefix(8))", isoPath: iso.path,
-            diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil,
+            diskGiB: 64, drivers: .synthetic,
             storageDir: storage, persist: false) else { return XCTFail("expected created") }
         let request = try XCTUnwrap(HvfWindowsInstallRequest.load(bundlePath: config.bundlePath))
         XCTAssertEqual(request.isoPath, config.bundlePath + "/disks/installer.iso")
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: request.isoPath)), contents)
-        XCTAssertEqual(request.isoSHA256, HvfWindowsInstallCacheIdentity.sha256File(request.isoPath))
         try FileManager.default.removeItem(at: iso)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: request.isoPath)), contents)
         XCTAssertEqual(config.experimental3DAllowed, false)
@@ -38,7 +37,7 @@ final class WindowsHVFProductPolicyTests: XCTestCase {
         try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
         guard case .created(var installed)? = VMLibrary.createWindowsHVFInstall(
             name: "3D Off \(UUID().uuidString.prefix(8))", isoPath: iso.path,
-            diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil,
+            diskGiB: 64, drivers: .synthetic,
             storageDir: storage, persist: false) else { return XCTFail("expected created") }
         installed.installPending = false
         try assertThreeDOff(try XCTUnwrap(HvfEngineConfig.libraryVM(installed)))
@@ -65,43 +64,29 @@ final class WindowsHVFProductPolicyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: output), try HvfWindowsBootSeed.bundledSeed())
 
         let request = HvfWindowsInstallRequest(
-            isoPath: "/private/tmp/windows.iso", diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil)
+            isoPath: "/private/tmp/windows.iso", diskGiB: 64)
         let plan = HvfWindowsInstallPlan(
             repoRoot: URL(fileURLWithPath: "/app/Contents/Resources"),
             bundlePath: "/private/tmp/vm.bundle", slug: "product-e2e", request: request)
         XCTAssertFalse(plan.installCommand().contains("--vars-template"))
     }
 
-    func testInstallRejectsChangedManagedISOAndRecipeInvalidatesCache() throws {
+    func testAnotherISODriverOrRecipeMakesNewSetupFiles() throws {
         let temp = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: temp) }
         let iso = temp.appendingPathComponent("windows.iso")
-        try Data("first".utf8).write(to: iso)
-        let originalHash = try XCTUnwrap(HvfWindowsInstallCacheIdentity.sha256File(iso.path))
-        let request = HvfWindowsInstallRequest(
-            isoPath: iso.path, isoSHA256: originalHash, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil)
-        let first = HvfWindowsInstallPlan(
-            repoRoot: temp, bundlePath: "/tmp/bundle", slug: "sealed", request: request)
-        try Data("changed".utf8).write(to: iso)
-        XCTAssertEqual(first.validationError(),
-                       "This VM’s Windows ISO has changed since the VM was created. Create a new VM with the Windows 11 Arm ISO, or restore this VM’s ISO to its original location and choose Try Again.")
-
         let script = temp.appendingPathComponent("scripts/build-hvf-windows-scripted-source.sh")
-        try FileManager.default.createDirectory(at: script.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try Data("recipe-a".utf8).write(to: script)
-        let currentHash = try XCTUnwrap(HvfWindowsInstallCacheIdentity.sha256File(iso.path))
-        let currentRequest = HvfWindowsInstallRequest(
-            isoPath: iso.path, isoSHA256: currentHash, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil)
-        let before = HvfWindowsInstallPlan(
-            repoRoot: temp, bundlePath: "/tmp/bundle", slug: "recipe", request: currentRequest)
-        try Data("recipe-b".utf8).write(to: script)
-        let after = HvfWindowsInstallPlan(
-            repoRoot: temp, bundlePath: "/tmp/bundle", slug: "recipe", request: currentRequest)
-        XCTAssertNotEqual(before.sourceCacheKey, after.sourceCacheKey)
+        let drivers = temp.appendingPathComponent("bundle/metadata/windows-guest-payload.tsv")
+        for folder in [script, drivers] {
+            try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        var keys: Set<String> = []
+        for file in [iso, script, drivers] {
+            try Data("changed \(file.lastPathComponent)".utf8).write(to: file)
+            keys.insert(HvfWindowsInstallPlan(repoRoot: temp, bundlePath: temp.appendingPathComponent("bundle").path, slug: "recipe",
+                request: .init(isoPath: iso.path, diskGiB: 64)).sourceCacheKey)
+        }
+        XCTAssertEqual(keys.count, 3)
     }
 
     private func assertThreeDOff(_ config: HvfEngineConfig) throws {

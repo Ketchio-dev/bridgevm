@@ -21,7 +21,7 @@ final class HVFCreationRefusedCleanupTests: XCTestCase {
                         snapshotHelper: HvfMediaImportTestSupport.helper, publish: refuse) else { return XCTFail("refused") }
                 } else {
                     XCTAssertNil(VMLibrary.createWindowsHVFInstall(name: "Refused Install", isoPath: source.disk.path,
-                        diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil,
+                        diskGiB: 64, drivers: .synthetic,
                         storageDir: fixture.storage, libraryRoot: fixture.library, publish: refuse))
                 }
                 try fixture.assertRolledBack()

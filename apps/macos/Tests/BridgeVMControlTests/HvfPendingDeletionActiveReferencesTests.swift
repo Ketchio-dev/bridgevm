@@ -9,8 +9,7 @@ final class HvfPendingDeletionActiveReferencesTests: XCTestCase {
         let target = fixture.config("target", pending: true)
         let consumer = fixture.config("consumer", pending: true)
         fixture.save(target); fixture.save(consumer)
-        let request = HvfWindowsInstallRequest(isoPath: target.bundlePath + "/disks/installer.iso",
-            isoSHA256: String(repeating: "a", count: 64), diskGiB: 64, injectViogpu3d: false)
+        let request = HvfWindowsInstallRequest(isoPath: target.bundlePath + "/disks/installer.iso", diskGiB: 64)
         XCTAssertTrue(request.save(bundlePath: consumer.bundlePath))
         let library = fixture.library()
         fixture.cacheFake(in: library, config: target)
@@ -31,8 +30,7 @@ final class HvfPendingDeletionActiveReferencesTests: XCTestCase {
         let target = fixture.config("target", pending: true)
         let consumer = fixture.config("consumer", pending: true)
         fixture.save(target); fixture.save(consumer)
-        let request = HvfWindowsInstallRequest(isoPath: target.bundlePath + "/disks/installer.iso",
-            isoSHA256: String(repeating: "a", count: 64), diskGiB: 64, injectViogpu3d: false)
+        let request = HvfWindowsInstallRequest(isoPath: target.bundlePath + "/disks/installer.iso", diskGiB: 64)
         XCTAssertTrue(request.save(bundlePath: consumer.bundlePath))
         let library = fixture.library()
         fixture.cacheFake(in: library, config: target)
@@ -52,8 +50,7 @@ final class HvfPendingDeletionActiveReferencesTests: XCTestCase {
         let target = fixture.config("target", pending: true)
         let consumer = fixture.config("consumer", pending: true)
         fixture.save(target); fixture.save(consumer)
-        var request = HvfWindowsInstallRequest(isoPath: target.bundlePath + "/disks/installer.iso",
-            isoSHA256: String(repeating: "a", count: 64), diskGiB: 64, injectViogpu3d: false)
+        var request = HvfWindowsInstallRequest(isoPath: target.bundlePath + "/disks/installer.iso", diskGiB: 64)
         XCTAssertTrue(request.save(bundlePath: consumer.bundlePath))
         let library = fixture.library()
         fixture.cacheFake(in: library, config: target)

@@ -13,9 +13,8 @@ final class NativeInstallOperationTests: XCTestCase {
 
     private func session() -> HvfWindowsInstallSession {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let request = HvfWindowsInstallRequest(isoPath: "/missing.iso", isoSHA256: digest,
-                                               diskGiB: 64, injectViogpu3d: false,
-                                               driverPackageDir: nil)
+        let request = HvfWindowsInstallRequest(isoPath: "/missing.iso",
+                                               diskGiB: 64)
         let plan = HvfWindowsInstallPlan(repoRoot: root, libraryRoot: root,
                                          bundlePath: root.path, slug: "windows", request: request)
         return HvfWindowsInstallSession(plan: plan)

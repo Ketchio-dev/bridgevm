@@ -99,8 +99,7 @@ final class LibraryNestedRelocationTests: XCTestCase {
         var child = try f.create("child")
         child.installPending = true
         XCTAssertTrue(VMLibrary.save(child, rootURL: f.library))
-        let request = HvfWindowsInstallRequest(isoPath: try XCTUnwrap(owner.diskPath), diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil)
+        let request = HvfWindowsInstallRequest(isoPath: try XCTUnwrap(owner.diskPath), diskGiB: 64)
         XCTAssertTrue(request.save(bundlePath: child.bundlePath))
         let destination = f.root.appendingPathComponent("moved-owner")
 

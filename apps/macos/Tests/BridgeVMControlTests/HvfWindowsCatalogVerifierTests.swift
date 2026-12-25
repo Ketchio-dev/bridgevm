@@ -16,7 +16,7 @@ final class HvfWindowsCatalogVerifierTests: XCTestCase {
         XCTAssertEqual(HvfWindowsCatalogVerifier.resolve(repoRoot: root), helper.path)
         let request = HvfWindowsInstallRequest(
             isoPath: root.appendingPathComponent("windows.iso").path,
-            diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil)
+            diskGiB: 64)
         let plan = HvfWindowsInstallPlan(
             repoRoot: root, libraryRoot: root,
             bundlePath: root.appendingPathComponent("bundle.vmbridge").path,

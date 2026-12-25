@@ -67,8 +67,7 @@ final class HvfWindowsAgentAssetsTests: XCTestCase {
             repoRoot: root, libraryRoot: root.appendingPathComponent("library"),
             bundlePath: root.appendingPathComponent("bundle.vmbridge").path,
             slug: "agent-closure", request: HvfWindowsInstallRequest(
-                isoPath: iso.path, diskGiB: 64,
-                injectViogpu3d: false, driverPackageDir: nil))
+                isoPath: iso.path, diskGiB: 64))
     }
 
     private func write(_ data: Data, to url: URL) throws {

@@ -9,9 +9,6 @@ enum HvfWindowsInstallStaging {
     static let evidenceName = "evidence"
 
     static func prepare(_ plan: HvfWindowsInstallPlan) throws {
-        guard let targetBytes = plan.freshTargetSizeBytes else {
-            throw Failure(HvfWindowsInstallPlan.unrepresentableDiskSizeMessage)
-        }
         let fm = FileManager.default
         let files = HvfWindowsInstallFiles(bundlePath: plan.bundlePath)
         // Nobody else may write here, or they could swap staging out from under the runner.
@@ -35,7 +32,7 @@ enum HvfWindowsInstallStaging {
             }
         }
         let target = try FileHandle(forWritingTo: files.stagedDisk)
-        try target.truncate(atOffset: targetBytes)
+        try target.truncate(atOffset: UInt64(plan.request.diskGiB) << 30)
         try target.close()
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

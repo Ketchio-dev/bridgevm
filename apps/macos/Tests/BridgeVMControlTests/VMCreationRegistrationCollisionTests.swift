@@ -27,7 +27,7 @@ final class VMCreationRegistrationCollisionTests: XCTestCase {
             publish: (VMConfig, URL) -> VMRegistrationCommitOutcome = { VMLibrary.createOutcome($0, rootURL: $1) }
         ) -> HVFCreationOutcome? {
             VMLibrary.createWindowsHVFInstall(name: "Collision", isoPath: guiISO.path,
-                diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil,
+                diskGiB: 64, drivers: .synthetic,
                 storageDir: storage, libraryRoot: library, persist: persist, publish: publish)
         }
 
@@ -35,7 +35,7 @@ final class VMCreationRegistrationCollisionTests: XCTestCase {
             let request = NativeCLICreateWindowsOptions(name: "Collision", isoPath: cliISO.path,
                 diskGiB: 64, memoryMiB: 4096, cpuCount: 2,
                 resolution: .init(width: 1280, height: 800), networkEnabled: false)
-            let output = try NativeCLICreateWindows.create(request, libraryRoot: library)
+            let output = try NativeCLICreateWindows.create(request, drivers: .synthetic, libraryRoot: library)
             return try NativeLibraryReader.readConfig(rootURL: library, id: output.id)
         }
 
@@ -98,8 +98,7 @@ final class VMCreationRegistrationCollisionTests: XCTestCase {
         let fixture = try Fixture()
         defer { fixture.remove() }
         func create(iso: URL, storage: URL) -> HVFCreationOutcome? {
-            VMLibrary.createWindowsHVFInstall(name: "Fails", isoPath: iso.path, diskGiB: 64, injectViogpu3d: false,
-                driverPackageDir: nil, storageDir: storage, libraryRoot: fixture.library)
+            VMLibrary.createWindowsHVFInstall(name: "Fails", isoPath: iso.path, diskGiB: 64, drivers: .synthetic, storageDir: storage, libraryRoot: fixture.library)
         }
         guard case .refused(let ejected)? = create(iso: fixture.root.appendingPathComponent("ejected.iso"),
                                                      storage: fixture.storage) else { return XCTFail("missing ISO") }
@@ -128,7 +127,7 @@ final class VMCreationRegistrationCollisionTests: XCTestCase {
         let outcome = fixture.createExternal { winner, root in
             var publication: VMRegistrationCommitOutcome = .notPublished(CocoaError(.fileWriteUnknown))
             let loser = VMLibrary.createWindowsHVFInstall(name: "Collision", isoPath: fixture.cliISO.path,
-                diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil, libraryRoot: root,
+                diskGiB: 64, drivers: .synthetic, libraryRoot: root,
                 publish: { pending, root in
                     preparedLoser = pending
                     publication = VMLibrary.createOutcome(winner, rootURL: root)

@@ -8,15 +8,7 @@ import Foundation
 struct HvfWindowsInstallRequest: Codable, Equatable, Sendable {
     static let unfinished = "Windows isn’t installed on this VM yet. Open the VM in BridgeVM and finish the installation, then start it."
     var isoPath: String
-    var isoSHA256: String? = nil
     var diskGiB: Int
-    var injectViogpu3d: Bool
-    var driverPackageDir: String?
-    var guestPayloadDirectory: String? = nil
-    var guestPayloadManifest: String? = nil
-    var guestPayloadIdentity: String? = nil
-    var unattendedPath: String? = nil
-    var unattendedIdentity: String? = nil
 
     static let fileName = "metadata/hvf-install.json"
     static let doneFileName = "metadata/hvf-install-done.json"
@@ -53,9 +45,7 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
     let bundlePath: String
     let slug: String
     let request: HvfWindowsInstallRequest
-    let sealedISOSHA256: String
-    let sealedGuestPayloadIdentity: String
-    let sealedUnattendedIdentity: String
+    /// The setup files depend on the ISO (its size and date), the drivers' manifest, the answer file and BridgeVM's own parts.
     let sourceCacheKey: String
 
     init(repoRoot: URL, libraryRoot: URL = VMLibrary.root, bundlePath: String,
@@ -65,22 +55,12 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         self.bundlePath = bundlePath
         self.slug = slug
         self.request = request
-        // Requests from before ISOs were copied into the VM have no digest: the file’s own identity tells their ISOs apart.
-        sealedISOSHA256 = request.isoSHA256 ?? {
-            let file = try? FileManager.default.attributesOfItem(atPath: request.isoPath)
-            return "unsealed \(request.isoPath) \(file?[.size] ?? 0) \(file?[.modificationDate] ?? 0) \(file?[.systemFileNumber] ?? 0)"
-        }()
-        sealedGuestPayloadIdentity = request.guestPayloadIdentity ?? "absent"
-        sealedUnattendedIdentity = request.unattendedIdentity ?? "default"
+        let files = HvfWindowsInstallFiles(bundlePath: bundlePath)
+        let iso = try? FileManager.default.attributesOfItem(atPath: request.isoPath)
         sourceCacheKey = HvfWindowsInstallCacheIdentity.key(
-            isoSHA256: sealedISOSHA256,
-            guestPayloadIdentity: sealedGuestPayloadIdentity,
-            unattendedIdentity: sealedUnattendedIdentity,
-            repoRoot: repoRoot)
+            iso: "\(iso?[.size] ?? 0) \((iso?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)",
+            inputs: [files.driverManifest, files.answerFile], repoRoot: repoRoot)
     }
-    static let minimumDiskGiB = 64
-    /// A VM created without driver files (the CLI without --fetch-drivers): no retry can install it.
-    nonisolated static let missingDriverFiles = "Windows Setup needs the driver files stored with this VM."
     var sourceImagePath: String {
         libraryRoot.appendingPathComponent(
             "Derived/WindowsInstallSources/\(sourceCacheKey).raw").path
@@ -106,11 +86,11 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
                 "ISO": request.isoPath,
                 "OUT": sourceImagePath,
                 "WIMLIB": wimlibPath ?? "",
-                "WINDOWS_GUEST_PAYLOAD_DIR": request.guestPayloadDirectory ?? "",
-                "WINDOWS_GUEST_PAYLOAD_MANIFEST": request.guestPayloadManifest ?? "",
+                "WINDOWS_GUEST_PAYLOAD_DIR": files.drivers.path,
+                "WINDOWS_GUEST_PAYLOAD_MANIFEST": files.driverManifest.path,
                 "WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER": catalogVerifierPath ?? "",
                 "WINDOWS_FILE_COMPARE": fileComparePath,
-                "WINDOWS_UNATTEND_PATH": request.unattendedPath ?? "",
+                "WINDOWS_UNATTEND_PATH": FileManager.default.fileExists(atPath: files.answerFile.path) ? files.answerFile.path : "",
             ],
             arguments: ["/bin/bash", "scripts/build-hvf-windows-scripted-source.sh"]
         )
@@ -146,100 +126,25 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
     }
 
     func validationError() -> String? {
-        if let blocker = VMLibrary.windowsHVFInjectionError(requested: request.injectViogpu3d) {
-            return blocker
-        }
         let fm = FileManager.default
         guard fm.isReadableFile(atPath: request.isoPath) else {
             return "\(Self.isoUnreadable) \(isoRecoveryHint)"
         }
-        if let sealed = request.isoSHA256, HvfWindowsInstallCacheIdentity.sha256File(request.isoPath) != sealed {
-            return "\(Self.isoChanged) \(isoRecoveryHint)"
-        }
-        let requiredResources = Self.installResourcePaths
-        if let missing = requiredResources.first(where: {
+        if let missing = Self.installResourcePaths.first(where: {
             !fm.isReadableFile(atPath: repoRoot.appendingPathComponent($0).path)
         }) {
             NSLog("Windows installation resource missing: %@", missing)
             return WindowsFileFailureFeedback.reinstall
         }
-        if let error = Self.diskSizeError(request.diskGiB) { return error }
-        let expectedPayloadDirectory = "\(bundlePath)/metadata/windows-guest-payload"
-        let expectedPayloadManifest = "\(bundlePath)/metadata/windows-guest-payload.tsv"
-        guard request.guestPayloadDirectory == expectedPayloadDirectory,
-              request.guestPayloadManifest == expectedPayloadManifest else {
-            return Self.missingDriverFiles
-        }
-        let payload = HvfWindowsGuestPayloadIdentity.inspect(
-            payloadDirectory: request.guestPayloadDirectory,
-            manifestPath: request.guestPayloadManifest)
-        guard payload.error == nil, payload.digest == sealedGuestPayloadIdentity else {
-            NSLog("Windows setup drivers changed: %@", payload.error ?? "different files")
-            return Self.setupFilesChanged
-        }
-        if request.unattendedPath != nil || request.unattendedIdentity != nil {
-            let expected = "\(bundlePath)/metadata/windows-install-unattend.xml"
-            guard request.unattendedPath == expected,
-                  request.unattendedIdentity == sealedUnattendedIdentity,
-                  HvfWindowsInstallCacheIdentity.sha256File(expected)
-                    == sealedUnattendedIdentity else {
-                return Self.setupFilesChanged
-            }
-        }
-        guard wimlibPath != nil, catalogVerifierPath != nil else {
-            return WindowsFileFailureFeedback.reinstall
-        }
-        return nil
+        return wimlibPath == nil || catalogVerifierPath == nil ? WindowsFileFailureFeedback.reinstall : nil
     }
 }
 
 extension HvfWindowsInstallPlan {
     static let isoUnreadable = "BridgeVM can’t read this VM’s Windows ISO."
-    static let isoChanged = "This VM’s Windows ISO has changed since the VM was created."
-    /// The drivers and setup answers sealed into the VM; the user has no original to put back.
-    static let setupFilesChanged = "This VM’s setup files are missing or have changed. Create a new VM with the same ISO."
-    static let unrepresentableDiskSizeMessage = "The requested Windows disk size exceeds the supported file size."
 
-    /// FileHandle truncation ultimately uses signed off_t, not the full UInt64 range.
-    /// This is a representation boundary, not a capacity or workload-fit guarantee.
-    static func targetSizeBytes(diskGiB: Int) -> UInt64? {
-        let bytesPerGiB: UInt64 = 1 << 30
-        guard diskGiB > 0, let size = UInt64(exactly: diskGiB),
-              size <= UInt64(Int64.max) / bytesPerGiB else { return nil }
-        return size * bytesPerGiB
-    }
-
-    var freshTargetSizeBytes: UInt64? { Self.targetSizeBytes(diskGiB: request.diskGiB) }
-
-    static func diskSizeError(_ diskGiB: Int) -> String? {
-        guard diskGiB >= minimumDiskGiB else {
-            return "Choose a Windows disk size of at least \(minimumDiskGiB) GiB."
-        }
-        return targetSizeBytes(diskGiB: diskGiB) == nil ? unrepresentableDiskSizeMessage : nil
-    }
-}
-
-extension HvfWindowsInstallPlan {
-    var sourceImageSHA256Path: String { sourceImagePath + ".sha256" }
-
-    var sourceImageCacheCandidateExists: Bool {
-        let manager = FileManager.default
-        return manager.isReadableFile(atPath: sourceImagePath)
-            && manager.isReadableFile(atPath: sourceImageSHA256Path)
-    }
-
-    func sourceImageCacheIsVerified() async -> Bool {
-        guard sourceImageCacheCandidateExists else { return false }
-        let imagePath = sourceImagePath
-        let receiptPath = sourceImageSHA256Path
-        return await Task.detached {
-            guard let receipt = try? String(contentsOfFile: receiptPath, encoding: .utf8) else {
-                return false
-            }
-            let expected = receipt.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard expected.count == 64,
-                  expected.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return false }
-            return HvfWindowsInstallCacheIdentity.sha256File(imagePath) == expected
-        }.value
+    /// The builder writes the digest last, so a file with one is complete.
+    var sourceImageIsReady: Bool {
+        [sourceImagePath, sourceImagePath + ".sha256"].allSatisfy(FileManager.default.fileExists)
     }
 }

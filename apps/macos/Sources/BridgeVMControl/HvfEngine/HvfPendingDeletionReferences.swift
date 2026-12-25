@@ -14,8 +14,7 @@ enum HvfPendingDeletionReferences {
                            removedEntry: URL) -> Bool {
         let paths = [config.bundlePath, config.diskPath, config.isoPath, config.launchSpecPath,
                      config.runnerPath, config.handoffPath, config.sshKeyPath, config.leasesPath,
-                     request?.isoPath, request?.driverPackageDir, request?.guestPayloadDirectory,
-                     request?.guestPayloadManifest, request?.unattendedPath]
+                     request?.isoPath]
         for path in paths.compactMap({ $0 }) where !path.isEmpty {
             if LibraryDeletionPathReference.mayReference(path, removedEntry: removedEntry) { return true }
         }

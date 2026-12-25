@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum HvfWindowsInstallCacheIdentity {
-    private static let recipeVersion = "bridgevm-winpe-source-v5"
+    private static let recipeVersion = "bridgevm-winpe-source-v6"
     private static let recipePaths = [
         "scripts/build-hvf-windows-scripted-source.sh",
         "scripts/stage-hvf-windows-guest-payload.sh",
@@ -15,15 +15,13 @@ enum HvfWindowsInstallCacheIdentity {
     ] + HvfWindowsAgentAssets.requiredPaths
 
     static func key(
-        isoSHA256: String,
-        guestPayloadIdentity: String = "absent",
-        unattendedIdentity: String = "default",
+        iso: String,
+        inputs: [URL],
         repoRoot: URL
     ) -> String {
         var hasher = SHA256()
-        hasher.update(data: Data(
-            (recipeVersion + "\n" + isoSHA256 + "\n" + guestPayloadIdentity
-                + "\n" + unattendedIdentity + "\n").utf8))
+        hasher.update(data: Data((recipeVersion + "\n" + iso + "\n").utf8))
+        for input in inputs { update(&hasher, withFile: input.path) }
         for relative in recipePaths {
             hasher.update(data: Data((relative + "\n").utf8))
             update(&hasher, withFile: repoRoot.appendingPathComponent(relative).path)

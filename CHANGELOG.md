@@ -123,6 +123,12 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Installing Windows from an ISO works on macOS 27. Every installation stopped at "couldn't
+  prepare the setup files from the Windows ISO", because macOS took too long to mount
+  the setup disk. v0.1.2 has the same defect.
+- Creating a Windows VM needs only the ISO: **Create** downloads the drivers and starts the
+  installation. `bridgevm app create-windows` always gets the drivers; `--fetch-drivers`
+  is no longer needed.
 - Korean text copied on the Mac from a Finder name or a PDF no longer pastes
   in Windows as separate letters (ㅎㅏㄴ).
 - One folder that Windows can't open, or that a program deletes while the

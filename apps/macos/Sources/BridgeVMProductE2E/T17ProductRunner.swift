@@ -79,8 +79,7 @@ final class T17ProductRunner {
     }
 
     private func installWindows(_ ui: T17UIControlling) throws {
-        installationPending = true
-        try ui.press("bridgevm.install.start", timeout: 20)
+        installationPending = true // Create started it
         try T17InstallMonitor.wait(
             applicationIsRunning: { self.application?.isRunning == true },
             installedRuntimeVisible: {

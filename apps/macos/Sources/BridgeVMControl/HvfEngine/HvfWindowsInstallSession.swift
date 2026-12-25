@@ -17,16 +17,9 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
 
     /// Whether trying again can't end differently. The CLI has only the failure's sentence.
     nonisolated static func retryIsUseless(_ failure: String) -> Bool {
-        [HvfWindowsInstallPlan.missingDriverFiles, HvfWindowsInstallPlan.setupFilesChanged, notArm64ISO].contains(failure)
-            || failure.hasPrefix(unusableDriversPrefix)
+        failure == notArm64ISO || failure.hasPrefix(unusableDriversPrefix)
     }
     private nonisolated static let unusableDriversPrefix = "The driver files for this VM can’t be used"
-
-    private static func replacement(forInvalid message: String) -> Replacement? {
-        if message == HvfWindowsInstallPlan.setupFilesChanged { return .drivers }
-        return [HvfWindowsInstallPlan.isoUnreadable, HvfWindowsInstallPlan.isoChanged].contains(where: message.hasPrefix)
-            ? .installer : nil
-    }
 
     /// The VM's driver files failed stage-hvf-windows-guest-payload.sh (`BLOCKER[guest-payload-<code>]:
     /// <why>`); they are sealed into the VM like the ISO. Codes about BridgeVM's own tools are not the user's.
@@ -38,7 +31,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         let why = line.components(separatedBy: "]: ").dropFirst().joined(separator: "]: ")
             .trimmingCharacters(in: .whitespaces).prefix(160)
         return unusableDriversPrefix + (why.isEmpty ? "" : " (\(why))")
-            + ". Create a new VM and choose Download Drivers."
+            + ". Create a new VM and let BridgeVM download the drivers."
     }
 
     nonisolated static let notArm64ISO =
@@ -189,7 +182,11 @@ extension HvfWindowsInstallSession {
         }
         let error = await Task.detached(priority: .userInitiated) { [plan, validate] in validate(plan) }.value
         guard !acknowledgeCancellation() else { return }
-        if let error { replacement = Self.replacement(forInvalid: error); finish(.failed(error)); return }
+        if let error {
+            replacement = error.hasPrefix(HvfWindowsInstallPlan.isoUnreadable) ? .installer : nil
+            finish(.failed(error))
+            return
+        }
         stage = .preparingSource
         schedule { await self.run() }
     }
@@ -205,9 +202,9 @@ extension HvfWindowsInstallSession {
             return
         }
         defer { withExtendedLifetime(sourceLock) {} }
-        let sourceVerified = await execution.verifySource(plan)
+        let sourceIsReady = await execution.verifySource(plan)
         guard !acknowledgeCancellation() else { return }
-        if sourceVerified {
+        if sourceIsReady {
             appendLog("Reusing cached installation media at \(plan.sourceImagePath).")
         } else {
             stage = .preparingSource

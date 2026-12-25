@@ -10,8 +10,7 @@ final class HvfWindowsInstallTests: XCTestCase {
         let temp = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: temp) }
         let request = HvfWindowsInstallRequest(
-            isoPath: "/tmp/example.iso", diskGiB: 96,
-            injectViogpu3d: true, driverPackageDir: "/tmp/pkg")
+            isoPath: "/tmp/example.iso", diskGiB: 96)
         XCTAssertTrue(request.save(bundlePath: temp.path))
         let loaded = try XCTUnwrap(HvfWindowsInstallRequest.load(bundlePath: temp.path))
         XCTAssertEqual(loaded, request)
@@ -27,44 +26,6 @@ final class HvfWindowsInstallTests: XCTestCase {
         }
     }
 
-    func testPlanSourceCacheKeyTracksIsoFileIdentity() throws {
-        let temp = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let iso = temp.appendingPathComponent("Win11 Test.iso")
-        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
-        try Data(count: 4096).write(to: iso)
-        try FileManager.default.setAttributes([.modificationDate: fixedDate], ofItemAtPath: iso.path)
-        let request = HvfWindowsInstallRequest(
-            isoPath: iso.path, diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil)
-        let plan = HvfWindowsInstallPlan(
-            repoRoot: URL(fileURLWithPath: "/repo"), bundlePath: "/bundle",
-            slug: "vm", request: request)
-        let originalPath = plan.sourceImagePath
-        XCTAssertTrue(originalPath.hasPrefix(
-            VMLibrary.root.appendingPathComponent("Derived/WindowsInstallSources/win11-").path))
-        XCTAssertTrue(originalPath.contains("Derived/WindowsInstallSources"))
-
-        // Replace the ISO atomically while preserving name, size and mtime.
-        // The content digest must still invalidate the cache.
-        try Data(repeating: 0xa5, count: 4096).write(to: iso, options: [.atomic])
-        try FileManager.default.setAttributes([.modificationDate: fixedDate], ofItemAtPath: iso.path)
-        let replacement = HvfWindowsInstallPlan(
-            repoRoot: URL(fileURLWithPath: "/repo"), bundlePath: "/bundle",
-            slug: "vm", request: request)
-        // sourceImagePath re-reads the ISO every time it is read, so the value
-        // has to be captured while the file is still in this state. Comparing
-        // the property itself after a later write would compare two reads of
-        // the same bytes and pass no matter what the key is made of.
-        let replacementPath = replacement.sourceImagePath
-        XCTAssertNotEqual(replacementPath, originalPath)
-
-        // An in-place metadata/content change must also move to a new key.
-        try Data(count: 8192).write(to: iso)
-        let regrown = HvfWindowsInstallPlan(
-            repoRoot: URL(fileURLWithPath: "/repo"), bundlePath: "/bundle",
-            slug: "vm", request: request)
-        XCTAssertNotEqual(regrown.sourceImagePath, replacementPath)
-    }
 
     // The app creates the sized target itself; the runner's recreate path only admits /tmp/bridgevm-*.
     func testInstallCommandUsesTheAppCreatedTargetAndRelease() throws {
@@ -73,7 +34,6 @@ final class HvfWindowsInstallTests: XCTestCase {
         XCTAssertEqual(command.first, "/bin/bash")
         XCTAssertTrue(command.contains("scripts/run-hvf-windows-scripted-install.sh"))
         XCTAssertFalse(command.contains("--fresh-target-size"))
-        XCTAssertEqual(plan.freshTargetSizeBytes, UInt64(128) * 1024 * 1024 * 1024)
         XCTAssertTrue(command.contains("--release"))
         XCTAssertTrue(command.contains("--skip-build"))
         XCTAssertTrue(command.contains(plan.stagingTargetPath))
@@ -86,10 +46,6 @@ final class HvfWindowsInstallTests: XCTestCase {
         XCTAssertEqual(source.environment["OUT"], plan.sourceImagePath)
     }
 
-    func testPlanValidationBlocksInjectionBeforeFilesystemLookups() throws {
-        let error = try XCTUnwrap(makePlan(slug: "blocked", inject: true).validationError())
-        XCTAssertTrue(error.contains("kernel-policy-provenance-unverifiable"))
-    }
 
     // MARK: validation
 
@@ -100,31 +56,6 @@ final class HvfWindowsInstallTests: XCTestCase {
             WindowsFileFailureFeedback.reinstall)
     }
 
-    func testValidationRejectsMissingIsoAndDriverPackage() throws {
-        let missingISO = HvfWindowsInstallPlan(
-            repoRoot: URL(fileURLWithPath: "/repo"), bundlePath: "/bundle", slug: "vm",
-            request: HvfWindowsInstallRequest(
-                isoPath: "/nonexistent/win.iso", diskGiB: 64,
-                injectViogpu3d: false, driverPackageDir: nil))
-        XCTAssertNotNil(missingISO.validationError())
-
-        let temp = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let iso = temp.appendingPathComponent("win.iso")
-        try Data(count: 16).write(to: iso)
-        let injectWithoutPackage = HvfWindowsInstallPlan(
-            repoRoot: URL(fileURLWithPath: "/repo"), bundlePath: "/bundle", slug: "vm",
-            request: HvfWindowsInstallRequest(
-                isoPath: iso.path, diskGiB: 64,
-                injectViogpu3d: true, driverPackageDir: nil))
-        if let message = injectWithoutPackage.validationError() {
-            // Requires either the driver-package message or an earlier tooling
-            // prerequisite miss (wimlib/vars template) on minimal CI hosts.
-            XCTAssertFalse(message.isEmpty)
-        } else {
-            XCTFail("injection without a driver package must not validate")
-        }
-    }
 
     // MARK: create factory
 
@@ -139,7 +70,7 @@ final class HvfWindowsInstallTests: XCTestCase {
         guard case .created(let config)? = VMLibrary.createWindowsHVFInstall(
             name: "Fresh Windows \(UUID().uuidString.prefix(8))",
             isoPath: iso.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil,
+            drivers: .synthetic,
             storageDir: storage, persist: false) else { return XCTFail("expected created") }
 
         XCTAssertEqual(config.backendKind, "hvf-engine")
@@ -151,7 +82,6 @@ final class HvfWindowsInstallTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(decoded.sharedFolderHostPath)))
         let request = try XCTUnwrap(HvfWindowsInstallRequest.load(bundlePath: config.bundlePath))
         XCTAssertEqual(request.diskGiB, 64)
-        XCTAssertFalse(request.injectViogpu3d)
         // Install-pending VMs must not produce a bootable engine config.
         XCTAssertNil(HvfEngineConfig.libraryVM(config))
     }
@@ -167,7 +97,7 @@ final class HvfWindowsInstallTests: XCTestCase {
         guard case .created(let config)? = VMLibrary.createWindowsHVFInstall(
             name: "Big Windows \(UUID().uuidString.prefix(8))",
             isoPath: iso.path, diskGiB: 128,
-            injectViogpu3d: false, driverPackageDir: nil,
+            drivers: .synthetic,
             storageDir: storage, memMiB: 16384, cpuCount: 8, persist: false) else { return XCTFail("expected created") }
         XCTAssertEqual(config.memMiB, 16384)
         XCTAssertEqual(config.cpuCount, 8)
@@ -184,7 +114,7 @@ final class HvfWindowsInstallTests: XCTestCase {
         guard case .created(let offline)? = VMLibrary.createWindowsHVFInstall(
             name: "Offline \(UUID().uuidString.prefix(6))",
             isoPath: iso.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil,
+            drivers: .synthetic,
             storageDir: storage, memMiB: 6144, cpuCount: 4,
             networkEnabled: false, persist: false) else { return XCTFail("expected created") }
         XCTAssertEqual(offline.networkEnabled, false)
@@ -196,7 +126,7 @@ final class HvfWindowsInstallTests: XCTestCase {
         guard case .created(let online)? = VMLibrary.createWindowsHVFInstall(
             name: "Online \(UUID().uuidString.prefix(6))",
             isoPath: iso.path, diskGiB: 64,
-            injectViogpu3d: false, driverPackageDir: nil,
+            drivers: .synthetic,
             storageDir: storage, memMiB: 6144, cpuCount: 4,
             networkEnabled: true, persist: false) else { return XCTFail("expected created") }
         var onlineReady = online
@@ -217,16 +147,6 @@ final class HvfWindowsInstallTests: XCTestCase {
         XCTAssertTrue(engine.virtioNet)
     }
 
-    func testCreateWindowsHVFInstallRejectsSmallDisks() throws {
-        let temp = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let iso = temp.appendingPathComponent("win.iso")
-        try Data(count: 1024).write(to: iso)
-        XCTAssertNil(VMLibrary.createWindowsHVFInstall(
-            name: "Too Small", isoPath: iso.path, diskGiB: 32,
-            injectViogpu3d: false, driverPackageDir: nil,
-            storageDir: temp, persist: false))
-    }
 
     // MARK: progress filtering
 
@@ -241,26 +161,17 @@ final class HvfWindowsInstallTests: XCTestCase {
 
     // MARK: helpers
 
-    private func makePlan(slug: String, diskGiB: Int = 64, inject: Bool = false) throws -> HvfWindowsInstallPlan {
+    private func makePlan(slug: String, diskGiB: Int = 64) throws -> HvfWindowsInstallPlan {
         let temp = try makeTempDir()
         addTeardownBlock { try? FileManager.default.removeItem(at: temp) }
         let iso = temp.appendingPathComponent("win.iso")
         try Data(count: 2048).write(to: iso)
-        var driverDir: String?
-        if inject {
-            let pkg = temp.appendingPathComponent("pkg", isDirectory: true)
-            try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
-            try Data().write(to: pkg.appendingPathComponent("viogpu3d.inf"))
-            try Data().write(to: pkg.appendingPathComponent("viogpu3d.sys"))
-            driverDir = pkg.path
-        }
         return HvfWindowsInstallPlan(
             repoRoot: URL(fileURLWithPath: "/repo"),
             bundlePath: temp.appendingPathComponent("bundle").path,
             slug: slug,
             request: HvfWindowsInstallRequest(
-                isoPath: iso.path, diskGiB: diskGiB,
-                injectViogpu3d: inject, driverPackageDir: driverDir))
+                isoPath: iso.path, diskGiB: diskGiB))
     }
 
     private func makeTempDir() throws -> URL {

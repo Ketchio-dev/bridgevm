@@ -22,7 +22,7 @@ final class HvfWindowsInstallStagingRunnerTests: XCTestCase {
             repoRoot: root.appendingPathComponent("Bridge VM.app/Contents/Resources", isDirectory: true),
             libraryRoot: library, bundlePath: bundle.path, slug: slug,
             request: HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("w.iso").path,
-                                              diskGiB: 1, injectViogpu3d: false, driverPackageDir: nil))
+                                              diskGiB: 1))
         let tools = try HvfWindowsInstallStagingRunnerFixture.installRunner(repo: plan.repoRoot, scratch: root)
         let source = URL(fileURLWithPath: plan.sourceImagePath)
         try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -57,7 +57,7 @@ final class HvfWindowsInstallStagingRunnerTests: XCTestCase {
         ])
         let after = try XCTUnwrap(HvfWindowsInstallStagingFixture.status(URL(fileURLWithPath: plan.stagingTargetPath)))
         XCTAssertEqual(after.st_ino, before.st_ino, "the runner must use, not recreate, the app-created target")
-        XCTAssertEqual(UInt64(after.st_size), plan.freshTargetSizeBytes)
+        XCTAssertEqual(UInt64(after.st_size), UInt64(plan.request.diskGiB) << 30)
         XCTAssertEqual(after.st_mode & 0o7777, 0o600)
         let written = try FileHandle(forReadingFrom: URL(fileURLWithPath: plan.stagingTargetPath))
         XCTAssertEqual(try written.read(upToCount: 1), Data("W".utf8))

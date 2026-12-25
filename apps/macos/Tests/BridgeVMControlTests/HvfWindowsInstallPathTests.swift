@@ -14,8 +14,7 @@ final class HvfWindowsInstallPathTests: XCTestCase {
             repoRoot: URL(fileURLWithPath: "/repo"), libraryRoot: library,
             bundlePath: temp.appendingPathComponent("bundle").path, slug: "plain",
             request: HvfWindowsInstallRequest(
-                isoPath: iso.path, diskGiB: 64,
-                injectViogpu3d: false, driverPackageDir: nil))
+                isoPath: iso.path, diskGiB: 64))
         let source = plan.sourceBuildCommand()
         XCTAssertEqual(source.environment["ISO"], iso.path)
         XCTAssertEqual(source.environment["OUT"], plan.sourceImagePath)

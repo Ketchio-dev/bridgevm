@@ -21,7 +21,7 @@ final class HvfWindowsInstallSessionStore {
         // registration or request metadata changes while another view is open.
         if let entry = entries[config.slug], entry.session.isRunning { return entry.session }
         let request = HvfWindowsInstallRequest.load(bundlePath: config.bundlePath)
-            ?? HvfWindowsInstallRequest(isoPath: "", diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil)
+            ?? HvfWindowsInstallRequest(isoPath: "", diskGiB: 64)
         if let entry = entries[config.slug], entry.sourceConfig == config,
            entry.request == request { return entry.session }
         let session = makeSession(HvfWindowsInstallPlan(repoRoot: repoRoot, libraryRoot: libraryRoot,

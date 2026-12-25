@@ -19,6 +19,9 @@ struct HvfWindowsInstallFiles {
     var control: URL { metadata.appendingPathComponent("hvf.ctl") }
     var pendingRequest: URL { bundle.appendingPathComponent(HvfWindowsInstallRequest.fileName) }
     var doneRequest: URL { bundle.appendingPathComponent(HvfWindowsInstallRequest.doneFileName) }
+    var drivers: URL { metadata.appendingPathComponent("windows-guest-payload", isDirectory: true) }
+    var driverManifest: URL { metadata.appendingPathComponent("windows-guest-payload.tsv") }
+    var answerFile: URL { metadata.appendingPathComponent("windows-install-unattend.xml") }
     var log: URL { bundle.appendingPathComponent("logs/install-run.log") }
     /// An earlier build’s journaled copies. A finished VM drops them; a pending one installs again.
     var earlierTransaction: URL { metadata.appendingPathComponent("hvf-install-finalization", isDirectory: true) }

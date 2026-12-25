@@ -39,8 +39,7 @@ final class RetainedInstallCancellationFixture {
         XCTAssertEqual(HvfWindowsWimlib.resolve(repoRoot: repo), helpers.appendingPathComponent("wimlib-imagex").path)
         XCTAssertEqual(HvfWindowsCatalogVerifier.resolve(repoRoot: repo), helpers.appendingPathComponent("bridgevm-catalog-verify").path)
         XCTAssertTrue(VMLibrary.save(config, rootURL: root))
-        let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path,
-            isoSHA256: String(repeating: "a", count: 64), diskGiB: 64, injectViogpu3d: false)
+        let request = HvfWindowsInstallRequest(isoPath: root.appendingPathComponent("absent.iso").path, diskGiB: 64)
         XCTAssertTrue(request.save(bundlePath: config.bundlePath))
     }
 

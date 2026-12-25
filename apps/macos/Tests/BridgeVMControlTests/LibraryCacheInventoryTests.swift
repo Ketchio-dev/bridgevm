@@ -36,8 +36,7 @@ final class LibraryCacheInventoryTests: XCTestCase {
         defer { try? fm.removeItem(at: root) }
         let plan = HvfWindowsInstallPlan(repoRoot: root, libraryRoot: root,
             bundlePath: root.appendingPathComponent("vm/bundle").path, slug: "vm",
-            request: .init(isoPath: "/synthetic.iso", isoSHA256: String(repeating: "a", count: 64),
-                           diskGiB: 64, injectViogpu3d: false))
+            request: .init(isoPath: "/synthetic.iso", diskGiB: 64))
         let owner = try HvfWindowsInstallSourceLock(sourceImagePath: plan.sourceImagePath)
         defer { withExtendedLifetime(owner) {} }
         let gui = VMLibrary.scan(rootURL: root)

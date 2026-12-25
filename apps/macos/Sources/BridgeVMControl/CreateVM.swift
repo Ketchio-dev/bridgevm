@@ -152,10 +152,6 @@ extension VMLibrary {
         guard candidateComponents.count >= ancestorComponents.count else { return false }
         return Array(candidateComponents.prefix(ancestorComponents.count)) == ancestorComponents
     }
-
-    static func windowsHVFInjectionError(requested: Bool) -> String? {
-        requested ? "BridgeVM can’t verify the signing provenance of the Windows 3D driver. Turn off 3D driver injection and create the VM again. [kernel-policy-provenance-unverifiable]" : nil
-    }
 }
 
 struct CreateVMMemoryOptions {
