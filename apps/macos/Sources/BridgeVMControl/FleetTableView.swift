@@ -9,7 +9,7 @@ struct FleetTableView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("VM configurations").font(.title2.bold())
+                Text("Compare VMs").font(.title2.bold())
                 Spacer()
                 Button("Done") { library.proMode = false }
                     .keyboardShortcut(.cancelAction)
@@ -49,8 +49,6 @@ struct FleetTableView: View {
                 .help("\(vm.name) · \(vm.id)")
             }
             .width(min: 115, ideal: compact ? 142 : 240)
-            TableColumn("Engine", value: \.engine)
-                .width(min: 64, ideal: compact ? 68 : 110)
             TableColumn("CPUs", value: \.cpus) { vm in
                 Text("\(vm.cpus)").monospacedDigit()
             }
@@ -64,7 +62,7 @@ struct FleetTableView: View {
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first { Button("Show VM") { show(id) } }
         } primaryAction: { ids in show(ids.first) }
-        .accessibilityLabel("VM configurations")
+        .accessibilityLabel("Compare VMs")
     }
 
     private func show(_ id: String?) {
@@ -79,7 +77,6 @@ private struct FleetVM: Identifiable {
     let config: VMConfig
     var id: String { config.slug }
     var name: String { config.name }
-    var engine: String { config.engineShortLabel }
     var cpus: Int { config.hvfCPUs }
     var memory: Int { config.hvfRAMMiB }
 
