@@ -61,7 +61,8 @@ enum HvfDisplayDriverInstall {
             switch status {
             case .installed:
                 var text = "Installed the \(driver.name)."
-                if let range = detail.range(of: "status="),
+                // The 3D driver starts only on the 3D device, which the next start attaches.
+                if driver == .viogpudo, let range = detail.range(of: "status="),
                    case let device = detail[range.upperBound...].prefix(while: { !$0.isWhitespace && $0 != ";" }),
                    !device.isEmpty, device != "OK" {
                     text += " Windows reports a problem with the display device. If the display doesn’t change, shut down Windows and start the VM again."

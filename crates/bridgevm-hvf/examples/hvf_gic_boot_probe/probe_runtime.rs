@@ -22,9 +22,6 @@ mod input_control_wake;
 mod stop;
 #[path = "probe_runtime/system_reset_failure.rs"]
 mod system_reset_failure;
-#[cfg(feature = "venus")]
-#[path = "probe_runtime/venus_work_wake.rs"]
-mod venus_work_wake;
 
 use super::*;
 use crate::agent_console::ServiceThread;
@@ -146,14 +143,7 @@ unsafe fn run_vm(
     install_gpu_shm_port(&mut platform, shm_page_size);
     // The 3D device keeps its copies locked until its queue thread starts.
     platform.set_virtio_gpu_unlocked_copy(true);
-    #[cfg(feature = "venus")]
-    let venus_work_wake = (matches!(shm_page_size, GpuShmPageSize::KiB4)
-        && config.direct_renderer)
-    .then(|| venus_work_wake::Worker::start(vcpu, &mut platform))
-    .flatten();
     let vm = Vm {
-        #[cfg(feature = "venus")]
-        venus_work_wake,
         vcpu,
         exit,
         ram,
@@ -179,8 +169,6 @@ fn reset_primary(vcpu: HvVcpuT) {
 /// vCPU0, guest RAM and the platform as `run_vm` made them, moved into the
 /// boot loop (`run_vm` keeps the HVF guards and the RAM backing).
 struct Vm {
-    #[cfg(feature = "venus")]
-    venus_work_wake: Option<venus_work_wake::Worker>,
     vcpu: HvVcpuT,
     exit: *mut HvVcpuExit,
     ram: *mut u8,
@@ -394,8 +382,6 @@ unsafe fn run_boots(
     media_lease: &Arc<Mutex<RuntimeLease>>,
 ) -> StopKind {
     let Vm {
-        #[cfg(feature = "venus")]
-        venus_work_wake,
         vcpu,
         exit,
         ram,
@@ -462,10 +448,6 @@ unsafe fn run_boots(
         };
         let mut stop = generation.stop_vcpus(supervision, stop);
         if stop.kind == StopKind::Reset {
-            #[cfg(feature = "venus")]
-            if let Some(wake) = &venus_work_wake {
-                wake.clear();
-            }
             match config.reboot_plan {
                 RebootPlan::Recreate => {
                     let reason = format!(
@@ -502,8 +484,6 @@ unsafe fn run_boots(
 
         // Terminal runs only; the export's stop record must precede the report footer.
         supervision.running.store(false, Ordering::SeqCst);
-        #[cfg(feature = "venus")]
-        drop(venus_work_wake);
         drop(ramfb_display);
         drop(gpu_queue);
         drop(hda_service_tick);

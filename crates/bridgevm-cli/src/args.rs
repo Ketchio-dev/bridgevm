@@ -28,19 +28,13 @@ pub(crate) enum Command {
         about = "Own-HVF local-only GPU reports",
         long_about = "Own-HVF local-only GPU reports.
 
-These commands read trace and log files and run the synthetic 3D host preflight; they do not create a VM or manage native app VM registrations."
+These commands read trace and log files; they do not create a VM or manage native app VM registrations."
     )]
     Hvf(HvfCommand),
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum HvfCommand {
-    /// Exercise the synthetic virtio-gpu 3D host-visible blob map/submit/fence path.
-    #[command(
-        name = "virtio-gpu-3d-host-preflight",
-        alias = "virtio-gpu3d-host-preflight"
-    )]
-    VirtioGpu3dHostPreflight,
     /// Summarize a BridgeVM HVF virtio-gpu JSONL trace and optionally enforce the P3 gate.
     VirtioGpuTraceReport(HvfVirtioGpuTraceReportArgs),
 }

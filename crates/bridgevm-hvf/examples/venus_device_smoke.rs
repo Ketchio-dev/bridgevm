@@ -14,7 +14,7 @@ mod smoke {
     use bridgevm_hvf::platform_virt::{MmioOp, MmioOutcome};
     use bridgevm_hvf::{
         fwcfg::GuestMemoryMut,
-        venus_backend::VenusBackend,
+        venus_backend::ThreadedVenusBackend,
         virtio_gpu::VirtioPciGpu,
         virtio_gpu_3d::{
             GpuShmMapPort, VIRTIO_GPU_BLOB_MEM_HOST3D, VIRTIO_GPU_CMD_CTX_CREATE,
@@ -122,7 +122,7 @@ mod smoke {
     }
 
     pub(super) fn main() {
-        let backend = VenusBackend::new().expect("VenusBackend init");
+        let backend = ThreadedVenusBackend::new().expect("Venus renderer");
         let map_port = Arc::new(Mutex::new(RecordingMapPort::default()));
         let mut dev = VirtioPciGpu::with_3d_backend_and_shm_map_port(
             1280,
@@ -342,6 +342,10 @@ mod smoke {
             before,
             "{label} completed before async fence callback"
         );
+        wait_for_used(dev, mem, before, label);
+    }
+
+    fn wait_for_used(dev: &mut VirtioPciGpu, mem: &mut TestMem, before: u16, label: &str) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while used_idx(mem) == before {
             dev.drain_completed_fences(mem);
@@ -362,13 +366,8 @@ mod smoke {
     ) {
         let before = used_idx(mem);
         let req = fenced_submit_3d_req(ctx_id, ring_idx, fence_id, &[]);
-        let resp = submit_control(dev, mem, &req, 24);
-        assert_eq!(read_u32(&resp, 0), VIRTIO_GPU_RESP_OK_NODATA);
-        assert_eq!(
-            used_idx(mem),
-            before.wrapping_add(1),
-            "{label} did not complete immediately"
-        );
+        let _ = submit_control(dev, mem, &req, 24);
+        wait_for_used(dev, mem, before, label);
     }
 
     fn create_blob_req(
@@ -440,7 +439,6 @@ fn threaded_reset_smoke() {
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut completed = Vec::new();
         loop {
-            backend.poll_fences();
             backend.drain_completed_fences_into(&mut completed);
             if !completed.is_empty() {
                 assert_eq!(completed, [expected]);
@@ -468,11 +466,8 @@ fn threaded_reset_smoke() {
     wait_for_one(&mut backend, first);
     assert!(backend.create_fence(queued.ctx_id, queued.ring_idx, queued.fence_id));
 
-    // Poll on the owner and leave the native completion in the channel.
-    for _ in 0..40 {
-        backend.poll_fences();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    // Leave the native completion in the channel.
+    std::thread::sleep(Duration::from_millis(40));
     backend.reset();
     let mut completed = Vec::new();
     backend.drain_completed_fences_into(&mut completed);
