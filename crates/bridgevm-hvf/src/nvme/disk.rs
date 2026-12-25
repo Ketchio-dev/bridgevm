@@ -40,6 +40,8 @@ pub(crate) struct RawFileDisk {
     pub(crate) overlay_quota_bytes: u64,
     pub(crate) overlay_bytes: u64,
     pub(crate) write_back: bool,
+    /// The guest sees a write-protected disk.
+    pub(crate) read_only: bool,
     #[cfg(test)]
     pub(crate) sync_failure: Option<io::ErrorKind>,
     #[cfg(test)]
@@ -75,6 +77,7 @@ impl DiskBackend {
             overlay_quota_bytes: DEFAULT_OVERLAY_QUOTA_BYTES,
             overlay_bytes: 0,
             write_back,
+            read_only: false,
             #[cfg(test)]
             sync_failure: None,
             #[cfg(test)]
@@ -82,6 +85,14 @@ impl DiskBackend {
             #[cfg(test)]
             overlay_backing_reads: 0,
         }))
+    }
+
+    pub(crate) fn write_protected(&self) -> bool {
+        match self {
+            Self::Memory(_) => false,
+            Self::RawFile(disk) => disk.read_only,
+            Self::Iso(_) => true,
+        }
     }
 
     pub(crate) fn byte_len(&self) -> u64 {

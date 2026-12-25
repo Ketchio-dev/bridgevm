@@ -39,6 +39,14 @@ impl VirtPlatform {
         self.nvme.attach_second_namespace_raw_file(path, write_back)
     }
 
+    /// Attach a host raw file as NSID 2, write-protected for the guest.
+    pub fn attach_nvme_second_namespace_read_only(
+        &mut self,
+        path: impl AsRef<Path>,
+    ) -> io::Result<()> {
+        self.nvme.attach_second_namespace_read_only(path)
+    }
+
     /// Attach a host raw file as the next data disk; returns its NSID.
     pub fn attach_nvme_data_disk(&mut self, path: impl AsRef<Path>) -> io::Result<u32> {
         self.nvme.attach_data_disk(path)

@@ -30,10 +30,11 @@ impl NvmeController {
         cmd: &SubmissionEntry,
         mem: &mut dyn GuestMemoryMut,
     ) -> u16 {
-        let Some(byte_len) = self.backend_for_nsid(cmd.nsid).map(DiskBackend::byte_len) else {
+        let Some(disk) = self.backend_for_nsid(cmd.nsid) else {
             return SC_INVALID_FIELD;
         };
-        if let Some(DiskBackend::Iso(_)) = self.backend_for_nsid(cmd.nsid) {
+        let byte_len = disk.byte_len();
+        if disk.write_protected() {
             return SC_WRITE_PROTECTED | SC_DNR;
         }
         let Some((start, len)) = transfer_range(cmd, byte_len) else {

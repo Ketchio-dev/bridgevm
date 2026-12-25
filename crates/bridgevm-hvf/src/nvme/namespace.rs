@@ -79,6 +79,15 @@ impl NvmeController {
         Ok(())
     }
 
+    /// Attach a host raw file as NSID 2, write-protected for the guest.
+    pub fn attach_second_namespace_read_only(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        self.attach_second_namespace_raw_file(path, false)?;
+        if let Some(DiskBackend::RawFile(disk)) = &mut self.disk2 {
+            disk.read_only = true;
+        }
+        Ok(())
+    }
+
     /// Whether an NSID-2 target namespace is attached.
     pub fn has_second_namespace(&self) -> bool {
         self.disk2.is_some()

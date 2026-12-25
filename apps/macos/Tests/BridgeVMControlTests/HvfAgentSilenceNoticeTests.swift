@@ -120,7 +120,7 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
     }
 
     /// The ISO installer stages the agent; an imported disk may still need the tools drive.
-    func testAnOldImportedVMWithoutAnAgentOffersToolsButISOFirstLogonDoesNot() throws {
+    func testAnOldImportedVMWithoutAnAgentOffersToolsButISOFirstLogonDoesNot() async throws {
         let clock = Clock()
         let session = try session(clock, agentSeen: false)
         let root = URL(fileURLWithPath: session.config.evidenceDir)
@@ -177,6 +177,7 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
         // That agent had no way back: no Install button, and the drive was never attached again.
         XCTAssertTrue(session.offersGuestToolsInstall)
         session.prepareGuestTools()
+        while session.guestToolsPreparing { await Task.yield() }
         XCTAssertEqual(HvfGuestTools.attachment(session.config), image.path, "a reinstall attaches the drive at the next start")
     }
 

@@ -117,6 +117,20 @@ fn guest_writes_reach_a_writable_file_and_otherwise_stay_in_this_run() {
 }
 
 #[test]
+fn the_guest_cannot_write_a_read_only_second_namespace() {
+    let source = temp_path("read-only-namespace");
+    fs::write(&source, vec![0x21; LBA_SIZE * 16]).unwrap();
+    let (mut ctrl, mut mem) = enabled_controller();
+    ctrl.attach_second_namespace_read_only(&source).unwrap();
+    assert_eq!(ctrl.identify_namespace(NSID2)[99], 1, "write protected");
+    create_io_queue_pair(&mut ctrl, &mut mem, 0, CREATE_IO_CQ_PC_BIT);
+    let write = encode_sqe(NVM_OP_WRITE, 1, NSID2, DATA_BASE, 5, 0, 0);
+    let status = submit_io(&mut ctrl, &mut mem, 0, &write);
+    assert_eq!(status, SC_WRITE_PROTECTED | SC_DNR);
+    fs::remove_file(source).ok();
+}
+
+#[test]
 fn enabling_cc_sets_csts_rdy() {
     let mut ctrl = NvmeController::new(0);
     assert_eq!(

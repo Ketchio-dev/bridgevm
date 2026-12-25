@@ -97,7 +97,7 @@ pub(crate) fn attach_boot_media(platform: &mut VirtPlatform, config: &ProbeConfi
 }
 
 fn attach_guest_tools(platform: &mut VirtPlatform, path: &std::path::Path) -> bool {
-    match platform.attach_nvme_second_namespace_raw_file(path, false) {
+    match platform.attach_nvme_second_namespace_read_only(path) {
         Ok(()) => {
             println!("BVGUESTTOOLS attached");
             true

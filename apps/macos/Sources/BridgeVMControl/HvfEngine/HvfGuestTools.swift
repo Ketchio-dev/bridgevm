@@ -19,14 +19,18 @@ enum HvfGuestTools {
     }
 
     /// The drive carries the signed VirtIO drivers a new VM gets: Windows from another VM app has neither the
-    /// serial port the agent needs nor a network to get a driver from.
-    static func build(repoRoot: URL, image: URL) throws {
-        let drivers = try HvfWindowsDriverPayloadFetch.prepare().payloadDirectory
+    /// serial port the agent needs nor a network to get a driver from. Where the agent ran before, Windows has
+    /// them, and an offline Mac can still repair it.
+    static func build(repoRoot: URL, image: URL, agentRanHere: Bool, progress: @escaping (Int) -> Void) throws {
+        var drivers: [String] = []
+        do { drivers = [try HvfWindowsDriverPayloadFetch.prepare(progress: progress).payloadDirectory] } catch {
+            guard agentRanHere else { throw error }
+        }
         try? FileManager.default.removeItem(at: image)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [repoRoot.appendingPathComponent("scripts/build-guest-tools-volume.sh").path,
-            repoRoot.appendingPathComponent("scripts/win-assets").path, image.path, drivers]
+            repoRoot.appendingPathComponent("scripts/win-assets").path, image.path] + drivers
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -44,22 +48,29 @@ extension HvfEngineSession {
     func prepareGuestTools() {
         guard !guestToolsPreparing, let image = HvfGuestTools.image(config) else { return }
         guestToolsPreparing = true
-        // The drive is attached only while no agent was seen here (attachment): a reinstall brings it back,
-        // and the next SERVICE start writes the marker again.
-        try? FileManager.default.removeItem(at: agentSeenMarker)
-        let root = repoRoot
+        let marker = agentSeenMarker, root = repoRoot
+        let driveInWindows = guestToolsDriveAttached && connectionState != .stopped
         Task {
             do {
-                if !guestToolsDriveAttached {
-                    try await Task.detached { try HvfGuestTools.build(repoRoot: root, image: image) }.value
+                if !driveInWindows {
+                    try await Task.detached {
+                        try HvfGuestTools.build(repoRoot: root, image: image,
+                                                agentRanHere: FileManager.default.fileExists(atPath: marker.path)) { percent in
+                            Task { @MainActor in if self.guestToolsPreparing { self.guestToolsDownloadPercent = percent } }
+                        }
+                    }.value
                 }
+                // The drive is attached only while no agent was seen here (attachment): a reinstall brings it back,
+                // and the next SERVICE start writes the marker again.
+                try? FileManager.default.removeItem(at: marker)
                 // Stopped: the next start attaches the drive. Running with it already attached: no restart needed.
-                let attaches = connectionState == .stopped || guestToolsDriveAttached
+                let attaches = connectionState == .stopped || driveInWindows
                 guestToolsMessage = attaches ? HvfGuestTools.attached : HvfGuestTools.nextStart
             } catch {
                 guestToolsMessage = (error as? HvfWindowsDriverPayloadFetch.Failure)?.message ?? HvfGuestTools.failed
             }
             guestToolsPreparing = false
+            guestToolsDownloadPercent = nil
         }
     }
 }
@@ -107,7 +118,9 @@ struct HvfGuestToolsAction: View {
     var body: some View {
         if session.offersGuestToolsInstall {
             VStack(alignment: .leading, spacing: 6) {
-                if let text = session.guestToolsMessage { Text(text).font(.callout) }
+                if let percent = session.guestToolsDownloadPercent {
+                    Text("Downloading Windows drivers… \(percent)%").font(.callout).monospacedDigit()
+                } else if let text = session.guestToolsMessage { Text(text).font(.callout) }
                 Button("Install Guest Tools", action: session.prepareGuestTools)
                     .disabled(session.guestToolsPreparing)
                     .accessibilityIdentifier("bridgevm.runtime.guest-tools.install")
