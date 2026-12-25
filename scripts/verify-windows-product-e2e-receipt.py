@@ -73,7 +73,6 @@ FAILURE_CODES = {
     "missing-app-artifact",
     "missing-windows-iso",
     "missing-guest-payload",
-    "missing-wimlib",
     "hash-mismatch",
     "product-model-failed",
     "installer-failed",

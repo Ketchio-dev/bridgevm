@@ -19,10 +19,12 @@ enum HvfGuestStopCommand: Equatable, Sendable {
 /// What Windows is doing while a Stop waits, for the stop controls.
 enum HvfGuestStopWait: Equatable, Sendable {
     case waitingForGuestAgent, windowsClosingApps, windowsStillRunning
+    /// After Force Stop.
+    case turningOff
 
     func message(linux: Bool) -> String {
         guard linux else { return message }
-        return self == .windowsStillRunning ? HvfLinuxGuest.text(message, linux: true)
+        return self == .windowsStillRunning || self == .turningOff ? HvfLinuxGuest.text(message, linux: true)
             : "BridgeVM presses the power button in Linux. While Linux is starting, that can take half a minute. "
                 + "Answer any prompt in the VM window, or use Force Stop to stop the VM now."
     }
@@ -34,7 +36,9 @@ enum HvfGuestStopWait: Equatable, Sendable {
         case .windowsClosingApps:
             return "Windows is closing apps. Save any open work in the VM window, or use Force Stop to shut down now."
         case .windowsStillRunning:
-            return "Windows is still running. Check the VM window for an app blocking shutdown, then choose Shut Down Again, or use Force Stop."
+            return "Windows is still running. Look at the VM window. If it’s installing updates, let them finish. If an app blocks the shutdown, close it and choose Shut Down Again. Force Stop turns the VM off now."
+        case .turningOff:
+            return "Turning the VM off. This can take half a minute."
         }
     }
 }

@@ -7,33 +7,47 @@ enum HvfWindowsInstallISOCheck {
     static let notDiskImage =
         "This file isn’t a Windows installer disc image. Choose the Windows 11 for Arm ISO from Microsoft."
     static let notArm64 = "This ISO isn’t Windows 11 for Arm. Choose the Windows 11 for Arm ISO from Microsoft."
+    static let noWindows = "This ISO has no Windows to install. Choose the Windows 11 for Arm ISO from Microsoft."
 
-    /// The sentence to show, or nil for a Windows for Arm installer. It attaches the image, so call it
-    /// off the main thread.
-    static func problem(isoPath: String) -> String? {
+    /// `problem` is the sentence to show, or nil for a Windows for Arm installer; then `editions` is what it holds.
+    struct Result: Equatable, Sendable {
+        var problem: String?
+        var editions: [HvfWindowsEdition] = []
+    }
+
+    static func problem(isoPath: String) -> String? { inspect(isoPath: isoPath).problem }
+
+    /// It attaches the image, so call it off the main thread.
+    static func inspect(isoPath: String) -> Result {
         // A file that can't be read (its drive was ejected, say) gets Create's own sentence for that.
-        guard VMLibrary.isReadableRegularFile(isoPath) else { return CreateFailure.isoUnreadable }
+        guard VMLibrary.isReadableRegularFile(isoPath) else { return Result(problem: CreateFailure.isoUnreadable) }
         // Attaching a file that is already open in Finder fails: read the user's own mount.
-        if let mounts = mountsOfOpenImage(isoPath) { return mounts.contains(where: hasArmBootLoader) ? nil : notArm64 }
+        if let mounts = mountsOfOpenImage(isoPath) { return inspect(mounts: mounts) }
         // Disk Arbitration wants a mount point the user owns: the user's temporary folder, as the script.
         let mountRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("bridgevm-iso-check-\(UUID().uuidString)", isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: mountRoot, withIntermediateDirectories: true)) != nil else {
-            return nil
+            return Result()
         }
         defer { rmdir(mountRoot.path) }
         let attach = hdiutil(["attach", "-readonly", "-nobrowse", "-noverify", "-noautoopen",
                               "-mountrandom", mountRoot.path, "-plist", isoPath])
         let entities = attach.status == 0 ? plist(attach.output)?["system-entities"] as? [[String: Any]] : nil
-        guard let mounts = entities.map({ $0.compactMap { $0["mount-point"] as? String } }) else { return notDiskImage }
-        let isArm = mounts.contains(where: hasArmBootLoader)
+        guard let mounts = entities.map({ $0.compactMap { $0["mount-point"] as? String } }) else { return Result(problem: notDiskImage) }
+        let result = inspect(mounts: mounts)
         // Detach what this check attached (also an image that mounted nothing), never the user's own mount.
         if entities != nil, mounts.allSatisfy({ $0.contains("/\(mountRoot.lastPathComponent)/") }),
            let device = entities?.compactMap({ $0["dev-entry"] as? String }).min(by: { $0.count < $1.count }),
            hdiutil(["detach", device, "-quiet"]).status != 0 {
             _ = hdiutil(["detach", device, "-force", "-quiet"])
         }
-        return isArm ? nil : notArm64
+        return result
+    }
+
+    private static func inspect(mounts: [String]) -> Result {
+        guard let mount = mounts.first(where: { find("efi/boot/bootaa64.efi", in: $0) != nil }) else { return Result(problem: notArm64) }
+        guard let image = find("sources/install.wim", in: mount) ?? find("sources/install.esd", in: mount) else { return Result(problem: noWindows) }
+        return Result(editions: HvfWindowsEdition.read(image))
     }
 
     private static func mountsOfOpenImage(_ path: String) -> [String]? {
@@ -53,14 +67,14 @@ enum HvfWindowsInstallISOCheck {
         try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
 
-    private static func hasArmBootLoader(_ mountPoint: String) -> Bool {
+    private static func find(_ path: String, in mountPoint: String) -> URL? {
         var item = URL(fileURLWithPath: mountPoint, isDirectory: true)
-        for name in ["efi", "boot", "bootaa64.efi"] {
+        for name in path.split(separator: "/") {
             guard let next = (try? FileManager.default.contentsOfDirectory(at: item, includingPropertiesForKeys: nil))?
-                .first(where: { $0.lastPathComponent.lowercased() == name }) else { return false }
+                .first(where: { $0.lastPathComponent.lowercased() == name }) else { return nil }
             item = next
         }
-        return true
+        return item
     }
 
     private static func hdiutil(_ arguments: [String]) -> (status: Int32, output: Data) {

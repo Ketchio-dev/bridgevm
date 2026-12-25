@@ -15,13 +15,12 @@ final class HvfRuntimeSessionStoreFixture {
     init() throws {
         let helpers = repoRoot.appendingPathComponent("helpers")
         try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
-        for name in ["wimlib-imagex", "bridgevm-catalog-verify"] {
+        for name in ["bridgevm-catalog-verify"] {
             let path = helpers.appendingPathComponent(name)
             try Data("owned marker; never executed\n".utf8).write(to: path)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path.path)
         }
-        guard HvfWindowsWimlib.resolve(repoRoot: repoRoot) == helpers.appendingPathComponent("wimlib-imagex").path,
-              HvfWindowsCatalogVerifier.resolve(repoRoot: repoRoot) == helpers.appendingPathComponent("bridgevm-catalog-verify").path else {
+        guard HvfWindowsCatalogVerifier.resolve(repoRoot: repoRoot) == helpers.appendingPathComponent("bridgevm-catalog-verify").path else {
             XCTFail("Stop before preparation if helper resolution leaves the owned fixture")
             throw CocoaError(.fileReadUnknown)
         }

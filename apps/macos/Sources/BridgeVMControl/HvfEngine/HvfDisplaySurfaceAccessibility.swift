@@ -11,19 +11,19 @@ enum HvfDisplaySurfaceAccessibility {
     /// What VoiceOver says after a pause on the display: where input goes, and where the VM's own controls are.
     static let help = "Keys and clicks go to Windows. Use the Virtual Machine menu to pause, restart or shut down."
 
-    static func configure(_ view: NSView, reports: Bool = reportsPresses) {
+    static func configure(_ view: NSView, linux: Bool = false, reports: Bool = reportsPresses) {
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.image)
-        view.setAccessibilityLabel("Windows display")
+        view.setAccessibilityLabel(HvfLinuxGuest.text("Windows display", linux: linux))
         view.setAccessibilityIdentifier(identifier)
-        if !reports { view.setAccessibilityHelp(help) }
-        update(view, shownSize: .zero)
+        if !reports { view.setAccessibilityHelp(HvfLinuxGuest.text(help, linux: linux)) }
+        update(view, shownSize: .zero, linux: linux)
     }
 
     /// `shownSize`: the guest pixels the view shows, the whole image or an app window's part of it; zero before a
     /// picture.
-    static func update(_ view: NSView, shownSize: CGSize) {
-        view.setAccessibilityValue(value(shownSize))
+    static func update(_ view: NSView, shownSize: CGSize, linux: Bool = false) {
+        view.setAccessibilityValue(HvfLinuxGuest.text(value(shownSize), linux: linux))
     }
 
     static func value(_ size: CGSize) -> String {
