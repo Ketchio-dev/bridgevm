@@ -90,13 +90,8 @@ jobs:
           git -C "$core" fetch --depth=1 origin "$core_sha"
           git -C "$core" checkout --detach FETCH_HEAD
           test "$(git -C "$core" rev-parse HEAD)" = "$core_sha"
-          brew install swtpm libtpms
-          swtpm=/opt/homebrew/Cellar/swtpm/0.10.1/bin/swtpm
-          test -x "$swtpm"
-          test ! -L "$swtpm"
-          "$swtpm" --version | grep -E '^TPM emulator version 0\.10\.1([[:space:],]|$)'
+          brew install libtpms
           test "$(realpath /opt/homebrew/opt/libtpms)" = /opt/homebrew/Cellar/libtpms/0.10.2
-          echo "BRIDGEVM_SWTPM_BIN=$swtpm" >> "$GITHUB_ENV"
 
       # The public artifact carries the renderer only: no render server, DXMT
       # or MoltenVK (BRIDGEVM_BUNDLE_3D_STACK stays unset).

@@ -38,6 +38,16 @@ final class HvfRuntimeStartFeedbackTests: XCTestCase {
         XCTAssertEqual(HvfStartRemedy(.keyUnusable), .advanced)
     }
 
+    /// A TPM that did not open read as "Windows stopped unexpectedly. You can start it again."
+    func testATPMThatDoesNotOpenSaysSo() throws {
+        let f = try HvfOwnedRuntimeFixture()
+        defer { f.clean() }
+        let session = f.session()
+        session.handle(.unknown("BVTPM failed: TPM state: the key does not match, or the file is damaged"))
+        XCTAssertEqual(session.runtimeFailureText, HvfRuntimeStartOutcome.tpmFailed)
+        XCTAssertEqual(session.startRemedy, .advanced)
+    }
+
     private struct RefusingKeychain: VTPMStateKeyProviding {
         let status: OSStatus
         func stateKey(for stableVMID: String, allowCreation: Bool) throws -> Data {

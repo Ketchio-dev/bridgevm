@@ -27,21 +27,10 @@ fn a_cancelled_wait_ends_the_child_with_term() {
 fn an_ignored_term_is_followed_by_kill() {
     let fixture = Fixture::new();
     let body = "trap '' TERM; printf ready > \"$1\"; exec /bin/sleep 20";
-    let mut child = OwnedChild::swtpm(start(&fixture, body));
+    let mut child = OwnedChild::helper(start(&fixture, body));
     let start = Instant::now();
     assert_eq!(child.stop().unwrap().signal(), Some(libc::SIGKILL));
-    assert!(start.elapsed() >= Duration::from_secs(2));
-}
-
-/// swtpm 0.10.1 forgets a TERM that arrives while it handles the helper's closed connection, and then
-/// polls without end: it was killed after 2 s and never shut the TPM down.
-#[test]
-fn swtpm_that_forgets_a_term_gets_another_and_ends_by_itself() {
-    let fixture = Fixture::new();
-    let body =
-        "trap 'trap \"exit 0\" TERM' TERM; printf ready > \"$1\"; while :; do sleep 0.05; done";
-    let mut child = OwnedChild::swtpm(start(&fixture, body));
-    assert_eq!(child.stop().unwrap().code(), Some(0));
+    assert!(start.elapsed() >= Duration::from_secs(8));
 }
 
 #[test]

@@ -5,19 +5,12 @@ use std::process::Command;
 
 pub(super) fn validate(args: &super::Args) -> Result<()> {
     let helper = args.typed.helper.as_deref();
-    let swtpm = args.typed.helper_swtpm_bin.as_deref();
     if helper.is_some_and(|path| !path.is_absolute()) {
         bail!("release helper executable path must be absolute: --helper");
     }
-    if swtpm.is_some_and(|path| !path.is_absolute()) {
-        bail!("release helper executable path must be absolute: --helper-swtpm-bin");
-    }
     let Some(helper) = helper else { return Ok(()) };
-    let (app, expected_helper, expected_swtpm) = bundled_paths()?;
+    let (app, expected_helper) = bundled_paths()?;
     require_exact(helper, &expected_helper, "--helper")?;
-    if let Some(swtpm) = swtpm {
-        require_exact(swtpm, &expected_swtpm, "--helper-swtpm-bin")?;
-    }
     let status = Command::new("/usr/bin/codesign")
         .env_clear()
         .args(["--verify", "--deep", "--strict"])
@@ -30,7 +23,7 @@ pub(super) fn validate(args: &super::Args) -> Result<()> {
     Ok(())
 }
 
-fn bundled_paths() -> Result<(PathBuf, PathBuf, PathBuf)> {
+fn bundled_paths() -> Result<(PathBuf, PathBuf)> {
     let runner = std::env::current_exe()
         .context("resolve release runner")?
         .canonicalize()
@@ -60,7 +53,6 @@ fn bundled_paths() -> Result<(PathBuf, PathBuf, PathBuf)> {
     Ok((
         app.to_path_buf(),
         release.join("examples/hvf_gic_boot_probe"),
-        contents.join("Helpers/swtpm"),
     ))
 }
 

@@ -82,7 +82,6 @@ final class HvfGUIStartFixture {
                 let path = try XCTUnwrap(ProcessInfo.processInfo.environment["BRIDGEVM_TEST_OWNED_RUNNER"])
                 try FileManager.default.copyItem(atPath: path, toPath: runner.path)
                 try installChild(role: "helper", at: root.appendingPathComponent("target/release/examples/hvf_gic_boot_probe"))
-                try installChild(role: "swtpm", at: URL(fileURLWithPath: base.config.swtpmBin))
             } else {
                 try Data("selection marker; never executed\n".utf8).write(to: runner)
                 try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runner.path)
@@ -116,18 +115,18 @@ final class HvfGUIStartFixture {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
     func observeChildren() throws {
-        for role in ["helper", "swtpm"] where witnesses[role] == nil {
+        for role in ["helper"] where witnesses[role] == nil {
             let path = root.appendingPathComponent(role + ".started")
             guard FileManager.default.fileExists(atPath: path.path) else { continue }
             let row = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
             let pid = try XCTUnwrap(row["pid"] as? Int32)
             guard row["nonce"] as? String == nonce, row["role"] as? String == role,
                   row["parent"] as? Int32 == effects.snapshot.child?.processIdentifier else { throw CocoaError(.fileReadCorruptFile) }
-            XCTAssertEqual(row["keyBytesRead"] as? Int, role == "swtpm" ? 32 : 0)
+            XCTAssertEqual(row["keyBytesRead"] as? Int, 32)
             witnesses[role] = try HvfOwnedRunnerExitWitness(pid: pid)
         }
     }
-    var childrenObserved: Bool { witnesses.count == 2 }
+    var childrenObserved: Bool { witnesses.count == 1 }
     var childrenExited: Bool { childrenObserved && witnesses.values.allSatisfy { $0.observe() } }
     func observeRuntime() {
         if session.guiStartOperation?.invalidationReason != nil { session.ownedController?.tick() } else { session.poll() }

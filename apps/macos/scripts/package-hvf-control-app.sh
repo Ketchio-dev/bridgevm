@@ -73,6 +73,8 @@ install -m 644 "$ROOT/docs/licenses/virglrenderer-MIT.txt" \
   "$stage_app/Contents/Resources/licenses/virglrenderer-MIT.txt"
 install -m 644 "$ROOT/docs/licenses/libepoxy-MIT.txt" \
   "$stage_app/Contents/Resources/licenses/libepoxy-MIT.txt"
+install -m 644 "$ROOT/docs/licenses/swtpm-BSD-3-Clause.txt" \
+  "$stage_app/Contents/Resources/licenses/swtpm-BSD-3-Clause.txt"
 python3 "$ROOT/scripts/generate-rust-dependency-inventory.py" \
   --output "$stage_app/Contents/Resources/licenses/rust-dependencies.tsv" >/dev/null
 python3 "$ROOT/scripts/generate-rust-license-bundle.py" \
@@ -151,7 +153,6 @@ sign_artifact --entitlements "$APP_ENTITLEMENTS" "$stage_app/Contents/MacOS/Brid
 sign_artifact --entitlements "$APP_ENTITLEMENTS" "$stage_app"
 codesign --verify --deep --strict "$stage_app"
 "$ROOT/scripts/verify-app-hvf-entitlements.sh" "$stage_app" >/dev/null
-"$MACOS_DIR/scripts/bundle-swtpm-runtime.sh" --verify-only "$stage_app" >/dev/null
 "$ROOT/scripts/verify-app-third-party-notices.sh" "$stage_app" >/dev/null
 # The app refuses an ISO install, and the probe turns guest-tools updates off, when a file it
 # requires is missing. The asset list above once lacked two agent files for three days (#672).

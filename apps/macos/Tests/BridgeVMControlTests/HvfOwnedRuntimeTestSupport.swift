@@ -47,7 +47,6 @@ final class HvfOwnedRuntimeFixture {
         if encrypted {
             config.vtpmStateDir = root.appendingPathComponent("absent-synthetic-vtpm").path
             config.vtpmKeyID = "owned-fixture"
-            config.swtpmBin = root.appendingPathComponent("scripts/run-hvf-windows-installed-boot.sh").path
         }
     }
 

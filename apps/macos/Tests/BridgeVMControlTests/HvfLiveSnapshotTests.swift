@@ -67,11 +67,13 @@ final class HvfLiveSnapshotTests: XCTestCase {
         try files.copyItem(at: disk, to: staging.appendingPathComponent("disk.raw"))
         try files.copyItem(at: vars, to: staging.appendingPathComponent("vars.fd"))
         try Data("memory".utf8).write(to: staging.appendingPathComponent("suspend.state"))
-        try Data("pcrs".utf8).write(to: tpm)
+        try Data("pcrs".utf8).write(to: staging.appendingPathComponent("tpm"))
+        // Windows runs on, and a suspend right after `SAVE` writes its own.
+        try Data("later".utf8).write(to: tpm)
         session.liveSaveReported("BVSAVE saved ms=1 path=\(staging.path)")
         await work?.value
         XCTAssertEqual(model.status, "Snapshot created", session.events.last?.displayText ?? "")
-        XCTAssertFalse(files.fileExists(atPath: tpm.path), "Windows runs on with its own TPM state")
+        XCTAssertEqual(try String(contentsOf: tpm, encoding: .utf8), "later", "Windows runs on with its own TPM state")
         let snapshot = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
         XCTAssertTrue(snapshot.live)
         XCTAssertEqual(snapshot.name, "Open work")

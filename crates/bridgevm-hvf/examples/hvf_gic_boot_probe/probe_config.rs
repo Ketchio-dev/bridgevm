@@ -22,8 +22,8 @@ pub(crate) struct ProbeConfig {
     /// The console is for a Linux guest's own agent.
     pub(crate) qemu_guest_agent: bool,
     pub(crate) smp_cpus: u64,
-    pub(crate) swtpm_data_socket: Option<PathBuf>,
-    pub(crate) swtpm_control_socket: Option<PathBuf>,
+    pub(crate) tpm_state_dir: Option<PathBuf>,
+    pub(crate) tpm_key_stdin: bool,
     pub(crate) platform_cfg: VirtPlatformConfig,
     pub(crate) hda_coreaudio: bool,
     pub(crate) virtio_gpu_3d: bool,
@@ -76,7 +76,7 @@ impl ProbeConfig {
         let media = boot_media(&vars, virtio_gpu_3d);
         let smp_cpus = vars.number("SMP_CPUS").unwrap_or(1).clamp(1, machine::MAX_CPUS);
         let smp_cpus = if machine::redist_fits(smp_cpus) { smp_cpus } else { 1 };
-        let swtpm_data_socket = vars.path("SWTPM_DATA_SOCKET");
+        let tpm_state_dir = vars.path("TPM_STATE_DIR");
         let power_source = PowerSource::from_value(lookup(FAKE_ENV).and_then(|v| v.into_string().ok()).as_deref());
         let suspend_state = vars.path("SUSPEND_STATE");
         let wants_agent = vars.flag("QEMU_GUEST_AGENT");
@@ -89,7 +89,7 @@ impl ProbeConfig {
                 ram_size: media.ram_size,
             },
             devices: VirtPlatformDeviceConfig {
-                tpm_tis_present: swtpm_data_socket.is_some(),
+                tpm_tis_present: tpm_state_dir.is_some(),
                 virtio_console_present: console,
                 host_power: crate::host_power::initial_reading(&power_source),
                 ..media.platform_devices
@@ -119,8 +119,8 @@ impl ProbeConfig {
             suspend_state,
             qemu_guest_agent: wants_agent && console,
             smp_cpus,
-            swtpm_data_socket,
-            swtpm_control_socket: vars.path("SWTPM_CONTROL_SOCKET"),
+            tpm_state_dir,
+            tpm_key_stdin: vars.flag("TPM_KEY_STDIN"),
             platform_cfg,
             hda_coreaudio: vars.flag("HDA_COREAUDIO"),
             virtio_gpu_3d,

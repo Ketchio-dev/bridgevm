@@ -115,8 +115,8 @@ pub(crate) unsafe fn save(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .persist_vars(platform.flash_vars_image())?;
-    // Last: the TPM process keeps running, so nothing may fail after this
-    // but the file write, and a guest that runs on keeps using it.
+    // Last: nothing may fail after this but the file write, and a guest that
+    // runs on keeps using the TPM.
     platform.save_tpm_volatile()?;
     let saved = SavedVm {
         shape: shape(config),
@@ -137,11 +137,14 @@ pub(crate) unsafe fn save(
 
 /// For a snapshot of the running VM, whose vCPUs are all stopped: `save` its
 /// state (which makes the disks durable), then clone the disk and the UEFI
-/// variables beside it. The clones keep the length and modification time the
+/// variables beside it, and move the TPM's part of the state there from
+/// `tpm_state`: once Windows runs on, its restart or a suspend would use up or
+/// replace that file. The clones keep the length and modification time the
 /// state names, so restored they are the disks it continues on. On an error
 /// nothing is left behind.
 pub(crate) fn copy_disks(
     media: &VirtBootMediaConfig,
+    tpm_state: Option<&Path>,
     directory: &Path,
     save: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
@@ -163,6 +166,9 @@ pub(crate) fn copy_disks(
             // Only a clone is quick enough to wait for with the VM stopped.
             bridgevm_hvf::snapshot_pair::clone_file(from, to)
                 .ok_or_else(|| io::Error::other("the VM's drive can't clone files"))
+        })?;
+        tpm_state.map_or(Ok(()), |state| {
+            std::fs::rename(state.join("tpm2-00.volatilestate"), directory.join("tpm"))
         })
     });
     if result.is_err() {
@@ -253,11 +259,13 @@ impl SecondaryResume {
 /// that can fail: the suspend file goes for good, so not even a crash right
 /// after it can resume the guest twice. On an error the next start tries again.
 fn commit(path: &Path, platform: &mut VirtPlatform) -> io::Result<()> {
-    platform.drop_saved_tpm_volatile()?;
-    checkpoint::discard(path).inspect_err(|_| {
-        // Nothing ran on the TPM yet: put back what the line above removed.
-        let _ = platform.save_tpm_volatile();
-    })
+    checkpoint::discard(path)?;
+    // Second: a suspend file without the TPM's part could never be resumed. The
+    // TPM's part alone does no harm, because a start that is no resume ignores it.
+    if let Err(error) = platform.drop_saved_tpm_volatile() {
+        println!("the TPM's saved state was not removed: {error}");
+    }
+    Ok(())
 }
 
 impl Resume {

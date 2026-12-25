@@ -16,7 +16,7 @@
 //! than 20 ms (Windows' whole 20 ms cyclic buffer in T17 r92) and its length.
 //! A data-abort exit is charged by its target: NVMe, whose reads, writes and
 //! flushes run inside the exit; virtio-gpu, whose 2D frame copies run inside
-//! a queue kick; the TPM, whose commands are swtpm round trips; or any other
+//! a queue kick; the TPM, whose commands run in libtpms; or any other
 //! device.
 //!
 //! - Cost: a hold reads one atomic and the clock as it starts and the atomic

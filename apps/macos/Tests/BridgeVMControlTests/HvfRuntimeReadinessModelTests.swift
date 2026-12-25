@@ -42,7 +42,7 @@ final class HvfRuntimeReadinessModelTests: XCTestCase {
         .init(targetDiskPath: "/unused/disk", uefiVarsPath: "/unused/vars", evidenceDir: "/unused/evidence",
             watchdogMs: nil, ramMiB: memory, smpCpus: 2, clipboardSync: false, shareHostDir: nil,
             shareGuestDir: nil, virtioNet: false, audioEnabled: false, virtioGpu3d: false,
-            nvmeBufferedIO: false, ctlFilePath: "/unused/control", swtpmBin: "/unused/swtpm")
+            nvmeBufferedIO: false, ctlFilePath: "/unused/control")
     }
     private func wait(_ predicate: @MainActor () -> Bool) async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + 2

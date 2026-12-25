@@ -71,7 +71,7 @@ but the stop is still reported as failed.
 | Limit | Current value and meaning |
 | --- | --- |
 | Guest grace / final observation | Up to 180 + 12 monotonic seconds; cancellation can shorten, never extend, the deadline |
-| Child cancellation | TERM grace (8 seconds for the HVF helper, which saves its media; 2 for swtpm), then KILL |
+| Child cancellation | TERM grace (8 seconds, in which the HVF helper saves its media), then KILL |
 
 ## Source and deterministic checks
 

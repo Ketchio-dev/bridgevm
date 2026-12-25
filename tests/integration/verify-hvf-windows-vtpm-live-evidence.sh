@@ -30,9 +30,9 @@ done
 grep -Fqx 'vtpm_enabled=1' "$preflight" || fail "preflight does not enable vTPM"
 grep -Eq '^firmware_code=.*edk2-aarch64-secure-code[.]fd$' "$preflight" ||
   fail "preflight does not use BridgeVM's pinned secure+TPM firmware"
-grep -Fq 'TPM2 TIS backend: swtpm data socket ' "$run_log" ||
-  fail "run log has no concrete swtpm backend"
-grep -Fq 'tpm2-tis: base=0xc000000 size=0x5000 ACPI=TPM0/MSFT0101+TPM2-log backend=swtpm ppi=shared-memory+dsm-1.3' "$run_log" ||
+grep -Fq 'TPM2 TIS backend: libtpms, ' "$run_log" ||
+  fail "run log has no libtpms backend"
+grep -Fq 'tpm2-tis: base=0xc000000 size=0x5000 ACPI=TPM0/MSFT0101+TPM2-log backend=libtpms ppi=shared-memory+dsm-1.3' "$run_log" ||
   fail "run log has no complete Windows TPM TIS/ACPI/PPI device contract"
 grep -Fqx 'cleanup_status=0' "$cleanup" || fail "owned runtime cleanup did not succeed"
 grep -Fqx 'run_status=0' "$target_stat" || fail "live run did not finish with status 0"

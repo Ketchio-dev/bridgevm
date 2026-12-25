@@ -115,6 +115,8 @@ extension HvfEngineSession {
             suspendReported(line)
         case let .unknown(line) where line.hasPrefix("BVROLLBACK failed"):
             startRefusal = HvfRollback.failedText(line)
+        case let .unknown(line) where line.hasPrefix("BVTPM failed"):
+            startRefusal = HvfRuntimeStartOutcome.tpmFailed
         case let .unknown(line) where line.hasPrefix("BVSAVE "):
             liveSaveReported(line)
         case let .unknown(line) where line.hasPrefix("BVNET "):
