@@ -172,12 +172,15 @@ final class HvfLinuxGuestTests: XCTestCase {
         func text(_ field: String) throws -> String {
             String(decoding: try XCTUnwrap(Data(base64Encoded: field)), as: UTF8.self).replacingOccurrences(of: "/var/tmp", with: root.path)
         }
+        var output = ""
         func dash(_ script: String) throws -> Int32 {
-            let process = Process()
+            let (process, pipe) = (Process(), Pipe())
+            process.standardOutput = pipe
             process.executableURL = URL(fileURLWithPath: "/bin/dash")
             process.arguments = ["-c", script]
             process.environment = ["PATH": "\(tools.path):/usr/bin:/bin"]
             try process.run()
+            output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             process.waitUntilExit()
             return process.terminationStatus
         }
@@ -186,6 +189,7 @@ final class HvfLinuxGuestTests: XCTestCase {
         let staged = try text(lines[1][5])
         try files.copyItem(atPath: tar, toPath: staged)
         XCTAssertEqual(try dash(text(lines[2][4])), 0)
+        let printed = output
 
         XCTAssertEqual(try files.contentsOfDirectory(atPath: desktop.path).sorted(),
                        ["My.folder", "My.folder (2)", "a $x's 한글 (2).txt", "a $x's 한글.txt"])
@@ -212,9 +216,10 @@ final class HvfLinuxGuestTests: XCTestCase {
             try files.removeItem(at: shared)
         }
 
-        session.handle(.unknown("BVAGENT CMD BVQGA \(lines[0][2]) exit=0"))
+        for event in BvAgentEvent.parse(lines: ["BVAGENT CMD BVQGA \(lines[0][2]) exit=0", "| ", "BVAGENT END BVQGA \(lines[0][2])"]) { session.handle(event) }
         XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 2 files, \(size)…")
-        session.handle(.unknown("BVAGENT CMD BVQGA \(lines[2][2]) exit=0"))
+        for event in BvAgentEvent.parse(lines: ["BVAGENT CMD BVQGA \(lines[2][2]) exit=0"]
+            + printed.components(separatedBy: "\n").map { "| " + $0 } + ["BVAGENT END BVQGA \(lines[2][2])"]) { session.handle(event) }
         XCTAssertEqual(session.fileDrops.notice, .init(text: "Copied to the Linux desktop (2 files, \(size)).", failed: false))
     }
 

@@ -35,14 +35,18 @@ enum HvfLinuxFileDrop {
     /// Where a drop goes when Linux won't let the agent write in the user's home folder.
     private static func shared(_ id: String) -> String { "/var/tmp/bridgevm/\(id.prefix(8))" }
 
-    /// How the unpacking ended: `BVAGENT CMD BVQGA <id> exit=<n>`, or `BVQGA failed <id>: <reason>`.
-    static func ended(_ line: String) -> (id: String, exit: Int?)? {
-        let words = line.split(separator: " ")
-        if words.count == 5, line.hasPrefix("BVAGENT CMD BVQGA "), words[4].hasPrefix("exit=") {
-            return (String(words[3]), Int(words[4].dropFirst(5)))
+    /// How the unpacking ended: `drop=<n>` in the output of command `BVQGA <id>`, or `BVQGA failed <id>: <reason>`.
+    static func ended(_ event: BvAgentEvent) -> (id: String, exit: Int?)? {
+        switch event {
+        case let .commandOutput(label, body) where label.hasPrefix("BVQGA "):
+            let result = body.split(separator: "\n").last { $0.hasPrefix("drop=") }
+            return (String(label.dropFirst(6)), result.flatMap { Int($0.dropFirst(5)) })
+        case let .unknown(line) where line.hasPrefix("BVQGA failed "):
+            let words = line.split(separator: " ")
+            return words.count > 2 ? (String(words[2].dropLast()), nil) : nil
+        default:
+            return nil
         }
-        guard words.count > 2, line.hasPrefix("BVQGA failed ") else { return nil }
-        return (String(words[2].dropLast()), nil)
     }
 
     static func result(_ id: String, exit: Int?, amount: String) -> HvfFileDropQueue.Notice {
@@ -60,7 +64,7 @@ enum HvfLinuxFileDrop {
     /// Runs as root. It finds the user and folder as vmctl.py's put-file does, and writes there as that user. Items
     /// are unpacked beside their final place, then moved to names that are free.
     private static let unpack = #"""
-    trap 'rm -rf "$stage"' EXIT
+    trap 'echo "drop=$?"; rm -rf "$stage"' EXIT
     [ "$(wc -c < "$stage/files.tar")" -eq "$size" ] || exit 2
     command -v tar >/dev/null || exit 4
     umask 022
