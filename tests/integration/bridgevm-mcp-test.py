@@ -274,7 +274,7 @@ print(Path(__file__).with_name("reply").read_text())
             self.assertNotIn(str(folder), json.dumps(data))
             self.assertEqual((folder / "result.txt").read_text(), "from Windows")
             again = await self.call(client, "get_file", error=True, vm=self.vm, windowsPath=vmctl_fixture.GUEST_FILE)
-            self.assertIn("already exists", again["error"])
+            self.assertIn("already has a file", again["error"])
         async with self.client("--vm", self.vm, "--files", str(folder), "--allow", "put-file") as client:
             await self.call(client, "get_file", error=True, **get)
             for name in ("../secret.txt", "link.txt", "missing.txt", ".hidden"):
@@ -368,7 +368,8 @@ print(Path(__file__).with_name("reply").read_text())
                 (root / "release").touch()
                 data = await pending
             self.assertEqual(data, dict(
-                ok=True, windows=[dict(window="123:456", title="문서 🙂", at=[20, 10, 800, 600], foreground=True)], controls=[
+                ok=True, windows=[dict(window="123:456", title="문서 🙂", at=[20, 10, 800, 600], foreground=True)],
+                controlsWindow="123:456", controls=[
                     dict(type="button", name="칠 🙂", id="num7Button", at=[20, 10, 60, 40]),
                     dict(type="edit", name="", password=True, at=[20, 60, 200, 24]),
                     dict(type="document", name="", value="칠 🙂", disabled=True, at=[20, 90, 200, 24])]))
@@ -448,7 +449,7 @@ print(Path(__file__).with_name("reply").read_text())
             self.fixture.focus_outcome = "refused"
             denied = await self.call(client, "focus_window", error=True, **target)
             self.assertIs(denied["requested"], False)
-            self.assertIn("update Guest Tools", denied["error"])
+            self.assertIn("another window in front", denied["error"])
             self.fixture.focus_outcome = "restart"
             unknown = await self.call(client, "focus_window", error=True, **target)
             self.assertIsNone(unknown["requested"])
