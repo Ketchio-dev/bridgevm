@@ -24,7 +24,7 @@ final class HvfTailLineAccumulatorTests: XCTestCase {
         let bytes = Data("a\r\n\n".utf8) + Data([0xff, 10])
         var log = HvfTailLineAccumulator()
         XCTAssertEqual(log.consume(bytes), ["a", "", "\u{fffd}"])
-        XCTAssertEqual(LineAccumulator().append(bytes), ["a"])
+        XCTAssertEqual(LineAccumulator().append(bytes), ["a\r"])
     }
 
     func testExactlyMaximumLineRemainsIntact() {

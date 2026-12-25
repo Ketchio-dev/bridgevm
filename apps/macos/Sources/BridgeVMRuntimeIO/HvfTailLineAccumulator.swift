@@ -17,7 +17,7 @@ struct HvfTailLineAccumulator {
         var lines: [String] = []
         var start = data.startIndex
         while start < data.endIndex {
-            let newline = data[start...].firstIndex { $0 == 10 || $0 == 13 && source == .installerPipe }
+            let newline = data[start...].firstIndex(of: 10)
             let end = newline ?? data.endIndex
             let fragment = data[start..<end]
             if !discarding {
@@ -36,7 +36,7 @@ struct HvfTailLineAccumulator {
                     let line = pending.last == 13 ? pending.dropLast() : pending[...]
                     lines.append(String(decoding: line, as: UTF8.self))
                 case .installerPipe:
-                    // A progress line ends in CR. Empty records and invalid UTF-8 are ignored.
+                    // The installer keeps CR, but ignores empty records and invalid UTF-8.
                     if let line = String(data: pending, encoding: .utf8), !line.isEmpty { lines.append(line) }
                 }
             }

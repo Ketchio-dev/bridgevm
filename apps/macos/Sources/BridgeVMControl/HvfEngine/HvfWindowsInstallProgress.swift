@@ -48,17 +48,11 @@ extension HvfWindowsInstallStage {
 extension HvfWindowsInstallStage {
     static let steps = ["Check files", "Prepare media", "Install Windows", "Save VM"]
 
-    static let splitProgress = "Splitting WIM: "
-
     /// Builder log lines can include private paths. Only show the known operation.
     static func sourceActivity(for line: String) -> String? {
         if line == "[build-src] attaching ISO" { return "Mounting the installer…" }
         if line.hasPrefix("[build-src] copying ISO tree") { return "Copying setup files from the ISO…" }
         if line.hasPrefix("[build-src] splitting install.wim") { return "Splitting the Windows installation image…" }
-        // wimlib's own progress: "Splitting WIM: 1204 MiB of 7083 MiB (17%) written, part 1 of 2".
-        if line.hasPrefix(splitProgress), let percent = line.firstMatch(of: #/\((\d+)%\)/#) {
-            return "Splitting the Windows installation image… \(percent.1)%"
-        }
         if line.hasPrefix("[build-src] injecting bvinstall payload") { return "Preparing Windows boot files…" }
         if line == "[build-src] verifying payload + boot files" { return "Verifying installation files…" }
         return nil
