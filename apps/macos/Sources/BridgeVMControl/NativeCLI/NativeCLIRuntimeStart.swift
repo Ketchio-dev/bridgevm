@@ -2,7 +2,7 @@ import Foundation
 
 struct NativeCLIRuntimeStart: Encodable {
     let schema = "bridgevm.app-start.v2"
-    let scope = NativeRuntimeStartCodec.scope
+    let scope = "app-owned-runtime-start"
     let vmID: String
     let libraryPath: String
     let appInstanceID: String?
@@ -13,26 +13,25 @@ struct NativeCLIRuntimeStart: Encodable {
 
     /// Sends only the VM ID; the app starts that VM's current saved configuration.
     static func run(rootURL: URL, id: String) -> Self {
-        let deadline = NativeRuntimeTransport.now + 30
-        let operationID = UUID().uuidString
-        var appInstanceID: String?
+        let operationID = UUID()
+        var libraryPath = rootURL.path, appInstanceID: String?
+        var observation: NativeRuntimeStartObservation?, failure: String?
         do {
-            let target = try NativeCLITarget(rootURL: rootURL, id: id), status = try target.status()
-            appInstanceID = status.appInstanceID
-            let request = NativeRuntimeStartRequest(schema: NativeRuntimeStartCodec.requestSchema,
-                operation: .start, requestID: UUID().uuidString, library: target.library.identity, vmID: id,
-                appInstanceID: status.appInstanceID, operationID: operationID)
-            let result = NativeCLIStartWaiter.wait(request: request, deadline: deadline) {
-                try NativeRuntimeClient.query(rootURL: rootURL, request: $0)
-            }
-            return Self(vmID: id, libraryPath: target.library.identity.canonicalPath, appInstanceID: appInstanceID,
-                operationID: operationID, started: result.started,
-                observation: result.response?.observation, unavailableReason: result.failure)
-        } catch {
-            return Self(vmID: id, libraryPath: rootURL.path, appInstanceID: appInstanceID,
-                operationID: operationID, started: false, observation: nil,
-                unavailableReason: NativeCLITarget.reason(error))
-        }
+            let target = try NativeCLITarget(rootURL: rootURL, id: id)
+            libraryPath = target.library.identity.canonicalPath
+            appInstanceID = try target.status().appInstanceID
+            (observation, failure) = NativeCLIWaiter.wait(seconds: 30, query: {
+                try NativeRuntimeClient.query(library: target.library, .start(vmID: id, operationID: operationID))
+            }, ended: { observation in
+                switch observation.phase {
+                case .preparing, .awaitingStartup: return nil
+                case .started: return .success(())
+                case .failed: return .failure(.init(reason: observation.failure ?? "startupFailed"))
+                }
+            })
+        } catch { failure = NativeCLITarget.reason(error) }
+        return Self(vmID: id, libraryPath: libraryPath, appInstanceID: appInstanceID, operationID: operationID.uuidString,
+                    started: failure == nil, observation: observation, unavailableReason: failure)
     }
 }
 
@@ -61,51 +60,34 @@ extension NativeRuntimeStartObservation.Phase {
     }
 }
 
-enum NativeCLIStartWaiter {
-    struct Result {
-        let response: NativeRuntimeStartResponse?
-        let failure: String?
-        var started: Bool { failure == nil && response?.observation?.phase == .started }
-    }
+/// Repeats a start or a stop until it ends. The app does each only once.
+enum NativeCLIWaiter {
+    struct Failure: Error { let reason: String }
 
-    static func wait(request initial: NativeRuntimeStartRequest,
-                     deadline suppliedDeadline: TimeInterval? = nil,
-                     now: () -> TimeInterval = { NativeRuntimeTransport.now },
-                     pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
-                     query: (NativeRuntimeStartRequest) throws -> NativeRuntimeStartResponse) -> Result {
-        let deadline = suppliedDeadline ?? now() + 30
-        var operation = NativeRuntimeStartRequest.Operation.start
-        var last: NativeRuntimeStartResponse?, admissionKnown = false
+    /// The last observation, and why the wait failed.
+    static func wait<Observation>(seconds: TimeInterval,
+                                  now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                                  pause: () -> Void = { Thread.sleep(forTimeInterval: 0.1) },
+                                  query: () throws -> NativeRuntimeReply<Observation>,
+                                  ended: (Observation) -> Result<Void, Failure>?) -> (Observation?, String?) {
+        let deadline = now() + seconds
+        var last: Observation?
         while now() < deadline {
-            let request = NativeRuntimeStartRequest(schema: initial.schema, operation: operation,
-                requestID: UUID().uuidString, library: initial.library, vmID: initial.vmID,
-                appInstanceID: initial.appInstanceID, operationID: initial.operationID)
             do {
-                let response = try query(request)
+                let reply = try query()
+                guard let observation = reply.observation else { return (last, reply.reason ?? "refused") }
                 guard now() < deadline else { break }
-                last = response
-                if let refusal = response.refusal {
-                    if refusal == .operationUnknown, operation == .startStatus, !admissionKnown {
-                        operation = .start
-                    } else { return Result(response: response, failure: response.reason ?? refusal.rawValue) }
-                } else if let observation = response.observation {
-                    admissionKnown = true
-                    if observation.phase == .started { return Result(response: response, failure: nil) }
-                    if observation.phase == .failed {
-                        return Result(response: response, failure: observation.failure ?? "startupFailed")
-                    }
-                    operation = .startStatus
+                last = observation
+                switch ended(observation) {
+                case .success?: return (observation, nil)
+                case let .failure(failure)?: return (observation, failure.reason)
+                case nil: break
                 }
-            } catch {
-                let failure = (error as? NativeRuntimeError) ?? .transportFailure
-                guard failure == .timedOut || failure == .transportFailure else {
-                    return Result(response: last, failure: failure.rawValue)
-                }
-                operation = .startStatus
-            }
-            let remaining = deadline - now()
-            if remaining > 0 { pause(min(0.1, remaining)) }
+            } catch NativeRuntimeError.timedOut, NativeRuntimeError.transportFailure {
+                // The app was busy: ask again.
+            } catch { return (last, NativeCLITarget.reason(error)) }
+            pause()
         }
-        return Result(response: last, failure: "deadlineExceeded")
+        return (last, "deadlineExceeded")
     }
 }

@@ -16,14 +16,12 @@ final class HvfAudioNoticeTests: XCTestCase {
             bundlePath: f.base.root.path, runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "",
             sshUser: "", leasesPath: "", guestName: "", displayWidth: 1280, displayHeight: 800)
         XCTAssertTrue(library.hvfRuntimeSessions.session(for: vm, libraryRoot: f.base.root) === session)
-        let request = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
-            requestID: UUID().uuidString, library: .init(canonicalPath: f.base.root.path, device: 1, inode: 2, uid: 3),
-            vmID: vm.slug, savedConfiguration: .init(state: .missing, digest: nil))
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { library })
         func startup(replacementFailed: Bool = false) throws -> String? {
-            let status = try NativeRuntimeAppObservation.response(request, library: request.library,
-                appInstanceID: UUID().uuidString, retainedModel: library)
-            let bytes = try NativeRuntimeCodec.encode(status)
-            let decoded = try NativeRuntimeCodec.decode(NativeRuntimeResponse.self, from: bytes, limit: 8192)
+            let status = try XCTUnwrap(try handlers.answer(.status(vmID: vm.slug, savedDigest: nil), expires: .infinity)
+                as? NativeRuntimeResponse)
+            let bytes = try NativeRuntimeSocket.encode(status)
+            let decoded = try JSONDecoder().decode(NativeRuntimeResponse.self, from: bytes)
             XCTAssertEqual(decoded, status)
             XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("private diagnostic"))
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])

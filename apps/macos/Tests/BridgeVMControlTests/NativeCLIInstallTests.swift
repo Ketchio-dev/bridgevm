@@ -24,17 +24,15 @@ final class NativeCLIInstallTests: XCTestCase {
         let result = NativeCLIInstall.run(rootURL: root, id: "vm", operation: .install)
         XCTAssertFalse(result.complete)
         XCTAssertEqual(result.unavailableReason, "ownerUnavailable")
-        XCTAssertNotNil(result.requestedOperationID)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
 
     func testTextShowsThePlainStepAndDoesNotClaimCompletion() {
         let observation = NativeInstallObservation(operationID: UUID().uuidString,
-            phase: .installing, acceptedUptime: 1, workerPending: false,
-            sessionRunning: true, canCancel: true, logTail: ["bounded line"], failure: nil)
+            phase: .installing, sessionRunning: true, canCancel: true, logTail: ["bounded line"], failure: nil)
         let result = NativeCLIInstallResult(command: "installStatus", vmID: "vm",
             libraryPath: "/library", appInstanceID: UUID().uuidString,
-            requestedOperationID: nil, disposition: .status, observation: observation,
+            disposition: .status, observation: observation,
             unavailableReason: nil, complete: true)
         XCTAssertTrue(result.text.contains("Status: Installing Windows"))
         XCTAssertTrue(result.text.contains("Recent log:\nbounded line"))

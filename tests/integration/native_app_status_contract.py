@@ -30,7 +30,6 @@ def check_status(binary, library, run, tree):
         assert result["savedConfiguration"]["state"] == "missing"
         assert result["sessions"][0]["configurationMatch"] == "unknown"
         assert [value["vmID"] for value in fixture.requests] == ["개발-vm", "개발-vm", "removed-vm"]
-        assert len({value["requestID"] for value in fixture.requests}) == 3
     finally:
         fixture.close()
     assert tree(library) == before, "Status queries changed the native library"

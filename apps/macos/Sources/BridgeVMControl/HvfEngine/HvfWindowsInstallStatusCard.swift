@@ -48,7 +48,7 @@ struct HvfWindowsInstallStatusCard: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .accessibilityIdentifier("bridgevm.windows.install.source-activity")
             }
-            HvfKeepAwakeNotice(power: session.sleepPrevention, runtime: session.sleepPreventionID)
+            HvfKeepAwakeNotice(power: session.sleepPrevention, runtime: session.id)
             if case let .failed(message) = session.stage {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")

@@ -31,7 +31,7 @@ final class NativeCLIInstallGuidanceTests: XCTestCase {
         let json = String(decoding: try JSONEncoder().encode(active), as: UTF8.self)
         XCTAssertTrue(json.contains(operationID) && json.contains("\"installing\""), json)
         let accepted = NativeCLIInstallResult(command: "install", vmID: "vm", libraryPath: "/library",
-            appInstanceID: nil, requestedOperationID: UUID().uuidString, disposition: .accepted,
+            appInstanceID: nil, disposition: .accepted,
             observation: nil, unavailableReason: nil, complete: true)
         XCTAssertEqual(accepted.text, "Windows installation: vm\nInstallation started.\n")
     }
@@ -49,12 +49,11 @@ final class NativeCLIInstallGuidanceTests: XCTestCase {
     private func result(_ phase: NativeInstallObservation.Phase,
                         failure: String? = nil) -> NativeCLIInstallResult {
         let observation = NativeInstallObservation(operationID: UUID().uuidString,
-            phase: phase, acceptedUptime: 1,
-            workerPending: phase == .preparingPlan, sessionRunning: phase == .installing,
+            phase: phase, sessionRunning: phase == .installing,
             canCancel: phase == .installing, logTail: [], failure: failure)
         return NativeCLIInstallResult(command: "installStatus", vmID: "개발-vm",
             libraryPath: "/library", appInstanceID: UUID().uuidString,
-            requestedOperationID: nil, disposition: .status, observation: observation,
+            disposition: .status, observation: observation,
             unavailableReason: nil, complete: true)
     }
 }

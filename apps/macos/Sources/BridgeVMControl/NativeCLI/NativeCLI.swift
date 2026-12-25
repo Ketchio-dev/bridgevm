@@ -34,7 +34,6 @@ enum NativeCLIReason {
         case "timedOut": return "BridgeVM didn’t answer in time. Try again."
         case "transportFailure", "invalidEndpoint", "peerRejected", "invalidMessage":
             return "BridgeVM didn’t answer correctly. Quit and reopen BridgeVM, then try again."
-        case "ownerChanged": return "BridgeVM restarted while this command was running. Run it again."
         case "libraryChanged", "configurationChanged": return "The VM library changed meanwhile. Try again."
         case "deadlineExceeded":
             return "BridgeVM is still \(action) the VM. Run `bridgevm app status \(vmID)` to follow it."
@@ -58,7 +57,7 @@ extension NativeCLI {
             try output(value, json: options.json, text: text)
             return status
         }
-        func install(_ id: String, _ operation: NativeInstallControlRequest.Operation) throws -> Int32 {
+        func install(_ id: String, _ operation: NativeRuntimeCall.Install) throws -> Int32 {
             let result = NativeCLIInstall.run(rootURL: root, id: id, operation: operation)
             return try report(result, result.text, result.complete ? 0 : 1)
         }

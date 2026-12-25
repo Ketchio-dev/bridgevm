@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import BridgeVMControl
 
-/// Actual native CLI, owner endpoint, ledger and runner: a completed stop must not hide a newer pending start.
+/// Actual native CLI, owner and runner: a completed stop must not hide a newer pending start.
 @MainActor
 final class HvfOwnedStopPendingStartTests: XCTestCase {
     private final class Gate: @unchecked Sendable {
@@ -24,9 +24,6 @@ final class HvfOwnedStopPendingStartTests: XCTestCase {
             let (stopExit, stopped) = try await fixture.command("stop", pairedRust: false)
             XCTAssertEqual(stopExit, 0, "\(stopped)")
             let firstOperation = try XCTUnwrap(stopped["operationID"] as? String)
-            let rawTarget = try XCTUnwrap(stopped["target"] as? [String: Any])
-            let target = NativeRuntimeStopTarget(appInstanceID: try XCTUnwrap(rawTarget["appInstanceID"] as? String),
-                runToken: try XCTUnwrap(rawTarget["runToken"] as? String), processID: try XCTUnwrap(rawTarget["processID"] as? Int32))
             let (repeatExit, repeated) = try await fixture.command("stop", pairedRust: false)
             XCTAssertEqual(repeatExit, 0, "Retained completed run still answers a fresh stop: \(repeated)")
             XCTAssertEqual(repeated["operationID"] as? String, firstOperation)
@@ -36,22 +33,14 @@ final class HvfOwnedStopPendingStartTests: XCTestCase {
                 while !gate.isOpen { try? await Task.sleep(nanoseconds: 5_000_000) }
                 return .init(result: .failed(.processLaunch, "gated fixture start"))
             }
-            let admitted = try await start(fixture)
-            XCTAssertEqual(admitted.observation?.phase, .preparing, "\(admitted)")
+            guard case .accepted = fixture.model.requestCLIStart(vmID: runner.config.slug) else { return XCTFail("start refused") }
             XCTAssertTrue(session.hasPendingGUIStart)
-            XCTAssertEqual(session.lastOwnedExit?.identity.token.uuidString, target.runToken)
 
             let (pendingExit, pending) = try await fixture.command("stop", pairedRust: false)
             XCTAssertEqual(pendingExit, 1, "Stop must not report run 1 cleanup while a new start is pending: \(pending)")
             XCTAssertEqual(pending["complete"] as? Bool, false)
             XCTAssertEqual(pending["unavailableReason"] as? String, NativeRuntimeStopRefused.startPending.reason)
             XCTAssertTrue(session.hasPendingGUIStart, "A refused stop must not disturb the pending start")
-            for operation in [NativeRuntimeControlRequest.Operation.stop, .stopStatus] {
-                let replay = try await control(fixture, operation, operationID: firstOperation, target: target)
-                XCTAssertNil(replay.refusal, "Exact operation replay stays answerable: \(replay)")
-                XCTAssertEqual(replay.observation?.operationID, firstOperation)
-                XCTAssertEqual(replay.observation?.phase, .completed)
-            }
 
             gate.open()
             let deadline = ProcessInfo.processInfo.systemUptime + 5
@@ -65,46 +54,5 @@ final class HvfOwnedStopPendingStartTests: XCTestCase {
             XCTAssertEqual(runner.effects.snapshot.launches, 1)
             await fixture.close()
         } catch { gate.open(); await fixture.close(); throw error }
-    }
-
-    func testLedgerJoinsFreshIDOnlyWhileTargetIsRetainedButAlwaysReplaysExactID() throws {
-        typealias Fixture = NativeRuntimeControlTestSupport
-        let ledger = NativeRuntimeStopLedger(appInstanceID: Fixture.app, library: Fixture.library)
-        let request = Fixture.request()
-        let ticket = HvfOwnedStopOperation(operationID: UUID(uuidString: request.operationID)!,
-            target: .init(token: UUID(uuidString: Fixture.token)!, processID: 123), now: 10, deadline: 202, phase: .guestGrace)
-        XCTAssertEqual(try ledger.process(request) { .accepted(ticket) }.disposition, .accepted)
-        var admissions = 0
-        let fresh = try ledger.process(Fixture.request(), retainsTarget: { false }) {
-            admissions += 1; throw NativeRuntimeStopRefused.targetUnavailable
-        }
-        XCTAssertEqual(fresh.reason, NativeRuntimeStopRefused.targetUnavailable.reason); XCTAssertEqual(admissions, 1)
-        for operation in [NativeRuntimeControlRequest.Operation.stop, .stopStatus] {
-            let replay = try ledger.process(Fixture.request(operation, id: request.operationID), retainsTarget: {
-                XCTFail("exact replay consulted current state"); return false
-            }) { XCTFail("exact replay admitted"); return .accepted(ticket) }
-            XCTAssertEqual(replay.observation?.operationID, request.operationID)
-        }
-        XCTAssertEqual(try ledger.process(Fixture.request(), retainsTarget: { true }) {
-            XCTFail("retained target readmitted"); return .accepted(ticket)
-        }.observation?.operationID, request.operationID)
-    }
-
-    private func start(_ f: HvfOwnedStartCLIFixture) async throws -> NativeRuntimeStartResponse {
-        let request = NativeRuntimeStartRequest(schema: NativeRuntimeStartCodec.requestSchema, operation: .start,
-            requestID: UUID().uuidString, library: f.library.identity, vmID: f.runner.config.slug,
-            appInstanceID: f.appInstanceID,
-            operationID: UUID().uuidString)
-        let root = f.runner.libraryRoot
-        return try await Task.detached { try NativeRuntimeClient.query(rootURL: root, request: request) }.value
-    }
-
-    private func control(_ f: HvfOwnedStartCLIFixture, _ operation: NativeRuntimeControlRequest.Operation,
-                         operationID: String, target: NativeRuntimeStopTarget) async throws -> NativeRuntimeControlResponse {
-        let request = NativeRuntimeControlRequest(schema: NativeRuntimeControlCodec.requestSchema, operation: operation,
-            requestID: UUID().uuidString, library: f.library.identity, vmID: f.runner.config.slug,
-            operationID: operationID, target: target)
-        let root = f.runner.libraryRoot
-        return try await Task.detached { try NativeRuntimeClient.query(rootURL: root, request: request) }.value
     }
 }

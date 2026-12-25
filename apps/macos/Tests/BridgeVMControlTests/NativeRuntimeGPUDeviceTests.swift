@@ -49,8 +49,8 @@ final class NativeRuntimeGPUDeviceTests: XCTestCase {
         }
         func check(_ present: Bool?, line: UInt = #line) throws {
             let status = try XCTUnwrap(library.runtimeObservations(slug: vm.slug, requestedConfigurationIdentity: nil).first)
-            let bytes = try NativeRuntimeCodec.encode(status)
-            XCTAssertEqual(try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: bytes, limit: 8192), status)
+            let bytes = try NativeRuntimeSocket.encode(status)
+            XCTAssertEqual(try JSONDecoder().decode(NativeRuntimeSessionObservation.self, from: bytes), status)
             let row = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
             XCTAssertEqual(row["virtioGPUDevicePresent"] as? Bool, present, line: line)
             if present == nil { XCTAssertNil(row["virtioGPUDevicePresent"], line: line) }

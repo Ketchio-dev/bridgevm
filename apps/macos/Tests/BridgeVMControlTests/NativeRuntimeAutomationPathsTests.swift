@@ -17,18 +17,11 @@ final class NativeRuntimeAutomationPathsTests: XCTestCase {
             }, startsModelsAutomatically: false)
         let session = try XCTUnwrap(library.hvfRuntimeSessions.session(for: vm, libraryRoot: root))
         let standard = session.config, digest = try NativeRuntimeConfigurationIdentity.digest(config: vm)
-        let router = NativeRuntimeRequestRouter(library: NativeRuntimeControlTestSupport.library) { request in
-            try await NativeRuntimeAppObservation.response(request, library: request.library,
-                appInstanceID: NativeRuntimeControlTestSupport.app, retainedModel: library)
-        }
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { library })
         func check(_ expected: Bool?, changed: Bool = false, line: UInt = #line) async throws {
-            let request = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
-                requestID: UUID().uuidString, library: router.library, vmID: vm.slug,
-                savedConfiguration: .init(state: .present, digest: changed ? String(repeating: "a", count: 64) : digest))
-            let data = try await router.reply(to: NativeRuntimeCodec.encode(request),
-                context: .init(deadline: NativeRuntimeTransport.now + 2))
-            let response = try NativeRuntimeCodec.decode(NativeRuntimeResponse.self, from: data,
-                limit: NativeRuntimeCodec.maximumResponseBytes)
+            let response = try XCTUnwrap(try handlers.answer(.status(vmID: vm.slug,
+                savedDigest: changed ? String(repeating: "a", count: 64) : digest), expires: .infinity) as? NativeRuntimeResponse)
+            let data = try NativeRuntimeSocket.encode(response)
             XCTAssertEqual(response.sessions.first?.configurationMatch, changed ? .different : .same, line: line)
             XCTAssertEqual(response.sessions.first?.standardAutomationPaths, expected, line: line)
             XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(root.path), line: line)
