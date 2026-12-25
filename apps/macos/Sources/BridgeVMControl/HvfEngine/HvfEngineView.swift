@@ -10,11 +10,9 @@ struct HvfEngineView: View {
     @State private var showingSettings = false
     @State private var targetDiskPath = ""
     @State private var uefiVarsPath = ""
-    @State private var evidenceDir = ""
     @State private var watchdogEnabled = false
     @State private var watchdogMs = 900_000
     @State private var nvmeBufferedIO = false
-    @State private var ctlFilePath = ""
     @State private var ctlInput = ""
     @State private var keyboardInput = ""
     @State var vtpmRecoveryCode = ""
@@ -31,7 +29,8 @@ struct HvfEngineView: View {
     var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                keyboardCard
+                // Keys and commands reach only a running Windows.
+                if session.connectionState != .stopped { keyboardCard }
                 HvfRuntimeStatusCard(session: session, stateText: stateText,
                     stateIdentifier: HvfRuntimeAccessibilityState.identifier(pending: session.runtimePendingWorkText != nil,
                                                                              connection: session.connectionState))
@@ -105,10 +104,8 @@ struct HvfEngineView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("For troubleshooting. These apply only to a start from here and aren’t saved.")
                     .font(.callout).foregroundStyle(.secondary)
-                pathRow("Target disk", text: $targetDiskPath, chooseDirectory: false)
-                pathRow("UEFI variables", text: $uefiVarsPath, chooseDirectory: false)
-                pathRow("Evidence folder", text: $evidenceDir, chooseDirectory: true)
-                pathRow("Control file", text: $ctlFilePath, chooseDirectory: false)
+                pathRow("Target disk", text: $targetDiskPath)
+                pathRow("UEFI variables", text: $uefiVarsPath)
                 HStack {
                     Toggle("Stop the VM after", isOn: $watchdogEnabled)
                     Stepper("\(watchdogMs / 1000) seconds", value: $watchdogMs, in: 60_000...86_400_000, step: 30_000)
@@ -148,7 +145,7 @@ struct HvfEngineView: View {
     private var vtpmLifecycleCard: some View {
         LibraryCard {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Keep the VM ID when moving a VM on this Mac. To move to another Mac, use the encrypted recovery package and its separate code. Reset the TPM identity for a duplicate VM.")
+                Text("Windows keeps BitLocker and sign-in keys in this VM’s TPM. To use the VM on another Mac, export a recovery package here and restore it there.")
                     .font(.caption)
                     .foregroundColor(.secondary)
                 ViewThatFits(in: .horizontal) {
@@ -160,10 +157,10 @@ struct HvfEngineView: View {
                     Text(vtpmRecoveryPackagePath)
                         .font(.caption2.monospaced())
                         .textSelection(.enabled)
+                    SecureField("Recovery code", text: $vtpmRecoveryCodeInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospaced())
                 }
-                SecureField("Recovery code", text: $vtpmRecoveryCodeInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.body.monospaced())
                 if !vtpmRecoveryCode.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Store this recovery code separately from the package.")
@@ -215,7 +212,7 @@ struct HvfEngineView: View {
                 } else {
                     eventFeed
                 }
-                HvfRuntimeGuestCommand(ctlInput: $ctlInput, sendCtl: sendCtl)
+                if session.connectionState != .stopped { HvfRuntimeGuestCommand(ctlInput: $ctlInput, sendCtl: sendCtl) }
             }
             .padding(6)
         } label: {
@@ -257,7 +254,7 @@ struct HvfEngineView: View {
 
     var vtpmLifecycleAvailable: Bool { !session.hasActiveRuntimeWork }
 
-    private func pathRow(_ label: String, text: Binding<String>, chooseDirectory: Bool, identifier: String = "", chooseIdentifier: String = "") -> some View {
+    private func pathRow(_ label: String, text: Binding<String>) -> some View {
         HStack {
             Text(label).frame(width: 104, alignment: .leading)
             TextField("", text: text, prompt: Text("\(label) path"))
@@ -265,10 +262,8 @@ struct HvfEngineView: View {
                 .accessibilityLabel(label)
                 .textFieldStyle(.roundedBorder)
                 .font(.body.monospaced())
-                .accessibilityIdentifier(identifier)
-            Button { choosePath(text: text, directory: chooseDirectory) } label: { Image(systemName: "folder") }
+            Button { choosePath(text: text) } label: { Image(systemName: "folder") }
             .accessibilityLabel("Choose \(label)")
-            .accessibilityIdentifier(chooseIdentifier)
             .help("Choose \(label)")
         }
     }
@@ -293,10 +288,8 @@ struct HvfEngineView: View {
         var config = session.config
         config.targetDiskPath = targetDiskPath
         config.uefiVarsPath = uefiVarsPath
-        config.evidenceDir = evidenceDir
         config.watchdogMs = watchdogEnabled ? watchdogMs : nil
         config.nvmeBufferedIO = nvmeBufferedIO
-        config.ctlFilePath = ctlFilePath
         return config
     }
 
@@ -304,16 +297,14 @@ struct HvfEngineView: View {
         let cfg = session.config
         targetDiskPath = cfg.targetDiskPath
         uefiVarsPath = cfg.uefiVarsPath
-        evidenceDir = cfg.evidenceDir
         watchdogEnabled = cfg.watchdogMs != nil
         watchdogMs = cfg.watchdogMs ?? 900_000
         nvmeBufferedIO = cfg.nvmeBufferedIO
-        ctlFilePath = cfg.ctlFilePath
     }
 
-    private func choosePath(text: Binding<String>, directory: Bool) {
+    private func choosePath(text: Binding<String>) {
         #if canImport(AppKit)
-        FileSelection.choose(directories: directory) { url in
+        FileSelection.choose(directories: false) { url in
             text.wrappedValue = url.path
         }
         #endif
