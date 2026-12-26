@@ -58,6 +58,7 @@ enum NativeCLISnapshot {
         rootURL: URL,
         id: String,
         operation: HvfWindowsSnapshotCommand.Operation,
+        snapshotID: String? = nil,
         repoRoot: URL = HvfEngineSession.defaultRepoRoot()
     ) -> NativeCLISnapshotResult {
         let command: String
@@ -77,10 +78,20 @@ enum NativeCLISnapshot {
                 throw NativeCLIError.unavailable("Windows installation must finish before snapshot operations.")
             }
             let engine = try NativeCLISnapshotAdmission.engine(config, rootURL: rootURL)
+            var target: URL?
+            if let snapshotID {
+                // Only use a listed entry. Never build a path from user input or fall back to newest.
+                guard let bundle = HvfDiskGrow.bundle(config: engine),
+                      let entry = HvfWindowsSnapshotStore.list(bundle: bundle).first(where: { $0.id.utf8.elementsEqual(snapshotID.utf8) }) else {
+                    throw NativeCLIError.unavailable("No matching snapshot is available. Check the VM’s drive and use an ID from snapshot-list.")
+                }
+                target = entry.url
+            }
             var plan = try HvfWindowsSnapshotCommand.plan(
                 config: engine,
                 repoRoot: repoRoot,
-                operation: operation
+                operation: operation,
+                target: target
             )
             var warning: String?
             if operation == .create {

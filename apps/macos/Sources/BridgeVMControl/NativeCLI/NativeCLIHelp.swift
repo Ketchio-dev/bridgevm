@@ -12,7 +12,7 @@ extension NativeCLI {
       snapshot-list ID     Saved snapshots, newest first.
 
     Run. BridgeVM must be open; no window opens.
-      status ID            Is BridgeVM running the VM, and does the guest answer?
+      status ID            VM state and guest service startup, not a live guest check.
       start ID             Start the VM, or continue a suspended one. The guest OS may
                            still be starting up when this returns.
       pause ID             Keep the VM in memory.
@@ -28,7 +28,9 @@ extension NativeCLI {
       set ID NAME=VALUE    Save one setting for the next start. BridgeVM must be open.
     \(NativeRuntimeSetting.usage)
       snapshot-create ID   Save the disk and boot settings.
-      snapshot-restore ID  Go back to the newest snapshot.
+      snapshot-restore ID [--snapshot SNAPSHOT_ID]
+                           Replace the disk and boot settings. Default: newest snapshot.
+                           Use an ID from snapshot-list, not the snapshot name.
       snapshot-export ID FOLDER
                            Copy the current disk and boot settings to a new folder.
                            Reusing an export folder can replace another VM’s backup.

@@ -27,6 +27,36 @@ final class NativeCLISnapshotTests: XCTestCase {
         }
     }
 
+    func testRestoreSelectsTheListedIDNotItsNameOrANewerSnapshot() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let folder = fixture.vars.deletingLastPathComponent().appendingPathComponent("snapshots")
+        let older = "20261112-100000.snapshot", newer = "20261112-110000.snapshot"
+        for id in [older, newer] {
+            let url = folder.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: url.appendingPathComponent("manifest.json"))
+            try Data("작업 중".utf8).write(to: HvfWindowsSnapshotStore.nameFile(url))
+        }
+        let args = ["snapshot-restore", fixture.id, "--snapshot"]
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args))
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args + [older, "--snapshot", newer]))
+        let parsed = try NativeCLIOptions.parse(arguments: args + [older, "--json"])
+        guard case let .snapshotRestore(vm, selected) = parsed.command else { return XCTFail("Expected restore") }
+        func restore(_ id: String?) -> NativeCLISnapshotResult {
+            NativeCLISnapshot.run(rootURL: fixture.library, id: vm, operation: .restore, snapshotID: id, repoRoot: fixture.repo)
+        }
+        XCTAssertEqual(restore(selected).snapshotPath, folder.appendingPathComponent(older).path)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(older))
+        for missing in [older, "작업 중", "../" + newer, ""] {
+            let result = restore(missing)
+            XCTAssertFalse(result.complete)
+            XCTAssertTrue(result.text.contains("snapshot-list"))
+        }
+        XCTAssertEqual(restore(nil).snapshotPath, folder.appendingPathComponent(newer).path)
+        XCTAssertEqual(try fixture.invocations().map { $0[1] }, [older, newer].map { folder.appendingPathComponent($0).path })
+    }
+
     func testListReadsOnlyMetadataInStoreOrderWithoutCreatingFilesOrRunningTheHelper() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

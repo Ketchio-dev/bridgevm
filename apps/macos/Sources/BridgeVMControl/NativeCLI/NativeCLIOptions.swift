@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String, snapshot: String? = nil), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -14,6 +14,7 @@ struct NativeCLIOptions: Equatable {
         if NativeCLICreateWindowsParser.selectsCommand(arguments) { return try NativeCLICreateWindowsParser.parse(arguments: arguments, defaultLibrary: defaultLibrary) }
         var positionals: [String] = []
         var library: URL?
+        var snapshot: String?
         var json = false, force = false
         var index = 0
         while index < arguments.count {
@@ -28,6 +29,12 @@ struct NativeCLIOptions: Equatable {
             case "--json":
                 guard !json else { throw NativeCLIError.invalid("--json may appear only once.") }
                 json = true
+            case "--snapshot" where positionals.first == "snapshot-restore":
+                guard snapshot == nil, index + 1 < arguments.count, !arguments[index + 1].hasPrefix("-") else {
+                    throw NativeCLIError.invalid("Use --snapshot once with an ID from snapshot-list.")
+                }
+                index += 1
+                snapshot = arguments[index]
             case "--force" where !force && arguments.contains("stop"): force = true
             default:
                 guard !argument.hasPrefix("-") else {
@@ -37,13 +44,13 @@ struct NativeCLIOptions: Equatable {
             }
             index += 1
         }
-        return Self(command: try Command.parse(positionals: positionals, force: force),
+        return Self(command: try Command.parse(positionals: positionals, force: force, snapshot: snapshot),
                     libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
     }
 }
 
 extension NativeCLIOptions.Command {
-    static func parse(positionals: [String], force: Bool = false) throws -> Self {
+    static func parse(positionals: [String], force: Bool = false, snapshot: String? = nil) throws -> Self {
         guard !force || positionals.first == "stop" else { throw NativeCLIError.invalid("--force is only for stop.") }
         if positionals == ["list"] { return .list }
         guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-create", "snapshot-restore", "snapshot-export"].contains(verb) else {
@@ -72,7 +79,7 @@ extension NativeCLIOptions.Command {
         case "readiness": return .readiness(id)
         case "snapshot-list": return .snapshotList(id)
         case "snapshot-create": return .snapshotCreate(id)
-        case "snapshot-restore": return .snapshotRestore(id)
+        case "snapshot-restore": return .snapshotRestore(id, snapshot: snapshot)
         case "install": return .install(id)
         case "install-status": return .installStatus(id)
         case "install-cancel": return .installCancel(id)
