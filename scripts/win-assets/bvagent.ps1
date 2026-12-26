@@ -856,6 +856,19 @@ function Save-WindowsCopy([string]$io, [string[]]$seen, [string]$new) {
         $n++
     } while ([System.IO.File]::Exists($copy) -or [System.IO.Directory]::Exists($copy))
     [System.IO.File]::Move($io, $copy)
+    return $copy
+}
+
+# Report only a completed replacement. Keep the original PUTOK line and one serial write.
+function Write-PutOK($handle, [string]$path, [long]$count, [string]$copy) {
+    $reply = 'PUTOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($path)) + ' ' + $count
+    if ($copy) {
+        try {
+            $leaf = [System.IO.Path]::GetFileName($copy)
+            $reply = 'SHARECOPY ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($leaf)) + "`n" + $reply
+        } catch { } # Optional feedback must not turn a successful PUT into a failure.
+    }
+    Write-Line $handle $reply 'PUTOK'
 }
 
 function Move-Replace([string]$from, [string]$to) {
@@ -4094,13 +4107,13 @@ while ($true) {
                             $stage.Stream.Write($data, 0, $data.Length)
                             $stage.Stream.Close()
                             if ($parts.Length -ge 3) { Set-PutTime $stage.Temp $parts[2] }
-                            Save-WindowsCopy $io $parts[3..4] $stage.Temp
+                            $savedCopy = Save-WindowsCopy $io $parts[3..4] $stage.Temp
                             Move-Replace $stage.Temp $io
                         } finally {
                             $stage.Stream.Close()
                             try { [System.IO.File]::Delete($stage.Temp) } catch { }
                         }
-                        Write-Line $h ('PUTOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($path)) + ' ' + $data.Length) 'PUTOK'
+                        Write-PutOK $h $path $data.Length $savedCopy
                     } catch { Write-Line $h ('ERR PUT ' + $_.Exception.Message) 'ERR' }
                 }
                 'PUTBEG' {
@@ -4188,9 +4201,9 @@ while ($true) {
                             Write-Line $h 'ERR PUTEND short' 'ERR'
                         } else {
                             Set-PutTime $script:BvPutTemp $time
-                            Save-WindowsCopy (Get-IoPath $path) $script:BvPutSeen $script:BvPutTemp
+                            $savedCopy = Save-WindowsCopy (Get-IoPath $path) $script:BvPutSeen $script:BvPutTemp
                             Move-Replace $script:BvPutTemp (Get-IoPath $path)
-                            Write-Line $h ('PUTOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($path)) + ' ' + $written) 'PUTOK'
+                            Write-PutOK $h $path $written $savedCopy
                         }
                     } catch {
                         Write-Line $h ('ERR PUTEND ' + $_.Exception.Message) 'ERR'
@@ -4257,10 +4270,10 @@ while ($true) {
                         $put.Stream.Flush($true)
                         $put.Stream.Close()
                         Set-PutTime $put.Temp $put.Time
-                        Save-WindowsCopy $put.Io $put.Seen $put.Temp
+                        $savedCopy = Save-WindowsCopy $put.Io $put.Seen $put.Temp
                         Move-Replace $put.Temp $put.Io
                         $script:BvLPut = $null
-                        Write-Line $h ('PUTOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($put.Path)) + ' ' + $put.Written) 'PUTOK'
+                        Write-PutOK $h $put.Path $put.Written $savedCopy
                     } catch {
                         Close-LargePut
                         Write-Line $h ('ERR LPUTEND ' + (Get-PutError $_)) 'ERR'

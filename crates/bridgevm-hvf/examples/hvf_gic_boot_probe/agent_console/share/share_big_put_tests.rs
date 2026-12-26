@@ -107,6 +107,8 @@ fn a_large_mac_file_streams_in_chunks_with_other_requests_between_and_is_then_sy
     let (rest, end) = send_chunks(&mut rig, None);
     assert_eq!([first, rest].concat(), bytes);
     assert_eq!(end.as_deref(), Some("LPUTEND 11\n"));
+    rig.reply(&format!("SHARECOPY {}", base64_encode(b"video (Windows copy).mov")));
+    assert!(rig.h.big_share_active());
     rig.reply(&format!("PUTOK {} {}", base64_encode(b"C:\\share\\video.mov"), bytes.len()));
     assert!(!rig.h.big_share_active());
     // Recorded as synced: the next scan sends nothing again.
