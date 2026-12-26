@@ -14,7 +14,9 @@ struct HvfRuntimeKeyboardInput: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                TextField("Text to send to Windows", text: $draft.text, onCommit: submit)
+                // The legacy onCommit also fires on focus loss, which must never resend a draft.
+                TextField("Text to send to Windows", text: $draft.text)
+                    .onSubmit(submit)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("bridgevm.runtime.keyboard.input")
                 Button("Send", action: submit)

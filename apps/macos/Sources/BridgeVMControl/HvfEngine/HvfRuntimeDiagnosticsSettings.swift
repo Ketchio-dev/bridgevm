@@ -10,7 +10,8 @@ struct HvfRuntimeGuestCommand: View {
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             HStack(spacing: 10) {
-                TextField("CLIPGET, CLIPSET ..., or guest shell command", text: $ctlInput, onCommit: sendCtl)
+                TextField("CLIPGET, CLIPSET ..., or guest shell command", text: $ctlInput)
+                    .onSubmit(sendCtl)
                     .textFieldStyle(.roundedBorder).font(.body.monospaced()).accessibilityIdentifier("bridgevm.runtime.ctl.input")
                 Button("Send", action: sendCtl)
                     .disabled(ctlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("bridgevm.runtime.ctl.send")
