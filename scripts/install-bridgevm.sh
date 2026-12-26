@@ -55,13 +55,36 @@ if [[ -z "${BRIDGEVM_INSTALL_ASSET_DIR:-}" ]]; then
   [[ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" == 1 ]] ||
     fail "BridgeVM runs Windows 11 ARM on Apple Silicon Macs only"
 fi
-work=$(mktemp -d); backup=""; install_stage=""
+work=$(mktemp -d); backup=""; install_stage=""; phase=staging
 final_app="$DEST/$EXPECTED_APP"
+# Keep the staged directory open across the rename so even a replacement
+# with the same name cannot be mistaken for the app we published.
+our_app_in_place() {
+  local published
+  published=$(stat -f '%d:%i' "$final_app") && [[ "$published" == "$(stat -f '%d:%i' <&8)" ]]
+}
+# The backup has a different basename. Unlike mv, Foundation treats the
+# destination as an exact path and refuses to move into an existing folder.
+restore_backup() {
+  /usr/bin/osascript -l JavaScript -e '
+    ObjC.import("Foundation")
+    function run([source, destination]) {
+      if (!$.NSFileManager.defaultManager.moveItemAtPathToPathError(source, destination, null))
+        throw Error("could not restore backup")
+    }' "$backup" "$final_app" 2>/dev/null
+}
 cleanup() {
-  # On any failure after the old app was moved aside, put it back.
-  if [[ -n "$backup" && -e "$backup" && ! -e "$final_app" ]]; then
-    mv "$backup" "$final_app" 2>/dev/null &&
+  if [[ $phase == verifying && ! -e "$staged" && ! -L "$staged" ]] && our_app_in_place; then
+    mv -n "$final_app" "$install_stage/" || true
+  fi
+  if [[ -n "$backup" && -e "$backup" ]]; then
+    if [[ $phase == verified ]]; then
+      echo "previous app kept at: $backup" >&2
+    elif restore_backup; then
       echo "rolled back: previous app restored at $final_app" >&2
+    else
+      echo "Could not restore $final_app. The previous app is at $backup" >&2
+    fi
   fi
   if [[ -n "$install_stage" ]]; then
     rm -rf -- "$install_stage" || true
@@ -237,12 +260,18 @@ if [[ -e "$final_app" ]]; then
   backup="$backup_path"
   mv "$final_app" "$backup" || fail "could not preserve the existing app"
 fi
-mv "$staged" "$final_app" || fail "could not move the new app into place"
-# Post-install verification; the trap restores the backup if this fails.
-codesign --verify --deep --strict "$final_app" || {
-  rm -rf "$final_app"
+exec 8<"$staged"
+phase=verifying
+# Move to the parent, not into a bundle that appeared after backup. On
+# macOS mv -n returns success even when it leaves the source in place.
+if ! mv -n "$staged" "$DEST/" || [[ -e "$staged" ]]; then
+  fail "could not move the new app into place"
+fi
+if ! codesign --verify --deep --strict "$final_app" || ! our_app_in_place; then
   fail "installed app failed post-install verification"
-}
+fi
+phase=verified
+exec 8<&-
 if [[ -n "$backup" && $KEEP_BACKUP -eq 0 ]]; then
   rm -rf "$backup"; backup=""
 elif [[ -n "$backup" ]]; then
