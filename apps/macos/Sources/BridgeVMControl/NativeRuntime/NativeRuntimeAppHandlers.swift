@@ -65,6 +65,14 @@ final class NativeRuntimeAppHandlers {
         guard let controller = session.ownedController, controller.identity == identity, session.guiStartOperation === ticket else {
             return .init(phase: .failed, target: target, failure: "This start is no longer current. Check the VM’s status in BridgeVM.")
         }
+        // Termination can arrive before stdout delivers the reason a helper never started.
+        if controller.runnerExit != nil, controller.firstHelperPID == nil, controller.completion == nil,
+           controller.failure == nil, controller.operation == nil, session.startRefusal == nil {
+            return .init(phase: .awaitingStartup, target: target)
+        }
+        if controller.completion?.failure == "rollbackCleanupFailed" {
+            return .init(phase: .failed, target: target, failure: HvfRollback.cleanupFailure)
+        }
         // The first poll after adoption can already see a resume. Earlier polls belong to the previous run.
         let awaitingResume = ticket.expectsResume && !session.observedResume
         if session.startRefusal != nil || controller.failure != nil || controller.runnerExit != nil
