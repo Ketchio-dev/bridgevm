@@ -31,6 +31,23 @@ final class HvfSnapshotListRefreshTests: XCTestCase {
         XCTAssertEqual(card.statusText, "Shut down the VM and wait for other operations to finish before creating a snapshot.")
     }
 
+    func testAnUnavailableSnapshotFolderIsNotAnEmptyList() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library()
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let card = HvfWindowsSnapshotCard(config: session.config, session: session)
+        let bundle = try XCTUnwrap(HvfDiskGrow.bundle(config: session.config))
+        let offline = fixture.root.appendingPathComponent("offline")
+        XCTAssertEqual(card.listEntries(bundle), [], "A new VM has no snapshots folder yet")
+        try FileManager.default.moveItem(at: bundle, to: offline)
+        XCTAssertNil(card.listEntries(bundle), "The drive isn't available")
+        try FileManager.default.moveItem(at: offline, to: bundle)
+        try Data().write(to: HvfWindowsSnapshotStore.directory(bundle: bundle))
+        XCTAssertNil(card.listEntries(bundle), "A file in place of the snapshots folder cannot be listed")
+    }
+
     func testReopenedCardRefreshesWhenAnExistingSnapshotOperationFinishes() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }

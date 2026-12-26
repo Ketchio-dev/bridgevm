@@ -125,6 +125,32 @@ sys.exit(1)
                     self.assertNotIn(str(self.fixture.library), json.dumps(data))
         self.assertEqual(len(self.fixture.calls), len(cases))
 
+    async def test_installation_status_reports_progress_not_just_a_successful_query(self):
+        app = self.fixture.bridgevm
+        app.write_text(f"#!{sys.executable}\n" + r'''
+import json, sys
+from pathlib import Path
+assert sys.argv[2] == 'install-status'
+report = json.loads(Path(__file__).with_name('reply').read_text())
+print(json.dumps(report))
+sys.exit(0 if report['complete'] else 1)
+''')
+        async with self.client("--vm", self.vm) as client:
+            for phase, guidance in [("installing", "installation"), ("cancelling", "installation"),
+                                    ("cancelled", "BridgeVM"), ("failed", "BridgeVM"), ("done", "readiness")]:
+                observation = dict(phase=phase, canCancel=phase == "installing", operationID="private",
+                                   logTail=["private setup log"], failure="/private/path")
+                app.with_name("reply").write_text(json.dumps(dict(complete=True, observation=observation)))
+                data = await self.call(client, "status", about="installation")
+                self.assertEqual((data["phase"], data["complete"], data["canCancel"]),
+                                 (phase, phase == "done", phase == "installing"))
+                self.assertIn(guidance, data["note"])
+                self.assertNotIn("private", str(data))
+            app.with_name("reply").write_text(json.dumps(dict(complete=False, unavailableReason="targetUnavailable")))
+            missing = await self.call(client, "status", about="installation", error=True)
+            self.assertIn("readiness", missing["error"])
+            self.assertNotIn("complete", missing)
+
     async def test_refused_settings_say_what_to_do(self):
         reply = self.refusing_app()
         cases = (
@@ -691,6 +717,31 @@ print(Path(__file__).with_name("reply").read_text())
             self.assertIn("restarted", result["error"])
             await self.call(client, "pointer", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
+
+    async def test_unavailable_snapshots_are_not_empty_and_an_uncertain_create_is_not_replayed(self):
+        reply = self.refusing_app()
+        async with self.client("--vm", self.vm, "--allow", "snapshot") as client:
+            reply.write_text(json.dumps(dict(complete=False, snapshots=[])))
+            listing = await self.call(client, "status", about="snapshots", error=True)
+            self.assertNotIn("snapshots", listing)
+            self.assertIn("drive", listing["error"])
+            cases = [
+                (dict(unavailableReason="BridgeVM can’t find this VM’s folder. Reconnect its drive before creating a snapshot."), "Reconnect"),
+                (dict(unavailableReason="Open the VM from the BridgeVM library to use snapshots."), "library"),
+                (dict(unavailableReason="The VM is suspended. Start it and shut it down."), "suspended"),
+                (dict(unavailableReason="Shut down the VM and wait for other operations to finish before creating a snapshot."), "paused"),
+                (dict(cancelSignal=15, unavailableReason="Canceled; no partial snapshot was added."), "canceled"),
+                (dict(unavailableReason="/private/helper failed"), "about: snapshots"),
+                (None, "about: snapshots"),  # No reply at all.
+            ]
+            for fields, expected in cases:
+                with self.subTest(expected=expected):
+                    reply.write_text(json.dumps(dict(complete=False, detail="private", **fields)) if fields else "")
+                    result = await self.call(client, "snapshot_create", error=True)
+                    self.assertIn(expected, result["error"])
+                    self.assertNotIn("try again", result["error"])
+                    self.assertNotIn("private", str(result))
+            self.assertEqual([args[1] for args in self.fixture.calls], ["snapshot-list"] + ["snapshot-create"] * len(cases))
 
     async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
         root = self.fixture.library.parent

@@ -14,7 +14,7 @@ final class HvfBootFailureNotice: ObservableObject {
     nonisolated static func text(for line: String, linux: Bool = false, installer: Bool = false) -> String? {
         guard line.hasPrefix("BVBOOT no-bootable-disk") else { return nil }
         if linux, installer {
-            return "Neither this VM’s disk nor its installer ISO started. Check in Settings that the ISO is still there, and that it’s for ARM64 (aarch64)."
+            return "Neither the disk nor the installer started. Shut down the VM, then choose the ARM64 (aarch64) installer ISO again in Settings > Disk."
         }
         if linux {
             return line.contains("loader=other-cpu")

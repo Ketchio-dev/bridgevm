@@ -208,6 +208,27 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertNil(HvfDisplayDriverFlag.saveIfStopped(session))
     }
 
+    func testDriverAdmissionFollowsTheSessionOrTheRegistrationAfterReplacement() throws {
+        let vm = try installedVM(), model = f.library(probe: probe)
+        let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: vm))
+        session.connectionState = .connected(host: "fixture")
+        HvfDisplayDriverFlag.record3D(true, session)
+        probe.running = true
+        session.markStopped()
+        probe.running = false
+        XCTAssertEqual(try send(.toggle(.retina, true), vm, model), .pendingSetting)
+        try f.removeRegistration(vm)
+        model.reload()
+        let replacement = try installedVM { $0.bundlePath = f.root.appendingPathComponent("other-bundle").path }
+        model.reload()
+        XCTAssertEqual(try send(.toggle(.retina, true), replacement, model), .saved)
+
+        let waiting = try installedVM("waiting") { $0.waitingDisplayDriver = .init(use3D: true) }
+        model.reload()
+        XCTAssertNil(model.hvfRuntimeSessions.existingSession(for: waiting))
+        XCTAssertEqual(try send(.toggle(.hardwareCursor, true), waiting, model), .pendingSetting)
+    }
+
     /// A value this version doesn't know is kept until the user picks one, even if it already acts as the default.
     func testUnrecognizedSavedChoicesAreKeptUntilExplicitlyReplaced() throws {
         var vm = try installedVM { $0.commandKeyMode = "future"; $0.guestResolution = "3840x2160" }

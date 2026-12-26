@@ -18,7 +18,7 @@ enum HvfWindowsSnapshotCommand {
         case suspended
         /// A snapshot of the running Windows failed; the description is the sentence to show.
         case live
-        case missingMedia
+        case missingMedia, registrationChanged
     }
 
     static func notStopped() -> NSError {

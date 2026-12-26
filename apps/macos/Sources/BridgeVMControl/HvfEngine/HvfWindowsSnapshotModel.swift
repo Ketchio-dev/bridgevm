@@ -47,7 +47,11 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         return Confirmation(operation: operation, label: label ?? Self.dateText(snapshotDate), live: live, run: run)
     }
 
-    func rename(_ snapshot: URL, to name: String, bundle: URL) {
+    func rename(_ snapshot: URL, to name: String, bundle: URL, session: HvfEngineSession? = nil) {
+        if session?.storageRegistrationChanged == true {
+            status = HvfEngineSession.refreshStorage; failed = true
+            return
+        }
         do {
             try HvfWindowsSnapshotStore.rename(snapshot, to: name, bundle: bundle)
             status = nil; failed = false
@@ -127,6 +131,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             return HvfSuspend.resumeFirst
         case .settingsUnsaved?:
             return "Undo the pending settings changes or start the VM once to apply them before \(action)."
+        case .registrationChanged?:
+            return HvfEngineSession.refreshStorage
         case .missingMedia?:
             return "BridgeVM can’t find this VM’s folder. Reconnect its drive before \(action)."
         case .notLibraryVM?:

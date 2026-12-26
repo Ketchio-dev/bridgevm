@@ -79,7 +79,8 @@ extension HvfEngineSession {
     /// Creates a snapshot while Windows runs; a Quit waits for it as for a delete.
     func createLiveSnapshot(name: String?) async throws -> String? {
         typealias Command = HvfWindowsSnapshotCommand
-        let plan = try Command.plan(config: config, repoRoot: repoRoot, operation: .create, name: name)
+        let configuration = config
+        let plan = try Command.plan(config: configuration, repoRoot: repoRoot, operation: .create, name: name)
         if config.virtioGpu3d { throw Command.failure(HvfLiveSnapshot.failedText("3D graphics"), .live) }
         if !config.dataDisks.isEmpty { throw Command.failure(HvfLiveSnapshot.failedText("data disks"), .live) }
         snapshotDeletions += 1
@@ -92,12 +93,15 @@ extension HvfEngineSession {
         try? FileManager.default.removeItem(at: staging)
         let reply = await saveRunningVM(to: staging)
         guard reply.hasPrefix("BVSAVE saved") else {
+            try checkSnapshotRegistration(configuration)
             try? FileManager.default.removeItem(at: staging)
             append(.unknown("live snapshot: " + reply))
             throw Command.failure(discSaveFailure(reply) ?? HvfLiveSnapshot.failedText(reply), .live)
         }
-        let hasTPM = config.vtpmStateDir != nil
-        let notice = try await Task.detached { try HvfLiveSnapshot.publish(plan: plan, hasTPM: hasTPM) }.value
+        let notice = try await Task.detached {
+            try await self.checkSnapshotRegistration(configuration)
+            return try HvfLiveSnapshot.publish(plan: plan, hasTPM: configuration.vtpmStateDir != nil)
+        }.value
         succeeded = true
         return notice
     }

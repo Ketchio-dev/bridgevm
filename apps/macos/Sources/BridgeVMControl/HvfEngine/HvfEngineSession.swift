@@ -37,6 +37,7 @@ final class HvfEngineSession: ObservableObject {
     @Published var guestToolsPreparing = false
     @Published var guestToolsDownloadPercent: Int?
     var guestToolsDriveAttached = false // this run's VMM attached the BVTOOLS drive (BVGUESTTOOLS attached)
+    var pendingDisplayDriver: HvfDisplayDriverFlag.Pending?
     @Published var displayDriverFlagMessage: String? // why HvfDisplayDriverFlag could not save yet
     @Published var hostSettingsSaveMessage: String? // why a setting changed while Windows ran is not saved yet
     @Published var displayDriverNoticeDismissed = false // per VM, only for this app session

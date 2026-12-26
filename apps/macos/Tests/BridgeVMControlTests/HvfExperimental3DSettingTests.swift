@@ -67,13 +67,13 @@ final class HvfExperimental3DSettingTests: XCTestCase {
         for use3D in [true, false] {
             session.connectionState = .connected(host: "guest")
             XCTAssertNil(HvfDisplayDriverFlag.record3D(use3D, session, publish: publish))
-            XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], .init(use3D: use3D))
+            XCTAssertEqual(session.pendingDisplayDriver, .init(use3D: use3D))
             XCTAssertFalse(session.displayDriverRestartRequired, "the 2D driver's Restart Now stays the 2D driver's")
             session.markStopped()
             let latest = library.latestConfiguration(for: saved)
             XCTAssertEqual(latest.experimental3DAllowed, use3D)
             XCTAssertEqual(session.config.virtioGpu3d, use3D)
-            XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug])
+            XCTAssertNil(session.pendingDisplayDriver)
         }
     }
 
@@ -97,20 +97,20 @@ final class HvfExperimental3DSettingTests: XCTestCase {
                         HvfDisplayDriverFlag.record3D(use3D, session)
                         let waiting = HvfDisplayDriverFlag.Pending(displayDriver: driver, use3D: use3D)
                         XCTAssertNotNil(session.applyExperimental3DToggle(!use3D, publish: publish).message, "running")
-                        XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], waiting)
+                        XCTAssertEqual(session.pendingDisplayDriver, waiting)
                         session.connectionState = .stopped
                         XCTAssertNotNil(HvfDisplayDriverFlag.saveIfStopped(session, publish: stopSave))
                         if !session.config.virtioGpu3d == use3D {
                             // Nothing reached vm.json, so the switch still shows the old value: turn it over, then back.
                             XCTAssertNotNil(session.applyExperimental3DToggle(use3D, publish: refused).message)
-                            XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], waiting, "a failed save drops nothing")
+                            XCTAssertEqual(session.pendingDisplayDriver, waiting, "a failed save drops nothing")
                             XCTAssertNotNil(session.displayDriverFlagMessage)
                             XCTAssertNil(session.applyExperimental3DToggle(use3D, publish: publish).message)
                         }
                         XCTAssertNotNil(session.applyExperimental3DToggle(!use3D, publish: refused).message)
                         XCTAssertEqual(session.config.virtioGpu3d, use3D)
                         XCTAssertEqual(session.applyExperimental3DToggle(!use3D, publish: choiceSave).isOn, !use3D)
-                        XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], driver ? .init(displayDriver: true) : nil)
+                        XCTAssertEqual(session.pendingDisplayDriver, driver ? .init(displayDriver: true) : nil)
                         XCTAssertEqual(session.displayDriverFlagMessage != nil, driver)
 
                         XCTAssertNil(HvfDisplayDriverFlag.saveIfStopped(session, publish: publish))
@@ -118,7 +118,7 @@ final class HvfExperimental3DSettingTests: XCTestCase {
                         XCTAssertEqual(latest.experimental3DAllowed, !use3D, "the retry must not undo the Settings choice")
                         XCTAssertEqual(session.config.virtioGpu3d, !use3D)
                         XCTAssertEqual(latest.virtioDisplayDriverInstalled == true, driver)
-                        XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug])
+                        XCTAssertNil(session.pendingDisplayDriver)
                         XCTAssertNil(session.displayDriverFlagMessage)
                     }
                 }
@@ -273,6 +273,40 @@ final class HvfGraphics3DDriverTests: XCTestCase {
         guard case let .finished(failed) = HvfDisplayDriverInstall.progress(output: "BVDRIVER result=failed detail=x", code: 0, driver: driver)
         else { return XCTFail("a result line finishes the install") }
         XCTAssertEqual(failed.message, "Couldn’t install the 3D driver. Check that Windows can reach the internet, then choose Install 3D Driver again.")
+    }
+
+    @MainActor
+    func testOnlyConfirmedRemovalChangesTheNextStart() async throws {
+        for transition in ["disconnect", "cancel", "restart", "timeout", "confirmed", "absent"] {
+            let fixture = try HvfRuntimeSessionStoreFixture()
+            defer { fixture.clean() }
+            var saved = fixture.config("removal-\(transition)")
+            saved.experimental3DAllowed = true
+            fixture.save(saved)
+            let library = fixture.library(probe: HvfClipboardSyncProbe())
+            let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+            session.connectionState = .connected(host: "guest")
+            session.serviceStarted = true
+            let result = await Task { @MainActor in
+                await HvfGraphics3DDriverRemoval.run(session) { _, _ in
+                    switch transition {
+                    case "disconnect": session.serviceStarted = false
+                    case "cancel": withUnsafeCurrentTask { $0?.cancel() }
+                    case "restart": session.guestBootChanged(); session.serviceStarted = true
+                    default: break
+                    }
+                    if transition == "timeout" { return ("Timed out waiting for the Windows command.", -1) }
+                    if transition == "absent" { return ("BVDRIVER result=absent", 0) }
+                    return ("BVDRIVER result=removed detail=oem7.inf", 0)
+                }
+            }.value
+            let confirmed = transition == "confirmed" || transition == "absent"
+            let expected: HvfGraphics3DDriverRemoval.Outcome = transition == "absent" ? .absent : confirmed ? .removed : .unconfirmed
+            XCTAssertEqual(result, expected, transition)
+            XCTAssertEqual(result.confirmed, confirmed, transition)
+            session.markStopped()
+            XCTAssertEqual(library.latestConfiguration(for: saved).experimental3DAllowed, !confirmed, transition)
+        }
     }
 
     func testRemovalOutcomes() {

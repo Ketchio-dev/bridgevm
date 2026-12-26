@@ -38,7 +38,8 @@ struct NativeCLIInstallResult: Encodable {
     var text: String {
         var lines = ["Windows installation: \(vmID)"]
         switch disposition {
-        case .accepted?: lines.append("Installation started.")
+        case .accepted?:
+            if observation?.phase != .failed { lines.append("Installation started.") }
         case .existing?: lines.append("An installation is already running.")
         case .cancelAccepted?: lines.append("Cancel requested.")
         case .status?, .refused?, nil: break

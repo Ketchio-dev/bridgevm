@@ -76,6 +76,7 @@ extension HvfEngineSession {
         case let .unknown(line) where HvfGuestResetRecord.matches(line):
             let recreated = line.trimmingCharacters(in: .newlines) == HvfGuestResetRecord.processRecreation
             if recreated {
+                if isLinuxGuest { bootFailureNotice.reset() }
                 frameSource.discardPointerInput()
                 if config.usesSecondDisplay { secondDisplay.frameSource.discardPointerInput() }
             }

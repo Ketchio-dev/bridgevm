@@ -141,7 +141,7 @@ final class HvfSuspendTests: XCTestCase {
     func testAWaitingDisplayDriverOutlivesTheApp() throws {
         let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
         withExtendedLifetime(library) { XCTAssertNil(HvfDisplayDriverFlag.record(session)) }
-        XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug], "nothing is left in memory for the next app to miss")
+        XCTAssertNil(session.pendingDisplayDriver, "nothing is left in memory for the next app to miss")
 
         let reopened = fixture.library(probe: HvfClipboardSyncProbe())
         let later = try XCTUnwrap(reopened.hvfRuntimeDetailSession(for: reopened.latestConfiguration(for: saved)))

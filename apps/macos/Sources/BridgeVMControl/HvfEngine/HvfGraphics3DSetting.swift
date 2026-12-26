@@ -63,7 +63,7 @@ struct HvfGraphics3DSetting: View {
         let session = session, driver = HvfDisplayDriverInstall.Driver.viogpu3d
         working = "Windows is downloading and installing the 3D driver (\(driver.size)). You can keep using the VM."
         result = nil
-        HvfDisplayDriverInstall.start(driver, runner: { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) },
+        HvfDisplayDriverInstall.start(driver, session: session, runner: { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) },
                                       hardwareCursor: false, clock: { session.guestNow() },
                                       onInstalled: { _ in HvfDisplayDriverFlag.record3D(true, session) }) { outcome in
             working = nil
@@ -80,7 +80,7 @@ struct HvfGraphics3DSetting: View {
         Task { @MainActor in
             let outcome = await HvfGraphics3DDriverRemoval.run(session)
             working = nil
-            result = (outcome.message, outcome != .failed)
+            result = (outcome.message, outcome.confirmed)
         }
     }
 }
@@ -127,13 +127,16 @@ extension HvfEngineSession {
 /// the basic display when viogpudo was never installed. Prints one `BVDRIVER result=<removed|absent|failed>`.
 enum HvfGraphics3DDriverRemoval {
     enum Outcome: Equatable {
-        case removed, absent, failed
+        case removed, absent, failed, unconfirmed
+
+        var confirmed: Bool { self == .removed || self == .absent }
 
         var message: String {
             switch self {
             case .removed: return "Removed the 3D driver. Windows uses the standard display from the next start."
             case .absent: return "Windows doesn’t have the 3D driver. It uses the standard display from the next start."
             case .failed: return "Couldn’t remove the 3D driver. Choose Remove 3D Driver again when Windows is idle."
+            case .unconfirmed: return "BridgeVM couldn’t confirm whether the 3D driver was removed. Check the display adapter in Device Manager when Windows reconnects."
             }
         }
     }
@@ -164,10 +167,17 @@ enum HvfGraphics3DDriverRemoval {
 
     static let command = HvfDisplayDriverInstall.encodedPowerShell(script)
 
-    /// Runs the removal in Windows; unless it failed, 3D graphics is off from the next start.
-    @MainActor static func run(_ session: HvfEngineSession) async -> Outcome {
-        let outcome = Self.outcome(output: await HvfDisplayDriverInstall.runInGuest(command, session: session, timeout: 180).output)
-        if outcome != .failed { HvfDisplayDriverFlag.record3D(false, session) }
+    /// Only a confirmed removal or absence turns off 3D graphics at the next start.
+    @MainActor static func run(_ session: HvfEngineSession, runner: HvfDisplayDriverInstall.Runner? = nil) async -> Outcome {
+        guard !Task.isCancelled, HvfDisplayDriverInstall.agentReady(session) else { return .unconfirmed }
+        let boot = session.guestBoot
+        let send = runner ?? { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) }
+        let reply = await send(command, 180)
+        // A buffered result can arrive after the service disconnects, even on the same boot.
+        guard !Task.isCancelled, session.guestBoot == boot, HvfDisplayDriverInstall.agentReady(session),
+              reply.code != -1 else { return .unconfirmed }
+        let outcome = Self.outcome(output: reply.output)
+        if outcome.confirmed { HvfDisplayDriverFlag.record3D(false, session) }
         return outcome
     }
 

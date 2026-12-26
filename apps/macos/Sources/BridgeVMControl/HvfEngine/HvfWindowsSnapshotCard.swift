@@ -3,9 +3,13 @@ import SwiftUI
 struct HvfWindowsSnapshotCard: View {
     let config: HvfEngineConfig
     @ObservedObject var session: HvfEngineSession
-    var listEntries: @Sendable (URL) -> [HvfWindowsSnapshotStore.Entry] = { HvfWindowsSnapshotStore.list(bundle: $0) }
+    var listEntries: @Sendable (URL) -> [HvfWindowsSnapshotStore.Entry]? = { bundle in
+        guard FileManager.default.isReadableFile(atPath: bundle.path) else { return nil }
+        return try? HvfWindowsSnapshotStore.inventory(bundle: bundle)
+    }
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var listedEntries: [HvfWindowsSnapshotStore.Entry]?
+    @State private var listUnavailable = false
     @ObservedObject private var model: HvfWindowsSnapshotModel
     @State private var confirmation: HvfWindowsSnapshotModel.Confirmation?
     @State private var name = ""
@@ -63,7 +67,10 @@ struct HvfWindowsSnapshotCard: View {
                 .font(.caption)
                 .foregroundColor(model.failed ? .red : .secondary)
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.status")
-            if listedEntries == nil {
+            if listUnavailable {
+                Text("Can’t list snapshots. Check the VM’s drive and snapshots folder, then reopen Settings.")
+                    .font(.callout).foregroundStyle(.orange)
+            } else if listedEntries == nil {
                 ProgressView("Loading snapshots…").controlSize(.small)
             } else if entries.isEmpty {
                 Text("No snapshots yet").font(.callout).foregroundStyle(.secondary)
@@ -105,9 +112,12 @@ struct HvfWindowsSnapshotCard: View {
         .padding(.vertical, 4)
         .task(id: listRequest) {
             let entries = await Task.detached(priority: .userInitiated) { [listEntries] in
-                listRequest.bundle.map(listEntries) ?? []
+                listRequest.bundle.flatMap(listEntries)
             }.value
-            if !Task.isCancelled { listedEntries = entries }
+            if !Task.isCancelled {
+                listedEntries = entries
+                listUnavailable = entries == nil
+            }
         }
         .onChange(of: controlActiveState) { _, state in
             if state == .key { model.requestListRefresh() }
@@ -116,7 +126,7 @@ struct HvfWindowsSnapshotCard: View {
                presenting: renaming) { entry in
             TextField("Snapshot name", text: $newName)
             Button("Rename") {
-                if let bundle = HvfDiskGrow.bundle(config: config) { model.rename(entry.url, to: newName, bundle: bundle) }
+                if let bundle = HvfDiskGrow.bundle(config: config) { model.rename(entry.url, to: newName, bundle: bundle, session: session) }
             }
             Button("Cancel", role: .cancel) {}
         }

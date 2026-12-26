@@ -39,6 +39,9 @@ extension HvfEngineSession {
     func applyInstallerISO(_ path: String?,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         if let path, !VMLibrary.isInstallerISO(path) { return "Choose an ISO file with a Linux installer for ARM64 (aarch64)." }
-        return saveLibraryPreference("Installer ISO", machine: true, publish: publish) { $0.isoPath = path }
+        let previous = config.installerISO
+        let message = saveLibraryPreference("Installer ISO", machine: true, publish: publish) { $0.isoPath = path }
+        if config.installerISO != previous { bootFailureNotice.reset() }
+        return message
     }
 }
