@@ -1005,6 +1005,8 @@ def pointer(guest, options):
         error = UNCERTAIN["pointer"]
     elif reason == "pointer-drag-incomplete":
         error = "The drag stopped partway and the button was released there. It was not replayed. Take a new screenshot to see what moved."
+    elif options.on and reason == "pointer-input-display":
+        error = "Nothing was sent. Use one display and take a new screenshot at the current size."
     elif code == 255 or reason.startswith(("pointer-input-", "unsupported-pointer-input")):
         error = ("Nothing was sent. Use a single primary display, check for overlays over the window, update Guest Tools "
                  "and take a new screenshot.")
