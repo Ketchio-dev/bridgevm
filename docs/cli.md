@@ -68,7 +68,9 @@ gives Windows up to 30 seconds to force apps to close before stopping the VM. Th
 to a minute for confirmation.
 
 `pause` keeps the VM in memory; `resume` unpauses it. `suspend` saves it to disk;
-use `start`, not `resume`, to continue it.
+use `start`, not `resume`, to continue it. When `status` reports **Suspended**
+(`suspendStatePresent: true` in JSON), BridgeVM found saved memory. It checks
+whether it can restore that memory when you start the VM.
 
 ## If a result is unclear
 

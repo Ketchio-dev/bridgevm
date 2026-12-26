@@ -59,16 +59,17 @@ extension NativeCLIReadiness {
         launchBlockers = report.launchBlockers.map(NativeCLIReadinessIssue.init)
         releaseBlockers = report.releaseBlockers.map(NativeCLIReadinessIssue.init)
         recoveryObservations = NativeLibraryRecord(config: config, rootURL: rootURL).recoveryObservations
-        if engineChecksPerformed, config.bundlePath.hasPrefix("/") {
-            let state = HvfSuspend.stateURL(bundlePath: config.bundlePath)
-            let metadata = state.deletingLastPathComponent()
-            // Missing media and unreadable entries are unknown, not a cold boot.
-            if HvfWindowsSnapshotCommand.canonical(metadata), HvfWindowsSnapshotCommand.regularDirectory(metadata) {
-                var info = stat()
-                if lstat(state.path, &info) == 0 {
-                    if info.st_mode & S_IFMT == S_IFREG { suspendStatePresent = true }
-                } else if errno == ENOENT { suspendStatePresent = false }
-            }
-        }
+        if engineChecksPerformed { suspendStatePresent = Self.savedMemory(in: config) }
+    }
+
+    /// Missing media and unreadable entries are unknown, not a cold boot.
+    static func savedMemory(in config: VMConfig) -> Bool? {
+        guard config.bundlePath.hasPrefix("/") else { return nil }
+        let state = HvfSuspend.stateURL(bundlePath: config.bundlePath)
+        let metadata = state.deletingLastPathComponent()
+        guard HvfWindowsSnapshotCommand.canonical(metadata), HvfWindowsSnapshotCommand.regularDirectory(metadata) else { return nil }
+        var info = stat()
+        guard lstat(state.path, &info) == 0 else { return errno == ENOENT ? false : nil }
+        return info.st_mode & S_IFMT == S_IFREG ? true : nil
     }
 }

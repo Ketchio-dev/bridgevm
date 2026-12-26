@@ -5,11 +5,12 @@ struct NativeCLITarget {
     let id: String
     let library: NativeRuntimeLibraryHandle
     let saved: NativeRuntimeSavedConfiguration
+    let config: VMConfig?
 
     init(rootURL: URL, id: String) throws {
         self.id = id
         library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
-        saved = NativeCLIStatusConfiguration.read(library: library, id: id)
+        (saved, config) = NativeCLIStatusConfiguration.readWithConfig(library: library, id: id)
     }
 
     func status() throws -> NativeRuntimeResponse {

@@ -12,6 +12,13 @@ struct NativeCLIRuntimeStatus: Encodable {
     let appInstanceID: String?
     let observedAt: Double?
     let sessions: [NativeRuntimeSessionObservation]
+    var suspendStatePresent: Bool? = nil
+    var linux = false
+
+    private enum CodingKeys: String, CodingKey {
+        case schema, scope, vmID, libraryPath, savedConfiguration, complete, runtimeState
+        case unavailableReason, appInstanceID, observedAt, sessions, suspendStatePresent
+    }
 
     static func snapshot(rootURL: URL, id: String) -> Self {
         var saved = NativeRuntimeSavedConfiguration(state: .unreadable, digest: nil)
@@ -19,10 +26,16 @@ struct NativeCLIRuntimeStatus: Encodable {
             let target = try NativeCLITarget(rootURL: rootURL, id: id)
             saved = target.saved
             let result = try target.status()
-            return Self(vmID: id, libraryPath: target.library.identity.canonicalPath, savedConfiguration: saved,
+            var status = Self(vmID: id, libraryPath: target.library.identity.canonicalPath, savedConfiguration: saved,
                 complete: true, runtimeState: result.sessions.contains { $0.ownership != .notObserved || $0.pendingStart == true }
                     ? "observed" : "unobserved",
-                unavailableReason: nil, appInstanceID: result.appInstanceID, observedAt: result.observedAt, sessions: result.sessions)
+                unavailableReason: nil, appInstanceID: result.appInstanceID, observedAt: result.observedAt,
+                sessions: result.sessions, linux: target.config?.isLinux == true)
+            if let config = target.config, config.backendKind == "hvf-engine", config.installPending != true,
+               result.sessions.allSatisfy(\.inactive) {
+                status.suspendStatePresent = NativeCLIReadiness.savedMemory(in: config)
+            }
+            return status
         } catch {
             return Self(vmID: id, libraryPath: rootURL.path, savedConfiguration: saved,
                 complete: false, runtimeState: "unobserved",
@@ -45,11 +58,12 @@ struct NativeCLIRuntimeStatus: Encodable {
         if complete {
             if savedConfiguration.state == .missing { lines.append("No saved VM has this ID.") }
             if savedConfiguration.state == .unreadable { lines.append("BridgeVM couldn’t read this VM’s saved settings.") }
-            if sessions.isEmpty { lines.append("BridgeVM isn’t running this VM.") }
+            if suspendStatePresent == true {
+                lines.append("State: Suspended")
+                lines.append("Saved memory found. Start will try to resume the VM.")
+            } else if sessions.isEmpty { lines.append("BridgeVM isn’t running this VM.") }
         }
-        let library = URL(fileURLWithPath: libraryPath)
-        let linux = (try? NativeLibraryReader.readConfig(rootURL: library, id: vmID))?.isLinux == true
-        for line in sessions.flatMap(\.cliLines) {
+        for line in sessions.flatMap({ $0.cliLines(includeState: suspendStatePresent != true) }) {
             // As in the app's dashboard: no agent says when Linux is up.
             lines.append(linux && line == "State: Booting Windows" ? "State: Running" : HvfLinuxGuest.text(line, linux: linux))
         }
@@ -58,9 +72,18 @@ struct NativeCLIRuntimeStatus: Encodable {
 }
 
 extension NativeRuntimeSessionObservation {
+    fileprivate var inactive: Bool {
+        pendingStart != true && (ownership == .notObserved || exited)
+    }
+
+    private var exited: Bool {
+        ownership == .ownedExitObserved || (ownership == .owned && ownedProcess != nil && lastOwnedExit?.process == ownedProcess)
+    }
+
     /// The same state words as the app's VM dashboard.
-    var cliLines: [String] {
-        let exited = ownership == .ownedExitObserved || (ownership == .owned && ownedProcess != nil && lastOwnedExit?.process == ownedProcess)
+    var cliLines: [String] { cliLines(includeState: true) }
+
+    fileprivate func cliLines(includeState: Bool) -> [String] {
         let state: String
         switch connectionState {
         case _ where pendingStart == true: state = "Preparing to start"
@@ -78,7 +101,7 @@ extension NativeRuntimeSessionObservation {
             case .ownedExitObserved, .notObserved: state = "Stopped"
             }
         }
-        var lines = ["State: \(state)"]
+        var lines = includeState ? ["State: \(state)"] : []
         if ownership == .attachedObservation { lines.append("  Started by another app or tool. Stop it there.") }
         if !exited, configurationMatch == .different {
             lines.append("  Its saved settings changed after it started. Restart the VM to use them.")
@@ -103,21 +126,25 @@ extension NativeRuntimeSessionObservation {
 
 enum NativeCLIStatusConfiguration {
     static func read(library: NativeRuntimeLibraryHandle, id: String) -> NativeRuntimeSavedConfiguration {
+        readWithConfig(library: library, id: id).0
+    }
+
+    static func readWithConfig(library: NativeRuntimeLibraryHandle, id: String) -> (NativeRuntimeSavedConfiguration, VMConfig?) {
         var entry = stat()
         if fstatat(library.descriptor, id, &entry, AT_SYMLINK_NOFOLLOW) != 0 {
-            return .init(state: errno == ENOENT ? .missing : .unreadable, digest: nil)
+            return (.init(state: errno == ENOENT ? .missing : .unreadable, digest: nil), nil)
         }
-        guard entry.st_mode & S_IFMT == S_IFDIR else { return .init(state: .unreadable, digest: nil) }
+        guard entry.st_mode & S_IFMT == S_IFDIR else { return (.init(state: .unreadable, digest: nil), nil) }
         let directory = openat(library.descriptor, id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard directory >= 0 else { return .init(state: .unreadable, digest: nil) }
+        guard directory >= 0 else { return (.init(state: .unreadable, digest: nil), nil) }
         defer { close(directory) }
         if fstatat(directory, "vm.json", &entry, AT_SYMLINK_NOFOLLOW) != 0 {
-            return .init(state: errno == ENOENT ? .missing : .unreadable, digest: nil)
+            return (.init(state: errno == ENOENT ? .missing : .unreadable, digest: nil), nil)
         }
         do {
             let config = try NativeCLIStatusConfigReader.read(library: library, id: id)
-            return .init(state: .present, digest: try NativeRuntimeConfigurationIdentity.digest(config: config))
-        } catch { return .init(state: .unreadable, digest: nil) }
+            return (.init(state: .present, digest: try NativeRuntimeConfigurationIdentity.digest(config: config)), config)
+        } catch { return (.init(state: .unreadable, digest: nil), nil) }
     }
 }
 
