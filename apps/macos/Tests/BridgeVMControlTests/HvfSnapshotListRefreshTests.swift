@@ -48,6 +48,24 @@ final class HvfSnapshotListRefreshTests: XCTestCase {
         XCTAssertNil(card.listEntries(bundle), "A file in place of the snapshots folder cannot be listed")
     }
 
+    func testRunningCardExplainsImmediateSnapshotRefusals() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.dataDisks = ["data-1.raw"]
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        XCTAssertTrue(session.liveSnapshotAvailable)
+        XCTAssertEqual(HvfWindowsSnapshotCard(config: session.config, session: session).statusText,
+                       HvfLiveSnapshot.failedText("data disks"))
+        session.config.virtioGpu3d = true
+        XCTAssertEqual(HvfWindowsSnapshotCard(config: session.config, session: session).statusText,
+                       HvfLiveSnapshot.failedText("3D graphics"))
+    }
+
     func testReopenedCardRefreshesWhenAnExistingSnapshotOperationFinishes() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
