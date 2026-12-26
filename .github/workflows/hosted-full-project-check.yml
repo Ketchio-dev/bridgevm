@@ -34,7 +34,7 @@ jobs:
           key: virgl-macos-15-arm64-dd0652b-${{ hashFiles('scripts/build-3d-host-stack.sh') }}
       - name: Install deterministic check dependencies
         run: |
-          brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers shellcheck ripgrep qemu
+          brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers shellcheck ripgrep qemu libtpms
           python3 -m pip install --break-system-packages pyyaml
       - name: Build the pinned renderer
         run: scripts/build-3d-host-stack.sh --renderer-only
