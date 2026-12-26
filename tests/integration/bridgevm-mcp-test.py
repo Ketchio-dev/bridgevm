@@ -247,6 +247,9 @@ sys.exit(0 if report['complete'] else 1)
             for sessions, expected in cases:
                 with self.subTest(sessions=sessions):
                     self.assertEqual(await status(sessions), expected)
+            disconnected = await status([dict(owned, driveDisconnected=True)])
+            self.assertFalse(disconnected["guestReady"])
+            self.assertIn("disconnected", disconnected["note"])
             for field in (dict(standardAutomationPaths=False), dict(configurationMatch="different"), dict(ownership="attached-observation")):
                 data = await status([owned | field])
                 self.assertIn("note", data)

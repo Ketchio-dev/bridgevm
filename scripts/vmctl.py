@@ -89,6 +89,8 @@ def owned_session(options, timeout):
     # An exited runner may still be marked owned during teardown.
     if (session.get("lastOwnedExit") or {}).get("process") == process:
         raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
+    if session.get("driveDisconnected"):
+        raise ControlError("The VM’s drive was disconnected. Check the VM in BridgeVM.")
     return (status["appInstanceID"], process["token"], process["processID"]), session
 
 

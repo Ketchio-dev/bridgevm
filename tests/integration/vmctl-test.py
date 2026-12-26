@@ -364,6 +364,7 @@ class SessionTests(Run):
         original = dict(self.session, guestServiceStarted=False)
         for change, message in [(dict(ownedProcess=dict(process, token="new")), "started again"),
                                 (dict(paused=True, suspending=True), "suspended"), (dict(paused=True), "Resume"),
+                                (dict(driveDisconnected=True), "disconnected"),
                                 (dict(lastOwnedExit=dict(process=process)), "Check its status"),
                                 (dict(ownership="attached-observation"), "Start it, or shut it down"),
                                 (dict(configurationMatch="different"), "settings changed")]:
@@ -397,7 +398,7 @@ class SessionTests(Run):
         self.assertEqual(self.result("exec", stdin=b"1")["output"], "done")
 
     def test_nothing_is_queued_for_a_paused_starting_replaced_or_custom_run(self):
-        changes = [dict(paused=True), dict(guestServiceStarted=False), dict(connectionState="booting"),
+        changes = [dict(paused=True), dict(guestServiceStarted=False), dict(connectionState="booting"), dict(driveDisconnected=True),
                    dict(ownedProcess=dict(token="other", processID=os.getpid())), dict(standardAutomationPaths=False)]
         for change in changes:
             for args, channel in ((("key", "enter"), self.ctl), (("resize", "800x600"), self.vmm)):
