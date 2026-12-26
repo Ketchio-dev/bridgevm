@@ -287,7 +287,9 @@ class Guest:
         """Write one command, once. Never call this again for the same action."""
         session = self.check()
         if not guest_ready(session, wake=wake) and not (self.linux and session.get("connectionState") == "booting"):
-            raise ControlError("The guest isn't ready. Use wait-guest, then try again.")
+            if self.sent:
+                raise ControlError("The guest stopped taking commands. Check the result in the VM before taking another action.")
+            raise ControlError("The guest isn't ready. Nothing was sent. Use wait-guest first.")
         with regular(control or self.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
             if control:
                 # The app seeks before writing, and the VMM can truncate the file under this lock.
@@ -858,7 +860,9 @@ def linux_shell(guest, script, **how):
     if "\0" in script or len(script.encode()) > 60000:
         raise ControlError("A shell script can have up to 60,000 bytes and no NUL characters.")
     if not linux_agent_ready(guest.check()):
-        raise ControlError("qemu-guest-agent isn't answering in Linux. Nothing was sent. " + NO_LINUX_AGENT)
+        if guest.sent:
+            raise ControlError("Linux stopped taking commands before the file could be saved to its destination. " + NO_LINUX_AGENT)
+        raise ControlError("qemu-guest-agent isn't answering in Linux. Nothing was sent. Use wait-guest first. " + NO_LINUX_AGENT)
     request = uuid.uuid4()
     return guest.run(f"BVQGA exec {request} {max(1, int(guest.remaining()))} {b64(script)}", label=f"BVQGA {request}", **how)
 
@@ -1147,7 +1151,10 @@ def send_text(guest, options):
         if queued and answer == ["BVTEXT_UNSUPPORTED", request]:
             queued = False  # Positively no text dispatched: this window takes it as keys.
             continue
-        if answer[:2] != ["BVTEXT_DISPATCHED" if queued else "BVINPUT_INSERTED", request]:
+        # The editor reports UTF-16 units; the key path reports two events per unit actually sent.
+        units = len(typed.encode("utf-16-le")) // 2
+        expected = ["BVTEXT_DISPATCHED", request, str(units)] if queued else ["BVINPUT_INSERTED", request, str(units * 2)]
+        if answer != expected:
             return report(options, 1, error=stopped("Invalid text receipt"), confirmedCodepoints=sent)
         sent += len(chunk)
     return report(options, 0, output=f"BVCLI_TEXT accepted_codepoints={sent} (guest input/window dispatch receipts)",
