@@ -603,6 +603,26 @@ print(Path(__file__).with_name("reply").read_text())
             self.assertEqual(sum(c.startswith("POINTERINPUT ") for c in self.fixture.commands), 2)
             self.assertIn("new screenshot", (await self.call(client, "pointer", error=True, **click))["error"])
 
+    async def test_scroll_checks_the_window_before_dispatching_once(self):
+        async with self.client("--vm", self.vm, "--allow", "windows", "input", "screen") as client:
+            async def target():
+                frame = await self.call(client, "screenshot", window="123:456")
+                return dict(frameId=frame["frameId"], action="scroll", ticks=1, x=0, y=0)
+
+            self.fixture.window = "123 456 1 0 1 1"
+            stale = await target()
+            self.fixture.window = "123 456 0 0 1 1"
+            moved = await self.call(client, "pointer", error=True, **stale)
+            self.assertIn("window moved", moved["error"])
+            background = await target()
+            self.fixture.window_flags = ""
+            await self.call(client, "pointer", error=True, **background)
+            self.assertFalse(any(cmd.startswith("POINTERINPUT ") for cmd in self.fixture.commands))
+            self.fixture.window_flags = "fg=1"
+            await self.call(client, "pointer", **await target())
+            sent = [cmd for cmd in self.fixture.commands if cmd.startswith("POINTERINPUT ")]
+            self.assertEqual([base64.b64decode(cmd.split()[2]) for cmd in sent], [b"scroll:1@8192x16384"])
+
     async def test_button_center_is_relative_to_the_captured_window(self):
         self.fixture.window = "123 456 20 10 800 600"
         display = self.fixture.library / self.vm / "logs/hvf/display.fb"

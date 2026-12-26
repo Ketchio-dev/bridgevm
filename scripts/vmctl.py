@@ -987,12 +987,23 @@ def pointer(guest, options):
     if options.on:
         run, size, crop, window, _ = read_ref(options.on)
         action, points = aim(value, size, crop)
-        value = f"{action}:{points}"
-        if action != "scroll":  # Guest Tools checks the size, and the window under the first point, just before sending.
+        guest.resume(run)
+        if action == "scroll":
+            # Guest Tools takes no frame or window with a scroll. Check both before dispatch.
+            if window != "-" and window_bounds(guest, window) != crop:
+                raise ControlError("The window moved or resized. Take a new screenshot.")
+            try:
+                with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
+                    current = dimensions(source, min(guest.remaining(), 5), require_published=True)
+            except (ValueError, FileNotFoundError):
+                raise ControlError("Could not check the screen size. Take a new screenshot.") from None
+            if current != size:
+                raise ControlError("The screen size changed. Take a new screenshot.")
+            value = f"scroll:{points}"
+        else:  # Guest Tools checks the size and window just before sending.
             value = f"{action}:{size[0]}x{size[1]}/{points}"
             if window != "-":
                 value += f"@{window}:" + ",".join(map(str, crop))
-        guest.resume(run)
     elif action == "drag":
         raise ControlError("A drag needs --on with the ref of a screenshot.")
     code, output, count = insert(guest, "POINTERINPUT", value, action=action == "drag")
