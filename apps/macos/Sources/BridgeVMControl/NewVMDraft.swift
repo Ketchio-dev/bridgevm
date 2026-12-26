@@ -8,6 +8,7 @@ struct NewVMDraft {
     /// A name the user typed stays.
     var kind = Kind.installWindows {
         didSet {
+            if kind == .installWindows { diskGiB = max(64, diskGiB) }
             let names = ["Windows 11", "Linux"]
             if names.contains(name) { name = names[kind == .linux ? 1 : 0] }
         }
@@ -22,8 +23,13 @@ struct NewVMDraft {
     var driverFolder = ""
     var driverManifest = ""
     var showsOwnDrivers = false
-    /// The disk to import; for Linux also an installer ISO, which gets a new, empty disk.
-    var diskPath = "" { didSet { isInstallerISO = VMLibrary.isInstallerISO(diskPath) } }
+    /// Never pair a Linux disk with the Windows import’s boot settings and TPM.
+    var windowsDisk = ""
+    var linuxMedia = "" { didSet { isInstallerISO = VMLibrary.isInstallerISO(linuxMedia) } }
+    var diskPath: String {
+        get { kind == .linux ? linuxMedia : windowsDisk }
+        set { if kind == .linux { linuxMedia = newValue } else { windowsDisk = newValue } }
+    }
     private(set) var isInstallerISO = false
     var varsPath = ""
     var vtpmPath = ""
