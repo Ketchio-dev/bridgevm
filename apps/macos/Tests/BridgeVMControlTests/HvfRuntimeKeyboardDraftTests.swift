@@ -4,6 +4,76 @@ import XCTest
 
 @MainActor
 final class HvfRuntimeKeyboardDraftTests: XCTestCase {
+    func testOnlyAChangedInputBindingReplacesTheSessionDraft() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            var config = session.config
+            config.targetDiskPath += "-café"
+            XCTAssertTrue(session.acceptStartConfiguration(config))
+            let old = session.keyboardDraft
+            old.text = "이전"
+            old.submit(to: session)
+            XCTAssertTrue(old.submissionRefused)
+            config.nvmeBufferedIO.toggle()
+            XCTAssertTrue(session.acceptStartConfiguration(config))
+            XCTAssertTrue(session.keyboardDraft === old)
+
+            config.targetDiskPath = config.targetDiskPath.decomposedStringWithCanonicalMapping
+            XCTAssertTrue(session.acceptStartConfiguration(config))
+            XCTAssertTrue(session.keyboardDraft.text.isEmpty)
+            XCTAssertFalse(session.keyboardDraft.submissionRefused)
+            session.keyboardDraft.text = "other disk"
+            config.uefiVarsPath += ".other"
+            XCTAssertTrue(session.acceptStartConfiguration(config))
+            XCTAssertTrue(session.keyboardDraft.text.isEmpty)
+        }
+    }
+
+    func testLateReceiptCannotClearTheNewGuestsIdenticalDraft() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            let old = session.keyboardDraft
+            old.text = "한 줄"
+            old.submit(to: session)
+            let receipt = try XCTUnwrap(session.submittedKeyboardDraft)
+            session.markStopped()
+            var config = session.config
+            config.uefiVarsPath += ".other"
+            XCTAssertTrue(session.acceptStartConfiguration(config))
+            XCTAssertNil(session.submittedKeyboardDraft)
+            XCTAssertNil(session.keyboardDraft.unconfirmed)
+            session.keyboardDraft.text = old.text
+            receipt.onSent?()
+            XCTAssertEqual(session.keyboardDraft.text, "한 줄")
+        }
+    }
+
+    func testRefusalAndUnconfirmedDeliveryBelongToTheSessionDraft() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            let draft = session.keyboardDraft
+            draft.text = "첫째 줄\n둘째 줄"
+            draft.submit(to: session)
+            XCTAssertTrue(draft.submissionRefused)
+            XCTAssertNil(draft.unconfirmed)
+            draft.text += "!"
+            XCTAssertFalse(draft.submissionRefused)
+
+            try fixture.negotiateOrderedInput(session)
+            draft.submit(to: session)
+            XCTAssertNotNil(session.legacyPaste.pending)
+            session.cancelOrderedInputTarget()
+            XCTAssertNil(session.submittedKeyboardDraft)
+            XCTAssertNotNil(session.keyboardDraft.unconfirmed)
+            XCTAssertEqual(session.keyboardDraft.text, "첫째 줄\n둘째 줄!")
+            XCTAssertNil(try fixture.bytes(fixture.input))
+        }
+    }
+
     func testDisconnectedUnicodeRefusalRetainsDraftWithoutWritingInput() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }

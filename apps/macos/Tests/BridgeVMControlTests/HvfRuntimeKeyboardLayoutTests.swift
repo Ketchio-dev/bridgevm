@@ -5,13 +5,70 @@ import XCTest
 
 @MainActor
 final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
+    private func editableField(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        return view.subviews.lazy.compactMap { self.editableField(in: $0) }.first
+    }
+
+    func testReselectedEditorReceivesOnlyItsOwnConfirmation() throws {
+        let a = try HvfRuntimeKeyboardDraftFixture(), b = try HvfRuntimeKeyboardDraftFixture()
+        defer { a.remove(); b.remove() }
+        try a.withSession { first in
+            try b.withSession { second in
+                try a.negotiateOrderedInput(first)
+                let draft = first.keyboardDraft
+                second.keyboardDraft.text = "other VM"
+                let buttons = InstallCancellationButtonProbe()
+                try autoreleasepool {
+                    @MainActor func editor(_ session: HvfEngineSession) -> some View {
+                        HvfRuntimeKeyboardInput(session: session).id(ObjectIdentifier(session))
+                            .buttonStyle(InstallCancellationProbeStyle(probe: buttons))
+                    }
+                    let host = NSHostingView(rootView: editor(first))
+                    defer { buttons.entries.removeAll() }
+                    host.frame = NSRect(x: 0, y: 0, width: 324, height: 140)
+                    @MainActor func show(_ session: HvfEngineSession) throws -> String {
+                        host.rootView = editor(session)
+                        host.layoutSubtreeIfNeeded()
+                        return try XCTUnwrap(editableField(in: host)).stringValue
+                    }
+                    draft.text = "café"
+                    XCTAssertEqual(try show(second), "other VM")
+                    XCTAssertEqual(try show(first), "café")
+                    for edited in [false, true] {
+                        draft.text = "café"
+                        host.layoutSubtreeIfNeeded()
+                        let send = try XCTUnwrap(buttons.entries.values.first)
+                        send.activateIfEnabled()
+                        let command = try XCTUnwrap(a.commands().last)
+                        XCTAssertTrue(command.hasPrefix("TEXTINPUT "))
+                        let id = try XCTUnwrap(command.split(separator: " ").dropFirst().first)
+                        XCTAssertEqual(try show(second), "other VM")
+                        XCTAssertEqual(try show(first), "café")
+                        XCTAssertFalse(try XCTUnwrap(buttons.entries.values.first).enabled)
+                        send.activateIfEnabled() // A retained callback must not dispatch twice.
+                        if edited { draft.text = "cafe\u{301}" }
+                        try a.appendLog("BVAGENT CMD TEXTINPUT \(id) exit=0\nBVINPUT_INSERTED \(id) 8\nBVAGENT END TEXTINPUT \(id)\n")
+                        first.poll()
+                        XCTAssertNil(draft.unconfirmed)
+                        XCTAssertEqual(Array(draft.text.utf8), Array((edited ? "cafe\u{301}" : "").utf8))
+                        XCTAssertEqual(second.keyboardDraft.text, "other VM")
+                        XCTAssertEqual(try a.commands().filter { $0.hasPrefix("TEXTINPUT ") }.count, edited ? 2 : 1)
+                    }
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+        }
+    }
+
     func testPasteWarningWrapsAtCompactWidthEvenWithClipboardSharingOff() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
         try fixture.withSession { session in
             XCTAssertFalse(session.config.clipboardSync)
             @MainActor func size(_ draft: String) -> CGSize {
-                let view = HvfRuntimeKeyboardInput(session: session, draft: .constant(draft))
+                session.keyboardDraft.text = draft
+                let view = HvfRuntimeKeyboardInput(session: session)
                 return NSHostingView(rootView: view.frame(width: 324)).fittingSize
             }
             autoreleasepool {
@@ -29,7 +86,7 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
     func testCompactDraftFieldShowsItsWholePrompt() async throws {
         let fixture = try HvfOwnedRuntimeFixture(readyForLaunch: false)
         defer { fixture.clean() }
-        let host = NSHostingView(rootView: HvfRuntimeKeyboardInput(session: fixture.session(), draft: .constant("")))
+        let host = NSHostingView(rootView: HvfRuntimeKeyboardInput(session: fixture.session()))
         host.sizingOptions = []
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 324, height: 80),
                               styleMask: [.borderless], backing: .buffered, defer: true)
@@ -38,10 +95,6 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
         await Task.yield()
         host.layoutSubtreeIfNeeded()
 
-        func editableField(in view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, field.isEditable { return field }
-            return view.subviews.lazy.compactMap { editableField(in: $0) }.first
-        }
         let field = try XCTUnwrap(editableField(in: host))
         let prompt = try XCTUnwrap(field.placeholderString)
         XCTAssertEqual(prompt, "Text to send to Windows")

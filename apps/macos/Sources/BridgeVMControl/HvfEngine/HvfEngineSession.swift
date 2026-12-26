@@ -9,7 +9,18 @@ import AppKit
 /// Session/ contains the feature-specific policies; file operations live in BridgeVMRuntimeIO.
 @MainActor
 final class HvfEngineSession: ObservableObject {
-    @Published var config: HvfEngineConfig { didSet { runtimeConfigurationChanged() } }
+    @Published var config: HvfEngineConfig {
+        didSet {
+            // Advanced Controls can start a different guest in this same session. Late receipts
+            // still belong to the old editor, not the one for the newly selected disk and vars.
+            if !oldValue.targetDiskPath.utf8.elementsEqual(config.targetDiskPath.utf8)
+                || !oldValue.uefiVarsPath.utf8.elementsEqual(config.uefiVarsPath.utf8) {
+                keyboardDraft = HvfKeyboardDraft()
+                submittedKeyboardDraft = nil
+            }
+            runtimeConfigurationChanged()
+        }
+    }
     @Published var connectionState: HvfConnectionState = .stopped {
         didSet {
             updateSleepPrevention()
@@ -203,6 +214,7 @@ final class HvfEngineSession: ObservableObject {
     var askedDiscs: Set<String> = [] // what the user asked for here in this run
     var chosenDisc: String? // the last of them that went in, for the next Windows restart
     var legacyPaste = HvfLegacyPasteState() // a pending clipboard paste and display input held behind it
+    private(set) var keyboardDraft = HvfKeyboardDraft()
     weak var submittedKeyboardDraft: HvfTextDraftDelivery?
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
     var guestCaretQuery: HvfGuestCaretQuery? // where the guest's text caret is, asked once per composition

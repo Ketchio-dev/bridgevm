@@ -14,7 +14,6 @@ struct HvfEngineView: View {
     @State private var watchdogMs = 900_000
     @State private var nvmeBufferedIO = false
     @State private var ctlInput = ""
-    @State private var keyboardInput = ""
     @State var vtpmRecoveryCode = ""
     @State var vtpmRecoveryPackagePath = ""
     @State var vtpmRecoveryCodeInput = ""
@@ -133,7 +132,7 @@ struct HvfEngineView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Click where you want to type in the Windows display first.")
                     .font(.callout).foregroundStyle(.secondary)
-                HvfRuntimeKeyboardInput(session: session, draft: $keyboardInput)
+                HvfRuntimeKeyboardInput(session: session)
                 HvfRuntimeSpecialKeys(session: session)
             }
             .padding(6)
