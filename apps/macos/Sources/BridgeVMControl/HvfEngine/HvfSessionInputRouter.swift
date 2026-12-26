@@ -49,6 +49,7 @@ struct HvfSessionInputRouter {
     private var onHID: Bool { !eligible || fallback || !stream.usesAgent }
     /// The keys input.ctl holds down (HvfLegacyInputActivity): their release goes there too.
     var legacyHeldKeys: [String] { legacy.keys }
+    var legacyHeldButtons: Int { legacy.buttons }
 
     /// Middle, Back and Forward have no HID route. Never send a standalone up after fallback.
     func hasAgentPress(button: Int, verb: String) -> Bool {

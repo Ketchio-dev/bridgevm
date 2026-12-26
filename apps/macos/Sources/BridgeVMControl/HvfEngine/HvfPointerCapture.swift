@@ -17,6 +17,10 @@ final class HvfPointerCapture {
         else { pendingReleases.removeAll() }
     }
 
+    func keepOnly(buttons: Int) {
+        pendingReleases = pendingReleases.filter { buttons & (1 << $0.key) != 0 }
+    }
+
     func cancel() {
         let releases = pendingReleases.sorted { $0.key < $1.key }.map(\.value)
         disarm()

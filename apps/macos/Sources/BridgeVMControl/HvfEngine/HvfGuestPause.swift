@@ -104,13 +104,11 @@ extension HvfEngineSession {
         guard appendRunControl(batch, admit: { [self] in
             try admit?()
             cancelPendingPaste("input target changed")
-            let ordered = inputDriver.router.state == .ready && !inputDriver.router.fallback
             inputDriver.cancelTarget(beforePause: { [self] line in sendCtl(line) })
-            // Ordered cleanup now owns the releases. HID presses still need their physical mouse-up.
-            if ordered {
-                frameSource.discardPointerInput()
-                if config.usesSecondDisplay { secondDisplay.frameSource.discardPointerInput() }
-            }
+            // Ordered cleanup owns its releases even during fallback. Only the VMM's held buttons need mouse-ups.
+            let buttons = inputDriver.router.legacyHeldButtons
+            frameSource.discardPointerInput(keeping: buttons)
+            if config.usesSecondDisplay { secondDisplay.frameSource.discardPointerInput(keeping: buttons) }
             try admit?()
         }) else { return false }
         for line in releases { _ = inputDriver.allowLegacyWrite(line, binding: inputBinding) }

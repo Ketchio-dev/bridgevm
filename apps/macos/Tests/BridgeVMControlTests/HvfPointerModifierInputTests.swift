@@ -84,6 +84,33 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    func testPauseReleasesOnlyTheOrderedButtonDuringHardwareFallback() throws {
+        try withOrderedDisplay(pointer: []) { view, session, fixture in
+            var now = session.hostNow()
+            session.hostNow = { now }
+            view.rightMouseDown(with: PointerEvent(button: 1))
+            XCTAssertEqual(try deliver(fixture, session), ["rightpress:16384x16384"])
+            negotiated = try fixture.commands().count
+            XCTAssertTrue(session.sendToolbarKey("ctrl+alt+delete")) // simulated input.ctl only
+            XCTAssertTrue(session.inputDriver.router.fallback)
+            view.mouseDown(with: PointerEvent())
+            XCTAssertEqual(session.requestPause(), .requested)
+            session.pauseReported("BVPAUSE paused")
+            XCTAssertEqual(session.requestResume(), .requested)
+            session.pauseReported("BVPAUSE resumed")
+            XCTAssertEqual(try deliver(fixture, session), ["rightrelease:16384x16384"])
+            negotiated = try fixture.commands().count
+            view.mouseUp(with: PointerEvent())
+            try fixture.probeTakes(); session.poll(); now += 2; session.poll()
+            XCTAssertFalse(session.inputDriver.router.fallback)
+            view.rightMouseUp(with: PointerEvent(button: 1))
+            XCTAssertEqual(try deliver(fixture, session), [])
+            let hid = try XCTUnwrap(try fixture.bytes(fixture.input))
+            XCTAssertEqual(String(decoding: hid, as: UTF8.self),
+                "KEY ctrl+alt+delete\nPOINTER press:16384x16384\nPAUSE\nRESUME\nPOINTER release:16384x16384\n")
+        }
+    }
+
     func testPauseDoesNotForgetAHardwareButtonRelease() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture(); defer { fixture.remove() }
         try withDisplay(fixture) { view, session in

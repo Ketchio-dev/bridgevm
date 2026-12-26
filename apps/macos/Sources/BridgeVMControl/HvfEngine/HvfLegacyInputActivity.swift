@@ -11,7 +11,7 @@ struct HvfLegacyInputActivity {
     private var last = Date.distantPast
     /// The VMM's HID button state (bridgevm-hvf xhci/pointer_input_report.rs): a press replaces it, a release
     /// or right click clears it, a left click leaves it.
-    private var buttons = 0
+    private(set) var buttons = 0
     /// The keys held on the VMM's keyboard (live_input/key_actions.rs): `KEY down:<key>` until its `KEY up:<key>`.
     private(set) var keys: [String] = []
     /// KEY and non-move POINTER lines written, and how many of them the VMM has taken off its queue.
