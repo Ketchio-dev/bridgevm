@@ -8,12 +8,13 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 const EXECUTABLE: &str = "Contents/MacOS/BridgeVMControl";
+const APP_HELP: &str = "For VM commands, run `bridgevm app --help`. If you used a path to bridgevm, use that same path followed by `app --help`.";
 
 #[derive(Debug, Parser)]
 #[command(
     name = "bridgevm",
     about = "BridgeVM CLI for the native app library",
-    after_help = "Start with `bridgevm app --help`."
+    after_help = APP_HELP
 )]
 struct Cli {
     #[command(subcommand)]
@@ -23,7 +24,7 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Create and manage the VMs in your BridgeVM library, through the installed app.
-    #[command(disable_help_flag = true)]
+    #[command(disable_help_flag = true, after_help = APP_HELP)]
     App {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         arguments: Vec<OsString>,
