@@ -454,6 +454,9 @@ folder, not the VM library.
   When you start Windows with the new build, BridgeVM tries to update existing
   Guest Tools automatically. If it reports a failed update, quit and reopen
   BridgeVM to retry; restarting Windows alone doesn’t retry it.
+  If the **BridgeVM Guest Agent** scheduled task is missing or the agent runs
+  without administrator rights, BridgeVM skips the bundled Guest Tools version
+  and won’t retry that version even after you reopen the app.
 - **Roll back the app only**: this does not roll back VM files, Guest Tools or
   settings. Run the installer with `--version <older-tag>`, or if you
   updated with `--keep-backup`, remove the new app and rename the
