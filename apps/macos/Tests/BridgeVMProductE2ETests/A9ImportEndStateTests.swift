@@ -21,7 +21,8 @@ final class A9ImportEndStateTests: XCTestCase {
                        "registration-not-saved")
         XCTAssertEqual(A9ImportEndState.errorToken("Could not save the VM registration. Check that the library folder is writable and has enough free space."),
                        "registration-not-saved")
-        for message in ["Choose the TPM recovery package.", "Choose the TPM data folder to use these recovery files.",
+        for message in ["That name would use an existing VM ID. Enter a different name and import again.",
+                        "Choose the TPM recovery package.", "Choose the TPM data folder to use these recovery files.",
                         "Choose the folder that holds the original TPM data. There’s no folder at /Volumes/private/vtpm.",
                         "BridgeVM can’t use the recovery file at /Volumes/private/code.txt. Choose the original file again.",
                         "Choose at least 2 GB of memory and 1 to 64 CPUs. The current settings are 1 GB and 4 CPUs."] {
