@@ -72,10 +72,11 @@ A contribution is ready for review when:
 
 1. the diff is focused and contains no temporary instrumentation;
 2. relevant focused tests pass;
-3. `scripts/check-project.sh` passes;
+3. for build or CI changes, `scripts/check-project.sh --repo` passes;
 4. the pull request states the actual evidence level;
 5. no private or operator-owned artifacts are staged;
 6. hosted CI and Security and quality are green for the reviewed SHA;
 7. any live claim links a retained qualifying receipt.
 
-Read [`AGENTS.md`](../../AGENTS.md) for the binding version of these rules.
+Release candidates also need the full `scripts/check-project.sh`. See
+[AGENTS.md](../../AGENTS.md#6-pull-requests-and-ci) for the binding rules.

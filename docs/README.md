@@ -13,6 +13,8 @@ win.
   quick start, preview distribution, and repository map.
 - [Build and install](install.md) — current-source build, driver payload,
   the release installer, the DMG and its trust step.
+- [CLI guide](cli.md) — create a VM, follow Windows Setup and automate a test guest.
+- [Local MCP server](agent-control.md) — connect an AI client and choose its permissions.
 - [Distribution channels](distribution-channels.md) — General Preview versus
   the isolated Graphics Lab security boundary.
 - [Current status](../STATUS.md) — concise evidence-backed product boundary.
@@ -23,8 +25,8 @@ win.
 - [Security model](security/model.md) — trust boundaries and fail-closed rules.
 - [Contributor setup](../CONTRIBUTING.md) — toolchains, source map, and checks.
 - [Evidence workflow](contributing/README.md) — verification and claim discipline.
-- [Development system](development-system.md) — evidence levels, work packets,
-  live gates, and definition of done.
+- [Development system](development-system.md) — which checks to run, how to read
+  historical evidence and how to document a result.
 - [Upstream development process comparison](reference/upstream-development-practices.md)
   — official workflow observations and scoped BridgeVM recommendations.
 
