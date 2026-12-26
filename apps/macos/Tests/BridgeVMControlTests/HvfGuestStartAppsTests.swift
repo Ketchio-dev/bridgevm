@@ -224,6 +224,21 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(notices.count, 1, "an opened app says nothing")
     }
 
+    func testARefusalCanReportARebootWhileShowingTheNotice() throws {
+        let session = makeSession(marker: true)
+        let display = HvfDisplayWindowState(session: session)
+        XCTAssertTrue(display.startApps.refresh())
+        try answerApps(display)
+        let app = try XCTUnwrap(display.startApps.apps.first)
+        XCTAssertTrue(display.startApps.launch(app))
+        let launch = try XCTUnwrap(sent().last)
+        display.startApps.onNotice = { _ in session.handle(.unknown(HvfGuestResetRecord.processRecreation)) }
+        try log(["BVAGENT CMD \(launch) exit=1", "BVSTARTAPP failed", "BVAGENT END \(launch)"], session)
+        display.startApps.poll()
+        XCTAssertTrue(display.startApps.apps.isEmpty)
+        XCTAssertEqual(display.startApps.status, .idle)
+    }
+
     /// AppKit tracks an open menu in the event-tracking run-loop mode: the reply is read there too, so the menu
     /// that asked fills in while it stays open.
     func testTheListArrivesWhileTheMenuThatAskedIsStillOpen() throws {
@@ -306,9 +321,11 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         }
         let old = try item("Calculator")
         try choose(old)
-        session.handle(.unknown("PSCI SYSTEM_RESET: reboot 1/3"))
-        session.handle(.ready(host: "WIN startapps", tMs: 2))
-        session.handle(.serviceStart(tMs: 3))
+        // The default-mode log timer has not fired while the native menu tracks the mouse.
+        try log([HvfGuestResetRecord.processRecreation, "BVAGENT READY host=WIN startapps t=2",
+                 "BVAGENT SERVICE start t=3"], session)
+        try choose(old)
+        session.poll()
         guard display.startApps.unavailableReason == nil else { return XCTFail("New boot must accept launches") }
         try choose(old) // Before SwiftUI updates the menu.
         XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }.count, 1)

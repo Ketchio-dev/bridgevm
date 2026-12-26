@@ -97,12 +97,19 @@ final class HvfGuestStartAppsController: ObservableObject {
             case .failure(.restarted): status = .idle // asked again when the menu opens
             }
         }
+        var refusals: [String] = []
         launches.removeAll { launch in
             guard let answer = launch.consume(lines: lines, now: now) else { return false }
-            if answer == .refused { onNotice?(HvfGuestStartApps.launchFailed(launch.app.name)) }
+            if answer == .refused { refusals.append(HvfGuestStartApps.launchFailed(launch.app.name)) }
             return true
         }
         endReadingIfIdle()
+        // A modal notice can run a nested event loop and synchronously invalidate this list.
+        let boot = session.guestBoot
+        for message in refusals {
+            guard session.guestBoot == boot else { break }
+            onNotice?(message)
+        }
     }
 
     private func beginReading(_ session: HvfEngineSession) {

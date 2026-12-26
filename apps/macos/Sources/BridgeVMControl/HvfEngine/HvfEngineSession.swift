@@ -289,6 +289,15 @@ final class HvfEngineSession: ObservableObject {
         poll()
     }
 
+    /// Menu tracking can keep the ordinary timer from observing a reboot. Consume one normal
+    /// batch, and don't launch if the menu predates a reset or more log bytes were waiting.
+    func catchUpForAppLaunch() -> Bool {
+        let boot = guestBoot
+        guard let end = TailOffsetReader.size(of: config.runLogURL) else { return false }
+        poll()
+        return guestBoot == boot && runLog.offset >= end
+    }
+
     func poll() {
         defer { updateSleepPrevention() }
         if guiStartCleanupOnly { ownedController?.tick(); return }

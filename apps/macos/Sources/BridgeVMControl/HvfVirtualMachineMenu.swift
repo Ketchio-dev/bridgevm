@@ -154,6 +154,7 @@ extension HvfDisplayWindowState {
         case .taskbar:
             toggleTaskbar()
         case let .startApp(app):
+            guard session.catchUpForAppLaunch(), startApps.apps.contains(app) else { return }
             if !startApps.launch(app) { tell(HvfGuestStartApps.notSent) }
         case .allApps:
             show(.allApps)
