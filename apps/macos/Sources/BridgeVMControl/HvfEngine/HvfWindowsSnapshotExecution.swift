@@ -46,7 +46,7 @@ extension HvfEngineSession {
         guard configuration == config else {
             throw Command.failure("settings edited on this page are not saved yet", .settingsUnsaved)
         }
-        if isSuspended { throw Command.failure("Windows is suspended", .suspended) }
+        if isSuspended { throw Command.failure("The VM is suspended", .suspended) }
         guard let reservation = reserveRuntimeMutation(kind: .snapshot, configuration: configuration) else {
             throw Command.notStopped()
         }
