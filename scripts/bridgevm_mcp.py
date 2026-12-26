@@ -101,7 +101,7 @@ CONTROL_OPTIONS = {"id": text(256, minLength=1, description="Its id, if several 
 TOOLS = {
     "list": ((), "List the VMs you may use: id, name, guestOS, saved CPU and memory.", {}, {}),
     "status": ((), "Is the VM running, and does its guest answer (guestReady)? Or read something saved: settings (a missing one "
-               "has its default), readiness (what blocks a start), snapshots, installation.", {},
+               "has its default), readiness (what blocks a start), snapshots, installation (only phase done means installed).", {},
                {"about": {"type": "string", "enum": list(ABOUT)}}),
     "wait_guest": ((), "Wait until Guest Tools (Windows) or qemu-guest-agent (Linux) answers. Safe to call again.", {}, {}),
     "windows": (("windows",), "See Windows without a screenshot: its windows, front first, and the controls of controlsWindow: the "
@@ -275,6 +275,21 @@ def summary(command, report, allowed):
                     launchBlockers=[issue["summary"] for issue in report["launchBlockers"]])
     if command == "status":
         return running(report)
+    if command == "install-status":
+        # Native complete means the status query succeeded, even if setup failed.
+        observation = report.get("observation")
+        if not observation:
+            return {}
+        data = select(observation, "phase canCancel")
+        phase = data["phase"]
+        data["complete"] = phase == "done"
+        if phase == "done":
+            data["note"] = "Check bridgevm_status with about: readiness before starting the VM."
+        elif phase in ("failed", "cancelled"):
+            data["note"] = "Installation did not finish. The user should check the VM in BridgeVM before starting another installation."
+        else:
+            data["note"] = "Check bridgevm_status with about: installation again to follow progress."
+        return data
     data = select(report, "started requested complete changed maximumCPUCount memoryChoicesMiB")
     if report.get("observation"):
         data |= select(report["observation"], "phase canCancel")
@@ -365,6 +380,8 @@ def refusal(command, reason, report):
                       "Free up space on the drive that holds the VM before creating a snapshot."):
             return reason
         return UNSURE["snapshot_create"]
+    if command == "install-status" and reason == "targetUnavailable":
+        return "BridgeVM has no installation status for this VM. Check bridgevm_status with about: readiness."
     if command == "readiness":
         return "The VM can't start yet: see launchBlockers."
     return REASONS.get(reason, "BridgeVM couldn't do this. Read bridgevm_status; if it doesn't help, the user must check the VM in BridgeVM.")
