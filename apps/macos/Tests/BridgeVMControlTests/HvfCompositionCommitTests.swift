@@ -11,6 +11,51 @@ final class HvfCompositionCommitTests: XCTestCase {
     /// agent.ctl lines up to the end of negotiation; `deliver` acknowledges everything after them.
     private var negotiated = 0
 
+    func testModifierTapCannotBeginWhileWindowsIsPausedOrSuspending() throws {
+        let store = try HvfRuntimeSessionStoreFixture(); defer { store.clean() }
+        for suspend in [false, true] {
+            try withOrderedDisplay { view, session, fixture in
+                session.config.libraryContext = .init(config: store.config(), rootURL: store.root)
+                if suspend {
+                    XCTAssertEqual(session.requestSuspend(), .requested)
+                } else {
+                    XCTAssertEqual(session.requestPause(), .requested)
+                    session.pauseReported("BVPAUSE paused")
+                }
+                view.flagsChanged(with: try modifier(0x37, flags: .command))
+                if suspend {
+                    session.suspendReported("BVSUSPEND failed: busy")
+                } else {
+                    XCTAssertEqual(session.requestResume(), .requested)
+                    session.pauseReported("BVPAUSE resumed")
+                }
+                view.flagsChanged(with: try modifier(0x37, flags: []))
+                XCTAssertEqual(try deliver(fixture, session), [], "a press during the pause cannot open Start")
+                view.flagsChanged(with: try modifier(0x37, flags: .command))
+                view.flagsChanged(with: try modifier(0x37, flags: []))
+                XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT win"])
+            }
+        }
+    }
+
+    func testHeldChordInFlightAtPauseGetsOneReleaseAcrossResume() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture(); defer { fixture.remove() }
+        try withDisplay(fixture) { view, session in
+            try fixture.negotiateOrderedInput(session, modifierChords: true, keys: ["HOLD"])
+            negotiated = try fixture.commands().count
+            view.keyDown(with: try key("\u{13}", ignoring: "s", code: 0x01, flags: .control))
+            XCTAssertEqual(try fixture.commands().count, negotiated + 1)
+            XCTAssertEqual(session.requestPause(), .requested)
+            session.pauseReported("BVPAUSE paused")
+            XCTAssertEqual(session.requestResume(), .requested)
+            session.pauseReported("BVPAUSE resumed")
+            view.flagsChanged(with: try modifier(0x3b, flags: []))
+            view.keyUp(with: try key("s", code: 0x01, flags: [], type: .keyUp))
+            XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT down:ctrl+s", "KEYINPUT up:ctrl+s"])
+            XCTAssertTrue(session.heldKeys.actions.isEmpty)
+        }
+    }
+
     func testCommandReleasedAfterWindowsRestartsDoesNotOpenStart() throws {
         try withOrderedDisplay { view, session, fixture in
             view.flagsChanged(with: try modifier(0x37, flags: .command))
