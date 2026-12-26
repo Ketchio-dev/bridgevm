@@ -368,6 +368,19 @@ print(Path(__file__).with_name("reply").read_text())
                                           capture_output=True, timeout=10)
         self.assertIn(b"--files", refused.stderr)
 
+    async def test_minimized_title_match_does_not_read_another_apps_controls(self):
+        self.fixture.window_flags = "min=1"
+        self.fixture.other_windows = ["7 9 0 0 800 600 T3RoZXI= fg=1"]  # Other
+        async with self.client("--vm", self.vm, "--allow", "windows") as client:
+            seen = await self.call(client, "windows", waitForTitle="문서")
+            self.assertEqual(len(seen["windows"]), 2)
+            self.assertIn("minimized", seen["stateError"])
+            self.assertNotIn("controlsWindow", seen)
+            self.assertNotIn("controls", seen)
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["WINLIST"])
+            explicit = await self.call(client, "windows", waitForTitle="문서", window="7:9")
+            self.assertEqual(explicit["controlsWindow"], "7:9")
+
     async def test_windows_can_wait_for_a_title(self):
         async with self.client("--vm", self.vm, "--allow", "windows") as client:
             await self.call(client, "windows", vm=self.vm, waitForTitle="문서")

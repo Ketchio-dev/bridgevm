@@ -48,6 +48,16 @@ class FixtureTest(unittest.TestCase):
         self.fixture.window_flags = "pop=1 bar=1"
         self.assertIn("\ttaskbar\t", self.cli("windows"))
 
+    def test_wait_title_does_not_fall_back_to_an_unrelated_foreground_window(self):
+        self.fixture.window_flags = "min=1"
+        self.fixture.other_windows = ["7 9 0 0 800 600 T3RoZXI= fg=1"]  # Other
+        text = self.cli("windows", "--wait-title", "문서")
+        self.assertIn("minimized", text.splitlines()[-1])
+        self.assertEqual(len(self.fixture.commands), 1)
+        self.assertEqual(json.loads(self.cli("windows", "--json"))["controlsWindow"], "7:9")
+        self.fixture.window_flags = ""
+        self.assertEqual(json.loads(self.cli("windows", "--wait-title", "문서", "--json"))["controlsWindow"], "123:456")
+
     def test_native_lifecycle(self):
         f = self.fixture
         records = json.loads(self.cli("list", "--json"))["records"]

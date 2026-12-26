@@ -479,10 +479,14 @@ def screen_state(guest, rows=None, title=None):
         state["windows"] = rows
         shown = [row for row in rows if not row["taskbar"] and not row["minimized"]]
         # Windows can open an app behind the others, or leave nothing active: then the topmost window counts.
-        front = (title and [row for row in shown if title.casefold() in row["title"].casefold()]
-                 or [row for row in shown if row["foreground"]] or [row for row in shown if row["title"]])
-        if not front:
-            raise ControlError("No app window is open, so no controls were read.")
+        if title:
+            front = [row for row in shown if title.casefold() in row["title"].casefold()]
+            if not front:
+                raise ControlError("Only minimized windows matched. Restore one and list the windows again to read its controls.")
+        else:
+            front = [row for row in shown if row["foreground"]] or [row for row in shown if row["title"]]
+            if not front:
+                raise ControlError("No app window is open, so no controls were read.")
         # An app can put an invisible helper window in front of its real one.
         real = [row for row in shown if row["pid"] == front[0]["pid"] and not row["popup"]] if front[0]["popup"] else []
         for row in front[:1] + real[:1]:

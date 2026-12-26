@@ -120,6 +120,7 @@ class Fixture:
         self.received = {}
         self.window = "123 456 -4 50 800 600"
         self.window_flags = "fg=1"
+        self.other_windows = []
         self.focus_outcome = "ok"
         (root / "pid").write_text(str(os.getpid()))
         (root / "calls").touch()
@@ -208,6 +209,8 @@ class Fixture:
                             self.copy(command, log)
                             continue
                         if command.startswith("WINLIST "):
+                            for row in self.other_windows:
+                                print(f"BVAGENT {command} WIN {row}", file=log)
                             title = base64.b64encode("문서 🙂".encode()).decode()
                             print(f"BVAGENT {command} WIN {self.window} {title} {self.window_flags}", file=log)
                             print(f"BVAGENT {command} WINEND", file=log, flush=True)
