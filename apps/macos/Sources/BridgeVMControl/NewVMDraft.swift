@@ -17,9 +17,23 @@ struct NewVMDraft {
         set { enteredName = newValue }
     }
     /// Choosing the same path again can mean a reconnected drive or a replacement download.
-    var isoPath = "" { didSet { iso = nil } }
-    /// What the chosen ISO holds, once CreateVMSheet has read it.
-    var iso: HvfWindowsInstallISOCheck.Result? { didSet { edition = iso?.editions.first?.index } }
+    var isoPath = "" {
+        didSet {
+            if isoPath != oldValue { previousEdition = nil }
+            iso = nil
+        }
+    }
+    /// Only when reusing a pending installation's ISO. Never match by index or name alone.
+    var previousEdition: HvfWindowsEdition?
+    var iso: HvfWindowsInstallISOCheck.Result? {
+        didSet {
+            if let previousEdition, iso?.editions.contains(previousEdition) == true {
+                edition = previousEdition.index
+            } else {
+                edition = iso?.editions.first?.index
+            }
+        }
+    }
     var edition: Int?
     var linuxISO: HvfWindowsInstallISOCheck.Result?
     var installerToRead: String? {
@@ -38,9 +52,15 @@ struct NewVMDraft {
 
     /// Create reopens the ISO. An edition index can mean something different on replacement media.
     mutating func confirmWindowsISO(_ current: HvfWindowsInstallISOCheck.Result) -> String? {
-        guard current != iso else { return current.problem.map(isoHint) }
-        iso = current
+        let changed = current != iso
+        if changed { iso = current }
         if let problem = current.problem { return isoHint(problem) }
+        let missing = previousEdition.map { !current.editions.contains($0) } ?? false
+        previousEdition = nil
+        guard changed || missing else { return nil }
+        if current.editions.isEmpty {
+            return "BridgeVM couldn’t read the editions. Choose Create again to install the first image, or choose another ISO."
+        }
         if current.editions.count == 1, let only = current.editions.first {
             return "This ISO now offers only \(only.name). Choose Create again to install it."
         }

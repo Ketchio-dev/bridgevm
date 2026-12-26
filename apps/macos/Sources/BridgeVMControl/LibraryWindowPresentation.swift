@@ -24,8 +24,11 @@ struct LibraryWindowPresentation {
     }
 
     /// Keep the original network and sharing choices, never the actual shared folder.
-    mutating func replaceWindowsSetup(_ config: VMConfig, installer: URL?) {
-        newVM(file: installer)
+    mutating func replaceWindowsSetup(_ config: VMConfig, installer: HvfWindowsInstallRequest?) {
+        newVM(file: installer.map { URL(fileURLWithPath: $0.isoPath) })
+        if let index = installer?.edition, let name = installer?.editionName {
+            newVMDraft.previousEdition = HvfWindowsEdition(index: index, name: name)
+        }
         newVMDraft.network = config.networkEnabled ?? true
         newVMDraft.shareClipboard = config.sharesClipboard
         newVMDraft.shareFolder = config.sharedFolder != nil

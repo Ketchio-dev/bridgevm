@@ -6,14 +6,14 @@ struct HvfWindowsInstallStatusCard: View {
     @Environment(\.libraryWindowPresentation) private var presentation
 
     // v0.1.2 create-windows without --fetch-drivers saved the ISO but no setup drivers.
-    private var installerWithoutDrivers: URL? {
+    private var installerWithoutDrivers: HvfWindowsInstallRequest? {
         guard session.stage == .idle else { return nil }
         let files = session.plan.files, fm = FileManager.default
         guard session.plan.request.isoPath == files.iso.path, !files.isInterrupted,
               !fm.fileExists(atPath: files.earlierTransaction.path),
               !fm.fileExists(atPath: files.drivers.path), !fm.fileExists(atPath: files.driverManifest.path),
               VMLibrary.isReadableRegularFile(files.iso.path) else { return nil }
-        return files.iso
+        return session.plan.request
     }
 
     var body: some View {
@@ -83,7 +83,7 @@ struct HvfWindowsInstallStatusCard: View {
             } else if case let .failed(failure) = session.stage, let replacement = session.replacement {
                 HStack(spacing: 16) {
                     if !HvfWindowsInstallSession.retryIsUseless(failure) { controls.controlSize(.large) }
-                    newVM(installer: replacement == .drivers ? URL(fileURLWithPath: session.plan.request.isoPath) : nil)
+                    newVM(installer: replacement == .drivers ? session.plan.request : nil)
                     if replacement == .installer {
                         Link("Download from Microsoft", destination: CreateWindowsInstallFields.windowsISODownload)
                     }
@@ -109,7 +109,7 @@ struct HvfWindowsInstallStatusCard: View {
         }
     }
 
-    private func newVM(installer: URL?) -> some View {
+    private func newVM(installer: HvfWindowsInstallRequest?) -> some View {
         Button("New VM…") { presentation?.wrappedValue.replaceWindowsSetup(config, installer: installer) }
             .buttonStyle(.borderedProminent).controlSize(.large)
             .accessibilityIdentifier("bridgevm.windows.install.new-vm")
