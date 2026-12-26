@@ -114,7 +114,9 @@ is for Linux started outside the app.
 - A tool is missing: its group isn't allowed. Change the arguments and restart the client.
 - Guest Tools never starts: check `bridgevm_status`. `lastExit` means the VM process ended.
 - The guest can't be reached although it runs: `note` in `bridgevm_status` says why.
-- Controls or files need updating: update Guest Tools in that VM.
+- Controls or files require newer Guest Tools: check the VM in the library for an
+  [update message](install.md#updating-rolling-back-uninstalling). Quit and reopen BridgeVM
+  to retry a failed update. Reopening won’t retry a skipped version.
 
 The same commands in a terminal are in the [command-line guide](cli.md).
 

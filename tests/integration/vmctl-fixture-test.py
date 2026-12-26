@@ -206,6 +206,55 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         self.assertEqual(publish("b.txt"), shared / "b.txt")
         self.assertEqual(publish("b.txt"), shared / "b (2).txt")
 
+    def test_windows_scroll_checks_the_published_size_even_when_the_crop_still_fits(self):
+        f = self.fixture
+        display = f.library / f.vm / "logs/hvf/display.fb"
+        image = f.library.parent / "tile.png"
+        ref = json.loads(self.cli("screenshot", image, "--crop", "0,0,1,1"))["ref"]
+        pixels = bytearray(display.read_bytes())
+        for width, sequence in [(1, 4), (2, 0)]:
+            pixels[8], pixels[24] = width, sequence
+            display.write_bytes(pixels)
+            error = self.cli("pointer", "scroll:-3@0x0", "--on", ref, success=False)
+            self.assertIn("new screenshot", error)
+        self.assertEqual(f.commands, [])
+        pixels[24] = 6
+        display.write_bytes(pixels)
+        image.unlink()
+        fresh = json.loads(self.cli("screenshot", image, "--crop", "1,0,1,1"))["ref"]
+        self.cli("pointer", "scroll:-3@0x0", "--on", fresh)
+        command, = f.commands
+        self.assertEqual(base64.b64decode(command.split()[2]), b"scroll:-3@24576x16384")
+
+    def test_scroll_rejects_confirmed_resize_before_the_new_frame_arrives(self):
+        f = self.fixture
+        logs = f.library / f.vm / "logs/hvf"
+        image = f.library.parent / "old.png"
+        ref = json.loads(self.cli("screenshot", image))["ref"]
+        scroll = ("pointer", "scroll:1@0x0", "--on")
+        block = ("BVAGENT CMD DISPLAYMODE 4 1 exit=0\n| BVDISPLAY target=4x1 before=2x1 after=4x1 result=0\r\n"
+                 "| \nBVAGENT END DISPLAYMODE 4 1\n")
+        with (logs / "run.log").open("a") as log:
+            log.write("BVDISPLAY target=4x1 after=4x1 result=0\n")  # No host envelope.
+            log.write(block.replace("DISPLAYMODE 4 1", "other").replace("| ", ""))
+            log.write(block.replace("exit=0", "exit=1"))
+            log.write(block.replace("result=0", "result=-2"))
+            log.write(block.replace("4 1", "2 1").replace("4x1", "2x1"))
+        self.cli(*scroll, ref)
+        for index, reply in enumerate((block, block.replace("| ", ""))):
+            ref = json.loads(self.cli("screenshot", image.with_name(f"before-{index}.png")))["ref"]
+            with (logs / "run.log").open("a") as log:
+                log.write(reply)
+            self.assertIn("size changed", self.cli(*scroll, ref, success=False))
+        self.assertEqual(len(f.commands), 1)
+        display = logs / "display.fb"
+        frame = bytearray(display.read_bytes())
+        frame[8], frame[16], frame[24] = 4, 16, 4
+        display.write_bytes(frame + bytes(8))
+        fresh = json.loads(self.cli("screenshot", f.library.parent / "fresh.png"))["ref"]
+        self.cli(*scroll, fresh)
+        self.assertEqual(len(f.commands), 2)
+
     def test_unpublished_frame_is_not_a_screenshot_or_a_change(self):
         display = self.fixture.library / self.fixture.vm / "logs/hvf/display.fb"
         output = self.fixture.library.parent / "frame.png"

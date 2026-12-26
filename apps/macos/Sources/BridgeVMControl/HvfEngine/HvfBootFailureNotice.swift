@@ -19,7 +19,7 @@ final class HvfBootFailureNotice: ObservableObject {
         if linux {
             return line.contains("loader=other-cpu")
                 ? "Linux can’t start because this disk has Linux for Intel or AMD PCs. Create a VM with ARM64 (aarch64) Linux instead."
-                : "Linux can’t start because this VM’s disk has nothing to start. In a new VM, import a disk with ARM64 (aarch64) Linux that starts with UEFI, or install Linux from its ISO."
+                : "Linux couldn’t find a boot loader. If you imported an ARM64 disk, try importing it with its matching UEFI variables file, or install Linux from an ARM64 ISO."
         }
         return line.contains("loader=other-cpu")
             ? "Windows can’t start because this disk has Windows for Intel or AMD PCs. Create a VM with Windows 11 for Arm instead."

@@ -81,8 +81,9 @@ In a **source build**, choose a card in the empty library or open **New VM**:
   choose **Create**, then **Start**. Have the recovery key ready if the disk uses
   BitLocker. If offered **Install Guest Tools**, follow the prompts, then run
   **install.cmd** on the **BVTOOLS** drive in Windows.
-- **Linux (Experimental)**: choose an ARM64 installer ISO or installed disk, then
-  **Create** and **Start**. [Linux setup and limitations](docs/install.md#install-or-import-linux-experimental).
+- **Linux (Experimental)**: choose an ARM64 installer ISO or installed disk. For a
+  BridgeVM export, select both `disk.raw` and its `vars.fd` to keep the boot settings.
+  Choose **Create**, then **Start**. [Linux setup and limitations](docs/install.md#install-or-import-linux-experimental).
 
 **Advanced settings** lets you choose a location, memory, CPUs and, for an ISO,
 disk size. New disks default to 64 GiB. Memory defaults to 6 GiB, or 4 GiB on

@@ -243,9 +243,7 @@ final class HvfFileDropQueue: ObservableObject {
     static func failureText(_ reason: String) -> String {
         switch reason {
         case "agent-too-old":
-            // BridgeVM updates Guest Tools itself about 20 s after it starts in Windows, once per app
-            // launch (HvfAgentUpdate.swift): a drop sent before that, or after a failed update, gets this.
-            return "This version of Guest Tools can’t receive files. Quit and reopen BridgeVM, then start Windows to update it."
+            return "This version of Guest Tools can’t receive files. Check the VM in the library for an update message before trying again."
         case "guest-error":
             return "Windows couldn’t save the files. Check free disk space and write access to the Windows desktop."
         case "stalled", "agent-restarted":

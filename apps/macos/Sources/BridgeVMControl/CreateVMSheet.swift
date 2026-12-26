@@ -30,6 +30,7 @@ struct CreateVMSheet: View {
         }
         .frame(width: 540, height: 640)
         .interactiveDismissDisabled(working)
+        .onChange(of: draft.storageDir) { clearInputError() }
         .task(id: [draft.kind.identifier, draft.installerToRead]) {
             guard let path = draft.installerToRead else { return }
             let linux = draft.kind == .linux
@@ -37,8 +38,9 @@ struct CreateVMSheet: View {
             guard !Task.isCancelled, draft.installerToRead == path, linux == (draft.kind == .linux) else { return }
             if linux { draft.linuxISO = result } else { draft.iso = result }
         }
+        .onChange(of: draft.isInstallerISO) { clearInputError() }
         .onChange(of: [draft.kind.identifier, draft.name, draft.isoPath, draft.installerToRead, draft.driverFolder, draft.driverManifest, draft.diskPath, draft.varsPath, draft.vtpmPath,
-                       draft.vtpmPackagePath, draft.vtpmCodePath]) { clearInputError() }
+                       draft.vtpmPackagePath, draft.vtpmCodePath, draft.linuxVarsPath]) { clearInputError() }
     }
 
     private var fields: some View {

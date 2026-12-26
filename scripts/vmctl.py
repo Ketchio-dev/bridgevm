@@ -163,6 +163,8 @@ class Guest:
     """One VM run, one deadline and one place in its log for a whole vmctl command."""
     sent = False  # Whether anything has been written.
     acted = False  # Whether an action that is reported as uncertain has been written.
+    scroll_size = None  # Check DISPLAYMODE receipts only before a screenshot-based Windows scroll.
+    display_mode = None
 
     def __init__(self, options):
         self.options = options
@@ -227,12 +229,31 @@ class Guest:
             *lines, self.partial = (self.partial + chunk).split(b"\n")
             self.lines.extend(lines)
         line = self.lines.popleft()
+        if self.scroll_size is not None:
+            self.check_scroll_display(line.rstrip(b"\r"))
         if guest_restarted(line.rstrip(b"\r")):
             if self.sent:
                 raise ControlError("The guest or its agent restarted. The command may have run; it was not repeated. "
                                    "Check the result in the VM before trying again.")
             raise ControlError("The guest or its agent restarted. Check the VM and take a new screenshot before trying again.")
         return line
+
+    def check_scroll_display(self, line):
+        # Windows can confirm a new size before display.fb publishes its first frame.
+        # Only trust a matching DISPLAYMODE reply, not text printed by another command.
+        if line.startswith(b"BVAGENT CMD "):
+            mode = re.fullmatch(rb"BVAGENT CMD DISPLAYMODE (\d+) (\d+) exit=0", line)
+            self.display_mode = mode.groups() if mode else None
+            self.display_confirmed = False
+        elif self.display_mode and line.startswith(b"BVAGENT END "):
+            expected = b"BVAGENT END DISPLAYMODE " + b" ".join(self.display_mode)
+            self.display_mode = None
+            if self.display_confirmed and line == expected:
+                raise ControlError("The screen size changed. Take a new screenshot.")
+        elif self.display_mode and line.startswith((b"| BVDISPLAY ", b"BVDISPLAY ")):
+            size = b"x".join(self.display_mode)
+            self.display_confirmed = size != self.scroll_size and re.fullmatch(
+                rb"BVDISPLAY target=" + size + rb" (?:.* )?after=" + size + rb" (?:.* )?result=0", line.removeprefix(b"| "))
 
     def catch_up(self):
         while self.poll() is not None:
@@ -261,6 +282,8 @@ class Guest:
                 except BlockingIOError:
                     raise ControlError("The VM input channel is busy. Nothing was sent; try again.") from None
             self.catch_up()
+            if self.scroll_size and command.startswith("POINTERINPUT "):
+                self.scroll_size = None  # A resize after dispatch cannot tell us whether the scroll ran.
             self.remaining()
             self.acted |= action
             self.sent = True
@@ -987,12 +1010,24 @@ def pointer(guest, options):
     if options.on:
         run, size, crop, window, _ = read_ref(options.on)
         action, points = aim(value, size, crop)
-        value = f"{action}:{points}"
-        if action != "scroll":  # Guest Tools checks the size, and the window under the first point, just before sending.
+        guest.resume(run)
+        if action == "scroll":
+            # Guest Tools takes no frame or window with a scroll. Check both before dispatch.
+            guest.scroll_size = b"%dx%d" % size
+            if window != "-" and window_bounds(guest, window) != crop:
+                raise ControlError("The window moved or resized. Take a new screenshot.")
+            try:
+                with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
+                    current = dimensions(source, min(guest.remaining(), 5), require_published=True)
+            except (ValueError, FileNotFoundError):
+                raise ControlError("Could not check the screen size. Take a new screenshot.") from None
+            if current != size:
+                raise ControlError("The screen size changed. Take a new screenshot.")
+            value = f"scroll:{points}"
+        else:  # Guest Tools checks the size and window just before sending.
             value = f"{action}:{size[0]}x{size[1]}/{points}"
             if window != "-":
                 value += f"@{window}:" + ",".join(map(str, crop))
-        guest.resume(run)
     elif action == "drag":
         raise ControlError("A drag needs --on with the ref of a screenshot.")
     code, output, count = insert(guest, "POINTERINPUT", value, action=action == "drag")

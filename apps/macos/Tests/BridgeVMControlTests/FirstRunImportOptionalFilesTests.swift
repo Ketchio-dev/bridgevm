@@ -9,6 +9,69 @@ import XCTest
 final class FirstRunImportOptionalFilesTests: XCTestCase {
     private typealias UI = FirstRunOptionalRecoveryFixture
 
+    func testLinuxOffersAnOptionalVariablesFileAfterChoosingADisk() async throws {
+        var draft = NewVMDraft(kind: .linux)
+        try await page(draft) { host in
+            XCTAssertEqual(UI.fields(host).filter { $0.placeholderString == "File path" }.count, 1)
+        }
+        draft.diskPath = "Linux.raw"
+        try await page(draft) { host in
+            XCTAssertEqual(UI.fields(host).filter { $0.placeholderString == "File path" }.count, 2)
+        }
+    }
+
+    func testLinuxImportsOnlyTheChosenMatchingVariablesFile() async throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        var draft = NewVMDraft.new(.linux, file: fixture.disk)
+        draft.name = "imported"
+        XCTAssertEqual(draft.importInputs?.varsPath, "", "do not pick a nearby vars.fd automatically")
+        let wrong = fixture.root.appendingPathComponent("short.fd")
+        try Data([1]).write(to: wrong)
+        draft.linuxVarsPath = wrong.path
+        let problem = try XCTUnwrap(FirstRunImport.validate(XCTUnwrap(draft.importInputs)))
+        XCTAssertTrue(problem.description.contains("64 MiB"))
+        draft.linuxVarsPath = fixture.vars.path
+        let inputs = try XCTUnwrap(draft.importInputs)
+        XCTAssertNil(inputs.vtpmStateDir)
+        let result = await Task.detached {
+            FirstRunImportWorker.run(inputs, libraryRoot: fixture.library, snapshotHelper: HvfMediaImportTestSupport.helper)
+        }.value
+        guard case .committed(let vm) = result else { return XCTFail("\(result)") }
+        XCTAssertTrue(vm.isLinux)
+        try fixture.assertPersisted()
+
+        let iso = fixture.root.appendingPathComponent("installer.iso")
+        try (Data(count: 0x8001) + Data("CD001".utf8)).write(to: iso)
+        draft.diskPath = iso.path
+        XCTAssertTrue(draft.isInstallerISO)
+        XCTAssertFalse(draft.importsLinuxDisk)
+        XCTAssertEqual(draft.importInputs?.varsPath, "")
+    }
+
+    func testReplacingALinuxDiskWithAnInstallerRequiresReselection() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        var draft = NewVMDraft.new(.linux, file: fixture.disk)
+        draft.name = "imported"
+        draft.linuxVarsPath = fixture.vars.path
+        let disk = try XCTUnwrap(draft.importInputs)
+        let installer = Data(count: 0x8001) + Data("CD001".utf8)
+        try installer.write(to: fixture.disk, options: .atomic)
+        XCTAssertTrue(FirstRunImport.validate(disk)?.description.contains("choose the file again") == true)
+        let result = FirstRunImportWorker.run(disk, libraryRoot: fixture.library, snapshotHelper: HvfMediaImportTestSupport.helper)
+        guard case .failed = result else { return XCTFail("The selected disk was replaced with an installer") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.entry.path))
+        draft.diskPath = fixture.disk.path
+        XCTAssertFalse(draft.ready)
+        XCTAssertEqual(draft.linuxVarsPath, "")
+        draft.linuxISO = .init()
+        let iso = try XCTUnwrap(draft.importInputs)
+        XCTAssertNil(FirstRunImport.validate(iso))
+        try Data([1, 2, 3, 4]).write(to: fixture.disk, options: .atomic)
+        XCTAssertNotNil(FirstRunImport.validate(iso), "The installer is now a disk")
+    }
+
     func testOptionalRowsStartCollapsedAndOpenForAChosenPath() async throws {
         // Name and disk; then UEFI variables and TPM folder; then the two TPM recovery files.
         for (draft, fields) in [(NewVMDraft(kind: .importDisk), ["e.g. Windows 11", "File path"]),

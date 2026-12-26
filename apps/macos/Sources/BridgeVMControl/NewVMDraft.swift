@@ -26,11 +26,18 @@ struct NewVMDraft {
         default: nil
         }
     }
+    /// The form keeps a failed inspection until the user chooses the file again.
+    private func isoHint(_ problem: String) -> String {
+        let linux = kind == .linux
+        guard problem == HvfLinuxGuest.text(CreateFailure.isoUnreadable, linux: linux) else { return problem }
+        return HvfLinuxGuest.text("BridgeVM can’t read the Windows ISO. Reconnect its drive if needed, then choose the ISO again.", linux: linux)
+    }
+
     /// Create reopens the ISO. An edition index can mean something different on replacement media.
     mutating func confirmWindowsISO(_ current: HvfWindowsInstallISOCheck.Result) -> String? {
-        guard current != iso else { return current.problem }
+        guard current != iso else { return current.problem.map(isoHint) }
         iso = current
-        if let problem = current.problem { return problem }
+        if let problem = current.problem { return isoHint(problem) }
         if current.editions.count == 1, let only = current.editions.first {
             return "This ISO now offers only \(only.name). Choose Create again to install it."
         }
@@ -43,12 +50,15 @@ struct NewVMDraft {
     var showsOwnDrivers = false
     /// Never pair a Linux disk with the Windows import’s boot settings and TPM.
     var windowsDisk = ""
+    var linuxVarsPath = ""
     var linuxMedia = "" {
         didSet {
             isInstallerISO = VMLibrary.isInstallerISO(linuxMedia)
             linuxISO = nil
+            if linuxMedia != oldValue || isInstallerISO { linuxVarsPath = "" }
         }
     }
+    var importsLinuxDisk: Bool { kind == .linux && !linuxMedia.isEmpty && !isInstallerISO }
     var diskPath: String {
         get { kind == .linux ? linuxMedia : windowsDisk }
         set { if kind == .linux { linuxMedia = newValue } else { windowsDisk = newValue } }
@@ -95,8 +105,8 @@ struct NewVMDraft {
         }
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Enter a name to create this VM." }
         if installerToRead != nil { return "Reading the ISO…" }
-        if kind == .installWindows, let problem = iso?.problem { return problem }
-        if kind == .linux, let problem = linuxISO?.problem { return problem }
+        if kind == .installWindows, let problem = iso?.problem { return isoHint(problem) }
+        if kind == .linux, let problem = linuxISO?.problem { return isoHint(problem) }
         if kind == .importDisk, FirstRunImportVTPMValidation.trimmed(vtpmPath) != nil,
            case .failure(let missing) = FirstRunImportVTPMValidation.recoveryFiles(package: vtpmPackagePath, code: vtpmCodePath) {
             return missing.description
@@ -113,10 +123,11 @@ struct NewVMDraft {
         guard kind != .installWindows else { return nil }
         let windows = kind == .importDisk
         let tpm = windows ? FirstRunImportVTPMValidation.trimmed(vtpmPath) : nil
-        return FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: windows ? varsPath : "",
+        let variables = windows ? varsPath : (importsLinuxDisk ? linuxVarsPath : "")
+        return FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: variables,
             vtpmStateDir: tpm, vtpmRecoveryPackagePath: tpm == nil ? nil : vtpmPackagePath,
             vtpmRecoveryCodePath: tpm == nil ? nil : vtpmCodePath, memMiB: memMiB, cpuCount: cpuCount,
-            linux: !windows, diskGiB: diskGiB, storageDir: storageDir, networkEnabled: network)
+            linux: !windows, expectsInstaller: !windows && isInstallerISO, diskGiB: diskGiB, storageDir: storageDir, networkEnabled: network)
     }
 }
 

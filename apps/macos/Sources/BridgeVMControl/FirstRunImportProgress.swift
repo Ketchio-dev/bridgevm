@@ -4,7 +4,7 @@ enum FirstRunImportStage: Equatable, Sendable {
     case validating, copying
     /// A container disk becoming the bundle's RAW disk, with the percent converted.
     case converting(HvfImportedDiskFormat, percent: Int)
-    case saving, readingLibrary, complete
+    case saving, readingLibrary, complete, cancelled
 
     /// Stages only move forward, and a conversion's percent only rises.
     var order: (Int, Int) {
@@ -14,7 +14,7 @@ enum FirstRunImportStage: Equatable, Sendable {
         case .converting(_, let percent): return (1, percent)
         case .saving: return (2, 0)
         case .readingLibrary: return (3, 0)
-        case .complete: return (4, 0)
+        case .complete, .cancelled: return (4, 0)
         }
     }
 
@@ -36,6 +36,7 @@ enum FirstRunImportStage: Equatable, Sendable {
         case .saving: return "Saving the VM to your library…"
         case .readingLibrary: return "Checking your library…"
         case .complete: return "The VM is ready in your library."
+        case .cancelled: return "Import canceled"
         }
     }
 }
@@ -64,6 +65,7 @@ struct FirstRunImportProgress {
     /// Cancel stops this import's copy or conversion.
     private(set) var cancelHandle: HvfHelperProcess.CancelHandle?
     var isBusy: Bool { operationID != nil }
+    var cancelledDraft: NewVMDraft? { stage == .cancelled ? retryDraft : nil }
 
     mutating func begin(displayName: String? = nil, draft: NewVMDraft? = nil) -> UUID {
         retryDraft = draft
@@ -97,6 +99,12 @@ struct FirstRunImportProgress {
         self.savedWithNotice = savedWithNotice
         publicationWarning = publishedConfig == nil ? nil : error
         if error == nil || savedWithNotice { stage = .complete }
+    }
+
+    mutating func cancel() {
+        operationID = nil
+        cancelHandle = nil
+        stage = .cancelled
     }
 
     mutating func recoveryFailed(_ message: String) {
@@ -159,7 +167,9 @@ extension LibraryModel {
         case .failed(let message):
             error = message
         case .cancelled:
-            error = nil // back to the import fields; a waiting quit may go ahead
+            firstRunImport.cancel()
+            finishVMPreparation(succeeded: true) // A waiting quit can proceed; nothing was published.
+            return nil
         }
         // The user may have selected another VM during the copy. The retry actions live only here.
         if error != nil { selectedID = Self.firstRunImportSelectionID }

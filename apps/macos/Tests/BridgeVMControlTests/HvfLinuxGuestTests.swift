@@ -102,6 +102,27 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertTrue(HvfVMSettingsSheet.Destination.display.isShown(linux: true, offers3D: true))
     }
 
+    func testInstallerThatDisappearsWhileChoosingLeavesThePreviousSelectionAlone() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config("fedora")
+        saved.bootMode = HvfLinuxGuest.bootMode
+        saved.isoPath = fixture.root.appendingPathComponent("previous.iso").path
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let panel = SelectionPanelStub(), iso = fixture.root.appendingPathComponent("Fedora.iso")
+        try (Data(count: 0x8001) + Data("CD001".utf8)).write(to: iso)
+        panel.url = iso
+        var message: String?
+        FileSelection.present(panel, directories: false, extensions: ["iso"]) { message = session.applyInstallerISO($0.path) }
+        try FileManager.default.removeItem(at: iso)
+        panel.complete(.OK)
+        XCTAssertEqual(message, "BridgeVM can’t read the Linux ISO. Reconnect its drive, or choose the ISO again.")
+        XCTAssertEqual(session.config.installerISO, saved.isoPath)
+        XCTAssertEqual(VMLibrary.list(rootURL: fixture.root).first?.isoPath, saved.isoPath)
+    }
+
     /// The ISO is read in place, and stays attached until the user removes it.
     func testALinuxInstallerISOGetsAnEmptyDiskAndCanBeRemoved() throws {
         var iso = Data(count: 0x8001)

@@ -423,6 +423,62 @@ print(Path(__file__).with_name("reply").read_text())
             await self.call(client, "screenshot", error=True, **args)
             self.assertEqual(self.fixture.commands, [])
 
+    async def test_resize_retires_pointer_and_change_refs_before_new_pixels_arrive(self):
+        logs = self.fixture.library / self.vm / "logs/hvf"
+        async with self.client("--vm", self.vm, "--allow", "screen", "input") as client:
+            for width, outcome in [(400, "rejected"), (600, "uncertain"), (800, "accepted")]:
+                frame = await self.call(client, "screenshot")
+                move = dict(action="scroll", frameId=frame["frameId"], x=0, y=0, ticks=1)
+                pending = asyncio.create_task(self.call(client, "resize", width=width, height=600, error=outcome != "accepted"))
+                async with asyncio.timeout(4):
+                    while f"RESIZE {width}x600" not in self.fixture.live:
+                        await asyncio.sleep(.02)
+                await self.call(client, "screenshot", error=True)  # Must not overtake the resize.
+                with (logs / "run.log").open("a") as log:
+                    if outcome == "rejected":
+                        print(f"live input rejected: kind=resize {width}x600 (no-gpu/out-of-range)", file=log)
+                    else:
+                        print(f"BVAGENT CMD DISPLAYMODE {width} 600 exit=0", file=log)
+                        if outcome == "accepted":
+                            print(f"| BVDISPLAY target={width}x600 after={width}x600 result=0", file=log)
+                        print(f"BVAGENT END DISPLAYMODE {width} 600", file=log)
+                await pending
+                await self.call(client, "pointer", error=outcome != "rejected", **move)
+                if outcome != "rejected":
+                    stale = await self.call(client, "screenshot", changedSince=frame["frameId"], error=True)
+                    self.assertIn("new screenshot", stale["error"])
+            self.assertEqual(len(self.fixture.commands), 1)
+            (logs / "display.fb").write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 800, 600, 3200, 0x34325258, 4) + bytes(1920000))
+            fresh = await self.call(client, "screenshot")
+            await self.call(client, "pointer", **dict(move, frameId=fresh["frameId"]))
+            self.assertEqual(len(self.fixture.commands), 2)
+
+    async def test_same_size_resize_keeps_change_baseline_after_scroll(self):
+        logs = self.fixture.library / self.vm / "logs/hvf"
+        display = logs / "display.fb"
+        pixels = bytearray(struct.pack("<6IQ32x", 0x42564642, 1, 200, 100, 800, 0x34325258, 2) + bytes(80000))
+        display.write_bytes(pixels)
+        async with self.client("--vm", self.vm, "--allow", "screen", "input") as client:
+            shot = await self.call(client, "screenshot", crop=dict(x=0, y=0, width=1, height=1))
+            scroll = dict(action="scroll", frameId=shot["frameId"], x=0, y=0, ticks=1)
+            await self.call(client, "pointer", **scroll)
+            pending = asyncio.create_task(self.call(client, "resize", width=200, height=100))
+            async with asyncio.timeout(4):
+                while "RESIZE 200x100" not in self.fixture.live:
+                    await asyncio.sleep(.02)
+            with (logs / "run.log").open("a") as log:
+                print("BVAGENT CMD DISPLAYMODE 200 100 exit=0\n| BVDISPLAY target=200x100 after=200x100 result=0\n"
+                      "BVAGENT END DISPLAYMODE 200 100", file=log)
+            await pending
+            await self.call(client, "pointer", error=True, **scroll)
+            unchanged = await self.call(client, "screenshot", changedSince=shot["frameId"], error=True)
+            self.assertIs(unchanged["changed"], False)
+            pixels[24], pixels[64] = 4, 42
+            display.write_bytes(pixels)
+            changed = await self.call(client, "screenshot", changedSince=shot["frameId"])
+            self.assertEqual(changed["width"], 1)
+            self.assertEqual(len(self.fixture.commands), 1)
+
     async def test_resize_invalidates_the_crop_even_if_the_old_size_returns(self):
         async with self.client("--vm", self.vm, "--allow", "screen") as client:
             crop = dict(x=0, y=0, width=1, height=1)
@@ -602,6 +658,26 @@ print(Path(__file__).with_name("reply").read_text())
             self.assertIn("window", denied["error"])
             self.assertEqual(sum(c.startswith("POINTERINPUT ") for c in self.fixture.commands), 2)
             self.assertIn("new screenshot", (await self.call(client, "pointer", error=True, **click))["error"])
+
+    async def test_scroll_checks_the_window_before_dispatching_once(self):
+        async with self.client("--vm", self.vm, "--allow", "windows", "input", "screen") as client:
+            async def target():
+                frame = await self.call(client, "screenshot", window="123:456")
+                return dict(frameId=frame["frameId"], action="scroll", ticks=1, x=0, y=0)
+
+            self.fixture.window = "123 456 1 0 1 1"
+            stale = await target()
+            self.fixture.window = "123 456 0 0 1 1"
+            moved = await self.call(client, "pointer", error=True, **stale)
+            self.assertIn("window moved", moved["error"])
+            background = await target()
+            self.fixture.window_flags = ""
+            await self.call(client, "pointer", error=True, **background)
+            self.assertFalse(any(cmd.startswith("POINTERINPUT ") for cmd in self.fixture.commands))
+            self.fixture.window_flags = "fg=1"
+            await self.call(client, "pointer", **await target())
+            sent = [cmd for cmd in self.fixture.commands if cmd.startswith("POINTERINPUT ")]
+            self.assertEqual([base64.b64decode(cmd.split()[2]) for cmd in sent], [b"scroll:1@8192x16384"])
 
     async def test_button_center_is_relative_to_the_captured_window(self):
         self.fixture.window = "123 456 20 10 800 600"

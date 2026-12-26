@@ -462,10 +462,10 @@ async def screenshot(options, args, frames, changes):
         return failure("Use only one of crop, window and changedSince.")
     operands = []
     if waiting:
-        change, reference = changes.get(vm, (None, None))
-        if args["changedSince"] != change:
+        baseline = changes.get(vm)
+        if not baseline or args["changedSince"] != baseline["frameId"]:
             return failure("changedSince needs the frameId of the latest screenshot. Take a new screenshot.")
-        operands = ["--after-change", reference]
+        operands = ["--after-change", baseline["ref"]]
         del changes[vm]  # A failed or interrupted wait can outlive a resize or restart.
         frames.pop(vm, None)  # The first difference can be halfway through a change: never click on it.
     elif "window" in args:
@@ -477,16 +477,16 @@ async def screenshot(options, args, frames, changes):
         data = await vmctl(options, "screenshot", args, image, *operands)
         if not data["ok"]:
             if waiting and data.get("changed") is False:
-                changes[vm] = change, reference  # The same area was still visible and unchanged.
+                changes[vm] = baseline  # The same area was still visible and unchanged.
             return result(data)
         if image.stat().st_size > 8 * 1024 * 1024:
             return failure("The image is over 8 MiB. Use a smaller crop.")
         png = image.read_bytes()
     meta = data["metadata"]
     frame = uuid.uuid4().hex
-    changes[vm] = frame, meta["ref"]
+    changes[vm] = dict(meta, frameId=frame)
     if not waiting:
-        frames[vm] = dict(meta, frameId=frame)
+        frames[vm] = changes[vm]
     return result(dict(ok=True, frameId=frame, **select(meta, "width height cropX cropY")), png)
 
 
@@ -566,7 +566,18 @@ async def invoke(options, name, args, frames, changes):
                 modifiers.sort(key=lambda name: order.index(name) if name in order else 0)
                 operands = ["--", "+".join([*modifiers, key])]
             case "resize":
-                operands = [f"{args['width']}x{args['height']}"]
+                size = args["width"], args["height"]
+                frame = changes.get(vm)  # A scroll spends pointer eligibility, not the comparison baseline.
+                same = frame and size == (frame.get("sourceWidth", frame["width"]), frame.get("sourceHeight", frame["height"]))
+                data = {}
+                try:
+                    data = await vmctl(options, command, args, f"{size[0]}x{size[1]}")
+                finally:
+                    # The guest may have resized even if the reply was lost. A VMM rejection never reached it.
+                    if not same and not data.get("error", "").startswith("BridgeVM rejected this display size."):
+                        frames.pop(vm, None)
+                        changes.pop(vm, None)
+                return result(data)
         return result(await vmctl(options, command, args, *operands, payload=payload))
     except TimeoutError:
         if name in UNSURE:
@@ -590,7 +601,7 @@ async def serve(options):
     frame_busy = set()
 
     async def dispatch(name, args):
-        if name not in ("screenshot", "pointer", "focus_window", "press_control", "set_field"):
+        if name not in ("screenshot", "pointer", "resize", "focus_window", "press_control", "set_field"):
             return await invoke(options, name, args, frames, changes)
         # An overlapping capture could otherwise finish after an uncertain click
         # and make a pre-click image actionable. Don't queue a stale request.

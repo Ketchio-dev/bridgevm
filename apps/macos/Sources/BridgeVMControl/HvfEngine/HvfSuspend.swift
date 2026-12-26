@@ -21,7 +21,7 @@ enum HvfSuspend {
     static func failedNotice(_ reason: String) -> String {
         if reason.contains("3D graphics") { return "Windows can’t be suspended with 3D graphics on. It is still running." }
         if reason.contains("Guest Tools drive") {
-            return "Windows can’t be suspended while the Guest Tools drive is attached. Restart Windows, then try again."
+            return "The Guest Tools drive is attached. Finish installing Guest Tools, then shut down Windows and start the VM again before suspending."
         }
         if reason.contains("No space left") { return "Windows couldn’t be suspended because the drive with this VM is full. It is still running." }
         return "Windows couldn’t be suspended and is still running."

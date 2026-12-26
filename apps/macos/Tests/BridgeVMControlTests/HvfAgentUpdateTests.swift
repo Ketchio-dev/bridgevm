@@ -49,6 +49,19 @@ final class HvfAgentUpdateTests: XCTestCase {
         }
     }
 
+    func testSkippedVersionsDoNotSuggestRestartingForAnUpdate() throws {
+        let notice = HvfAgentUpdateNotice()
+        for (reason, explanation) in [("no-task", "scheduled task"), ("not-admin", "administrator rights")] {
+            notice.consume(.unknown("BVAGENT UPDATE skipped reason=\(reason) t=42"))
+            let text = try XCTUnwrap(notice.text)
+            XCTAssertTrue(text.contains(explanation), text)
+            XCTAssertFalse(text.contains("reopen"))
+        }
+        notice.consume(.unknown("BVAGENT UPDATE skipped reason=attempted t=45"))
+        XCTAssertTrue(try XCTUnwrap(notice.text).contains("administrator rights"))
+        XCTAssertFalse(HvfFileDropQueue.failureText("agent-too-old").contains("Quit and reopen"))
+    }
+
     func testTheSessionShowsTheLatestResultUntilItResets() {
         let notice = HvfAgentUpdateNotice()
         for event in BvAgentEvent.parse(lines: ["BVAGENT UPDATE begin from=none to=0123456789abcdef t=1",

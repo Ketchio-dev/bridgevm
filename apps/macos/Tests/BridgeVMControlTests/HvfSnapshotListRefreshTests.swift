@@ -64,6 +64,16 @@ final class HvfSnapshotListRefreshTests: XCTestCase {
         session.config.virtioGpu3d = true
         XCTAssertEqual(HvfWindowsSnapshotCard(config: session.config, session: session).statusText,
                        HvfLiveSnapshot.failedText("3D graphics"))
+        session.config.dataDisks = []
+        session.config.virtioGpu3d = false
+        session.handle(.unknown("BVGUESTTOOLS attached"))
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        session.handle(.unknown("BVGUESTTOOLS attached"))
+        session.handle(.unknown("BVINPUT open"))
+        let card = HvfWindowsSnapshotCard(config: session.config, session: session)
+        XCTAssertEqual(card.statusText, HvfLiveSnapshot.failedText("Guest Tools drive"))
+        session.handle(.unknown("BVGUESTTOOLS failed: missing file"))
+        XCTAssertFalse(card.statusText.contains("Guest Tools drive"))
     }
 
     func testReopenedCardRefreshesWhenAnExistingSnapshotOperationFinishes() async throws {

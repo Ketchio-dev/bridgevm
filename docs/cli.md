@@ -104,7 +104,8 @@ vmctl screenshot dev-vm next.png --after-change REF   # Waits until that area lo
 
 `--window` or `--crop` saves only a part, and `--on` then counts in the pixels of that part. It
 refuses if the VM restarted, the screen size changed or the window moved. `drag:X1xY1,X2xY2` and
-`scroll:-3@XxY` work the same way.
+`scroll:-3@XxY` use the same coordinates. On Windows, `vmctl` checks the screen size and window
+before sending a scroll. They can still change before Windows handles it.
 
 A screenshot is the last picture the VM published, without the mouse pointer. It isn't available
 for 3D graphics. `--window` crops the screen, so anything on top of the window is in it too.

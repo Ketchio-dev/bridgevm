@@ -13,6 +13,8 @@ enum FirstRunImport {
         var memMiB: Int
         var cpuCount: Int
         var linux = false
+        /// The form showed either a disk to copy or an installer for a new disk.
+        var expectsInstaller: Bool?
         /// The new disk's size, when `diskPath` is a Linux installer ISO.
         var diskGiB = 64
         /// Where the VM's files go; nil is the library.
@@ -51,6 +53,8 @@ enum FirstRunImport {
         }
     }
 
+    static let mediaChanged = "The Linux disk or installer changed. In New VM, choose the file again and check the boot settings."
+
     /// Validate user inputs with the Create sheet's name and file checks, plus the
     /// first-run resource and vTPM checks.
     static func validate(
@@ -64,12 +68,10 @@ enum FirstRunImport {
         if inputs.memMiB < 2048 || !HvfEngineConfig.supportedCPURange.contains(inputs.cpuCount) {
             return .badResources(memMiB: inputs.memMiB, cpuCount: inputs.cpuCount)
         }
-        if let sentence = VMLibrary.windowsHVFImportError(targetDiskPath: inputs.diskPath, varsPath: inputs.varsPath) {
-            // An installer ISO is fine here: it gets an empty disk to install Linux on.
-            if !(inputs.linux && sentence == VMLibrary.installerISORefusal) {
-                return .media(HvfLinuxGuest.text(sentence, linux: inputs.linux))
-            }
-        }
+        let problem = VMLibrary.windowsHVFImportError(targetDiskPath: inputs.diskPath, varsPath: inputs.varsPath)
+        let installer = inputs.linux && problem == VMLibrary.installerISORefusal
+        if let problem, !installer { return .media(HvfLinuxGuest.text(problem, linux: inputs.linux)) }
+        if let expected = inputs.expectsInstaller, expected != installer { return .media(mediaChanged) }
         if let error = FirstRunImportVTPMValidation.validate(inputs, fileManager: fileManager) { return error }
         return nil
     }
@@ -145,6 +147,7 @@ extension FirstRunImport {
         try fileManager.createDirectory(at: layout.vtpmURL, withIntermediateDirectories: true)
 
         let installs = inputs.linux && VMLibrary.isInstallerISO(inputs.diskPath)
+        if let expected = inputs.expectsInstaller, expected != installs { throw ValidationError.media(mediaChanged) }
         if installs {
             try HvfLinuxGuest.writeEmptyDisk(to: layout.diskURL, gib: inputs.diskGiB)
             try HvfLinuxGuest.writeEmptyVars(to: layout.varsURL)
@@ -204,8 +207,12 @@ enum FirstRunImportWorker {
             NSLog("%@", WindowsFileFailureFeedback.diagnostic("import-vtpm-check", error))
             return .failed(error.localizedDescription)
         }
+        // A Linux installer stays in place. Only a disk copy or conversion can be cancelled.
+        let installing = inputs.expectsInstaller ?? (inputs.linux && VMLibrary.isInstallerISO(inputs.diskPath))
         do {
-            progress(HvfImportedDiskFormat.detect(path: inputs.diskPath).map { .converting($0, percent: 0) } ?? .copying)
+            if !installing {
+                progress(HvfImportedDiskFormat.detect(path: inputs.diskPath).map { .converting($0, percent: 0) } ?? .copying)
+            }
             let prepared = try FirstRunImport.prepare(inputs, slug: VMLibrary.registrationSlug(for: inputs.displayName),
                 libraryRoot: libraryRoot, snapshotHelper: snapshotHelper,
                 converting: { progress(.converting($0, percent: $1)) })
@@ -214,11 +221,17 @@ enum FirstRunImportWorker {
                 prepared.assignNewShare(in: libraryRoot)
                 return finishPublication(publish(prepared.config, libraryRoot), prepared: prepared)
             }
+        } catch let error as FirstRunImport.ValidationError {
+            return .failed(error.description)
         } catch is HvfHelperProcess.Cancelled {
             return .cancelled
         } catch is FirstRunImportDestination.NameInUse {
             return .failed(FirstRunImportDestination.NameInUse.sentence)
         } catch {
+            if installing {
+                return .failed(WindowsFileFailureFeedback.report("linux-install", error, sentence:
+                    "BridgeVM couldn’t create the Linux VM files. Check that you can save files on the drive and have enough free space, or choose another Location in Advanced settings."))
+            }
             return .failed(WindowsFileFailureFeedback.reportImport("import", error))
         }
     }

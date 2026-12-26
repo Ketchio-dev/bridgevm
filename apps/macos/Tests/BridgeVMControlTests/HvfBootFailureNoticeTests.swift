@@ -43,7 +43,7 @@ final class HvfBootFailureNoticeTests: XCTestCase {
             session.config.linuxGuest = true
             let failure = BvAgentEvent.unknown("BVBOOT no-bootable-disk")
             session.handle(failure)
-            XCTAssertNotNil(session.bootFailureNotice.text)
+            XCTAssertTrue(try XCTUnwrap(session.bootFailureNotice.text).contains("matching UEFI variables file"))
             session.handle(.unknown(HvfGuestResetRecord.processRecreation))
             XCTAssertNil(session.bootFailureNotice.text)
 

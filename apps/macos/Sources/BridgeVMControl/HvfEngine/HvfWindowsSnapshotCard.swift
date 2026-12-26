@@ -33,6 +33,7 @@ struct HvfWindowsSnapshotCard: View {
         if session.liveSnapshotAvailable {
             if config.virtioGpu3d { return HvfLiveSnapshot.failedText("3D graphics") }
             if !config.dataDisks.isEmpty { return HvfLiveSnapshot.failedText("data disks") }
+            if session.guestToolsDriveAttached { return HvfLiveSnapshot.failedText("Guest Tools drive") }
             return "Windows pauses while BridgeVM saves your open apps. To restore a snapshot, shut down Windows first."
         }
         return session.hasActiveRuntimeWork
