@@ -70,6 +70,15 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         XCTAssertTrue(reopened.name.utf8.elementsEqual(saved.name.utf8))
         XCTAssertTrue(reopened.displayName.utf8.elementsEqual(saved.displayName.utf8))
         XCTAssertNil(reopened.portForwards)
+
+        library.reload()
+        let refreshed = try XCTUnwrap(library.hvfRuntimeDetailSession(for: XCTUnwrap(library.vms.first)))
+        let retry = HvfVMSettingsDraft(session: refreshed)
+        retry.forwards = "8080:80"
+        XCTAssertTrue(retry.finish(), retry.forwardsMessage ?? "")
+        let updated = try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug)
+        XCTAssertTrue(updated.name.utf8.elementsEqual(saved.name.utf8))
+        XCTAssertEqual(updated.portForwards, "8080:80")
     }
 
     func testUntouchedSettingsTracksSpellingSavedByAnotherWindowBeforeEditing() async throws {
