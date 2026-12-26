@@ -7,6 +7,7 @@
 import argparse
 import asyncio
 import base64
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -433,6 +434,17 @@ async def native(options, command, vm=None, *settings):
         message = f"The {command} request wasn't confirmed and may still take effect. Check bridgevm_status before repeating it."
         return result(dict(ok=False, requested=None, error=message))
     data = {"ok": code == 0} | summary(command, report, options.vm)
+    if command == "snapshot-create" and code == 0 and report.get("complete") is True:
+        # The claimed filename is the list ID. A newer snapshot may already exist.
+        path = report.get("snapshotPath")
+        if isinstance(path, str) and path.startswith("/"):
+            name = path.rpartition("/")[2]
+            pattern = "%Y%m%d-%H%M%S.snapshot"
+            try:
+                if datetime.strptime(name, pattern).strftime(pattern) == name:
+                    data["snapshotId"] = name
+            except ValueError:
+                pass  # An unrecognized ID doesn't invalidate a confirmed copy.
     if code and "error" not in data:
         data["error"] = refusal(command, report.get("unavailableReason") or "", report, settings)
     return result(data)

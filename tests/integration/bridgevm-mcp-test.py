@@ -905,6 +905,23 @@ sys.exit(0 if report['complete'] else 1)
             await self.call(client, "pointer", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
 
+    async def test_snapshot_create_returns_only_the_confirmed_id_without_listing(self):
+        reply = self.recorded_app()
+        snapshot = "20261226-120002.snapshot"
+        folder = "/private/개발 VM/metadata/snapshots/"
+        async with self.client("--vm", self.vm, "--allow", "snapshot") as client:
+            for path in [folder + snapshot, None, folder + "private.snapshot", folder + "20260230-120002.snapshot"]:
+                report = dict(complete=True, command="create", libraryPath="/private", name="private label")
+                if path is not None:
+                    report["snapshotPath"] = path
+                reply.write_text(json.dumps(report))
+                data = await self.call(client, "snapshot_create")
+                expected = dict(ok=True, complete=True)
+                if path == folder + snapshot:
+                    expected["snapshotId"] = snapshot
+                self.assertEqual(data, expected)
+        self.assertEqual([args[1] for args in self.fixture.calls], ["snapshot-create"] * 4)
+
     async def test_unavailable_snapshots_are_not_empty_and_an_uncertain_create_is_not_replayed(self):
         reply = self.refusing_app()
         async with self.client("--vm", self.vm, "--allow", "snapshot") as client:
@@ -921,7 +938,7 @@ sys.exit(0 if report['complete'] else 1)
                 (dict(unavailableReason="The VM is suspended. Start it and copy important files outside the VM /private"), "Start it and copy important files outside the VM"),
                 (dict(unavailableReason="Shut down the VM and wait for other operations to finish before creating a snapshot."), "paused"),
                 (dict(cancelSignal=15, unavailableReason="Canceled; no partial snapshot was added."), "canceled"),
-                (dict(unavailableReason="/private/helper failed"), "about: snapshots"),
+                (dict(unavailableReason="/private/helper failed", snapshotPath="/private/20261226-120002.snapshot"), "about: snapshots"),
                 (None, "about: snapshots"),  # No reply at all.
             ]
             for fields, expected in cases:
@@ -931,6 +948,7 @@ sys.exit(0 if report['complete'] else 1)
                     self.assertIn(expected, result["error"])
                     self.assertNotIn("try again", result["error"])
                     self.assertNotIn("private", str(result))
+                    self.assertNotIn("snapshotId", result)
             self.assertEqual([args[1] for args in self.fixture.calls], ["snapshot-list"] + ["snapshot-create"] * len(cases))
 
     async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
