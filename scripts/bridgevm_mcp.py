@@ -136,7 +136,9 @@ TOOLS = {
                 {"frameId": FRAME, "action": {"type": "string", "enum": [
                     "click", "doubleclick", "rightclick", "middleclick", "move", "drag", "scroll"]}, "x": COORDINATE, "y": COORDINATE},
                 {"toX": COORDINATE, "toY": COORDINATE, "ticks": {"type": "integer", "minimum": -128, "maximum": 127}}),
-    "text": (("input",), "Type text into the focused field of the window in front, even a single 7. Not for shortcuts.", {"text": text(65536, minLength=1)}, {}),
+    "text": (("input",), "Type text into the focused field of the window in front, even a single 7. Not for shortcuts. "
+             "In Windows, line breaks may press Enter and submit a form. Check what the app accepted.",
+             {"text": text(65536, minLength=1)}, {}),
     "key": (("input",), "Tap one key or shortcut in the window in front: enter, tab, left, f5, ctrl+shift+left, win+r.",
             {"key": text(32, pattern=r"^[a-z0-9]+(\+[a-z0-9]+)*$")}, {}),
     "resize": (("input",), "Change the VM's display size now, in pixels.", {"width": SIZE, "height": SIZE}, {}),

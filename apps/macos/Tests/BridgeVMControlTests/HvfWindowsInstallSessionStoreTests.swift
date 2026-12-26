@@ -5,6 +5,62 @@ import XCTest
 final class HvfWindowsInstallSessionStoreTests: XCTestCase {
     private typealias Fixture = HvfWindowsInstallStoreFixture
 
+    func testDisconnectedPendingBundleAsksForTheDriveBeforeReplacingTheISO() async throws {
+        let f = Fixture()
+        defer { f.clean() }
+        let drive = f.root.appendingPathComponent("external"), away = f.root.appendingPathComponent("offline")
+        var vm = f.config()
+        vm.bundlePath = drive.appendingPathComponent("Windows.vmbridge").path
+        let files = HvfWindowsInstallFiles(bundlePath: vm.bundlePath)
+        let request = HvfWindowsInstallRequest(isoPath: files.iso.path, diskGiB: 64)
+        XCTAssertTrue(request.save(bundlePath: vm.bundlePath))
+        try FileManager.default.createDirectory(at: files.iso.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: files.iso)
+        XCTAssertTrue(VMLibrary.save(vm, rootURL: f.root))
+        let library = LibraryModel(rootURL: f.root, migrateLegacy: false, installSessionFactory: {
+            HvfWindowsInstallSession(plan: $0, schedule: { _ in XCTFail("No installation should run") })
+        })
+        library.selectedID = vm.slug
+        XCTAssertTrue(library.canShowWindowsInstall(for: vm))
+        let session = library.windowsInstallSession(for: vm)
+        try FileManager.default.moveItem(at: drive, to: away)
+        let start = try XCTUnwrap(session.start())
+        await start.value
+        guard case .failed(let message) = session.stage else { return XCTFail("Expected missing storage") }
+        XCTAssertTrue(message.contains("Reconnect"), message)
+        XCTAssertTrue(message.contains(vm.bundlePath))
+        XCTAssertNil(session.replacement)
+        library.reload()
+        XCTAssertFalse(library.canShowWindowsInstall(for: vm))
+        session.stage = .failed("The driver files for this VM can’t be used.")
+        let failed = try XCTUnwrap(library.requestOwnedInstall(vmID: vm.slug, .install).observation)
+        XCTAssertEqual(failed.phase, .failed)
+        XCTAssertTrue(failed.failure?.contains("Reconnect") == true)
+        let latest = try XCTUnwrap(library.requestOwnedInstall(vmID: vm.slug, .installStatus).observation)
+        XCTAssertEqual(latest.failure, failed.failure)
+        XCTAssertEqual(latest.operationID, failed.operationID)
+        var body = ""
+        dump(LibraryDetailView(library: library).body, to: &body)
+        XCTAssertTrue(body.contains("Check Again"))
+        XCTAssertTrue(body.contains("Reconnect"))
+        XCTAssertTrue(body.contains(vm.name))
+        XCTAssertTrue(body.contains(vm.bundlePath))
+        try FileManager.default.moveItem(at: away, to: drive)
+        library.reload()
+        XCTAssertTrue(library.canShowWindowsInstall(for: vm))
+        let restored = library.windowsInstallSession(for: vm)
+        XCTAssertEqual(restored.plan.request, request)
+        XCTAssertEqual(restored.stage, .idle)
+        try FileManager.default.moveItem(at: drive, to: away)
+        let retry = try XCTUnwrap(restored.start())
+        await retry.value
+        try FileManager.default.moveItem(at: away, to: drive)
+        library.reload()
+        XCTAssertEqual(library.windowsInstallSession(for: vm).stage, .idle, "Check Again after GUI validation failed")
+        try FileManager.default.removeItem(at: files.iso)
+        XCTAssertEqual(session.plan.validationError(), session.plan.missingISOMessage, "Only the ISO is missing now")
+    }
+
     func testRecreatedViewsKeepSessionAcrossSelectionAndReload() async throws {
         let fixture = Fixture()
         defer { fixture.clean() }

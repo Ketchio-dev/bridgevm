@@ -4,10 +4,11 @@ All notable changes to BridgeVM are documented in this file.
 
 ## Unreleased
 
-Changes since **v0.1.2**, the current download. These are preview features in
-source builds, not a published release. Before updating, shut down your VMs,
-quit BridgeVM and back up important files. Let Guest Tools update when you
-next sign in to Windows.
+Changes since **v0.1.2**, the current download. These previews are in source
+builds only. Before updating, back up important files, shut down your VMs and
+quit BridgeVM. When Windows starts, BridgeVM tries to update existing Guest
+Tools. It tells you if the scheduled task is missing or the agent lacks
+administrator rights.
 
 ### What's new
 
@@ -33,16 +34,15 @@ next sign in to Windows.
 - **Move files between desktops.** Drop a file on a Windows app or folder,
   or drag it out to Finder. Turn on **Open Windows files on Mac** to open
   shared files in place and other files as copies in Downloads.
-- **Manage storage.** Insert an ISO while Windows runs, add up to eight
-  data disks or run on a temporary disk copy with **Discard changes at
-  shutdown**. That setting discards even saved files and system updates, but
-  not changes to shared folders, data disks or the TPM.
+- **Manage storage.** Insert an ISO while Windows runs or add up to eight
+  data disks. With **Discard changes at shutdown**, copy important files
+  outside the VM first. Later snapshots can’t recover discarded system-disk
+  changes. Shared folders, data disks and the TPM keep their changes.
 - **Automate a test VM.** The [CLI](docs/cli.md) and [MCP server](docs/agent-control.md)
   can control Windows apps by name, copy files and work with Linux VMs.
   Commands, tool names and permissions have changed. Use the matching scripts
-  and update your client configuration. A normal `stop` leaves a VM running
-  if shutdown takes too long. Check `status` before another `stop`: it can
-  request shutdown again.
+  and update your client configuration. If `stop` times out, check `status`
+  before trying again. A second shutdown request can bypass Linux desktop prompts.
 
 ### What's fixed
 
@@ -51,15 +51,16 @@ next sign in to Windows.
   dropped text when Windows is busy and split Korean letters in pasted text.
 - Windows setup no longer stalls preparing the installer disk on macOS 27.
   A successful installation removes the temporary disk and ISO copy.
-- If Windows setup is still pending and the ISO is missing, put a copy of the
-  original at `disks/installer.iso` in the VM bundle and choose **Try Again**.
+- Windows setup missing its ISO? Restore a copy of the original where BridgeVM
+  asks and choose **Try Again**. For missing setup drivers, choose **New VM…**
+  on the setup screen to reuse the ISO.
 - When you drop files into Windows, BridgeVM now names the first item your Mac
   couldn’t read. If Windows restarts before confirming a copy, check for the
   files in Windows before trying again.
 - For a missing data disk, **Remove… → Forget Missing Disk** removes the entry
   from Settings without deleting any files.
 - When a shared file changes on both sides while Windows is off, BridgeVM
-  keeps a Windows copy beside the Mac file instead of losing it. Renaming
+  keeps both versions and shows the Windows copy’s name. Renaming
   or recreating the folder in Windows no longer deletes unrelated Mac files.
   Windows deletions normally go to the Mac Trash. Drives without a Trash and
   some temporary files are exceptions.

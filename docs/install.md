@@ -63,17 +63,16 @@ the DMG, open it, and drag BridgeVM into Applications:
 shasum -a 256 BridgeVM-*.dmg   # compare against SHA256SUMS on the release
 ```
 
-Because a browser download is quarantined and the app is not notarized, the
-**first** launch is blocked with "Apple could not verify...". This is expected.
-On macOS Sequoia and later the only supported unblock is:
+Open the installed copy of BridgeVM, not the one on the DMG. If macOS blocks
+first launch with “Apple could not verify…”, follow these steps:
 
-1. Attempt to open the app once (double-click, let it be blocked, dismiss).
+1. Dismiss the alert.
 2. System Settings → Privacy & Security → scroll to the Security section.
 3. Next to the message about BridgeVM, click **Open Anyway** and confirm.
 
-You need to do this once for each version you download: every new DMG is
-blocked again on its first launch. Right-click → Open no longer bypasses the
-block on current macOS, so the Settings route is the real one.
+macOS may ask again after an update. If the terminal installer reported
+**Installed** but couldn’t open BridgeVM, the app is already in place. Use the
+printed `open` command to try again instead of reinstalling.
 
 ## What you need after installing
 
@@ -131,7 +130,12 @@ Installation** or **Try Again**. After a full-drive error, free about 20 GB on
 the VM drive and the Mac's own disk first. Copying an ISO from another drive
 also needs its size plus 1 GiB free on the VM drive.
 
-If the ISO is missing, put a **copy of the original ISO** at `disks/installer.iso`
+If the entire VM folder is missing, reconnect its drive or put the folder back
+at the location shown, then choose **Check Again**. If BridgeVM says the setup
+drivers are missing or unusable, choose **New VM…** on that VM’s setup screen
+to reuse the ISO. Keep the old VM until the new one has copied the ISO.
+
+If only the ISO is missing, put a **copy of the original ISO** at `disks/installer.iso`
 in the VM bundle, then choose **Try Again**. BridgeVM deletes that copy after
 installation. For new VMs with a named edition, setup checks that the edition
 is still at the same position on the ISO. Older VMs may have saved only the
@@ -343,8 +347,11 @@ created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
 down Windows and change it in the VM's **Settings** under **Sharing**. A file you
 delete from it in Windows moves to the Mac's Trash; on a drive without a Trash,
-such as some network drives, it is deleted. Files you
-drop on the VM window are copied into Windows: on a folder window they move into
+such as some network drives, it is deleted. If both sides changed the same file
+while disconnected, look for the Windows copy named in BridgeVM’s notice. It
+may not have reached the Mac yet.
+
+Files you drop on the VM window are copied into Windows: on a folder window they move into
 that folder, apps that accept drops can open them, and anywhere else they stay
 on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the
 items to a window, BridgeVM tells you. Drag the copies from the Windows desktop
@@ -527,8 +534,9 @@ first.
   [3D host stack build script](../scripts/build-3d-host-stack.sh) checks its
   inputs before fetching and building its pinned renderer.
 - The [TPM bundler](../apps/macos/scripts/bundle-libtpms.sh) requires **libtpms
-  0.10.2** from Homebrew at `/opt/homebrew`; check it with
-  `brew list --versions libtpms`. Installing the latest Homebrew package does not
+  0.10.2** from Homebrew at `/opt/homebrew`. Run
+  `realpath /opt/homebrew/opt/libtpms/lib/libtpms.0.dylib` and check that the
+  path includes `/Cellar/libtpms/0.10.2/`. Installing the latest package does not
   guarantee this version; if it is unavailable, packaging is blocked. The release
   workflow records the pinned Homebrew recipe used on disposable hosted runners;
   do not copy its runner-only Homebrew checkout replacement onto your development
@@ -548,6 +556,10 @@ scripts/verify-venus-native-artifacts.sh
 apps/macos/scripts/package-hvf-control-app.sh --output target/BridgeVM.app
 open target/BridgeVM.app
 ```
+
+By default a local build reports version `0.1.0` (build `1`), not the source
+revision. For a problem report, include the commit or archive tag you built.
+`install.sh` installs a published release, not the code in your checkout.
 
 The builder keeps its sources and build trees below `BRIDGEVM_3D_DIR` and
 installs into `BRIDGEVM_VENUS_PREFIX`, which the Rust linker reads. The

@@ -676,7 +676,11 @@ extension LibraryModel {
         if let current, current.isRunning { return .init(disposition: .existing, observation: .init(current)) }
         guard libraryWorkRefusal(slug: vmID, owns: { _, config in config == saved }) == nil else { throw NativeInstallRefusal.busy }
         guard canShowWindowsInstall(for: saved) else {
-            return .init(disposition: .accepted, observation: .init(notStarted: Self.unreadableInstallRequest))
+            let failure = HvfWindowsInstallPlan.missingBundleMessage(saved.bundlePath) ?? Self.unreadableInstallRequest
+            // Retain this failed attempt for install-status instead of reporting a previous failure.
+            let session = windowsInstallSession(for: saved)
+            session.stage = .failed(failure)
+            return .init(disposition: .accepted, observation: .init(session))
         }
         let session = windowsInstallSession(for: saved)
         guard session.start() != nil else {

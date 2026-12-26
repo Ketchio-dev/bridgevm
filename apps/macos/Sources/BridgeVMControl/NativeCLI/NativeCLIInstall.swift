@@ -63,7 +63,7 @@ extension NativeInstallObservation {
         case .done:
             return "Next: run `bridgevm app readiness \(vmID)`, and start the VM only if it’s ready."
         case .failed where failure.map(HvfWindowsInstallSession.retryIsUseless) == true:
-            return "Trying again won’t help. Delete this VM in BridgeVM and create a new one."
+            return "In BridgeVM, select this VM and choose New VM… to reuse its ISO with new drivers."
         case .failed, .cancelled:
             return "To try again, run `bridgevm app install \(vmID)`."
         case .validating, .preparingSource, .installing, .finalizing,

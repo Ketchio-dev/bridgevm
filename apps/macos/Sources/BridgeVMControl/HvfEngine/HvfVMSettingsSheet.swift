@@ -31,15 +31,17 @@ struct HvfVMSettingsSheet: View {
             (.sharing, "5"), (.network, "6"), (.keyboard, "7"), (.snapshots, "8")
         ]
 
-        private var terms: String {
+        private func terms(linux: Bool) -> String {
             switch self {
             case .general: "VM name rename start this VM when BridgeVM opens startup"
             case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio sound recording"
-            case .display: "startup resolution automatic install display driver GPU second monitor"
-            case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
+            case .display: linux ? "use 3D graphics experimental GPU Vulkan OpenGL" : "startup resolution automatic install display driver GPU second monitor"
+            case .sharing: linux ? "share a shared Mac folder clipboard copy paste read-only mount systemd virtiofs \(HvfLinuxGuest.sharedFolderPath)"
+                : "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet"
             case .keyboard: "Command key Windows Mac shortcuts"
-            case .disk: "installer ISO virtual disk size expand new data disks add remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
+            case .disk: "installer ISO new virtual disk size expand remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
+                + (linux ? "" : " data disks add")
             case .snapshots: "create snapshot name rename restore revert delete"
             case .allVMs: "keep Mac awake while a VM is running or installing Windows sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             }
@@ -48,10 +50,10 @@ struct HvfVMSettingsSheet: View {
         /// A Linux VM's display has only the 3D choice.
         func isShown(linux: Bool, offers3D: Bool) -> Bool { !linux || self != .display || offers3D }
 
-        static func matches(_ query: String, displayTerms: String = "") -> [Self] {
+        static func matches(_ query: String, displayTerms: String = "", linux: Bool = false) -> [Self] {
             let words = query.split(whereSeparator: \.isWhitespace)
             return allCases.filter { target in
-                let text = target.title + " " + target.terms + (target == .display ? " " + displayTerms : "")
+                let text = target.title + " " + target.terms(linux: linux) + (target == .display && !linux ? " " + displayTerms : "")
                 return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
             }
         }
@@ -107,7 +109,7 @@ struct HvfVMSettingsSheet: View {
             display += " use Mac pointer for Windows mouse cursor"
         }
         if HvfGraphics3DSetting.isShown(session) { display += " use 3D graphics experimental remove" }
-        return Destination.matches(query, displayTerms: display).filter(isShown)
+        return Destination.matches(query, displayTerms: display, linux: session.isLinuxGuest).filter(isShown)
     }
 
     private func isShown(_ target: Destination) -> Bool {

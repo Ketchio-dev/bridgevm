@@ -703,8 +703,10 @@ def put_file(guest, options):
     fields = dict(word.partition("=")[::2] for word in words)
     # An app older than this script doesn't say which name Windows used when the first was taken.
     final = base64.b64decode(fields["name"]).decode() if "name" in fields else None
-    where = f"as {final!r}" if final else "(update BridgeVM to see its final name)"
-    return report(options, 0, output=f"Copied to the Windows desktop {where}.",
+    message = (f"Copied to the Windows desktop as {final!r}." if final else
+               "Copied to the Windows desktop. The final name wasn’t reported. "
+               "Check the desktop for a renamed copy; don’t send it again.")
+    return report(options, 0, output=message,
                   file=dict(folder="Desktop", name=final, bytes=int(fields["bytes"])))
 
 
@@ -1112,7 +1114,7 @@ def send_text(guest, options):
             return report(options, 1, error=stopped("Invalid text receipt"), confirmedCodepoints=sent)
         sent += len(chunk)
     return report(options, 0, output=f"BVCLI_TEXT accepted_codepoints={sent} (guest input/window dispatch receipts)",
-                  confirmedCodepoints=sent)
+                  confirmedCodepoints=sent, note="Windows confirmed input, not what the app accepted. Check the result.")
 
 
 def vm_id(value):
@@ -1168,7 +1170,8 @@ def parser():
     guest_command("focus-window", "Bring a window to the front").add_argument("target", **window)
     guest_command("apps", "List the Start menu apps in Windows")
     guest_command("launch-app", "Open a Start menu app in Windows").add_argument("app", help="Its name, or its ID from apps")
-    text = guest_command("text", "Type literal text, even a single 7, into the focused field")
+    text = guest_command("text", "Type text, even a single 7, into the focused field. In Windows, line breaks may press Enter "
+                         "and submit a form. A receipt confirms input, not what the app accepted.")
     for command, meaning in ((field, 'New text ("" clears the field)'), (text, "The text")):
         source = command.add_mutually_exclusive_group(required=True)
         source.add_argument("value", nargs="?", help=meaning)

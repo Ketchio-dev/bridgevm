@@ -56,7 +56,14 @@ final class HvfWindowsInstallSessionStore {
             $0.engineKind == .hvfEngine && $0.installPending == true
         }.map(\.slug))
         entries = entries.filter { slug, entry in
-            entry.session.isRunning || pendingSlugs.contains(slug)
+            if entry.session.isRunning { return true }
+            guard pendingSlugs.contains(slug) else { return false }
+            // Check Again: an installation refused before validation can start fresh once its files return.
+            if case .failed(let message) = entry.session.stage,
+               message.hasPrefix(HvfWindowsInstallPlan.missingBundle) || message == LibraryModel.unreadableInstallRequest {
+                return HvfWindowsInstallRequest.load(bundlePath: entry.sourceConfig.bundlePath) == nil
+            }
+            return true
         }
     }
 }

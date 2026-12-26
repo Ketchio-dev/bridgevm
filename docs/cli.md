@@ -15,13 +15,14 @@ Use `bridgevm app --help`, `vmctl --help` or `vmctl COMMAND --help`. For an AI c
 
 ## Installing the command
 
-Open the app you built. In the same terminal, put its CLI on your PATH for
-this session. `vmctl.py` needs Python 3.9 or later.
+Open the app you built. In the terminal, use its CLI by full path so a missing
+build won’t run a different installed version. `vmctl.py` needs Python 3.9 or later.
 
 ```sh
-export PATH="$PWD/target/BridgeVM.app/Contents/Resources/target/release:$PATH"
+cli="$PWD/target/BridgeVM.app/Contents/Resources/target/release/bridgevm"
+bridgevm() { "$cli" "$@"; }
+vmctl() { python3 scripts/vmctl.py --bridgevm "$cli" "$@"; }
 bridgevm app --help
-vmctl() { python3 scripts/vmctl.py --bridgevm "$(command -v bridgevm)" "$@"; }
 ```
 
 If you installed that build in `/Applications`, use that path instead of
@@ -114,7 +115,10 @@ before sending a scroll. They can still change before Windows handles it.
 A screenshot is the last picture the VM published, without the mouse pointer.
 `--window` crops the screen, so anything on top of the window is in it too.
 
-`text` types characters into the focused field, even a single `7`. `key` is for `enter`, `ctrl+c`
+`text` types characters into the focused field, even a single `7`. Line breaks can
+press Enter and submit a form. In Windows, `confirmedCodepoints` counts input
+acknowledged by the guest, not characters read back from the app. Check the field
+before typing again. `key` is for `enter`, `ctrl+c`
 or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance, and
 `key VM down:w` holds a key until `key VM up:w`; not every game accepts it.
 
@@ -124,7 +128,8 @@ or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance
 Windows it is PowerShell, up to about 2,990 characters, as the user Guest Tools runs as. Copy a longer
 one with `put-file` and run it from there. A timeout doesn't stop the script.
 
-In Windows, `put-file` copies one file to the desktop and says which name it got; it never replaces a file.
+In Windows, `put-file` copies one file to the desktop without replacing existing files.
+If a successful copy doesn’t report its final name, look for a renamed copy there rather than sending it again.
 `get-file` needs the full path in the VM and a new name on the Mac.
 
 **Don't send passwords or keys.** Scripts, output, window titles and control values can
@@ -197,9 +202,9 @@ continues the saved session.
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
   memory couldn't be copied, the disk is restored and the VM starts as after a power loss.
 - Export copies the **current** disk and boot settings, not an older snapshot. It writes
-  `disk.raw`, `vars.fd` and `manifest.json` to a new folder outside the VM. Reusing a folder
-  that BridgeVM recognizes as a previous export can replace that export. On an exFAT drive
-  use a new folder each time.
+  `disk.raw`, `vars.fd` and `manifest.json` to a folder outside the VM. Reusing a BridgeVM
+  export folder can replace **another VM’s backup**. Choose a new folder to keep both.
+  On an exFAT drive use a new folder each time.
 - A VM on an exFAT drive can restore only once. Move it to an APFS drive to restore again.
 - Ctrl-C leaves the VM and the export as they were, or complete.
 

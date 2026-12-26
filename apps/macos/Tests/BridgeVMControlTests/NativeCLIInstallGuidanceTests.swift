@@ -12,6 +12,15 @@ final class NativeCLIInstallGuidanceTests: XCTestCase {
         XCTAssertFalse(active.text.contains("Request: completed"))
     }
 
+    func testBadDriversKeepTheBundledISOAvailableForNewVM() throws {
+        let failure = try XCTUnwrap(HvfWindowsInstallSession.unusableDrivers(["BLOCKER[guest-payload-manifest]: missing"]))
+        let text = result(.failed, failure: failure).text
+        XCTAssertTrue(text.contains("New VM…"), text)
+        XCTAssertTrue(text.contains("reuse"), text)
+        XCTAssertFalse(text.contains("Delete this VM"), text)
+        XCTAssertFalse(text.contains("To try again"), text)
+    }
+
     func testRestoringTheArmISOAllowsRetryWithoutDeletingTheVM() {
         let text = result(.failed, failure: HvfWindowsInstallSession.notArm64ISO).text
         XCTAssertTrue(text.contains("bridgevm app install 개발-vm"), text)
