@@ -157,6 +157,42 @@ final class HvfDiskGrowTests: XCTestCase {
         XCTAssertEqual(session.diskGrowNotice, HvfDiskGrow.Outcome.extended(bytes: 72 * gib).notice)
     }
 
+    func testTemporaryCDoesNotSpendOrResetThePermanentDisksRetries() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var saved = f.config()
+        saved.rollbackEnabled = true
+        f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let flag = try XCTUnwrap(HvfDiskGrow.grownFlag(config: session.config))
+        try Data("2\n".utf8).write(to: flag)
+        for result in ["failed detail=busy", "blocked", "already", "extended size=77309411328"] {
+            let check = try XCTUnwrap(session.extendGrownDisk(runner: { _, _ in ("BVDISK result=\(result)", 0) }))
+            await check.value
+            XCTAssertEqual(try String(contentsOf: flag, encoding: .utf8), "2\n")
+            XCTAssertTrue(session.diskGrowNotice?.contains("temporary") == true)
+        }
+        XCTAssertTrue(session.applyRollbackToggle(false) == (false, nil))
+        XCTAssertTrue(session.diskGrowNotice?.contains("discarded at shutdown") == true)
+        await session.extendGrownDisk(runner: { _, _ in ("BVDISK result=extended size=77309411328", 0) })?.value
+        XCTAssertEqual(HvfDiskGrow.failedAttempts(flag), 0)
+        XCTAssertEqual(session.diskGrowNotice, HvfDiskGrow.Outcome.extended(bytes: 72 * gib).notice)
+    }
+
+    func testReopenedCappedExtensionStillExplainsManualRecovery() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let flag = URL(fileURLWithPath: saved.bundlePath).appendingPathComponent(HvfDiskGrow.grownName)
+        try Data("3\n".utf8).write(to: flag)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertNil(session.extendGrownDisk(runner: { _, _ in XCTFail("no fourth attempt"); return ("", 1) }))
+        XCTAssertTrue(session.diskGrowNotice?.contains("Disk Management") == true)
+        XCTAssertEqual(HvfDiskGrow.failedAttempts(flag), 3)
+    }
+
     /// Failed reports are retried at the next starts; the third in a row stops the check with the
     /// Disk Management notice until the next grow.
     func testAFailedExtendIsRetriedAtTheNextStartsUpToThreeTimes() async throws {
