@@ -35,7 +35,7 @@ extension HvfVMSettingsSheet {
     var microphoneToggle: HvfSettingToggle {
         let permission = HvfSystemMicrophonePermission()
         return HvfSettingToggle(title: "Use microphone", id: "microphone", isOn: session.config.microphoneEnabled,
-            caption: session.microphoneNotice(permission) ?? "Windows records from your Mac’s default input device.",
+            caption: session.microphoneNotice(permission) ?? "When enabled, Windows can record from your Mac’s default microphone. Change playback volume in Windows.",
             enabled: session.canChange(.saved)) { [session] in
             // The caption says it if the user refuses macOS's question.
             session.applyMicrophoneToggle($0, permission: permission) { _ in }.message
@@ -101,7 +101,7 @@ extension HvfVMSettingsSheet {
 
     var printToggle: HvfSettingToggle {
         HvfSettingToggle(title: "Print to Mac", id: "print-to-mac", isOn: session.printToMacWanted,
-            caption: "Windows gets a printer named Mac (BridgeVM). Printing to it opens the Mac print dialog.",
+            caption: "When enabled, printing to Mac (BridgeVM) in Windows opens the Mac print dialog.",
             enabled: session.canChange(.live)) { session.applyPrintToggle($0).message }
     }
 

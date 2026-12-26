@@ -60,6 +60,19 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertFalse(session.suspendAvailable, "a snapshot of the running VM is being made")
     }
 
+    func testSuspendedVMOffersResumeInsteadOfAColdStartOrSnapshot() throws {
+        let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
+        library.selectedID = saved.slug
+        XCTAssertEqual(library.selectedPaletteCommands(dismiss: {}).first?.title, "Resume \(saved.name)")
+        let card = HvfWindowsSnapshotCard(config: session.config, session: session)
+        XCTAssertEqual(card.statusText, HvfSuspend.resumeFirst)
+        try FileManager.default.removeItem(at: state)
+        let reservation = try XCTUnwrap(session.reserveRuntimeMutation(kind: .snapshot))
+        XCTAssertNotNil(session.startupDisplaySpinnerText, "the display was black during restore")
+        session.finishRuntimeMutation(reservation)
+        XCTAssertNil(session.startupDisplaySpinnerText)
+    }
+
     func testAStoppedVMWaitsForItsSnapshotBeforeItsFilesMove() throws {
         let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
         try FileManager.default.removeItem(at: state)

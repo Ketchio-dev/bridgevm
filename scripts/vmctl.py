@@ -373,7 +373,7 @@ def launch_app(guest, options):
         near = found or [a for a in apps if any(word in a["name"].casefold() for word in wanted.split())]
         return report(options, 1, apps=near or apps, error="No single Start menu app has that name. Choose one from apps.")
     # The relay keeps the UUID in the receipt but strips it on the wire. Never retry untagged.
-    code, output = guest.run(f"STARTAPP {b64(found[0]["id"])} {uuid.uuid4()}", action=True)
+    code, output = guest.run(f"STARTAPP {b64(found[0]['id'])} {uuid.uuid4()}", action=True)
     if code == 0 and output.strip() == "BVSTARTAPP ok":
         return report(options, 0, output="Windows app launch requested.", requested=True)
     if code == 255:

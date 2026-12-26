@@ -25,8 +25,9 @@ struct HvfWindowsSnapshotCard: View {
 
     var statusText: String {
         if let status = model.status { return status }
+        if session.isSuspended { return HvfSuspend.resumeFirst }
         if session.liveSnapshotAvailable {
-            return "A snapshot of the running Windows also saves what is open. Windows stops for a few seconds. To restore one, shut Windows down."
+            return "Windows pauses while BridgeVM saves your open apps. To restore a snapshot, shut down Windows first."
         }
         return session.hasActiveRuntimeWork
             ? "To create or restore a snapshot, shut down Windows and wait for other VM operations to finish."
@@ -36,6 +37,7 @@ struct HvfWindowsSnapshotCard: View {
     var body: some View {
         let listRequest = ListRequest(bundle: HvfDiskGrow.bundle(config: config), refreshID: model.listRevision)
         let entries = listedEntries ?? []
+        let suspended = session.isSuspended
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 // In the grouped settings form a titled field turns into a row label with a borderless
@@ -56,7 +58,7 @@ struct HvfWindowsSnapshotCard: View {
                 // The status line below says what is under way.
                 if model.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
             }
-            .disabled((session.hasActiveRuntimeWork && !session.liveSnapshotAvailable) || model.busy)
+            .disabled(suspended || (session.hasActiveRuntimeWork && !session.liveSnapshotAvailable) || model.busy)
             HvfGuestText(statusText)
                 .font(.caption)
                 .foregroundColor(model.failed ? .red : .secondary)
@@ -91,7 +93,7 @@ struct HvfWindowsSnapshotCard: View {
                     Button("Restore…") { request(.restore, entry) }
                         .accessibilityLabel("Restore \(label)")
                         .accessibilityIdentifier(identifier("restore", entry, entries))
-                        .disabled(session.hasActiveRuntimeWork)
+                        .disabled(suspended || session.hasActiveRuntimeWork)
                     // Deleting frees space while Windows runs (HvfWindowsSnapshotExecution.deleteSnapshot).
                     Button("Delete…", role: .destructive) { request(.delete, entry) }
                         .accessibilityLabel("Delete \(label)")
