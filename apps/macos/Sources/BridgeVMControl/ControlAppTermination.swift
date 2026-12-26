@@ -52,7 +52,7 @@ final class ControlAppTermination {
         var confirmQuit: @MainActor (QuitPrompt) -> Bool
         /// Asked each time Windows has not turned off by the deadline, naming the VMs still running.
         /// `afterForce` offers quitting anyway.
-        var decideAtDeadline: @MainActor (_ afterForce: Bool, _ names: [String],
+        var decideAtDeadline: @MainActor (_ afterForce: Bool, _ running: [ControlAppTerminationSession],
                                           _ stillRunning: @escaping @MainActor () -> Bool) -> DeadlineChoice
         var confirmAfterPreparation: @MainActor () -> Bool = { false }
         var revealLibrary: @MainActor () -> Void = {}
@@ -152,7 +152,7 @@ final class ControlAppTermination {
         // Publication cannot be interrupted; pre-commit cancellation keeps the normal quit choices.
         guard !running.contains(where: \.requiresTerminationWait), now() >= deadlineAt else { return }
         deciding = true
-        let choice = presenter.decideAtDeadline(forced, running.compactMap(\.terminationName)) { [weak self] in
+        let choice = presenter.decideAtDeadline(forced, running) { [weak self] in
             guard let self else { return false }
             self.blocking().forEach { $0.pollTerminationWait() }
             return !self.blocking().isEmpty
@@ -230,8 +230,8 @@ extension LibraryModel {
 extension ControlAppTermination.Presenter {
     static let alerts = Self(
         confirmQuit: { quitAlert($0).runModal() == .alertFirstButtonReturn },
-        decideAtDeadline: { afterForce, names, stillRunning in
-            let alert = shutdownDelayAlert(afterForce: afterForce, names: names)
+        decideAtDeadline: { afterForce, running, stillRunning in
+            let alert = shutdownDelayAlert(afterForce: afterForce, running: running)
             // Every run may still stop while the question is open: then the quit goes on by itself.
             let watcher = Timer(timeInterval: 0.25, repeats: true) { _ in
                 MainActor.assumeIsolated { if !stillRunning() { NSApp.abortModal() } }
@@ -259,6 +259,8 @@ extension ControlAppTermination.Presenter {
             }
         })
 
+    private static let discardWarning = "VMs with “Discard changes at shutdown” enabled will lose all changes to their system disks, including saved files."
+
     /// The question before any stop.
     static func quitAlert(_ prompt: ControlAppTermination.QuitPrompt) -> NSAlert {
         let running = prompt.running, installs = prompt.installs
@@ -275,7 +277,7 @@ extension ControlAppTermination.Presenter {
             if !prompt.discardsChanges { alert.informativeText += " Apps in the VM may ask you to save your work first." }
         }
         if prompt.discardsChanges {
-            alert.informativeText += "\n\nVMs with “Discard changes at shutdown” enabled will lose all changes to their system disks, including saved files. Copy files you need outside those VMs before quitting."
+            alert.informativeText += "\n\n\(discardWarning) Copy files you need outside those VMs before quitting."
         }
         alert.addButton(withTitle: installs > 0 ? "Quit BridgeVM" : "Shut Down and Quit")
         alert.addButton(withTitle: installs > 0 ? "Keep Using BridgeVM" : "Cancel").keyEquivalent = "\u{1b}"
@@ -283,7 +285,8 @@ extension ControlAppTermination.Presenter {
     }
 
     /// With two VMs running, the alert says which one is still shutting down.
-    static func shutdownDelayAlert(afterForce: Bool, names: [String] = []) -> NSAlert {
+    @MainActor static func shutdownDelayAlert(afterForce: Bool, running: [ControlAppTerminationSession] = []) -> NSAlert {
+        let names = running.compactMap(\.terminationName)
         let alert = NSAlert()
         alert.alertStyle = .warning
         let quoted = names.map { "“\($0)”" }
@@ -293,6 +296,9 @@ extension ControlAppTermination.Presenter {
         alert.informativeText = afterForce
             ? "Quitting now stops the VM immediately. Unsaved work may be lost."
             : "An app may be waiting for you to save. Choose Cancel Quit to go back to the VM. Force Stop and Quit may lose unsaved work."
+        if running.contains(where: \.discardsChangesAtShutdown) {
+            alert.informativeText += "\n\n" + discardWarning
+        }
         alert.addButton(withTitle: "Keep Waiting")
         alert.addButton(withTitle: afterForce ? "Quit Anyway" : "Force Stop and Quit").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel Quit").keyEquivalent = "\u{1b}"
