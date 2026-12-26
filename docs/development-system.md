@@ -1,12 +1,10 @@
 # BridgeVM development system
 
 Document status: **Current**
-Adopted: **2026-07-22**
 
-BridgeVM development is organized around explicit product gates and evidence,
-not percentages or an ever-growing chronological checklist. This process keeps
-fast experimental work possible while preventing a successful unit test from
-being mistaken for a production claim.
+Start with [CONTRIBUTING.md](../CONTRIBUTING.md) for setup and focused checks.
+[AGENTS.md](../AGENTS.md) defines the working rules. This guide explains what
+results mean, including the evidence labels in older investigations.
 
 ## 1. Source-of-truth order
 
@@ -30,64 +28,29 @@ History is preserved. Superseding a document means adding a pointer to the new
 source of truth in the document itself; it does not mean deleting useful
 observations.
 
-## 1a. Working rules and the deterministic check
+## 2. Making a change
 
-[`AGENTS.md`](../AGENTS.md) holds the binding working rules: what needs the operator, keeping
-it simple, measuring performance, honest product claims, data and secret
-handling, and pull-request and CI discipline, including where deterministic
-checks and live VM runs execute
-([§6](../AGENTS.md#6-pull-requests-and-ci)).
+Reproduce the problem, make the smallest useful change and test the user-visible
+outcome. Record what changed, why, how you tested it and any limitations in the
+commit and [pull request](../.github/PULL_REQUEST_TEMPLATE.md). No separate work
+packet or per-change history document is needed.
 
-One command is the gate for all of it:
+Run the [focused checks](../CONTRIBUTING.md#checks) before pushing. For build or
+CI changes, also run `scripts/check-project.sh --repo`. Leave the app-launch and
+disk-image contracts to hosted macOS CI. Release candidates need the complete
+`scripts/check-project.sh` and the [release workflow](../.github/workflows/release.yml)
+requires a fresh tested commit.
 
-```sh
-scripts/check-project.sh          # full deterministic check
-scripts/check-project.sh --fast   # truth/format subset (24 steps), also the .harness.json check
-```
+Check the [required jobs](../AGENTS.md#6-pull-requests-and-ci) on the exact PR
+head. Use a merge commit, then check the resulting main commit. A failing main
+takes priority over new work. Reproduce failures before calling them flaky.
 
-Live gate scheduling, tiers and retention are described in
-[Apple silicon live gates](testing/apple-silicon-live-gates.md).
+## 3. Interpreting evidence
 
-## 2. Unit of work: a gate packet
-
-Every non-trivial change should belong to a gate packet with these fields:
-
-```text
-Gate ID:
-Outcome:
-Current blocker:
-Scope:
-Explicit non-goals:
-Risk lane: balanced | aggressive | security-critical
-Deterministic acceptance:
-Live acceptance:
-Rollback:
-Evidence destination:
-Docs to update:
-```
-
-The outcome must be guest- or product-visible. “Implement a class” is scope;
-“Windows enumerates TPM0 and completes TPM2_GetCapability” is an outcome.
-
-## 3. Gate states
-
-Use only these states:
-
-| State | Meaning |
-| --- | --- |
-| `OPEN` | Required work is understood but not yet being executed. |
-| `IN_PROGRESS` | Code or evidence work is active. |
-| `LOCAL_PROVEN` | Deterministic tests pass; no live-product claim is made. |
-| `LIVE_PROVEN` | A dated real host/guest receipt satisfies the stated acceptance test. |
-| `RELEASE_PROVEN` | The packaged, signed release artifact passes the clean-machine gate. |
-| `EXTERNAL` | The next action requires credentials, hardware, licensing, or an external toolchain. |
-
-`BLOCKED` is not a synonym for difficult. Name the missing dependency and use
-`EXTERNAL` only when local engineering cannot produce it.
-
-## 4. Evidence ladder
-
-Each result is labelled with the highest rung actually reached:
+For new results, use the [contributor evidence guide](contributing/README.md).
+Distinguish a deterministic test, one live run and a live gate at its required
+sample count. State when a conclusion rests on reading code alone. Earlier
+reports use these labels:
 
 | Rung | Evidence | Examples |
 | --- | --- | --- |
@@ -102,60 +65,15 @@ Evidence may move a gate only as far as its acceptance criteria allow. E2 TPM
 FIFO tests do not clear the E4 Windows TPM enumeration gate; an E4 ad-hoc build
 does not clear E5 distribution.
 
-## 5. Workstream structure
+Windows boots and other live guest checks use a local Mac or the
+[physical-Mac queue](testing/apple-silicon-live-gates.md), never a public CI
+runner. Keep private media and secrets out of results. Test on disposable
+clones with separate boot variables, not the original VM.
 
-| Prefix | Workstream | Primary source |
-| --- | --- | --- |
-| `SEC-` | vTPM, Secure Boot, VM identity, recovery | Windows completion plan and security model |
-| `GPU-` | Windows driver, renderer, scanout, title evidence | Windows 3D and performance plans |
-| `ENG-HVF-` | custom Windows VMM/device/lifecycle | Windows completion plan |
-| `APP-` | macOS UI, packaging, readiness | root status and app tests |
-| `DIST-` | signing, notarization, clean-machine release | root status |
-| `DOC-` | documentation, evidence indexing, process | this document and documentation index |
+Keep stateful migrations separate: for example, test a new TPM state format
+and a new Secure Boot variable store independently before combining them.
 
-Gate IDs remain stable even when implementation details change. STATUS owns the
-current state; active plans own detailed task sequencing.
-
-## 6. Change workflow
-
-1. Select one gate and write or update its packet.
-2. Resolve the smallest guest-visible contract slice.
-3. Add deterministic tests before claiming local completion.
-4. Run the narrow tests, then the affected crate/app/integration suite.
-5. For live gates, run only from the signed/package path and archive the exact
-   configuration, hashes, logs, and guest receipt.
-6. Update `STATUS.md` only after the evidence exists.
-7. Link new guides from the relevant documentation index and run the
-   documentation check.
-
-Do not mix two stateful migrations into one live experiment. For example, a new
-TPM state format and a new Secure Boot variable store should each have an
-independent rollback and migration receipt before they are combined.
-
-## 7. Definition of done
-
-A gate is done only when all applicable items are true:
-
-- the user-visible acceptance result is satisfied;
-- failure behavior is fail-closed where identity or media is involved;
-- rollback is documented and tested;
-- deterministic regressions pass;
-- required live evidence is dated and reproducible;
-- the packaged path, not only a developer binary, is verified when the gate is
-  release-facing;
-- STATUS and the active plan agree;
-- historical evidence remains reachable from the documentation index.
-
-## 8. Risk policy
-
-Performance work may use the `aggressive` lane when the switch is reversible,
-media is not rewritten merely by selecting it, and the run records all resolved
-knobs. Security-critical work has no aggressive bypass: TPM identity, Secure
-Boot variables, BitLocker PCR binding, recovery keys, and signing stay
-fail-closed.
-
-Any aggressive path must retain a balanced recovery lane until the release
-receipt shows it is no longer needed.
+## 4. Lessons from investigations
 
 ### Measuring before changing
 
@@ -192,18 +110,7 @@ reload at 0.037 ms, a forced redraw at 0.79 percent of a core, a store lookup at
 0.03 ms, and workspace test parallelism that saved 3.9 s while failing one run
 in ten.
 
-## 9. Verification commands
-
-```sh
-bash scripts/check-documentation-system.sh
-cargo test --workspace
-scripts/run-swift-tests.sh
-scripts/run-app-tests.sh
-scripts/run-contracts.sh
-```
-
-Run the narrow test first during iteration. The full commands are handoff gates,
-not substitutes for live E4/E5 evidence.
+### What a deterministic check proves
 
 For the Secure Boot supply-chain and offline varstore boundary, run:
 
@@ -216,16 +123,7 @@ Microsoft ESL payloads, and proves PK-last/idempotent/conflict-safe
 provisioning. It is E2 evidence only; the Windows guest and recovery gates stay
 open until their dated live receipts exist.
 
-There is no per-file size budget. Split a file when that makes it easier to
-work with, not to satisfy a gate.
-
-Hosted CI runs in `.github/workflows/ci.yml` and is authoritative. Check it
-after pushing — `gh run list --limit 1` — and fix a red run before continuing.
-A failure in an area you did not touch is still yours to triage: reproduce it
-locally before dismissing it as flaky, because "unrelated" and "intermittent"
-look identical from a single failed run.
-
-## 10. Documentation maintenance
+## 5. Documentation maintenance
 
 Use the documentation index and in-document status notes to distinguish current
 guides from plans, references and dated evidence; no separate catalog is required.
