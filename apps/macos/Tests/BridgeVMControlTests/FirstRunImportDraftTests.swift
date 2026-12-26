@@ -33,6 +33,8 @@ import XCTest
             draft.name = "업무용"
             draft.storageDir = fixture.root
             draft.network = false
+            draft.shareFolder = false
+            draft.shareClipboard = false
             draft.memMiB = 4096
             draft.cpuCount = 2
             if kind == .importDisk { draft.showsOriginalVMFiles = true }

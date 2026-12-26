@@ -116,23 +116,29 @@ final class HvfWindowsInstallTests: XCTestCase {
             isoPath: iso.path, diskGiB: 64,
             drivers: .synthetic,
             storageDir: storage, memMiB: 6144, cpuCount: 4,
-            networkEnabled: false, persist: false) else { return XCTFail("expected created") }
+            networkEnabled: false, shareClipboard: false, shareFolder: false,
+            libraryRoot: storage, persist: false) else { return XCTFail("expected created") }
         XCTAssertEqual(offline.networkEnabled, false)
         var offlineReady = offline
         offlineReady.installPending = false
         let offlineConfig = try XCTUnwrap(HvfEngineConfig.libraryVM(offlineReady))
         XCTAssertFalse(offlineConfig.virtioNet)
+        XCTAssertFalse(offlineConfig.clipboardSync)
+        XCTAssertNil(offlineConfig.shareHostDir)
+        XCTAssertNil(offlineConfig.shareGuestDir)
 
         guard case .created(let online)? = VMLibrary.createWindowsHVFInstall(
             name: "Online \(UUID().uuidString.prefix(6))",
             isoPath: iso.path, diskGiB: 64,
             drivers: .synthetic,
             storageDir: storage, memMiB: 6144, cpuCount: 4,
-            networkEnabled: true, persist: false) else { return XCTFail("expected created") }
+            networkEnabled: true, libraryRoot: storage, persist: false) else { return XCTFail("expected created") }
         var onlineReady = online
         onlineReady.installPending = false
         let onlineConfig = try XCTUnwrap(HvfEngineConfig.libraryVM(onlineReady))
         XCTAssertTrue(onlineConfig.virtioNet)
+        XCTAssertTrue(onlineConfig.clipboardSync)
+        XCTAssertNotNil(onlineConfig.shareHostDir)
     }
 
     func testLibraryVMDefaultsNetworkOnWhenUnset() throws {
