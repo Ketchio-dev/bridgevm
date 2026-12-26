@@ -144,14 +144,19 @@ for windows, controls and apps are for Windows only.
 ## Create and install Windows
 
 The source build downloads drivers automatically. **On v0.1.2, add `--fetch-drivers`
-to `create-windows`** or the resulting VM can’t install Windows. The `--edition`
-option below is for source builds only.
+to `create-windows`** or the resulting VM can’t install Windows. The `--edition`,
+`--no-clipboard` and `--no-shared-folder` options are for source builds only.
 
 ```sh
 bridgevm app create-windows "Dev VM" --iso "/absolute/path/Windows 11 ARM.iso"
 bridgevm app install dev-vm
 bridgevm app install-status dev-vm
 ```
+
+By default Windows shares the Mac clipboard and can change or delete files in
+[its shared Mac folder](install.md#shared-folder-and-dropped-files). Add `--no-clipboard`
+or `--no-shared-folder` to `create-windows` to turn off either, or use both.
+`--no-network` turns off only the VM’s network, not sharing or the Mac’s driver download.
 
 The first command prints the VM ID. The Microsoft-signed Windows drivers are about 95 MB
 and only need to be downloaded once. The ISO must be a file, not a link, and is

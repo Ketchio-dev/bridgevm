@@ -42,7 +42,9 @@ extension NativeCLI {
                                Default 6144, or 4096 on an 8 GiB Mac.
           --cpus N             Default 4.
           --resolution 1280x800|1440x900|1920x1080|2560x1440     Default 1440x900.
-          --no-network
+          --no-network         Turn off the VM’s network. The Mac still downloads drivers.
+          --no-clipboard       Turn off clipboard sharing with the Mac.
+          --no-shared-folder   Don’t share a writable Mac folder with Windows.
       install ID           Start installing, in BridgeVM, which must be open.
       install-status ID    Follow the installation.
       install-cancel ID
