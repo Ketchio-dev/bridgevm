@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Windows display resolution the user chose; nil leaves it to the VMM.
+/// The startup resolution the user chose; nil leaves it to the firmware.
 struct HvfGuestResolutionPicker: View {
     static let resolutions = ["1024x768", "1280x800", "1440x900", "1680x1050",
                               "1920x1080", "1920x1200", "2560x1440", "2560x1600"]
@@ -41,6 +41,12 @@ struct HvfGuestResolutionPicker: View {
 
     var isDisabled: Bool { !session.canChange(.machine) }
 
+    var caption: String {
+        session.isLinuxGuest
+            ? "This sets only the startup resolution. Automatic keeps the firmware setting. The Linux desktop chooses its own resolution."
+            : "With the display driver installed, Windows adjusts its resolution to fit the window after startup."
+    }
+
     var body: some View {
         let menu = Self.menu(for: selection)
         VStack(alignment: .leading, spacing: 4) {
@@ -48,12 +54,12 @@ struct HvfGuestResolutionPicker: View {
                 ForEach(menu.entries, id: \.self) { Text($0.title).tag($0.mode) }
             }
             .accessibilityIdentifier("bridgevm.runtime.guest-resolution")
-            Text("With the display driver installed, Windows adjusts its resolution to fit the window after startup.")
+            Text(caption)
                 .font(.caption).foregroundStyle(.secondary)
         }
         .disabled(isDisabled)
-        .help(Self.helpText(followsWindow: session.config.virtioGpu2d || session.config.virtioGpu3d,
-                            persists: session.persistsLibraryPreferences))
+        .help(session.isLinuxGuest ? caption : Self.helpText(
+            followsWindow: session.config.virtioGpu2d || session.config.virtioGpu3d, persists: session.persistsLibraryPreferences))
         .settingAlert("Display resolution", $message)
     }
 

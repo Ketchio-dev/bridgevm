@@ -122,6 +122,31 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         XCTAssertEqual(session.config.libraryContext?.config.virtioDisplayDriverInstalled, true)
     }
 
+    func testLinuxStartupResolutionWithoutThe3DStack() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config("fedora")
+        saved.bootMode = HvfLinuxGuest.bootMode
+        saved.guestResolution = "1440x900"
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.repoRoot = fixture.root.appendingPathComponent("Test.app/Contents/Resources")
+        XCTAssertFalse(HvfGraphics3DSetting.isShown(session))
+        let form = HvfVMSettingsSheet(session: session).settingsForm
+        let picker = try XCTUnwrap(values(HvfGuestResolutionPicker.self, in: form).first)
+        XCTAssertFalse(picker.isDisabled)
+        XCTAssertEqual(picker.selection, "1440x900")
+        XCTAssertTrue(picker.caption.contains("Automatic keeps the firmware setting"))
+        XCTAssertTrue(values(HvfDisplayDriverInstallButton.self, in: form).isEmpty)
+        XCTAssertNil(session.applyGuestResolution(nil).message)
+        XCTAssertNil(picker.selection)
+        XCTAssertNil(library.latestConfiguration(for: saved).guestResolution)
+        let state = HvfSuspend.stateURL(bundlePath: saved.bundlePath)
+        try Data("saved".utf8).write(to: state)
+        XCTAssertTrue(picker.isDisabled)
+    }
+
     func testRunningSheetShowsNoticeAndKeepsExistingControlDisabling() throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }

@@ -104,7 +104,6 @@ final class HvfLinuxGuestTests: XCTestCase {
         let without = arguments(launch.runnable3D(repoRoot: resources))
         XCTAssertFalse(without.contains("--virtio-gpu-3d"))
         XCTAssertTrue(without.contains("--virtio-gpu"))
-        XCTAssertTrue(HvfVMSettingsSheet.Destination.display.isShown(linux: true, offers3D: true))
     }
 
     func testInstallerThatDisappearsWhileChoosingLeavesThePreviousSelectionAlone() throws {
@@ -418,11 +417,7 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertEqual(resize.take(at: 11), size)
     }
 
-    func testSettingsOfferOnlyWhatLinuxTakes() {
-        let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true, offers3D: false) }
-        XCTAssertEqual(shown, [.general, .hardware, .disk, .sharing, .network, .keyboard, .snapshots, .allVMs])
-        XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false, offers3D: false) },
-                       HvfVMSettingsSheet.Destination.allCases)
+    func testLinuxWordingPreservesTheWindowsKeyName() {
         XCTAssertEqual(HvfLinuxGuest.text("Windows waits. The Windows key opens it.", linux: true),
                        "Linux waits. The Windows key opens it.")
     }

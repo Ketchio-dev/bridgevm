@@ -35,7 +35,7 @@ struct HvfVMSettingsSheet: View {
             switch self {
             case .general: "VM name rename start this VM when BridgeVM opens startup"
             case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio sound recording"
-            case .display: linux ? "use 3D graphics experimental GPU Vulkan OpenGL" : "startup resolution automatic install display driver GPU second monitor"
+            case .display: linux ? "startup resolution automatic firmware desktop" : "startup resolution automatic install display driver GPU second monitor"
             case .sharing: linux ? "share a shared Mac folder clipboard copy paste read-only mount systemd virtiofs \(HvfLinuxGuest.sharedFolderPath)"
                 : "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet"
@@ -47,13 +47,10 @@ struct HvfVMSettingsSheet: View {
             }
         }
 
-        /// A Linux VM's display has only the 3D choice.
-        func isShown(linux: Bool, offers3D: Bool) -> Bool { !linux || self != .display || offers3D }
-
         static func matches(_ query: String, displayTerms: String = "", linux: Bool = false) -> [Self] {
             let words = query.split(whereSeparator: \.isWhitespace)
             return allCases.filter { target in
-                let text = target.title + " " + target.terms(linux: linux) + (target == .display && !linux ? " " + displayTerms : "")
+                let text = target.title + " " + target.terms(linux: linux) + (target == .display ? " " + displayTerms : "")
                 return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
             }
         }
@@ -103,17 +100,17 @@ struct HvfVMSettingsSheet: View {
     }
 
     private var matches: [Destination] {
+        if session.isLinuxGuest {
+            let graphics = HvfGraphics3DSetting.isShown(session) ? "use 3D graphics experimental GPU Vulkan OpenGL" : ""
+            return Destination.matches(query, displayTerms: graphics, linux: true)
+        }
         var display = ""
         if session.config.offersRetinaResolution && !session.config.virtioGpu3d { display += " Retina scaling" }
         if session.config.libraryContext?.config.virtioDisplayDriverInstalled == true {
             display += " use Mac pointer for Windows mouse cursor"
         }
         if HvfGraphics3DSetting.isShown(session) { display += " use 3D graphics experimental remove" }
-        return Destination.matches(query, displayTerms: display, linux: session.isLinuxGuest).filter(isShown)
-    }
-
-    private func isShown(_ target: Destination) -> Bool {
-        target.isShown(linux: session.isLinuxGuest, offers3D: HvfGraphics3DSetting.isShown(session))
+        return Destination.matches(query, displayTerms: display)
     }
 
     private func searchField(_ proxy: ScrollViewProxy) -> some View {
@@ -147,7 +144,7 @@ struct HvfVMSettingsSheet: View {
 
     private func sectionLinks(_ proxy: ScrollViewProxy, focusable: Bool) -> some View {
         HStack(spacing: 8) {
-            ForEach(Destination.shortcuts.filter { isShown($0.target) }, id: \.target) { item in
+            ForEach(Destination.shortcuts, id: \.target) { item in
                 let link = Button(item.target.title) { jump(to: item.target, proxy) }
                 .keyboardShortcut(item.key, modifiers: .command)
                 .help("\(item.target.title) settings (⌘\(String(item.key.character)))")
@@ -197,19 +194,7 @@ struct HvfVMSettingsSheet: View {
                 rollbackToggle
             }
             .id(Destination.disk)
-            if !session.isLinuxGuest {
-                displayAndSharing
-            } else {
-                if isShown(.display) {
-                    Section("Display") { HvfGraphics3DSetting(session: session) }
-                        .id(Destination.display)
-                }
-                Section("Sharing") {
-                    sharedFolder
-                    clipboardToggle
-                }
-                .id(Destination.sharing)
-            }
+            displayAndSharing
             Section("Network") {
                 networkToggle
                 if session.config.virtioNet {
@@ -243,17 +228,19 @@ struct HvfVMSettingsSheet: View {
     @ViewBuilder private var displayAndSharing: some View {
         Section("Display") {
             HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
-            if session.config.offersRetinaResolution && !session.config.virtioGpu3d { retinaToggle }
-            if session.config.libraryContext?.config.virtioDisplayDriverInstalled == true { macPointerToggle }
-            if session.config.offersRetinaResolution { secondDisplayToggle }
-            HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
+            if !session.isLinuxGuest {
+                if session.config.offersRetinaResolution && !session.config.virtioGpu3d { retinaToggle }
+                if session.config.libraryContext?.config.virtioDisplayDriverInstalled == true { macPointerToggle }
+                if session.config.offersRetinaResolution { secondDisplayToggle }
+                HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
+            }
             HvfGraphics3DSetting(session: session)
         }
         .id(Destination.display)
         Section("Sharing") {
             sharedFolder
             clipboardToggle
-            if session.persistsLibraryPreferences {
+            if !session.isLinuxGuest, session.persistsLibraryPreferences {
                 printToggle
                 linksToggle
                 filesToggle
