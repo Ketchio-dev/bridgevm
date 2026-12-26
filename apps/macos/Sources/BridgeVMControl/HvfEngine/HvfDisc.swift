@@ -65,7 +65,7 @@ extension HvfEngineSession {
     func discReported(_ line: String) {
         if line.hasPrefix("BVDISC inserted: ") {
             disc = String(line.dropFirst("BVDISC inserted: ".count))
-            if askedDiscs.contains(disc ?? "") { chosenDisc = disc }
+            if let selected = askedDiscs.first(where: { $0 == disc }) { chosenDisc = selected }
             mountDisc()
         } else if line.hasPrefix("BVDISC failed: ") {
             if disc == nil { chosenDisc = nil }
@@ -75,6 +75,15 @@ extension HvfEngineSession {
             chosenDisc = nil
             discNotice = nil
         }
+    }
+
+    /// Suspend and live snapshots both read the inserted image’s metadata. The probe reports only
+    /// the OS error, so check the user’s selection, never a path learned from run.log.
+    func discSaveFailure(_ line: String) -> String? {
+        guard !isLinuxGuest, line.hasSuffix("(os error \(ENOENT))") || line.hasSuffix("(os error \(EACCES))"),
+              let chosenDisc, disc == chosenDisc, !FileManager.default.isReadableFile(atPath: chosenDisc) else { return nil }
+        let name = URL(fileURLWithPath: chosenDisc).lastPathComponent
+        return "BridgeVM can’t read “\(name)”. Put the disc image back in its original location or choose Eject Disc Image, then try again."
     }
 
     /// Has Windows mount an inserted disc; before Guest Tools start, `agentServiceStarted` asks again.

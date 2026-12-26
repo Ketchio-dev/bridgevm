@@ -123,7 +123,8 @@ TOOLS = {
     "screenshot": (("screen",), "See the VM's screen, or part of it, as an image.", {}, {
         "crop": {**record(x=COORDINATE, y=COORDINATE, width={"type": "integer", "minimum": 1}, height={"type": "integer", "minimum": 1}),
                  "description": "Guest pixels"},
-        "changedSince": {**FRAME, "description": "frameId of the last screenshot: wait until that area looks different"}}),
+        "changedSince": {**FRAME, "description": "Wait for a change in the last screenshot’s area. Use its frameId alone. "
+                         "After a resize or restart, take a new screenshot without changedSince. Do the same before pointer input."}}),
     "pointer": (("input", "screen"), "Click, drag or scroll on the latest screenshot. x and y are pixels of that image, from its top left. "
                 "To aim at a control, subtract the image's cropX and cropY from its at. drag needs toX and toY; scroll needs ticks, "
                 "positive up. Take a new screenshot to see the result.",
@@ -418,6 +419,7 @@ async def screenshot(options, args, frames, changes):
         if args["changedSince"] != change:
             return failure("changedSince needs the frameId of the latest screenshot. Take a new screenshot.")
         operands = ["--after-change", reference]
+        del changes[vm]  # A failed or interrupted wait can outlive a resize or restart.
         frames.pop(vm, None)  # The first difference can be halfway through a change: never click on it.
     elif "window" in args:
         operands = ["--window", args["window"]]
@@ -427,6 +429,8 @@ async def screenshot(options, args, frames, changes):
         image = Path(temp) / "frame.png"
         data = await vmctl(options, "screenshot", args, image, *operands)
         if not data["ok"]:
+            if waiting and data.get("changed") is False:
+                changes[vm] = change, reference  # The same area was still visible and unchanged.
             return result(data)
         if image.stat().st_size > 8 * 1024 * 1024:
             return failure("The image is over 8 MiB. Use a smaller crop.")

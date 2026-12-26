@@ -3,6 +3,62 @@ import XCTest
 
 @MainActor
 final class HvfDiscTests: XCTestCase {
+    func testMovedDiscExplainsFailedSuspendAndLiveSnapshotWithoutEjecting() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let fm = FileManager.default
+        let input = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        let iso = fixture.root.appendingPathComponent("Install.iso")
+        let helper = fixture.root.appendingPathComponent("target/release/examples/snapshot_pair_cli")
+        for file in [input, iso, helper, URL(fileURLWithPath: session.config.targetDiskPath),
+                     URL(fileURLWithPath: session.config.uefiVarsPath)] {
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+        }
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        XCTAssertNil(session.insertDisc(iso))
+        session.discReported("BVDISC inserted: \(iso.path)")
+        let failure = "No such file or directory (os error 2)"
+        XCTAssertNil(session.discSaveFailure(failure), "A readable image doesn't explain a missing file")
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: iso.path)
+        XCTAssertNotNil(session.discSaveFailure("Permission denied (os error 13)"))
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: iso.path)
+        try fm.moveItem(at: iso, to: fixture.root.appendingPathComponent("moved.iso"))
+        XCTAssertEqual(session.requestSuspend(), .requested)
+        session.suspendReported("BVSUSPEND failed: " + failure)
+        XCTAssertTrue(session.pauseNotice?.contains("Eject Disc Image") == true, session.pauseNotice ?? "")
+        let model = session.snapshotModel
+        let work = model.create { try await session.runSnapshot($0, configuration: session.config) }
+        for _ in 0..<100 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(session.liveSaveReply)
+        session.liveSaveReported("BVSAVE failed: " + failure)
+        await work?.value
+        XCTAssertTrue(model.status?.contains("Eject Disc Image") == true, model.status ?? "")
+        XCTAssertEqual(session.disc, iso.path)
+        XCTAssertFalse(try String(contentsOf: input, encoding: .utf8).contains("DISC eject"))
+        session.suspendReported("BVSUSPEND failed: No space left on device (os error 28)")
+        XCTAssertTrue(session.pauseNotice?.contains("full") == true)
+        session.discReported("BVDISC ejected")
+        session.suspendReported("BVSUSPEND failed: " + failure)
+        XCTAssertEqual(session.pauseNotice, HvfSuspend.failedNotice(failure))
+        let reopened = fixture.library(probe: HvfClipboardSyncProbe())
+        let other = try XCTUnwrap(reopened.hvfRuntimeDetailSession(for: saved))
+        other.discReported("BVDISC inserted: \(iso.path)")
+        XCTAssertNil(other.discSaveFailure(failure), "A reattached app only knows the log path")
+        XCTAssertNil(other.chosenDisc)
+        var linux = session.config
+        linux.linuxGuest = true
+        let guest = HvfEngineSession(config: linux, repoRoot: fixture.root) { _ in false }
+        guest.disc = iso.path
+        guest.chosenDisc = iso.path
+        XCTAssertNil(guest.discSaveFailure(failure), "Linux uses its own installer ISO setting")
+    }
+
     func testADiscIsInsertedMountedPutBackAfterARestartAndEjected() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

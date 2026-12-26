@@ -196,6 +196,18 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         self.assertEqual(publish("b.txt"), shared / "b.txt")
         self.assertEqual(publish("b.txt"), shared / "b (2).txt")
 
+    def test_unpublished_frame_is_not_a_screenshot_or_a_change(self):
+        display = self.fixture.library / self.fixture.vm / "logs/hvf/display.fb"
+        output = self.fixture.library.parent / "frame.png"
+        ref = json.loads(self.cli("screenshot", output))["ref"]
+        output.unlink()
+        pixels = bytearray(display.read_bytes())
+        pixels[24], pixels[64] = 0, 99
+        display.write_bytes(pixels)
+        for args in [("--crop", "0,0,1,1"), ("--after-change", ref)]:
+            self.assertIn("no complete picture yet", self.cli("screenshot", output, *args, success=False))
+            self.assertFalse(output.exists())
+
     def test_changed_capture_is_bound_to_the_region_and_run(self):
         f = self.fixture
         logs = f.library / f.vm / "logs/hvf"

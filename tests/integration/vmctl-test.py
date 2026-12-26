@@ -363,6 +363,12 @@ class SessionTests(Run):
             with self.subTest(change=change):
                 self.assertIn(message, self.result("wait-guest", status=1)["error"])
 
+    def test_a_pending_start_does_not_suggest_starting_the_vm_again(self):
+        self.session = dict(ownership="not-observed", configurationMatch="same", pendingStart=True)
+        for args in [("wait-guest",), ("key", "enter")]:
+            self.assertIn("preparing to start", self.result(*args, status=1)["error"])
+        self.assertEqual(self.ctl.read_text(), "")
+
     def test_shutdown_without_a_guest_service_does_not_claim_the_vm_stopped(self):
         self.session.update(connectionState="stopping", guestServiceStarted=False)
         for args in [("wait-guest",), ("key", "enter")]:

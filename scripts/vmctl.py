@@ -35,7 +35,7 @@ NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", 
                    "start", "pause", "resume", "suspend", "stop", "set", "install", "install-cancel",
                    "snapshot-create", "snapshot-restore", "snapshot-export", "create-windows")
 OPERATION_ERRORS = (ControlError, OSError, ValueError, LookupError)
-RUN_CHANGED = "The VM was stopped or started again since then. Check its status and take a new screenshot first."
+RUN_CHANGED = "BridgeVM or the VM may have started again. Check the VM’s status and take a new screenshot first."
 # The guest may still act on these after an error, so none is ever repeated.
 UNCERTAIN = {
     "launch-app": "Could not confirm the launch request. Check Windows before retrying.",
@@ -78,6 +78,8 @@ def query(options, command, timeout):
 def owned_session(options, timeout):
     """The run of this VM that BridgeVM owns: its session, and an identity that changes with each run."""
     status = query(options, "status", timeout)
+    if any(s.get("pendingStart") for s in status["sessions"]):
+        raise ControlError("The VM is preparing to start. Check its status in BridgeVM and wait for startup to finish.")
     session = next((s for s in status["sessions"]
                     if s["ownership"] == "owned" and s.get("configurationMatch") == "same"), None)
     if session is None:
@@ -85,7 +87,7 @@ def owned_session(options, timeout):
                            "it started. Start it, or shut it down and start it again.")
     process = session["ownedProcess"]
     # An exited runner may still be marked owned during teardown.
-    if session.get("pendingStart") or (session.get("lastOwnedExit") or {}).get("process") == process:
+    if (session.get("lastOwnedExit") or {}).get("process") == process:
         raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
     return (status["appInstanceID"], process["token"], process["processID"]), session
 

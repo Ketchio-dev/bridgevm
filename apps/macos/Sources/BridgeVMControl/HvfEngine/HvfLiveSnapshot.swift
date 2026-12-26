@@ -94,7 +94,7 @@ extension HvfEngineSession {
         guard reply.hasPrefix("BVSAVE saved") else {
             try? FileManager.default.removeItem(at: staging)
             append(.unknown("live snapshot: " + reply))
-            throw Command.failure(HvfLiveSnapshot.failedText(reply), .live)
+            throw Command.failure(discSaveFailure(reply) ?? HvfLiveSnapshot.failedText(reply), .live)
         }
         let hasTPM = config.vtpmStateDir != nil
         let notice = try await Task.detached { try HvfLiveSnapshot.publish(plan: plan, hasTPM: hasTPM) }.value

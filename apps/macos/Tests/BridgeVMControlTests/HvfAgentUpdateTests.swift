@@ -31,16 +31,16 @@ final class HvfAgentUpdateTests: XCTestCase {
         XCTAssertFalse(runner(adHoc, assets: "/app").contains("--helper-agent-update"), "only library VMs update")
     }
 
-    func testEachResultIsOneKoreanLine() {
+    func testOnlyAConfirmedRollbackReportsThePreviousVersion() {
         let ok = HvfAgentUpdate.notice(for: "BVAGENT UPDATE ok from=none to=0123456789abcdef t=1")
         let failed = HvfAgentUpdate.notice(for: "BVAGENT UPDATE failed reason=arm detail=parse t=1")
         let late = HvfAgentUpdate.notice(for: "BVAGENT UPDATE failed reason=no-ready t=1")
         let rolledBack = HvfAgentUpdate.notice(for: "BVAGENT UPDATE rolled-back to=none t=1")
         XCTAssertEqual(ok, "Guest Tools updated successfully.")
-        XCTAssertEqual(failed, "Guest Tools couldn’t update. The previous version is still in use. Quit and reopen BridgeVM to try again.")
-        XCTAssertEqual(late, failed)
+        XCTAssertEqual(failed, "BridgeVM couldn’t confirm the Guest Tools update. Quit and reopen BridgeVM to try again.")
+        XCTAssertEqual(late, "Guest Tools haven’t answered yet. If they stay disconnected, quit and reopen BridgeVM.")
         XCTAssertEqual(rolledBack, "The new Guest Tools couldn’t start, so BridgeVM restored the previous version. Quit and reopen BridgeVM to try again.")
-        for text in [ok, failed, rolledBack] { XCTAssertFalse(text?.contains("\n") ?? true) }
+        for text in [ok, failed, late, rolledBack] { XCTAssertFalse(text?.contains("\n") ?? true) }
         for quiet in ["BVAGENT UPDATE begin from=none to=0123456789abcdef t=1", "BVAGENT UPDATE armed to=0123456789abcdef t=2",
                       "BVAGENT UPDATE current agent=0123456789abcdef t=3", "BVAGENT UPDATE skipped reason=stop t=4",
                       "BVAGENT UPDATE confirm-failed detail= t=5", "BVAGENT UPDATE staged files=9 bytes=1 t=6",
