@@ -39,8 +39,9 @@ final class HvfSecondDisplayTests: XCTestCase {
             session.poll()
         }
         // One request is on the wire at a time: each is answered before the list is read.
+        var actions: [String] = []
         func sent() throws -> [String] {
-            var actions: [String] = []
+            let before = actions.count
             for _ in 0..<20 {
                 session.poll()
                 let requests = try lines().filter { $0.hasPrefix("POINTERINPUT ") }
@@ -50,7 +51,7 @@ final class HvfSecondDisplayTests: XCTestCase {
                 let command = requests[actions.count - 1]
                 try say("BVAGENT CMD \(command) exit=0\nBVINPUT_INSERTED \(fields[1]) 1\nBVAGENT END \(command)\n")
             }
-            return actions
+            return Array(actions.dropFirst(before))
         }
         try body(session, sent, root)
     }
@@ -309,6 +310,45 @@ final class HvfSecondDisplayTests: XCTestCase {
 
     /// Windows has the second display on the right and the Mac has that screen on the left: the pointer still goes to
     /// what is under it on the Mac.
+    func testAppWindowHoverAfterPausedDragUsesTheCurrentDisplay() throws {
+        try withSession { session, sent, root in
+            let controller = try enter(session, root, factory: FakeFactory(), second: Self.leftScreen)
+            defer { controller.leave() }
+            try list(session, root)
+            let frame = CGRect(x: 100, y: 300, width: 640, height: 480)
+            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+            let view = FBLayerView(session: session, crop: CGRect(x: 100, y: 95, width: 640, height: 480))
+            view.hostPointer = { nil }
+            view.guestCursor.setCursor = { _ in }
+            view.guestCursor.hideUntilMouseMoves = {}
+            window.contentView = view
+            view.stopDisplayLink()
+            defer { view.teardown(); window.contentView = nil }
+            try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent("display.fb"))
+            view.refreshFrame(at: 0)
+            view.show(NSImage(size: Self.mainScreen.size), guestSize: Self.mainScreen.size)
+            func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            let home = CGPoint(x: 260, y: 170), away = CGPoint(x: -1060, y: 227.5)
+            view.mouseDown(with: try event(.leftMouseDown, home))
+            view.mouseDragged(with: try event(.leftMouseDragged, away))
+            view.refreshFrame(at: 1)
+            XCTAssertEqual(try sent(), ["press:8192x15166", "move:2/16384x16384"])
+            XCTAssertEqual(session.requestPause(), .requested)
+            session.pauseReported("BVPAUSE paused")
+            XCTAssertEqual(session.requestResume(), .requested)
+            session.pauseReported("BVPAUSE resumed")
+            XCTAssertEqual(try sent(), ["release:2/16384x16384"])
+            XCTAssertFalse(view.canDragOut)
+            view.mouseUp(with: try event(.leftMouseUp, away))
+            view.mouseMoved(with: try event(.mouseMoved, home))
+            view.refreshFrame(at: 2)
+            XCTAssertEqual(try sent(), ["move:8192x15166"])
+        }
+    }
+
     func testAnAppWindowDraggedToTheOtherMacDisplayGoesThereInWindows() throws {
         try withSession { session, sent, root in
             for display in [HvfGuestDisplay.first, .second] {

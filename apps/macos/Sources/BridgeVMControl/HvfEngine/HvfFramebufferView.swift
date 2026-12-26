@@ -766,6 +766,8 @@ final class FBLayerView: HvfFramebufferTextInput {
 
     func discardPointerInput() {
         pointerCapture.disarm()
+        dragPlace = nil
+        dragView = nil
         pointerMoves.reset()
     }
 
