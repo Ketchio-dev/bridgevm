@@ -56,8 +56,11 @@ extension LibraryModel {
                 if session.driveDisconnected {
                     status.driveDisconnected = true
                     status.guestServiceStarted = false
+                } else if session.isLinuxGuest {
+                    status.guestServiceStarted = session.linuxAgentReady && !session.guestAsleep
+                    if session.guestAsleep, status.canReportPause { status.guestAsleep = true }
                 } else {
-                    status.guestServiceStarted = session.isLinuxGuest ? session.linuxAgentReady : session.serviceStarted
+                    status.guestServiceStarted = session.serviceStarted
                 }
             }
             // Skip disconnected drives before checking failures: that path can query Process.isRunning.

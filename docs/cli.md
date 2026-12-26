@@ -259,7 +259,9 @@ service started during this boot. It can stay true while Guest Tools updates. Ne
 nor `wait-guest` checks for a fresh reply. `lastReportedGuestToolsID`, when present, is the
 ID Windows last reported this boot, not the version bundled with the Mac app.
 In Linux, `guestServiceStarted` reports whether BridgeVM has
-heard from `qemu-guest-agent` without detecting a loss of contact since then.
+heard from `qemu-guest-agent` without detecting a loss of contact since then. It is false
+while Linux is asleep (`guestAsleep: true`). This is different from Pause or Suspend.
+Open the display and press a key or click to wake Linux before typing.
 `paused: true` means input is on hold. If `driveDisconnected: true` appears, stop sending
 commands and check the VM in BridgeVM.
 `not-observed` means that this app isn't running the VM; something else might be.
