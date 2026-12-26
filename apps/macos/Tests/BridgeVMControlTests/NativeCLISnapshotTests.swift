@@ -124,7 +124,16 @@ final class NativeCLISnapshotTests: XCTestCase {
     }
 
     func testRestoreReportsWhenTheDiskWasRestoredButMemoryWasNot() throws {
-        let fixture = try Fixture()
+        try checkRestoreWarning(bootMode: "windows-hvf", expected: HvfLiveSnapshot.memoryLost)
+    }
+
+    func testLinuxRestoreWarningNamesLinuxInTextAndJSON() throws {
+        try checkRestoreWarning(bootMode: HvfLinuxGuest.bootMode,
+            expected: "The disk was restored, but not what Linux had open. The next start is like one after a power loss.")
+    }
+
+    private func checkRestoreWarning(bootMode: String, expected: String) throws {
+        let fixture = try Fixture(bootMode: bootMode)
         defer { fixture.remove() }
         let created = NativeCLISnapshot.run(rootURL: fixture.library, id: fixture.id,
                                             operation: .create, repoRoot: fixture.repo)
@@ -137,9 +146,9 @@ final class NativeCLISnapshotTests: XCTestCase {
                                           operation: .restore, repoRoot: fixture.repo)
         XCTAssertTrue(result.complete, "The disk change is committed; don't suggest retrying it.")
         XCTAssertEqual(result.exitStatus, 0)
-        XCTAssertTrue(result.text.contains(HvfLiveSnapshot.memoryLost))
+        XCTAssertTrue(result.text.contains(expected))
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? NSDictionary
-        XCTAssertEqual(json?["warning"] as? String, HvfLiveSnapshot.memoryLost)
+        XCTAssertEqual(json?["warning"] as? String, expected)
         XCTAssertNil(json?["unavailableReason"])
         XCTAssertEqual(try fixture.invocations().map { $0.first }, ["create", "restore"])
     }
@@ -192,7 +201,7 @@ final class NativeCLISnapshotTests: XCTestCase {
         }
         let log: URL
 
-        init(backend: String = "hvf-engine", pending: Bool = false) throws {
+        init(backend: String = "hvf-engine", pending: Bool = false, bootMode: String = "windows-hvf") throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("native-cli-snapshot-" + UUID().uuidString)
             library = root.appendingPathComponent("library", isDirectory: true)
@@ -231,7 +240,7 @@ final class NativeCLISnapshotTests: XCTestCase {
                 id: id, name: "개발 VM",
                 displayName: "개발 VM",
                 backendKind: backend,
-                bootMode: "windows-hvf",
+                bootMode: bootMode,
                 bundlePath: bundle.path,
                 runnerPath: "",
                 launchSpecPath: "",

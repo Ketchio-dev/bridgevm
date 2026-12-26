@@ -96,7 +96,7 @@ enum NativeCLISnapshot {
                 snapshotPath: plan.snapshot.path,
                 complete: true,
                 unavailableReason: nil,
-                warning: warning
+                warning: warning.map { HvfLinuxGuest.text($0, linux: config.isLinux) }
             )
         } catch let cancel as HvfHelperProcess.Cancelled {
             return .cancelled(cancel, command: command, vmID: id, libraryPath: rootURL.path)
