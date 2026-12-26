@@ -184,7 +184,6 @@ final class HvfEngineSession: ObservableObject {
     var guestShowsPointer = false
     var dragOutAsked: (id: String, folder: URL, answer: (HvfDragOutOffer?) -> Void)?
     var dragOuts: [String: HvfDragOutOffer] = [:]
-    var dragOutsDone: [String: HvfDragOutOffer] = [:] // every file has come; the Mac may still be taking them
     var askedDiscs: Set<String> = [] // what the user asked for here in this run
     var chosenDisc: String? // the last of them that went in, for the next Windows restart
     var legacyPaste = HvfLegacyPasteState() // a pending clipboard paste and display input held behind it
