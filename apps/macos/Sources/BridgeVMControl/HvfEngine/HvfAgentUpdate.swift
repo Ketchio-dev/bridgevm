@@ -22,6 +22,10 @@ enum HvfAgentUpdate {
         guard line.hasPrefix(prefix) else { return nil }
         switch line.dropFirst(prefix.count).prefix(while: { $0 != " " }) {
         case "ok": return "Guest Tools updated successfully."
+        case "skipped" where line.hasPrefix(prefix + "skipped reason=no-task "):
+            return "BridgeVM skipped this Guest Tools update because it couldn’t find the BridgeVM Guest Agent scheduled task. You can keep using Windows."
+        case "skipped" where line.hasPrefix(prefix + "skipped reason=not-admin "):
+            return "BridgeVM skipped this Guest Tools update because the agent lacks administrator rights. You can keep using Windows."
         case "failed" where line.hasPrefix(prefix + "failed reason=no-ready "):
             return "Guest Tools haven’t answered yet. If they stay disconnected, quit and reopen BridgeVM."
         case "failed": return "BridgeVM couldn’t confirm the Guest Tools update. Quit and reopen BridgeVM to try again."
