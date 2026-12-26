@@ -38,7 +38,15 @@ import XCTest
         draft.iso = same
         XCTAssertEqual(draft.edition, request.edition)
         XCTAssertNil(draft.confirmWindowsISO(same))
+        draft.isoPath = file.path // Returning after a driver download failed or was cancelled.
+        draft.iso = same
+        XCTAssertEqual(draft.edition, pro.index)
+        draft = window.newVMDraft
+        draft.iso = same
         draft.edition = home.index
+        XCTAssertNotNil(draft.confirmWindowsISO(.init(problem: CreateFailure.isoUnreadable)))
+        draft.isoPath = file.path
+        draft.iso = same
         XCTAssertNil(draft.confirmWindowsISO(same))
         XCTAssertEqual(draft.edition, home.index, "Respect an explicit new selection")
 
@@ -46,11 +54,23 @@ import XCTest
         draft = window.newVMDraft
         draft.iso = changed
         XCTAssertTrue(try XCTUnwrap(draft.confirmWindowsISO(changed)).contains("Home"))
+        var restored = draft
+        restored.isoPath = file.path
+        restored.iso = same
+        XCTAssertEqual(restored.edition, pro.index, "Review isn’t confirmation")
         XCTAssertNil(draft.confirmWindowsISO(changed), "Allow a deliberate second Create")
 
         draft = window.newVMDraft
         draft.iso = .init(editions: [home, .init(index: 2, name: pro.name)])
-        XCTAssertNotNil(draft.confirmWindowsISO(try XCTUnwrap(draft.iso)), "Don’t remap Pro to a new image")
+        let review = draft.confirmWindowsISO(try XCTUnwrap(draft.iso)) ?? ""
+        XCTAssertTrue(review.contains("image 2") && review.contains("image 3"), review)
+        XCTAssertEqual(draft.edition, home.index, "Don’t remap Pro to a new image")
+        draft = window.newVMDraft
+        let moved = HvfWindowsInstallISOCheck.Result(editions: [.init(index: 2, name: pro.name)])
+        draft.iso = moved
+        let warning = draft.confirmWindowsISO(moved) ?? ""
+        XCTAssertTrue(warning.contains("image 2") && warning.contains("image 3"), warning)
+        XCTAssertNil(draft.confirmWindowsISO(moved))
         draft = window.newVMDraft
         draft.isoPath = "other.iso"
         draft.iso = same

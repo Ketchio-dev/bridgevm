@@ -23,18 +23,17 @@ struct NewVMDraft {
             iso = nil
         }
     }
-    /// Only when reusing a pending installation's ISO. Never match by index or name alone.
+    /// Keep the pending installation’s image or the user’s own choice across same-path retries.
     var previousEdition: HvfWindowsEdition?
-    var iso: HvfWindowsInstallISOCheck.Result? {
-        didSet {
-            if let previousEdition, iso?.editions.contains(previousEdition) == true {
-                edition = previousEdition.index
-            } else {
-                edition = iso?.editions.first?.index
-            }
+    private var askedToReview = false
+    var iso: HvfWindowsInstallISOCheck.Result? { didSet { askedToReview = false } }
+    var edition: Int? {
+        get {
+            if let previousEdition, iso?.editions.contains(previousEdition) == true { return previousEdition.index }
+            return iso?.editions.first?.index
         }
+        set { previousEdition = iso?.editions.first { $0.index == newValue } }
     }
-    var edition: Int?
     var linuxISO: HvfWindowsInstallISOCheck.Result?
     var installerToRead: String? {
         switch kind {
@@ -55,11 +54,19 @@ struct NewVMDraft {
         let changed = current != iso
         if changed { iso = current }
         if let problem = current.problem { return isoHint(problem) }
-        let missing = previousEdition.map { !current.editions.contains($0) } ?? false
-        previousEdition = nil
-        guard changed || missing else { return nil }
+        let selected = current.editions.first { $0.index == edition }
+        if !changed && (previousEdition == nil || previousEdition == selected || askedToReview) {
+            previousEdition = selected
+            return nil
+        }
+        // A warning alone must not replace the earlier choice if the user restores the ISO.
+        askedToReview = true
         if current.editions.isEmpty {
             return "BridgeVM couldn’t read the editions. Choose Create again to install the first image, or choose another ISO."
+        }
+        if let previousEdition, !current.editions.contains(previousEdition),
+           let moved = current.editions.first(where: { $0.name == previousEdition.name }) {
+            return "This ISO lists \(moved.name) as image \(moved.index) instead of image \(previousEdition.index). Check the edition, then choose Create again."
         }
         if current.editions.count == 1, let only = current.editions.first {
             return "This ISO now offers only \(only.name). Choose Create again to install it."
