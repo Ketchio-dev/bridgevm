@@ -250,10 +250,10 @@ class Guest:
             self.display_mode = None
             if self.display_confirmed and line == expected:
                 raise ControlError("The screen size changed. Take a new screenshot.")
-        elif self.display_mode and line.startswith(b"| BVDISPLAY "):
+        elif self.display_mode and line.startswith((b"| BVDISPLAY ", b"BVDISPLAY ")):
             size = b"x".join(self.display_mode)
             self.display_confirmed = size != self.scroll_size and re.fullmatch(
-                rb"\| BVDISPLAY target=" + size + rb" (?:.* )?after=" + size + rb" (?:.* )?result=0", line)
+                rb"BVDISPLAY target=" + size + rb" (?:.* )?after=" + size + rb" (?:.* )?result=0", line.removeprefix(b"| "))
 
     def catch_up(self):
         while self.poll() is not None:

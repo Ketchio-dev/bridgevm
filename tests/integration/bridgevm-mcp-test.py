@@ -453,6 +453,32 @@ print(Path(__file__).with_name("reply").read_text())
             await self.call(client, "pointer", **dict(move, frameId=fresh["frameId"]))
             self.assertEqual(len(self.fixture.commands), 2)
 
+    async def test_same_size_resize_keeps_change_baseline_after_scroll(self):
+        logs = self.fixture.library / self.vm / "logs/hvf"
+        display = logs / "display.fb"
+        pixels = bytearray(struct.pack("<6IQ32x", 0x42564642, 1, 200, 100, 800, 0x34325258, 2) + bytes(80000))
+        display.write_bytes(pixels)
+        async with self.client("--vm", self.vm, "--allow", "screen", "input") as client:
+            shot = await self.call(client, "screenshot", crop=dict(x=0, y=0, width=1, height=1))
+            scroll = dict(action="scroll", frameId=shot["frameId"], x=0, y=0, ticks=1)
+            await self.call(client, "pointer", **scroll)
+            pending = asyncio.create_task(self.call(client, "resize", width=200, height=100))
+            async with asyncio.timeout(4):
+                while "RESIZE 200x100" not in self.fixture.live:
+                    await asyncio.sleep(.02)
+            with (logs / "run.log").open("a") as log:
+                print("BVAGENT CMD DISPLAYMODE 200 100 exit=0\n| BVDISPLAY target=200x100 after=200x100 result=0\n"
+                      "BVAGENT END DISPLAYMODE 200 100", file=log)
+            await pending
+            await self.call(client, "pointer", error=True, **scroll)
+            unchanged = await self.call(client, "screenshot", changedSince=shot["frameId"], error=True)
+            self.assertIs(unchanged["changed"], False)
+            pixels[24], pixels[64] = 4, 42
+            display.write_bytes(pixels)
+            changed = await self.call(client, "screenshot", changedSince=shot["frameId"])
+            self.assertEqual(changed["width"], 1)
+            self.assertEqual(len(self.fixture.commands), 1)
+
     async def test_resize_invalidates_the_crop_even_if_the_old_size_returns(self):
         async with self.client("--vm", self.vm, "--allow", "screen") as client:
             crop = dict(x=0, y=0, width=1, height=1)

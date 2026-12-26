@@ -235,14 +235,17 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         block = ("BVAGENT CMD DISPLAYMODE 4 1 exit=0\n| BVDISPLAY target=4x1 before=2x1 after=4x1 result=0\r\n"
                  "| \nBVAGENT END DISPLAYMODE 4 1\n")
         with (logs / "run.log").open("a") as log:
-            log.write(block.replace("DISPLAYMODE 4 1", "other"))  # Text from a different command.
+            log.write("BVDISPLAY target=4x1 after=4x1 result=0\n")  # No host envelope.
+            log.write(block.replace("DISPLAYMODE 4 1", "other").replace("| ", ""))
             log.write(block.replace("exit=0", "exit=1"))
             log.write(block.replace("result=0", "result=-2"))
             log.write(block.replace("4 1", "2 1").replace("4x1", "2x1"))
         self.cli(*scroll, ref)
-        with (logs / "run.log").open("a") as log:
-            log.write(block)
-        self.assertIn("size changed", self.cli(*scroll, ref, success=False))
+        for index, reply in enumerate((block, block.replace("| ", ""))):
+            ref = json.loads(self.cli("screenshot", image.with_name(f"before-{index}.png")))["ref"]
+            with (logs / "run.log").open("a") as log:
+                log.write(reply)
+            self.assertIn("size changed", self.cli(*scroll, ref, success=False))
         self.assertEqual(len(f.commands), 1)
         display = logs / "display.fb"
         frame = bytearray(display.read_bytes())
