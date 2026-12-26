@@ -42,7 +42,7 @@ original. Name the API or specification instead.
 | Graphics Lab modified component | Mesa Windows UMD | Absent from the General Preview; CI artifacts carry the upstream licence overview, complete licence archive, patch files and modification record |
 | Internal-only modified component | DXVK relaxation; separate MoltenVK and SPIRV-Cross Linux graphics checks | Used only for private live validation or diagnostics; no patched binary is shipped or uploaded as a public CI artifact |
 | Other unmodified third-party component | libtpms, OpenSSL and unmodified guest payloads | Kept outside BridgeVM-owned code and distributed only with the licences and notices recorded in `THIRD-PARTY-NOTICES.md` |
-| External compatibility executable | user-installed `qemu-system-*` | Launched only by the Compatibility Engine; not linked, embedded or redistributed by BridgeVM |
+| External development tools | `qemu-system-aarch64` for [comparisons](../scripts/perf/vm_bench.py), `qemu-img` for [conversion tests](../crates/bridgevm-hvf/src/disk_import_qemu_tests.rs) | Installed separately; not linked, embedded or redistributed by BridgeVM |
 
 Changing prose does not establish code provenance. The enforceable boundary is
 the tracked source, dependency graph, shipped artifact inventory, visible patch
@@ -80,8 +80,7 @@ with the adjacent build receipt.
 - **Guest operating systems.** Windows media is the user's own, used under their
   Microsoft licence. No OS image is tracked in the repository; the `ISO/` path is
   a developer convenience excluded by `.gitignore`.
-- **QEMU.** The Compatibility Engine is a real product lane, but it plans and
-  launches a `qemu-system` binary the user installs. No QEMU code is linked,
+- **QEMU.** The app runs VMs without QEMU. No QEMU code is linked,
   embedded or shipped, so no QEMU obligation attaches to the distribution.
 - **Apple D3DMetal / Game Porting Toolkit.** Its licence prohibits
   redistribution and non-evaluation use.

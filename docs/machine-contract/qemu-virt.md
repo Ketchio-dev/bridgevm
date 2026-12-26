@@ -18,9 +18,11 @@ Devicetree, and OASIS virtio interfaces named there, so:
 
 - stock `edk2-aarch64-code.fd` boots unmodified;
 - the firmware generates ACPI from the standard table flow;
-- the same Windows 11 ARM media that installs under QEMU installs here;
-- the separately implemented QEMU Compatibility Engine remains available as a
-  user-selectable fallback, not as source material for the HVF implementation.
+- Windows 11 Arm uses standard installation media. See the
+  [setup guide](../install.md#what-you-need-after-installing) for requirements and limitations.
+
+Compatibility describes what the guest sees. The [app's only engine](../../README.md#engine)
+is BridgeVM's Hypervisor.framework VMM. It does not launch QEMU or fall back to it.
 
 `crates/bridgevm-hvf/src/machine.rs` is the single source of truth for the
 addresses and interrupt numbers themselves.
