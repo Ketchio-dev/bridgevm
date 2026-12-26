@@ -49,6 +49,7 @@ struct HvfSessionInputRouter {
     private var onHID: Bool { !eligible || fallback || !stream.usesAgent }
     /// The keys input.ctl holds down (HvfLegacyInputActivity): their release goes there too.
     var legacyHeldKeys: [String] { legacy.keys }
+    var legacyHeldButtons: Int { legacy.buttons }
 
     /// Middle, Back and Forward have no HID route. Never send a standalone up after fallback.
     func hasAgentPress(button: Int, verb: String) -> Bool {
@@ -203,7 +204,12 @@ struct HvfSessionInputRouter {
     /// release deferred window commands or write a HID barrier inside the pause write.
     mutating func sendPendingRelease(now: Date, send: (String) -> Bool) -> HvfOrderedInputQueue.Update? {
         guard stream.isRecovering else { return nil }
-        return stream.poll(serviceReady: true, legacyQuiescent: false, lines: [], now: now, send: send)
+        let update = stream.poll(serviceReady: true, legacyQuiescent: false, lines: [], now: now, send: send)
+        if case .cancelled = update {
+            failure = .requestFailed
+            fallback = true
+        }
+        return update
     }
 
     /// A changed target discards what waits for the old one: the stream's queue, and input held behind a

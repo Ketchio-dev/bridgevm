@@ -25,7 +25,7 @@ struct HvfDataDiskSettings: View {
                     HStack {
                         Text(Self.title(name))
                         Spacer()
-                        Text(HvfDataDisks.bytes(HvfDataDisks.url(name, bundlePath: saved.bundlePath)).map(HvfDiskGrow.gibText) ?? "File missing")
+                        Text(HvfDataDisks.bytes(HvfDataDisks.url(name, bundlePath: saved.bundlePath)).map(HvfDiskGrow.gibText) ?? "Missing: \(name)")
                             .foregroundStyle(.secondary)
                         Button("Remove…") {
                             let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)

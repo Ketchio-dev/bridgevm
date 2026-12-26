@@ -3,6 +3,55 @@ import XCTest
 @testable import BridgeVMControl
 
 final class HvfPointerFailureRecoveryTests: XCTestCase {
+    func testPauseKeepsThePendingRightReleaseAndDropsLaterInput() {
+        var fixture = HvfPointerFailureFixture()
+        for press in ["press:1x2", "rightpress:3x4"] {
+            let command = fixture.send(.pointer(press))
+            fixture.poll(lines: fixture.receipt(command))
+        }
+        let up = fixture.send(.pointer("rightrelease:5x6"))
+        XCTAssertEqual(fixture.router.route(.text("discard"), binding: fixture.binding, now: fixture.now), .queued)
+        _ = fixture.router.cancelTarget(now: fixture.now)
+        _ = fixture.router.sendPendingRelease(now: fixture.now) { _ in XCTFail("release already in flight"); return true }
+        fixture.poll(lines: fixture.receipt(up))
+        fixture.poll()
+        XCTAssertEqual(fixture.payloads(), ["press:1x2", "rightpress:3x4", "rightrelease:5x6", "release:5x6"])
+        fixture.poll(lines: fixture.receipt(fixture.commands.last!))
+        XCTAssertEqual(fixture.router.count, 0)
+        XCTAssertEqual(fixture.router.state, .ready)
+    }
+
+    func testLostReleaseReceiptAcrossPauseDoesNotRepeatTheRelease() {
+        var fixture = HvfPointerFailureFixture()
+        let down = fixture.send(.pointer("rightpress:1x2"))
+        fixture.poll(lines: fixture.receipt(down))
+        fixture.send(.pointer("rightrelease:1x2"))
+        fixture.now += 29
+        _ = fixture.router.cancelTarget(now: fixture.now)
+        fixture.now += 2
+        fixture.poll()
+        fixture.assertBasicInput()
+        XCTAssertEqual(fixture.payloads(), ["rightpress:1x2", "rightrelease:1x2"])
+    }
+
+    func testExpiryAtPauseStillReleasesTheOtherButtonAndLeavesBasicInput() {
+        var fixture = HvfPointerFailureFixture()
+        for press in ["press:1x2", "rightpress:3x4"] {
+            let command = fixture.send(.pointer(press))
+            fixture.poll(lines: fixture.receipt(command))
+        }
+        fixture.send(.pointer("rightrelease:5x6"))
+        fixture.now += 31
+        _ = fixture.router.cancelTarget(now: fixture.now)
+        _ = fixture.router.sendPendingRelease(now: fixture.now) { _ in XCTFail("still waiting"); return false }
+        fixture.poll()
+        fixture.poll()
+        fixture.assertBasicInput()
+        XCTAssertEqual(fixture.payloads(), ["press:1x2", "rightpress:3x4", "rightrelease:5x6", "release:5x6"])
+        fixture.poll(lines: fixture.receipt(fixture.commands.last!))
+        XCTAssertEqual(fixture.router.count, 0)
+    }
+
     func testConfirmedPressGetsOneCleanupWithoutReopeningTheOrderedRoute() {
         var fixture = HvfPointerFailureFixture()
         fixture.failAfterConfirmedPress()

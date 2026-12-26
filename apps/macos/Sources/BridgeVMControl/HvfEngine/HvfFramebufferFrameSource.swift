@@ -45,9 +45,9 @@ final class HvfFramebufferFrameSource {
         if let frame { view.show(frame.contents, guestSize: frame.size) }
     }
 
-    /// A replacement helper starts with a fresh mouse. Nothing in any view is held there.
-    func discardPointerInput() {
-        for view in views.allObjects { view.discardPointerInput() }
+    /// A replacement helper starts with a fresh mouse. A pause keeps releases the HID mouse still needs.
+    func discardPointerInput(keeping buttons: Int = 0) {
+        for view in views.allObjects { view.discardPointerInput(keeping: buttons) }
     }
 
     /// The last view to go lets the mapping and the surfaces go.

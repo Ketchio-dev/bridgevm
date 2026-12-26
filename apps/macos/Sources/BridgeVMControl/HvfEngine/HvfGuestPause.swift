@@ -105,6 +105,10 @@ extension HvfEngineSession {
             try admit?()
             cancelPendingPaste("input target changed")
             inputDriver.cancelTarget(beforePause: { [self] line in sendCtl(line) })
+            // Ordered cleanup owns its releases even during fallback. Only the VMM's held buttons need mouse-ups.
+            let buttons = inputDriver.router.legacyHeldButtons
+            frameSource.discardPointerInput(keeping: buttons)
+            if config.usesSecondDisplay { secondDisplay.frameSource.discardPointerInput(keeping: buttons) }
             try admit?()
         }) else { return false }
         for line in releases { _ = inputDriver.allowLegacyWrite(line, binding: inputBinding) }

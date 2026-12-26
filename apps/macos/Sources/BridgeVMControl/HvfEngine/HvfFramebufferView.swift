@@ -764,8 +764,10 @@ final class FBLayerView: HvfFramebufferTextInput {
         session.sendPointerMove(location: location, viewSize: bounds.size, imageSize: guestSize, crop: crop, display: display)
     }
 
-    func discardPointerInput() {
-        pointerCapture.disarm()
+    func discardPointerInput(keeping buttons: Int = 0) {
+        pointerCapture.keepOnly(buttons: buttons)
+        dragPlace = nil
+        dragView = nil
         pointerMoves.reset()
     }
 
