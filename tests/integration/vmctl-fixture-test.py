@@ -124,12 +124,33 @@ class FixtureTest(unittest.TestCase):
         self.assertIn("rejected", self.cli("key", "nokey", success=False))
         self.assertEqual(f.commands, [])
 
+    def test_sleeping_linux_needs_a_wake_not_an_agent_install(self):
+        f = self.fixture
+        bundle = f.library / f.vm
+        (bundle / "linux").touch()
+        state = bundle / "state"
+        asleep = dict(token="fixture-run", asleep=True)
+        self.cli("key", "down:shift")
+        state.write_text(json.dumps(asleep))
+        source = f.library.parent / "notes.txt"
+        source.write_text("sample")
+        for args in [("wait-guest",), ("exec", "--file", source), ("get-file", vmctl_fixture.LINUX_FILE, source.with_suffix(".out")),
+                     ("put-file", source), ("text", "hello"), ("pointer", "move:1x0"), ("key", "down:shift")]:
+            with self.subTest(command=args[0]):
+                self.assertIn("Linux is asleep", self.cli(*args, success=False))
+        self.assertEqual(f.commands, [])
+        self.assertEqual(f.live, ["KEY down:shift"])
+        self.assertIn("release", self.cli("key", "up:shift"))
+        state.write_text(json.dumps(dict(asleep, paused=True)))
+        self.assertIn("paused", self.cli("key", "space", success=False))
+        self.assertEqual(f.live, ["KEY down:shift", "KEY up:shift"])
+
     def test_linux_runs_a_shell_script_once_through_its_own_agent(self):
         f = self.fixture
         (f.library / f.vm / "linux").touch()
         script = f.library.parent / "script.sh"
         script.write_text("echo '한'\n")
-        self.assertIn("answers", self.cli("wait-guest"))
+        self.assertIn("last reported qemu-guest-agent ready", self.cli("wait-guest"))
         self.assertIn("synthetic guest output", self.cli("exec", "--file", script))
         verb, action, _, seconds, sent = f.commands[0].split()
         self.assertEqual((verb, action, base64.b64decode(sent).decode()), ("BVQGA", "exec", "echo '한'\n"))

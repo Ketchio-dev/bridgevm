@@ -319,6 +319,23 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertEqual(session.fileDrops.notice, .init(text: "Copied to the Linux desktop (2 files, \(size)).", failed: false))
     }
 
+    func testSleepingLinuxRefusesDropsEvenIfTheAgentAnsweredBeforeStaging() async throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        let file = URL(fileURLWithPath: #filePath)
+        session.handle(.unknown("BVQGA ready"))
+        let staging = try XCTUnwrap(session.copyDroppedFiles([file]))
+        session.handle(.unknown("BVSLEEP asleep"))
+        await staging.value
+        XCTAssertTrue(session.fileDrops.notice?.text.contains("Linux is asleep") == true)
+        let retry = session.copyDroppedFiles([file])
+        XCTAssertNil(retry)
+        await retry?.value
+        XCTAssertTrue(session.fileDrops.notice?.text.contains("Wake") == true)
+        XCTAssertTrue((FileManager.default.contents(atPath: session.config.ctlFilePath) ?? Data()).isEmpty)
+    }
+
     func testACopyEndsWhenLinuxsAgentStaysSilent() async throws {
         let f = try Owned(inputFile: true); defer { f.clean() }
         let session = try linuxSession(f)

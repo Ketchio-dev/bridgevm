@@ -267,6 +267,8 @@ def running(report):
         data["note"] = "Started with custom paths, so these tools can't reach it. The user must use its VM window, or restart it normally."
     elif session.get("configurationMatch") not in (None, "same"):
         data["note"] = "Its settings changed after it started. Shut it down and start it again before using other tools."
+    elif state == "running" and session.get("guestAsleep"):
+        data.update(guestAsleep=True, guestReady=False, note="Linux is asleep. Press a key or click to wake it, then check its status.")
     elif (len(report["sessions"]) == 1 and state == "running" and session["connectionState"] == "connected"
           and session.get("configurationMatch") == "same" and session.get("ownedProcess")):
         # Native status reports this only for Windows. An ID is not evidence of service readiness.
@@ -554,7 +556,7 @@ async def pointer(options, args, frames):
     if action == "scroll":
         place = f"{args['ticks']}@{place}"
     data = await vmctl(options, "pointer", args, f"{action}:{place}", "--on", frame["ref"])
-    if data["ok"] and action not in ("drag", "scroll"):  # Those move what the image showed.
+    if data["ok"] and not data.get("wakeAttempted") and action not in ("drag", "scroll"):
         frames[vm] = frame
     return result(data)
 
@@ -623,7 +625,14 @@ async def invoke(options, name, args, frames, changes):
                         frames.pop(vm, None)
                         changes.pop(vm, None)
                 return result(data)
-        return result(await vmctl(options, command, args, *operands, payload=payload))
+        data = {}
+        try:
+            data = await vmctl(options, command, args, *operands, payload=payload)
+        finally:
+            # Even unconfirmed input may have woken Linux. Keep only the comparison baseline.
+            if name in ("key", "text") and (not data or data.get("wakeAttempted")):
+                frames.pop(vm, None)
+        return result(data)
     except TimeoutError:
         if name in UNSURE:
             return result(dict(ok=False, requested=None, error=UNSURE[name]))
@@ -646,7 +655,7 @@ async def serve(options):
     frame_busy = set()
 
     async def dispatch(name, args):
-        if name not in ("screenshot", "pointer", "resize", "focus_window", "press_control", "set_field"):
+        if name not in ("screenshot", "pointer", "key", "text", "resize", "focus_window", "press_control", "set_field"):
             return await invoke(options, name, args, frames, changes)
         # An overlapping capture could otherwise finish after an uncertain click
         # and make a pre-click image actionable. Don't queue a stale request.

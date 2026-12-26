@@ -679,6 +679,60 @@ sys.exit(0 if report['complete'] else 1)
         self.assertEqual(base64.b64decode(self.fixture.commands[0].split()[-1]).decode(), "--값")
         self.assertEqual(len(self.fixture.commands), 3)
 
+    async def test_linux_sleep_stops_text_and_spends_wake_frames(self):
+        f = self.fixture
+        bundle = f.library / f.vm
+        (bundle / "linux").touch()
+        f.sleep_after_key = True
+        async with self.client("--vm", self.vm, "--allow", "screen", "input") as client:
+            image = await self.call(client, "screenshot")
+            partial = await self.call(client, "text", text="x" * 32 + "tail", error=True)
+            # Linux went to sleep before the first acceptance: that batch may have only woken it.
+            self.assertEqual(partial["confirmedCodepoints"], 0)
+            self.assertIn("asleep", partial["error"])
+            stale = await self.call(client, "pointer", frameId=image["frameId"], action="click", x=0, y=0, error=True)
+            self.assertIn("new screenshot", stale["error"])
+            self.assertEqual(f.live, ["KEY text-hex:" + "78" * 32])
+            status = await self.call(client, "status")
+            self.assertTrue(status["guestAsleep"])
+            self.assertFalse(status["guestReady"])
+            self.assertIn("wake", status["note"])
+            self.assertIn("asleep", (await self.call(client, "wait_guest", error=True))["error"])
+            f.sleep_after_key = False
+            for tool in ("key", "pointer"):
+                image = await self.call(client, "screenshot")
+                click = dict(frameId=image["frameId"], action="click", x=0, y=0)
+                wake = await self.call(client, tool, **(dict(key="space") if tool == "key" else click))
+                self.assertTrue(wake["wakeAttempted"])
+                self.assertIn("already awake", wake["output"])
+                self.assertNotIn("confirmedCodepoints", wake)
+                stale = await self.call(client, "pointer", error=True, **click)
+                self.assertIn("new screenshot", stale["error"])
+            display = bundle / "logs/hvf/display.fb"
+            pixels = bytearray(display.read_bytes())
+            pixels[24], pixels[64] = 4, 42
+            display.write_bytes(pixels)
+            await self.call(client, "screenshot", changedSince=image["frameId"])
+            self.assertEqual(f.live[1:], ["KEY space", "POINTER click:8192x16384"])
+            f.reject_click = True
+            image = await self.call(client, "screenshot")
+            failure = await self.call(client, "pointer", frameId=image["frameId"], action="click", x=0, y=0, error=True)
+            self.assertTrue(failure["wakeAttempted"])
+            f.reject_click = False
+            old = await self.call(client, "screenshot")
+            with (bundle / "logs/hvf/run.log").open("a") as log:
+                print("BVSLEEP awake", file=log)
+            (bundle / "state").write_text(json.dumps(dict(token="fixture-run")))
+            stale = await self.call(client, "pointer", frameId=old["frameId"], action="click", x=0, y=0, error=True)
+            self.assertIn("new screenshot", stale["error"])
+            self.assertEqual(len(f.live), 4)
+            # The status and log cursor can both miss the sleep transition. The VMM knows what it did.
+            f.sleep_receipt = True
+            dropped = await self.call(client, "text", text="z", error=True)
+            self.assertEqual(dropped["confirmedCodepoints"], 0)
+            self.assertTrue(dropped["wakeAttempted"])
+            self.assertEqual(f.commands, [])
+
     async def test_a_linux_vm_uses_the_same_input_and_screen_tools(self):
         (self.fixture.library / self.vm / "linux").touch()
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input", "--allow", "windows") as client:
@@ -876,6 +930,11 @@ sys.exit(0 if report['complete'] else 1)
                 await self.call(client, "status", vm=self.vm)
                 await self.call(client, "pointer", vm=self.vm, error=True, action="click",
                                 frameId=first["frameId"], x=0, y=0)
+                # A key can wake Linux before the in-flight screenshot becomes actionable.
+                (self.fixture.library / self.vm / "linux").touch()
+                (self.fixture.library / self.vm / "state").write_text(json.dumps(dict(token="fixture-run", asleep=True)))
+                await self.call(client, "key", vm=self.vm, error=True, key="shift")
+                self.assertEqual(self.fixture.live, [])
                 await self.call(client, "screenshot", vm=self.vm, error=True)
             finally:
                 (root / "release").touch()

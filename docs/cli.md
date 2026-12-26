@@ -157,7 +157,9 @@ back a window can expose it.
 for windows, controls and apps are for Windows only.
 
 - `text` types keys: US keyboard characters only, with that layout selected in Linux.
-- Linux doesn't confirm input. Take a screenshot.
+- Linux doesn't confirm input. If `guestAsleep: true`, wake it with `key ID shift`
+  or a click. `wakeAttempted: true` means the input may have woken Linux or reached
+  an already awake guest. Check status and take a new screenshot; don’t repeat it blindly.
 - `exec` runs `/bin/sh` as root, and `get-file` reads as root. On Fedora, SELinux can stop a
   script that works in a terminal.
 - `put-file` tries the desktop of the user at the screen, then their home folder,

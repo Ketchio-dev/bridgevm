@@ -65,6 +65,8 @@ def native(root, args):
                                  guestServiceStarted=run.get("agent", True), ownedProcess=dict(processID=pid, token=run["token"])))
             if "standardAutomationPaths" in run:
                 sessions[0]["standardAutomationPaths"] = run["standardAutomationPaths"]
+            if run.get("asleep"):
+                sessions[0].update(connectionState="booting", guestAsleep=True, guestServiceStarted=False)
             if run.get("paused"):
                 sessions[0]["paused"] = True
             if run.get("suspending"):
@@ -117,6 +119,9 @@ class Fixture:
         self.library = root / "library"
         self.commands = []
         self.live = []
+        self.sleep_after_key = False
+        self.sleep_receipt = False
+        self.reject_click = False
         self.received = {}
         self.window = "123 456 -4 50 800 600"
         self.window_flags = "fg=1"
@@ -197,11 +202,16 @@ class Fixture:
                     for line in live:  # The VMM's own keyboard and mouse (device_apply.rs).
                         self.live.append(line.rstrip("\n"))
                         verb, value = self.live[-1].split(" ", 1)
-                        if value == "nokey":
+                        if self.sleep_after_key and verb == "KEY":
+                            state = self.library / self.vm / "state"
+                            state.write_text(json.dumps(dict(json.loads(state.read_text()), asleep=True)))
+                            print("BVSLEEP asleep", file=log, flush=True)
+                        if value == "nokey" or self.reject_click and value.startswith("click:"):
                             print("live input rejected: kind=key parse_error=arbitrary_text", file=log, flush=True)
                         elif not value.startswith("move:"):
                             shown = "Key(<redacted>)" if verb == "KEY" else f'Pointer("{value}")'
-                            print(f"live input accepted: command={shown}", file=log, flush=True)
+                            suffix = " asleep" if self.sleep_receipt else ""
+                            print(f"live input accepted: command={shown}{suffix}", file=log, flush=True)
                     for line in ctl:
                         command = line.rstrip("\n")
                         self.commands.append(command)

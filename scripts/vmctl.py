@@ -94,7 +94,10 @@ def owned_session(options, timeout):
     return (status["appInstanceID"], process["token"], process["processID"]), session
 
 
-def guest_ready(session):
+LINUX_ASLEEP = "Linux is asleep. Press a key or click to wake it, then check its status before continuing."
+
+
+def guest_ready(session, *, wake=False):
     if session.get("suspending"):
         raise ControlError("The VM is being suspended. Wait for it to stop, then use Start to continue it.")
     if session.get("paused"):
@@ -105,6 +108,10 @@ def guest_ready(session):
         if started is not True:
             raise ControlError("The VM is shutting down and the guest isn't taking commands. Check its status in BridgeVM.")
         return True
+    if session.get("guestAsleep") is True and state in ("booting", "connected"):
+        if not wake:
+            raise ControlError(LINUX_ASLEEP)
+        return True
     return state == "connected" and started is not False
 
 
@@ -113,7 +120,7 @@ NO_LINUX_AGENT = ("If this repeats, install the qemu-guest-agent package in Linu
 
 
 def linux_agent_ready(session):
-    guest_ready(session)  # Says when the VM is paused or being suspended.
+    guest_ready(session)  # Explain pause, suspend or guest sleep before suggesting an agent install.
     return session.get("guestServiceStarted") is True
 
 
@@ -135,7 +142,7 @@ def wait_guest(options):
             raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
         if linux:
             if linux_agent_ready(session):
-                return report(options, 0, output="qemu-guest-agent answers in Linux.")
+                return report(options, 0, output="BridgeVM last reported qemu-guest-agent ready in Linux.")
         elif guest_ready(session):
             if "guestServiceStarted" not in session:
                 raise ControlError("This app doesn't report Guest Tools service startup. Update BridgeVM to use wait-guest.")
@@ -163,6 +170,7 @@ class Guest:
     """One VM run, one deadline and one place in its log for a whole vmctl command."""
     sent = False  # Whether anything has been written.
     acted = False  # Whether an action that is reported as uncertain has been written.
+    asleep = False  # Saw Linux sleep before dispatch or while waiting for a device receipt.
     scroll_size = None  # Check DISPLAYMODE receipts only before a screenshot-based Windows scroll.
     display_mode = None
 
@@ -229,6 +237,12 @@ class Guest:
             *lines, self.partial = (self.partial + chunk).split(b"\n")
             self.lines.extend(lines)
         line = self.lines.popleft()
+        if self.linux and line.startswith(b"BVSLEEP "):
+            if line.rstrip(b"\r") == b"BVSLEEP asleep":
+                self.asleep = True
+            elif (line.rstrip(b"\r") == b"BVSLEEP awake" and not self.sent
+                  and self.options.command == "pointer" and self.options.on):
+                raise ControlError("Linux woke up. Take a new screenshot before using the pointer.")
         if self.scroll_size is not None:
             self.check_scroll_display(line.rstrip(b"\r"))
         if guest_restarted(line.rstrip(b"\r")):
@@ -269,10 +283,10 @@ class Guest:
             time.sleep(0.05)
         return line
 
-    def send(self, command, *, control=None, action=False):
+    def send(self, command, *, control=None, action=False, wake=False):
         """Write one command, once. Never call this again for the same action."""
         session = self.check()
-        if not guest_ready(session) and not (self.linux and session.get("connectionState") == "booting"):
+        if not guest_ready(session, wake=wake) and not (self.linux and session.get("connectionState") == "booting"):
             raise ControlError("The guest isn't ready. Use wait-guest, then try again.")
         with regular(control or self.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
             if control:
@@ -282,10 +296,13 @@ class Guest:
                 except BlockingIOError:
                     raise ControlError("The VM input channel is busy. Nothing was sent; try again.") from None
             self.catch_up()
+            if self.asleep and not wake:
+                raise ControlError(LINUX_ASLEEP)
             if self.scroll_size and command.startswith("POINTERINPUT "):
                 self.scroll_size = None  # A resize after dispatch cannot tell us whether the scroll ran.
             self.remaining()
             self.acted |= action
+            self.asleep |= wake and session.get("guestAsleep") is True
             self.sent = True
             data = (command + "\n").encode()
             if ctl.write(data) != len(data):
@@ -931,9 +948,9 @@ def linux_get(guest, options, folder):
     return staged
 
 
-def linux_send(guest, *lines):
-    """Write device lines (live_input.rs) once and wait until the VMM has queued them."""
-    guest.send("\n".join(lines), control=guest.evidence / "input.ctl")
+def linux_send(guest, *lines, wake=False):
+    """A sleeping guest consumes the input for wake, but the VMM still logs it as accepted."""
+    guest.send("\n".join(lines), control=guest.evidence / "input.ctl", wake=wake)
     for line in lines:
         verb, _, value = line.partition(" ")
         if value.startswith("move:"):
@@ -942,6 +959,19 @@ def linux_send(guest, *lines):
         while not (seen := guest.next_line().decode("utf-8", "replace")).startswith("live input accepted: " + taken):
             if seen.startswith("live input rejected: "):
                 raise ControlError("BridgeVM rejected this input. Check the key, position or size.")
+        # The native status can lag the VMM. Older helpers have no receipt suffix.
+        guest.asleep |= seen.rstrip().endswith(" asleep")
+        if guest.asleep and not wake:
+            raise ControlError(LINUX_ASLEEP)
+
+
+def linux_input_result(guest, options):
+    if guest.asleep:
+        if options.value.startswith("up:"):
+            return report(options, 0, output="Sent the key release once. Linux may be asleep. Check the VM before continuing.")
+        return report(options, 0, wakeAttempted=True, output="Tried to wake Linux. If already awake, it may have received the input. "
+                      "Check the VM and take a new screenshot before sending more input.")
+    return report(options, 0, output=LINUX_SENT)
 
 
 def linux_text(guest, options, text):
@@ -956,6 +986,11 @@ def linux_text(guest, options, text):
             sent += len(part)
     except OPERATION_ERRORS as error:
         stopped = f"Text stopped after {sent} characters; more may still arrive. It was not repeated. Take a screenshot."
+        if guest.sent and guest.asleep:
+            return report(options, 1, confirmedCodepoints=sent, wakeAttempted=True,
+                          error="Linux fell asleep. Some text may have arrived or only woken it. Check the screen before typing again.")
+        if sent and str(error) == LINUX_ASLEEP:
+            stopped = f"Linux fell asleep after {sent} characters were sent. Wake it and check the text. Nothing was repeated."
         return failed(options, ControlError(stopped) if guest.sent else error, confirmedCodepoints=sent)
     return report(options, 0, output=LINUX_SENT, confirmedCodepoints=sent)
 
@@ -973,10 +1008,11 @@ def linux_pointer(guest, options):
     if not match:
         raise ControlError("Use move, click, doubleclick, rightclick or middleclick with XxY, drag with XxY,XxY, or scroll:TICKS@XxY.")
     action, place = match.groups()
-    linux_send(guest, *{"doubleclick": ["POINTER double-click:" + place], "rightclick": ["POINTER right-click:" + place],
-                        "middleclick": ["POINTER middle-press:" + place, "POINTER release:" + place],
-                        "drag": ["POINTER drag:" + place.replace(",", ":")]}.get(action, [f"POINTER {action}:{place}"]))
-    return report(options, 0, output=LINUX_SENT)
+    lines = {"doubleclick": ["POINTER double-click:" + place], "rightclick": ["POINTER right-click:" + place],
+             "middleclick": ["POINTER middle-press:" + place, "POINTER release:" + place],
+             "drag": ["POINTER drag:" + place.replace(",", ":")]}.get(action, [f"POINTER {action}:{place}"])
+    linux_send(guest, *lines, wake=action == "click")
+    return linux_input_result(guest, options)
 
 
 def linux_resize(guest, options):
@@ -994,8 +1030,9 @@ def key(guest, options):
     if guest.linux:
         if not re.fullmatch(r"((down|up):)?[a-z0-9]+(\+[a-z0-9]+)*", options.value, re.ASCII):
             raise ControlError("Use a key name or shortcut, for example enter, ctrl+c or win.")
-        linux_send(guest, "KEY " + options.value)
-        return report(options, 0, output=LINUX_SENT)
+        # Let releases through even if a held key was pressed before sleep.
+        linux_send(guest, "KEY " + options.value, wake=not options.value.startswith("down:"))
+        return linux_input_result(guest, options)
     code, output, _ = insert(guest, "KEYINPUT", options.value)
     if "unsupported-key-input" in output:
         return report(options, code, error="Windows can't be sent this key. Nothing was sent. Use lowercase names, for example enter, "
@@ -1265,6 +1302,8 @@ def main(argv=None):
                               "check the Linux desktop, the user’s home folder and /var/tmp/bridgevm.")
             return report(options, 1, error=UNCERTAIN[options.command],
                           **({"requested": None} if options.command in REQUESTS else {}))
+        if guest and guest.sent and guest.asleep and options.command in ("key", "pointer") and not options.value.startswith("up:"):
+            return failed(options, error, wakeAttempted=True)
         return failed(options, error)
     finally:
         if guest:
