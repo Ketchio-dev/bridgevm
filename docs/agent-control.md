@@ -54,6 +54,9 @@ it is the front window in that answer.
 
 Some Windows apps don't describe their controls. Take a screenshot and use
 `bridgevm_pointer` with its `frameId`; count pixels in the returned image.
+Each pointer action needs a fresh screenshot. Use `changedSince` only to watch
+for a change, not to aim a click. After a resize or restart, take a new
+screenshot without `changedSince`.
 
 Try: **“Open Calculator, multiply 7 by 6 by pressing its buttons, and tell me the result.”**
 
