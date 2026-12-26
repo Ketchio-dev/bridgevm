@@ -39,12 +39,13 @@ final class HvfDataDisksTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: disks.appendingPathComponent("data-3.raw").path))
         session.connectionState = .booting
         XCTAssertNotNil(session.addDataDisk(gib: 1))
-        XCTAssertNotNil(session.removeDataDisk("data-2.raw"))
+        let action = try XCTUnwrap(HvfDataDisks.removal(at: disk))
+        XCTAssertNotNil(session.removeDataDisk("data-2.raw", action: action))
         XCTAssertEqual(library.latestConfiguration(for: saved).dataDisks, ["data-2.raw"])
         session.connectionState = .stopped
 
         var trashed: [URL] = []
-        XCTAssertNil(session.removeDataDisk("data-2.raw", trash: { trashed.append($0) }))
+        XCTAssertNil(session.removeDataDisk("data-2.raw", action: action, trash: { trashed.append($0) }))
         XCTAssertEqual(trashed.map(\.path), [disk.path])
         XCTAssertNil(library.latestConfiguration(for: saved).dataDisks)
         XCTAssertEqual(diskArguments(session.config), [])
@@ -79,6 +80,54 @@ final class HvfDataDisksTests: XCTestCase {
         try FileManager.default.removeItem(at: disk)
         XCTAssertNil(session.removeDataDisk("data-1.raw", action: .forget, trash: { _ in XCTFail("nothing to trash") }))
         XCTAssertEqual(library.latestConfiguration(for: saved).dataDisks, ["data-2.raw"])
+    }
+
+    func testFailedAddAndConfirmedRemovalDoNotDiscardAReplacementDisk() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let fm = FileManager.default
+        let disk = HvfDataDisks.url("data-1.raw", bundlePath: saved.bundlePath)
+        let folder = disk.deletingLastPathComponent()
+        XCTAssertNotNil(session.addDataDisk(gib: 1), "unavailable disk folder")
+        XCTAssertTrue(session.config.dataDisks.isEmpty)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let returned = Data("restored data".utf8)
+        let message = session.addDataDisk(gib: 1, publish: { _, _ in
+            try? fm.moveItem(at: disk, to: f.root.appendingPathComponent("offline"))
+            try? returned.write(to: disk)
+            return .notPublished(CocoaError(.fileWriteOutOfSpace))
+        })
+        XCTAssertNotNil(message)
+        XCTAssertEqual(try Data(contentsOf: disk), returned)
+        XCTAssertNil(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).dataDisks)
+
+        try? fm.removeItem(at: disk)
+        XCTAssertNil(session.addDataDisk(gib: 1))
+        let action = try XCTUnwrap(HvfDataDisks.removal(at: disk))
+        try fm.moveItem(at: disk, to: f.root.appendingPathComponent("previous"))
+        try returned.write(to: disk)
+        let warning = session.removeDataDisk("data-1.raw", action: action, trash: {
+            try fm.moveItem(at: $0, to: f.root.appendingPathComponent("mock-trash"))
+        })
+        XCTAssertNotNil(warning)
+        XCTAssertEqual(try Data(contentsOf: disk), returned)
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).dataDisks, ["data-1.raw"])
+        XCTAssertEqual(session.config.dataDisks, [disk.path])
+        let reopened = f.library(probe: HvfClipboardSyncProbe())
+        let again = try XCTUnwrap(reopened.hvfRuntimeDetailSession(for: saved))
+        XCTAssertEqual(again.config.dataDisks, [disk.path])
+        let current = try XCTUnwrap(HvfDataDisks.removal(at: disk))
+        XCTAssertNotNil(again.removeDataDisk("data-1.raw", action: current, publish: { bytes, registration in
+            let outcome = VMRegistrationWriter.commit(bytes, to: registration)
+            try? Data([42]).write(to: disk, options: .atomic)
+            return outcome
+        }, trash: { _ in XCTFail("Replaced during save") }))
+        XCTAssertEqual(try Data(contentsOf: disk), Data([42]))
+        XCTAssertTrue(again.config.dataDisks.isEmpty)
+        XCTAssertNil(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).dataDisks)
     }
 
     func testAHandEditedNameOutsideTheVMsFolderIsLeftOut() {
