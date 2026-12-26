@@ -62,6 +62,11 @@ extension HvfEngineSession {
 
     func applyRollbackToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
+        // Settle a failed driver save against the disk that actually received the driver.
+        if enabled != config.rollback, machineSettingsEditable,
+           let reason = HvfDisplayDriverFlag.saveIfStopped(self, publish: publish) {
+            return (config.rollback, reason)
+        }
         let result = applySwitch("Discard changes", enabled, machine: true, \.rollback, saved: { $0.rollbackEnabled ?? false }, publish: publish) {
             $0.rollbackEnabled = enabled ? true : nil
         }

@@ -294,8 +294,11 @@ delete snapshots while the VM runs.
 **Virtual Machine** menu saves the session to disk and frees that memory. Choose
 **Resume** to continue. Allow as much free space as the VM has memory. Keep any
 attached images in place. Suspend needs 3D off and the Guest Tools drive detached.
-If **BVTOOLS** is attached, finish installing Guest Tools, shut down Windows and
-start the VM again. Restarting inside Windows keeps the drive attached.
+If **BVTOOLS** is attached, use **Pause** to keep the session open instead. With
+**Discard changes at shutdown** on, copy important files outside the VM before
+shutting down, then turn that setting off and start Windows. Install Guest Tools
+on the permanent disk, shut down Windows and start the VM again to detach the
+drive. Restarting inside Windows keeps the drive attached.
 
 Resume and shut down before changing hardware, creating or restoring snapshots,
 duplicating, moving or expanding the disk, or updating BridgeVM. **Discard

@@ -29,9 +29,12 @@ enum HvfSuspend {
     }
 
     /// `BVSUSPEND failed: <reason>`: Windows runs on.
-    static func failedNotice(_ reason: String) -> String {
+    static func failedNotice(_ reason: String, discardChanges: Bool = false) -> String {
         if reason.contains("3D graphics") { return "Windows can’t be suspended with 3D graphics on. It is still running." }
         if reason.contains("Guest Tools drive") {
+            if discardChanges {
+                return "The Guest Tools drive prevents Suspend. Use Pause to keep this session open. Copy important files outside the VM before shutdown discards them. Then turn off Discard changes at shutdown and install Guest Tools on the permanent disk."
+            }
             return "The Guest Tools drive is attached. Finish installing Guest Tools, then shut down Windows and start the VM again before suspending."
         }
         if reason.contains("No space left") { return "Windows couldn’t be suspended because the drive with this VM is full. It is still running." }
@@ -90,7 +93,7 @@ extension HvfEngineSession {
         suspendSentAt = nil // the probe has the request
         if line.hasPrefix("BVSUSPEND failed: ") {
             pause = .running
-            pauseNotice = discSaveFailure(line) ?? HvfSuspend.failedNotice(line)
+            pauseNotice = discSaveFailure(line) ?? HvfSuspend.failedNotice(line, discardChanges: config.rollback)
         } else if line.hasPrefix("BVSUSPEND refused: ") {
             startRefusal = HvfSuspend.refusedText(line, files: config.dataDisks,
                 installerISO: isLinuxGuest ? config.installerISO : nil, linux: isLinuxGuest)
@@ -146,6 +149,7 @@ extension LibraryModel {
         catch { return "Couldn’t remove the suspended state. Check access to the VM’s folder, then try again." }
         if let session = hvfRuntimeDetailSession(for: config) {
             session.startRefusal = nil
+            if session.config.rollback { session.forgetTemporaryGuestSettings() }
             HvfDisplayDriverFlag.saveIfStopped(session)
         }
         objectWillChange.send()

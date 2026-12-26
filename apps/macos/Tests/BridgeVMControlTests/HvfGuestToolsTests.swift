@@ -37,6 +37,7 @@ final class HvfGuestToolsTests: XCTestCase {
         while session.guestToolsPreparing { await Task.yield() }
         XCTAssertTrue(session.guestToolsActionText?.contains("install.cmd") == true)
 
+        session.markStopped()
         session.resetObservedRuntimeState(clearEvents: true)
         session.config.rollback = false
         XCTAssertEqual(HvfGuestTools.attachment(session.config), image.path)
@@ -47,6 +48,39 @@ final class HvfGuestToolsTests: XCTestCase {
         session.config.rollback = true
         session.noteAgentServiceStarted()
         XCTAssertTrue(fm.fileExists(atPath: session.agentSeenMarker.path), "Keep an earlier permanent installation")
+    }
+
+    func testReconnectionAfterTemporaryRepairRestoresOnlyAnExistingMarker() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var vm = fixture.config("repair")
+        vm.rollbackEnabled = true
+        fixture.save(vm)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: vm))
+        try FileManager.default.createDirectory(at: session.agentSeenMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let image = try XCTUnwrap(HvfGuestTools.image(session.config))
+        try Data([1]).write(to: image)
+        try Data().write(to: session.agentSeenMarker)
+        session.connectionState = .booting
+        session.guestToolsDriveAttached = true
+        session.prepareGuestTools()
+        while session.guestToolsPreparing { await Task.yield() }
+        XCTAssertEqual(HvfGuestTools.attachment(session.config), image.path, "The requested repair can attach")
+        session.noteAgentServiceStarted()
+        XCTAssertNil(HvfGuestTools.attachment(session.config), "The existing agent reconnected")
+        session.prepareGuestTools()
+        while session.guestToolsPreparing { await Task.yield() }
+        // The repair was prepared, not yet attached to Windows when it suspended.
+        session.guestToolsDriveAttached = false
+        let state = HvfSuspend.stateURL(bundlePath: vm.bundlePath)
+        try Data("saved".utf8).write(to: state)
+        session.markStopped()
+        XCTAssertNil(HvfGuestTools.attachment(session.config), "A resumed VM keeps its existing devices")
+        try FileManager.default.removeItem(at: state)
+        session.resetObservedRuntimeState(clearEvents: true)
+        session.noteAgentServiceStarted()
+        XCTAssertNil(HvfGuestTools.attachment(session.config), "The same guest reconnected after Resume")
     }
 
     func testConnectionDuringPreparationKeepsTheAgentMarkerForTheNextBoot() async throws {

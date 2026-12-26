@@ -500,7 +500,7 @@ enum HvfDisplayDriverFlag {
     /// (`waitingDisplayDriver`) until the next full stop, even if BridgeVM quits first.
     @discardableResult
     static func saveIfStopped(_ session: HvfEngineSession,
-                              publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
+                              publish: HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         guard session.persistsLibraryPreferences, session.libraryPreferencesEditable else { return nil }
         let change = waiting(session), suspended = session.isSuspended
         guard change != Pending() else { return nil }

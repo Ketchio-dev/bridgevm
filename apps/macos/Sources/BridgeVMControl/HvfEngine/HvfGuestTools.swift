@@ -15,7 +15,9 @@ enum HvfGuestTools {
     }
 
     static func attachment(_ config: HvfEngineConfig) -> String? {
+        // Suspend cannot save a VM with BVTOOLS. A queued repair must not add a device on Resume.
         guard let image = image(config), FileManager.default.fileExists(atPath: image.path),
+              let bundle = config.libraryContext?.config.bundlePath, !HvfSuspend.isSuspended(bundlePath: bundle),
               !FileManager.default.fileExists(atPath: config.evidenceDir + "/" + VMLibrary.agentSeenMarkerName) else { return nil }
         return image.path
     }
@@ -86,7 +88,9 @@ extension HvfEngineSession {
                 guard guestToolsServiceStarts == serviceStarts else { return }
                 // The drive is attached only while no agent was seen here (attachment): a reinstall brings it back,
                 // and the next SERVICE start writes the marker again.
-                try? FileManager.default.removeItem(at: marker)
+                if (try? FileManager.default.removeItem(at: marker)) != nil, config.rollback {
+                    guestToolsRepairRemovedMarker = true
+                }
                 // Stopped: the next start attaches the drive. Running with it already attached: no restart needed.
                 let attaches = connectionState == .stopped || driveInWindows
                 guestToolsMessage = attaches ? HvfGuestTools.attached : HvfGuestTools.nextStart

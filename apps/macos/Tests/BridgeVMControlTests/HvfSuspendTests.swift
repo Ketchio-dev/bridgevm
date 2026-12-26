@@ -43,6 +43,14 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(session.pauseNotice).contains("shut down Windows"))
         XCTAssertTrue(HvfLiveSnapshot.failedText("the Guest Tools drive is attached").contains("shut down Windows"))
 
+        session.config.rollback = true
+        session.suspendReported("BVSUSPEND failed: the Guest Tools drive is attached; restart Windows first")
+        let warning = try XCTUnwrap(session.pauseNotice)
+        XCTAssertTrue(warning.contains("Pause"))
+        XCTAssertTrue(warning.contains("outside the VM"))
+        XCTAssertTrue(warning.contains("turn off Discard changes at shutdown"))
+        session.config.rollback = false
+
         // A request the VM never answers gives the input back; one it is working on waits.
         var now: TimeInterval = 100
         session.ownedStartNow = { now }

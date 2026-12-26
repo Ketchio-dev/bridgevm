@@ -577,6 +577,35 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
         XCTAssertNil(latest.experimental3DAllowed)
     }
 
+    func testChangingDiscardModeSettlesTheDriverOnTheDiskWhereItWasInstalled() throws {
+        for temporary in [false, true] {
+            let fixture = try HvfRuntimeSessionStoreFixture()
+            defer { fixture.clean() }
+            var saved = fixture.config("driver-save")
+            if temporary {
+                saved.rollbackEnabled = true
+                saved.waitingDisplayDriver = .init(displayDriver: true)
+            }
+            fixture.save(saved)
+            let library = fixture.library(probe: HvfClipboardSyncProbe())
+            let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+            if !temporary {
+                session.connectionState = .connected(host: "guest")
+                HvfDisplayDriverFlag.record(session)
+                session.connectionState = .stopped
+            }
+            XCTAssertNotNil(HvfDisplayDriverFlag.saveIfStopped(session) { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) })
+            let refused = session.applyRollbackToggle(!temporary) { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) }
+            XCTAssertEqual(refused.isOn, temporary)
+            XCTAssertNotNil(refused.message)
+            XCTAssertTrue(session.applyRollbackToggle(!temporary) == (!temporary, nil))
+            session.markStopped()
+            let latest = library.latestConfiguration(for: saved)
+            XCTAssertNil(latest.waitingDisplayDriver)
+            XCTAssertEqual(latest.virtioDisplayDriverInstalled == true, !temporary)
+        }
+    }
+
     func testReplyFromBeforeRestartOrShutdownCannotEnableTheNextBoot() async throws {
         for (driver, stopped) in [(HvfDisplayDriverInstall.Driver.viogpudo, false), (.viogpudo, true), (.viogpu3d, false), (.viogpu3d, true)] {
             let fixture = try HvfRuntimeSessionStoreFixture()

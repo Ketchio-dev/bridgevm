@@ -33,7 +33,9 @@ extension HvfEngineSession {
         guestToolsMessage = nil
         if config.rollback {
             guestToolsSeenOnDiscardableDisk = true
-            return
+            // A late connection cancels a pending repair, but never promotes a new temporary install.
+            guard guestToolsRepairRemovedMarker else { return }
+            guestToolsRepairRemovedMarker = false
         }
         let path = agentSeenMarker.path
         if !FileManager.default.fileExists(atPath: path) { _ = FileManager.default.createFile(atPath: path, contents: nil) }

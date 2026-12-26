@@ -48,13 +48,16 @@ final class HvfHardwareCursorSettingTests: XCTestCase {
         saved.virtioDisplayDriverInstalled = true
         saved.rollbackEnabled = true
         saved.clipboardSyncEnabled = false
+        saved.printToMac = false
+        saved.openGuestFilesOnMac = false
+        saved.openGuestLinksOnMac = false
         fixture.save(saved)
         let library = fixture.library(probe: probe)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         XCTAssertNil(session.applyHardwareCursorToggle(false).message)
         let control = URL(fileURLWithPath: session.config.ctlFilePath)
         try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
-        for _ in 1...2 {
+        for run in 1...2 {
             try Data().write(to: control)
             session.resetObservedRuntimeState(clearEvents: true)
             session.beginOwnedInputBoot()
@@ -63,7 +66,11 @@ final class HvfHardwareCursorSettingTests: XCTestCase {
                 session.handle(.ready(host: "WIN", tMs: 1))
                 session.handle(.serviceStart(tMs: 2))
                 let lines = try String(contentsOf: control, encoding: .utf8).split(separator: "\n")
-                XCTAssertEqual(lines.filter { $0 == Install.hardwareCursorOffCommand }.count, 1)
+                let context = "temporary disk \(run), boot \(boot)"
+                XCTAssertEqual(lines.filter { $0 == Install.hardwareCursorOffCommand }.count, 1, context)
+                XCTAssertEqual(lines.filter { $0 == HvfGuestPrint.offCommand }.count, 1, context)
+                XCTAssertEqual(lines.filter { $0 == HvfGuestFiles.removeCommand }.count, 1, context)
+                XCTAssertEqual(lines.filter { $0 == HvfGuestLinks.removeCommand }.count, 1, context)
             }
             session.markStopped()
         }
