@@ -154,6 +154,7 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
             session.handle(event)
         }
         XCTAssertEqual(session.connectionState, .connected(host: "WIN v3-share2 putdata bigfile agent=0123456789abcdef"))
+        XCTAssertEqual(session.guestToolsID, "0123456789abcdef")
         XCTAssertEqual(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, HvfGuestStartApps.notReady, "no service yet")
         session.serviceStarted = true
         XCTAssertEqual(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, HvfGuestStartApps.agentTooOld,
@@ -166,11 +167,13 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         for event in BvAgentEvent.parse(lines: ["BVAGENT re-READY WIN v3-share2 putdata bigfile startapps agent=fedcba9876543210 t=9"]) {
             session.handle(event)
         }
+        XCTAssertEqual(session.guestToolsID, "fedcba9876543210")
         XCTAssertNil(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, "the updated agent takes the verbs")
         session.pause = .paused
         XCTAssertEqual(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, HvfGuestStartApps.paused)
         session.pause = .running
         session.handle(.ready(host: "WIN v3-share2", tMs: 12))
+        XCTAssertNil(session.guestToolsID)
         XCTAssertEqual(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, HvfGuestStartApps.agentTooOld,
                        "a rolled-back agent loses it again")
     }

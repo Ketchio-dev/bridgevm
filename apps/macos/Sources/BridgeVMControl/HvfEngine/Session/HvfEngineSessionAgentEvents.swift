@@ -23,6 +23,9 @@ extension HvfEngineSession {
 
     /// What the agent takes, from its READY line.
     private func agentAdvertised(_ ready: String) {
+        // Match the ID the updater reads, not the hostname or the update target.
+        let token = ready.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("agent=") }
+        guestToolsID = token?.dropFirst(6).wholeMatch(of: #/[0-9a-f]{16}/#).map { String($0.output) }
         guestStartApps = HvfGuestStartApps.advertised(ready)
         guestDragOut = HvfDragOut.advertised(ready)
         guestSecondDisplay = HvfSecondDisplay.advertised(ready)

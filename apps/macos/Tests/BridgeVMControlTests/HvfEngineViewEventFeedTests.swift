@@ -31,6 +31,13 @@ final class HvfEngineViewEventFeedTests: XCTestCase {
         session.events = [.serviceStart(tMs: 1)]
         await FirstRunOptionalRecoveryFixture.settle(host)
         XCTAssertFalse(Self.identifiers(in: host).contains("bridgevm.runtime.events.empty"))
+
+        session.handle(.ready(host: "WIN v3-share2 agent=0123456789abcdef", tMs: 2))
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        XCTAssertTrue(Self.identifiers(in: host).contains("bridgevm.runtime.events.agent-id"))
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        XCTAssertFalse(Self.identifiers(in: host).contains("bridgevm.runtime.events.agent-id"))
     }
 
     private struct Content: View {

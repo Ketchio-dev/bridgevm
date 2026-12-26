@@ -142,6 +142,7 @@ final class HvfEngineSession: ObservableObject {
     /// restart starts a new VM process with the settings of the start (hvf-runner), so they go again
     /// at each service start until the VM stops.
     var liveControlLines: [String: String] = [:]
+    @Published var guestToolsID: String?
     var guestStartApps = false // the agent's last READY carried `startapps` (HvfGuestStartApps)
     var hardwareCursorOffSent = false // HWCursor=0 went to the guest after the setting was turned off
     // Windows links (HvfGuestLinks.swift): the registration's removal went to the guest after the setting was
