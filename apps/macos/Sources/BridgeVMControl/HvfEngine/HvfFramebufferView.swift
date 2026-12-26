@@ -600,8 +600,12 @@ final class FBLayerView: HvfFramebufferTextInput {
         case 0x3a, 0x3d: (action, flag) = ("alt", .option)
         default: return
         }
-        if session?.heldKeys.action(event.keyCode) != nil { session?.sendKeyUp(keyCode: event.keyCode) }
-        else if event.modifierFlags.contains(flag) { session?.holdPhysicalKey(action, keyCode: event.keyCode) }
+        // Both sides share one guest modifier. The last key released can differ from the first pressed.
+        if event.modifierFlags.contains(flag) {
+            session?.holdPhysicalKey(action, keyCode: event.keyCode)
+        } else if let held = session?.heldKeys.actions.first(where: { $0.action == action }) {
+            session?.sendKeyUp(keyCode: held.keyCode)
+        }
     }
 
     override var guestInputAvailable: Bool { session != nil && hasGuestSize }
