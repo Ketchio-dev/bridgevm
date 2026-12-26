@@ -17,6 +17,7 @@ import XCTest
             draft.memMiB = 4096
             draft.cpuCount = 2
             if kind == .importDisk { draft.showsOriginalVMFiles = true }
+            if kind == .linux { draft.linuxVarsPath = fixture.root.appendingPathComponent("vars.fd").path }
             library.selectedID = LibraryModel.firstRunImportSelectionID
             let id = library.firstRunImport.begin(displayName: draft.name, draft: draft)
             library.firstRunImport.advance(.copying, operation: id)
