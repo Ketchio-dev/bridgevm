@@ -88,7 +88,9 @@ extension HvfVMSettingsSheet {
 
     var macPointerToggle: HvfSettingToggle {
         HvfSettingToggle(title: "Use Mac pointer for Windows", id: "hardware-cursor", isOn: session.guestHardwareCursorWanted,
-            caption: "Your Mac draws the Windows pointer, so it follows your mouse immediately. After a change, start Windows and restart it once.",
+            caption: session.config.rollback
+                ? "Your Mac draws the Windows pointer. With Discard changes at shutdown on, you may need to restart Windows once after each fresh start for this setting to take effect."
+                : "Your Mac draws the Windows pointer, so it follows your mouse immediately. After a change, start Windows and restart it once.",
             enabled: session.canChange(.saved)) { session.applyHardwareCursorToggle($0).message }
     }
 

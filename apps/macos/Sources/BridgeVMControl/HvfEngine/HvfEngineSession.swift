@@ -403,6 +403,8 @@ final class HvfEngineSession: ObservableObject {
         // whether or not the VM's view is open (a guest shutdown, another VM selected).
         HvfDisplayDriverFlag.saveIfStopped(self)
         HvfHostSettingLiveSave.saveIfStopped(self)
+        // A shutdown discards the cursor setting with the temporary disk. Restart and Suspend keep it.
+        if config.rollback && !isSuspended { hardwareCursorOffSent = false }
         displayDriverRestartRequired = false
         if displayDriverRestartNote == Self.closeSettingsNote { displayDriverRestartNote = nil } // Windows is off now
     }

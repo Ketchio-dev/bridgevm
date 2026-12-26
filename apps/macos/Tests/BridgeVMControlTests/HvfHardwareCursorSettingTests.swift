@@ -41,6 +41,34 @@ final class HvfHardwareCursorSettingTests: XCTestCase {
         XCTAssertNil(library.latestConfiguration(for: saved).hardwareCursor)
     }
 
+    func testDiscardReappliesOffOncePerTemporaryDisk() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.virtioDisplayDriverInstalled = true
+        saved.rollbackEnabled = true
+        saved.clipboardSyncEnabled = false
+        fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertNil(session.applyHardwareCursorToggle(false).message)
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for _ in 1...2 {
+            try Data().write(to: control)
+            session.resetObservedRuntimeState(clearEvents: true)
+            session.beginOwnedInputBoot()
+            for boot in 1...2 {
+                if boot == 2 { session.handle(.unknown(HvfGuestResetRecord.processRecreation)) }
+                session.handle(.ready(host: "WIN", tMs: 1))
+                session.handle(.serviceStart(tMs: 2))
+                let lines = try String(contentsOf: control, encoding: .utf8).split(separator: "\n")
+                XCTAssertEqual(lines.filter { $0 == Install.hardwareCursorOffCommand }.count, 1)
+            }
+            session.markStopped()
+        }
+    }
+
     /// Off: HWCursor=0 once at the next agent start, even with the device already showing an image, and
     /// never 1. Back on, the automatic HWCursor=1 returns; off again writes 0 again.
     func testOffWritesZeroOnceAtTheNextAgentStartAndNeverOne() throws {
