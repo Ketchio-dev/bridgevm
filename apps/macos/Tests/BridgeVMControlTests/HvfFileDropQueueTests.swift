@@ -54,14 +54,15 @@ final class HvfFileDropQueueTests: XCTestCase {
         let queue = HvfFileDropQueue()
         let job = queue.begin(in: root)
         var staged = summary(files: 1, bytes: 0)
-        staged.unreadable = 2
+        staged.couldNotRead("locked.txt")
+        staged.couldNotRead("other.txt")
         queue.staged(job.id, staged, sent: true)
         queue.consume(.unknown("BVAGENT DROP done \(job.id) files=1 bytes=0"))
-        XCTAssertEqual(queue.notice, .init(text: "Copied to the Windows desktop (1 file, 0 B). Skipped 2 items the Mac isn’t allowed to read.",
+        XCTAssertEqual(queue.notice, .init(text: "Copied to the Windows desktop (1 file, 0 B). Your Mac couldn’t read “locked.txt” and 1 other item. Check the selection in Finder.",
                                            failed: true))
         let none = queue.begin(in: root)
-        queue.nothingToCopy(none.id, unreadable: true)
-        XCTAssertEqual(queue.notice?.text, "Nothing was copied because the Mac isn’t allowed to read these items. Check their permissions in Finder.")
+        queue.nothingToCopy(none.id, summary: staged)
+        XCTAssertEqual(queue.notice?.text, "Nothing was copied. Your Mac couldn’t read “locked.txt” and 1 other item. Check the selection in Finder.")
     }
 
     /// A finished drop's staged tree leaves its place at once and is deleted in the background (20,000
@@ -322,6 +323,33 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertNil(session.fileDrops.notice, "a failed notice closes")
     }
     #endif
+
+    func testAFileRemovedBeforeStagingIsNamedWithoutLosingTheOtherCopy() async throws {
+        let root = scratch(), files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let session = session(root: root)
+        session.connectionState = .booting
+        let kept = root.appendingPathComponent("saved.txt"), gone = root.appendingPathComponent("removed.txt")
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: kept)
+        try Data().write(to: gone)
+        let selected = [kept, gone]
+        try files.removeItem(at: gone)
+        await session.copyDroppedFiles(selected)?.value
+        let job = try XCTUnwrap(session.fileDrops.waitingForWindows().first)
+        XCTAssertEqual(try Data(contentsOf: job.staging.appendingPathComponent("saved.txt")), Data("kept".utf8))
+        session.fileDrops.staged(job.id, job.summary, sent: true)
+        session.fileDrops.consume(.unknown("BVAGENT DROP done \(job.id) files=1 bytes=4"))
+        let notice = try XCTUnwrap(session.fileDrops.notice)
+        XCTAssertTrue(notice.failed, notice.text)
+        XCTAssertTrue(notice.text.contains("1 file") && notice.text.contains("removed.txt"), notice.text)
+        XCTAssertEqual(try Data(contentsOf: kept), Data("kept".utf8))
+
+        await session.copyDroppedFiles([gone])?.value
+        let none = try XCTUnwrap(session.fileDrops.notice)
+        XCTAssertTrue(none.failed && none.text.contains("removed.txt"), none.text)
+        XCTAssertTrue(session.fileDrops.waitingForWindows().isEmpty)
+    }
 
     func testADropIsStagedNextToTheControlFileAndHandedToTheRuntime() async throws {
         let root = scratch()

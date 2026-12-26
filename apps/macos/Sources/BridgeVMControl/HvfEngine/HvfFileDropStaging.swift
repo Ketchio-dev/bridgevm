@@ -14,8 +14,14 @@ enum HvfFileDropStaging {
         var copied = 0
         /// Symlinks, devices and other non-regular items, never followed.
         var skipped = 0
-        /// Folders and files the Mac may not read (a drive's .Trashes, a root-owned file), left out.
+        /// Missing or unreadable items. Keep one name so the user knows what to check.
         var unreadable = 0
+        var firstUnreadable: String?
+
+        mutating func couldNotRead(_ name: String) {
+            if firstUnreadable == nil { firstUnreadable = name }
+            unreadable += 1
+        }
     }
 
     /// Stages `items` into `root` (created here) under Windows-safe, case-insensitively unique
@@ -61,7 +67,9 @@ enum HvfFileDropStaging {
                              walk: inout Walk) throws {
         let leaf = (source as NSString).lastPathComponent
         var info = stat()
-        guard leaf != ".DS_Store", lstat(source, &info) == 0, !walk.excluded.contains(Identity(info)) else { return }
+        guard leaf != ".DS_Store" else { return }
+        guard lstat(source, &info) == 0 else { return walk.summary.couldNotRead(leaf) }
+        guard !walk.excluded.contains(Identity(info)) else { return }
         let kind = info.st_mode & S_IFMT
         guard kind == S_IFDIR || kind == S_IFREG else {
             walk.summary.skipped += 1
@@ -74,9 +82,8 @@ enum HvfFileDropStaging {
             let children: [String]
             do {
                 children = try FileManager.default.contentsOfDirectory(atPath: source).sorted()
-            } catch let error as CocoaError where error.code == .fileReadNoPermission {
-                walk.summary.unreadable += 1
-                return
+            } catch let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileReadNoSuchFile {
+                return walk.summary.couldNotRead(leaf)
             }
             guard mkdir(target, 0o700) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
             walk.summary.folders += 1
@@ -96,7 +103,7 @@ enum HvfFileDropStaging {
             guard copyfile(source, target, nil, flags) == 0 else {
                 let code = errno
                 unlink(target)
-                if code == EACCES || code == EPERM { walk.summary.unreadable += 1; return }
+                if code == EACCES || code == EPERM || code == ENOENT { return walk.summary.couldNotRead(leaf) }
                 throw POSIXError(.init(rawValue: code) ?? .EIO)
             }
             walk.summary.copied += 1
