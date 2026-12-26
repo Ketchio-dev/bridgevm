@@ -30,6 +30,7 @@ struct CreateVMSheet: View {
         }
         .frame(width: 540, height: 640)
         .interactiveDismissDisabled(working)
+        .onChange(of: draft.storageDir) { clearInputError() }
         .task(id: [draft.kind.identifier, draft.installerToRead]) {
             guard let path = draft.installerToRead else { return }
             let linux = draft.kind == .linux
