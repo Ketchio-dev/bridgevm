@@ -133,7 +133,9 @@ also needs its size plus 1 GiB free on the VM drive.
 If the entire VM folder is missing, reconnect its drive or put the folder back
 at the location shown, then choose **Check Again**. If BridgeVM says the setup
 drivers are missing or unusable, choose **New VM…** on that VM’s setup screen
-to reuse the ISO. Keep the old VM until the new one has copied the ISO.
+to reuse the ISO. The form keeps the CPU, memory and disk sizes that are still
+available on this Mac. Check the storage location before choosing **Create**.
+Keep the old VM until the new one has copied the ISO.
 
 If only the ISO is missing, put a **copy of the original ISO** at `disks/installer.iso`
 in the VM bundle, then choose **Try Again**. BridgeVM deletes that copy after

@@ -164,7 +164,9 @@ struct NewVMDraft {
     private(set) var originalFilesCleared = false
     var storageDir: URL?
     var memMiB = CreateVMMemoryOptions.current.recommendedMiB
-    var cpuCount = VMResourceLimits.defaultCPU
+    static let maximumCPUs = max(1, ProcessInfo.processInfo.activeProcessorCount - 1)
+    static let windowsDiskSizes = [64, 96, 128, 256, 512, 1024, 2048]
+    var cpuCount = min(VMResourceLimits.defaultCPU, Self.maximumCPUs)
     var diskGiB = 64
     var network = true
     var shareClipboard = true

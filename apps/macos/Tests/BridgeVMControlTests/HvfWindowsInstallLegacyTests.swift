@@ -23,6 +23,31 @@ import XCTest
         }
     }
 
+    func testReplacementKeepsResourceChoicesThatCreateCanStillOffer() {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        var window = LibraryWindowPresentation()
+        var vm = fixture.config("original")
+        vm.cpuCount = 1
+        vm.memMiB = 2048
+        var request = HvfWindowsInstallRequest(isoPath: fixture.root.appendingPathComponent("setup.iso").path, diskGiB: 256)
+        window.replaceWindowsSetup(vm, installer: request)
+        XCTAssertEqual(window.newVMDraft.cpuCount, 1)
+        XCTAssertEqual(window.newVMDraft.memMiB, 2048)
+        XCTAssertEqual(window.newVMDraft.diskGiB, 256)
+        XCTAssertNil(window.newVMDraft.storageDir)
+
+        // A moved registration can name resources not offered on this Mac.
+        vm.cpuCount = Int.max
+        vm.memMiB = 3072
+        request.diskGiB = 24
+        window.replaceWindowsSetup(vm, installer: request)
+        let fresh = NewVMDraft()
+        XCTAssertEqual(window.newVMDraft.cpuCount, fresh.cpuCount)
+        XCTAssertEqual(window.newVMDraft.memMiB, fresh.memMiB)
+        XCTAssertEqual(window.newVMDraft.diskGiB, fresh.diskGiB)
+    }
+
     func testReplacementKeepsOnlyTheSameNamedWindowsImage() throws {
         let fixture = HvfWindowsInstallStoreFixture()
         defer { fixture.clean() }
