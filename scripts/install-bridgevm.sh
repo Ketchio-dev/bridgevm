@@ -55,11 +55,19 @@ if [[ -z "${BRIDGEVM_INSTALL_ASSET_DIR:-}" ]]; then
   [[ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" == 1 ]] ||
     fail "BridgeVM runs Windows 11 ARM on Apple Silicon Macs only"
 fi
-work=$(mktemp -d); backup=""; install_stage=""
+work=$(mktemp -d); backup=""; install_stage=""; verifying=0
 final_app="$DEST/$EXPECTED_APP"
+# Keep the staged directory open across the rename so even a replacement
+# with the same name cannot be mistaken for the app we published.
+our_app_in_place() {
+  local published
+  published=$(stat -f '%d:%i' "$final_app") && [[ "$published" == "$(stat -f '%d:%i' <&8)" ]]
+}
 cleanup() {
-  # On any failure after the old app was moved aside, put it back.
-  if [[ -n "$backup" && -e "$backup" && ! -e "$final_app" ]]; then
+  if [[ $verifying == 1 && ! -e "$staged" && ! -L "$staged" ]] && our_app_in_place; then
+    mv "$final_app" "$staged" || true
+  fi
+  if [[ -n "$backup" && -e "$backup" && ! -e "$final_app" && ! -L "$final_app" ]]; then
     mv "$backup" "$final_app" 2>/dev/null &&
       echo "rolled back: previous app restored at $final_app" >&2
   fi
@@ -237,12 +245,14 @@ if [[ -e "$final_app" ]]; then
   backup="$backup_path"
   mv "$final_app" "$backup" || fail "could not preserve the existing app"
 fi
+exec 8<"$staged"
+verifying=1
 mv "$staged" "$final_app" || fail "could not move the new app into place"
-# Post-install verification; the trap restores the backup if this fails.
-codesign --verify --deep --strict "$final_app" || {
-  rm -rf "$final_app"
+if ! codesign --verify --deep --strict "$final_app" || ! our_app_in_place; then
   fail "installed app failed post-install verification"
-}
+fi
+verifying=0
+exec 8<&-
 if [[ -n "$backup" && $KEEP_BACKUP -eq 0 ]]; then
   rm -rf "$backup"; backup=""
 elif [[ -n "$backup" ]]; then
