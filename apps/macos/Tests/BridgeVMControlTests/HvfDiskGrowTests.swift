@@ -290,6 +290,10 @@ final class HvfDiskGrowTests: XCTestCase {
             XCTAssertTrue(notice.contains(linux ? "in Linux" : "Disk Management"), notice)
             XCTAssertFalse(notice.contains("will extend"), notice)
             XCTAssertEqual(notice.contains("C:"), !linux)
+            session.reconcileDiskGrowNotice(measured: gib, reported: session.diskGrowNoticeBytes)
+            XCTAssertEqual(session.diskGrowNotice, notice)
+            session.reconcileDiskGrowNotice(measured: gib / 2, reported: session.diskGrowNoticeBytes)
+            XCTAssertNil(session.diskGrowNotice, "The restored disk no longer needs the expansion advice")
         }
     }
 
@@ -304,6 +308,9 @@ final class HvfDiskGrowTests: XCTestCase {
         await session.growDisk(plan, toGiB: 72)?.value
         let grew = "Expanded the disk to 72 GiB. " + HvfDiskGrow.pendingNote
         XCTAssertEqual(session.diskGrowNotice, grew)
+        XCTAssertEqual(session.diskGrowNoticeBytes, 72 * gib)
+        session.reconcileDiskGrowNotice(measured: 64 * gib, reported: nil)
+        XCTAssertEqual(session.diskGrowNotice, grew, "A refresh started before expansion cannot clear the new result")
         XCTAssertNil(session.mutationReservation, "the reservation ends with the grow")
 
         var reply = "HVF 게스트 명령 응답 시간 초과"

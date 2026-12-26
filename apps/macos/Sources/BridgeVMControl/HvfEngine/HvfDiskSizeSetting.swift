@@ -110,6 +110,7 @@ struct HvfDiskSizeSetting: View {
     /// Reads the selected disk's size and, for the sizes offered while stopped, the volume's free space.
     private func refresh() {
         guard !busy, let plan else { return }
+        let reported = session.diskGrowNoticeBytes
         Task {
             let measured = await Task.detached { () -> (UInt64, UInt64)? in
                 guard let current = try? HvfDiskGrow.currentBytes(plan) else { return nil }
@@ -118,6 +119,7 @@ struct HvfDiskSizeSetting: View {
                 return (current, available)
             }.value
             guard let (current, available) = measured else { return }
+            session.reconcileDiskGrowNotice(measured: current, reported: reported)
             currentBytes = current
             range = HvfDiskGrow.sizeRange(currentBytes: current, availableBytes: available)
             if range != nil, validSize == nil { editedSize = nil }

@@ -175,7 +175,11 @@ final class HvfEngineSession: ObservableObject {
     var printVerifier: @Sendable (HvfGuestPrint.Job) -> Bool = HvfGuestPrint.verified
     var printPresenter: any HvfPrintPresenter = HvfPDFPrintPresenter()
     let printNotice = HvfGuestPrintNotice()
-    @Published var diskGrowNotice: String? // the guest's report on extending C: after a disk grow (HvfDiskGrow)
+    // A guest report replaces the grow message but still describes the same disk capacity.
+    var diskGrowNoticeBytes: UInt64?
+    @Published var diskGrowNotice: String? {
+        didSet { if diskGrowNotice == nil { diskGrowNoticeBytes = nil } }
+    }
     @Published var diskExtendProblem: String? // that report when it needs the user: blocked, or failed for good
     var diskExtendInFlight = false
     @Published var dataDiskNotice: String? // a new data disk's drive letter, or one Windows started without (HvfDataDisks)

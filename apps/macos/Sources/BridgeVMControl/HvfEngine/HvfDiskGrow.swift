@@ -191,6 +191,13 @@ enum HvfDiskGrow {
         return UInt64(try (restored ?? plan.disk).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
     }
 
+    struct MarkerFailure: LocalizedError {
+        let grown: UInt64
+        var errorDescription: String? {
+            "Expanded the disk to \(HvfDiskGrow.gibText(grown)). Open Disk Management in Windows to extend the C: drive manually."
+        }
+    }
+
     /// The helper has already grown the disk when the Windows-only extension marker is written.
     static func grow(_ plan: Plan, to bytes: UInt64, linux: Bool = false) throws -> UInt64 {
         let completion = try HvfHelperProcess.run(
@@ -199,9 +206,7 @@ enum HvfDiskGrow {
         let grown = try diskBytes(completion.text)
         if !linux {
             do { try Data("0\n".utf8).write(to: plan.grownFlag, options: [.atomic]) }
-            catch {
-                throw Self.error("Expanded the disk to \(gibText(grown)). Open Disk Management in Windows to extend the C: drive manually.")
-            }
+            catch { throw MarkerFailure(grown: grown) }
         }
         return grown
     }
@@ -237,10 +242,18 @@ enum HvfDiskGrow {
 }
 
 extension HvfEngineSession {
+    /// A CLI restore can select a smaller disk without replacing this library session.
+    func reconcileDiskGrowNotice(measured: UInt64, reported: UInt64?) {
+        guard let reported, measured > 0, measured != reported, diskGrowNoticeBytes == reported else { return }
+        diskGrowNotice = nil
+        diskExtendProblem = nil
+    }
+
     /// Grows the stopped VM's disk under a runtime-mutation reservation. The outcome becomes
     /// `diskGrowNotice`, which the guest's extend report replaces once it arrives.
     @discardableResult
     func growDisk(_ plan: HvfDiskGrow.Plan, toGiB gib: Int) -> Task<Void, Never>? {
+        diskGrowNoticeBytes = nil
         if storageRegistrationChanged { diskGrowNotice = Self.refreshStorage; return nil }
         if isSuspended { diskGrowNotice = resumeFirstNotice; return nil }
         guard let reservation = reserveRuntimeMutation(kind: .diskGrow, configuration: config) else {
@@ -256,8 +269,10 @@ extension HvfEngineSession {
                     return try HvfDiskGrow.grow(plan, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB,
                                                 linux: reservation.configuration.linuxGuest)
                 }.value
+                diskGrowNoticeBytes = grown
                 diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). " + (isLinuxGuest ? HvfDiskGrow.linuxNote : HvfDiskGrow.pendingNote)
             } catch {
+                diskGrowNoticeBytes = (error as? HvfDiskGrow.MarkerFailure)?.grown
                 diskGrowNotice = error.localizedDescription
             }
             finishRuntimeMutation(reservation)
