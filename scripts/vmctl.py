@@ -769,8 +769,13 @@ def get_file(guest, options):
     return report(options, 0, output=str(options.output), file=dict(name=options.output.name, bytes=size))
 
 
+SECOND_DISPLAY = "display2:"
+
+
 def read_ref(text):
     """A screenshot's ref: its run, screen size, region, window and digest."""
+    if text.startswith(SECOND_DISPLAY):
+        raise ControlError("Second display screenshots are view only. Use the VM window for pointer input.")
     try:
         run, size, region, window, digest = text.split("/")
         size = tuple(map(int, size.split("x")))
@@ -784,8 +789,13 @@ def screenshot(guest, options):
     waiting = options.after_change is not None
     crop = size = digest = None
     window = options.window or "-"
+    if waiting and options.display is not None:
+        raise ControlError("Use --after-change alone. Its ref already identifies the display.")
+    second = options.after_change.startswith(SECOND_DISPLAY) if waiting else options.display == 2
+    if second and (guest.linux or options.window):
+        raise ControlError("The second display is for Windows only. Use a full screenshot or --crop, not --window.")
     if waiting:
-        run, size, crop, window, digest = read_ref(options.after_change)
+        run, size, crop, window, digest = read_ref(options.after_change.removeprefix(SECOND_DISPLAY))
         guest.resume(run)
     elif options.window:
         if guest.linux:
@@ -796,7 +806,7 @@ def screenshot(guest, options):
             raise ControlError("Expected --crop X,Y,WIDTH,HEIGHT in pixels of the VM's screen.")
         crop = tuple(map(int, options.crop.split(",")))
     try:
-        with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
+        with regular(guest.evidence / ("display2.fb" if second else "display.fb"), os.O_RDONLY) as source:
             png, metadata = capture(source, guest.remaining() if waiting else min(guest.remaining(), 5), crop=crop,
                                     include_digest=True, after_digest=digest, expected_size=size)
     except NoChange:
@@ -804,6 +814,8 @@ def screenshot(guest, options):
     except CropError:
         raise
     except (ValueError, FileNotFoundError):
+        if second:
+            raise ControlError("No picture on the second display yet. Check Settings > Display > Second display and wait for Windows to draw.") from None
         raise ControlError("The VM has no complete picture yet. Wait a few seconds, then try again.") from None
     if options.window and window_bounds(guest, window) != crop:
         raise ControlError("The window moved or resized. Take the screenshot again.")
@@ -815,6 +827,9 @@ def screenshot(guest, options):
     size = metadata.get("sourceWidth", metadata["width"]), metadata.get("sourceHeight", metadata["height"])
     region = "full" if crop is None else ",".join(map(str, crop))
     metadata["ref"] = f"{guest.reference(guest.start)}/{size[0]}x{size[1]}/{region}/{window}/{metadata.pop('rgbDigest')}"
+    if second:
+        metadata["display"] = 2
+        metadata["ref"] = SECOND_DISPLAY + metadata["ref"]
     with options.output.open("xb") as output:
         output.write(png)
     return report(options, 0, output=str(options.output), metadata=metadata, **({"changed": True} if waiting else {}))
@@ -1230,6 +1245,7 @@ def parser():
         "value", help="Lowercase, modifiers in the order win, ctrl, alt, shift. down:ctrl holds a key until up:ctrl")
     command = guest_command("screenshot", "Save the VM's screen, or part of it, as a new PNG and print its ref")
     command.add_argument("output", type=Path, help="New PNG file (never overwritten)")
+    command.add_argument("--display", type=int, choices=(1, 2), help="1: primary (default); 2: second Windows display, view only")
     region = command.add_mutually_exclusive_group()
     region.add_argument("--window", metavar="HWND:PID", help="Only this window, which must be in front")
     region.add_argument("--crop", metavar="X,Y,WIDTH,HEIGHT", help="Only this part, in pixels of the VM's screen")

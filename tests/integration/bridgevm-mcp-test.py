@@ -507,6 +507,23 @@ sys.exit(0 if report['complete'] else 1)
             self.assertNotIn("note", await self.call(client, "status", vm=self.vm))
             await self.call(client, "screenshot", vm=self.vm)
 
+    async def test_second_display_is_view_only_and_replaces_the_previous_pointer_frame(self):
+        logs = self.fixture.library / self.vm / "logs/hvf"
+        second = logs / "display2.fb"
+        image = bytearray((logs / "display.fb").read_bytes())
+        second.write_bytes(image)
+        async with self.client("--vm", self.vm, "--allow", "screen", "input") as client:
+            first = await self.call(client, "screenshot")
+            shot = await self.call(client, "screenshot", display=2, crop=dict(x=0, y=0, width=1, height=1))
+            self.assertEqual((shot["display"], shot["width"]), (2, 1))
+            for frame in (first, shot):
+                await self.call(client, "pointer", action="click", x=0, y=0, frameId=frame["frameId"], error=True)
+            image[24], image[64] = 6, 20
+            second.write_bytes(image)
+            changed = await self.call(client, "screenshot", changedSince=shot["frameId"])
+            self.assertEqual(changed["display"], 2)
+            self.assertEqual(self.fixture.commands, [])
+
     async def test_screen_only_wait_checks_visible_crop_and_never_grants_input(self):
         async with self.client("--vm", self.vm, "--allow", "screen") as client:
             initial = await self.call(client, "screenshot", vm=self.vm, crop=dict(x=1, y=0, width=1, height=1))

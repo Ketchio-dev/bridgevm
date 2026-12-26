@@ -943,6 +943,32 @@ class InputTests(Run):
 
 
 class CaptureTests(Run):
+    def test_second_display_capture_and_change_never_target_the_primary(self):
+        path = self.root / "screen.png"
+        missing = self.result("screenshot", path, "--display", "2", status=1)
+        self.assertIn("second display", missing["error"])
+        self.assertFalse(path.exists())
+        window = self.result("screenshot", path, "--display", "2", "--window", "1:2", status=1)
+        self.assertIn("not --window", window["error"])
+        other = self.logs / "display2.fb"
+        other.write_bytes(frame(8))
+        first = self.result("screenshot", path, "--display", "2", "--crop", "0,0,1,1")["metadata"]
+        self.assertEqual((first["display"], first["sequence"], first["width"]), (2, 8, 1))
+        conflict = self.result("screenshot", self.root / "conflict.png", "--display", "1", "--after-change", first["ref"], status=1)
+        self.assertIn("already identifies", conflict["error"])
+        pixels = bytearray(frame(10))
+        pixels[64:67] = bytes([255, 0, 0])
+        other.write_bytes(pixels)
+        changed = self.result("screenshot", self.root / "changed.png", "--after-change", first["ref"])
+        self.assertEqual(changed["metadata"]["display"], 2)
+        self.assertEqual(changed["metadata"]["sequence"], 10)
+        for ref in (first["ref"], changed["metadata"]["ref"]):
+            for action in ("click:0x0", "scroll:1@0x0"):
+                error = self.result("pointer", action, "--on", ref, status=1)["error"]
+                self.assertIn("view only", error)
+        self.assertEqual(self.ctl.read_bytes(), b"")
+        self.assertEqual(self.vmm.read_bytes(), b"")
+
     def test_crop_metadata_and_exclusive_write(self):
         path = self.root / "secret.png"
         for crop in ("0,0,1", "0,0,0,1", "-1,0,1,1", "1,0,2,1"):
