@@ -31,7 +31,10 @@ final class NativeCLIStatusTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let handle = try NativeRuntimeLibraryHandle.open(rootURL: root, create: false)
-        XCTAssertEqual(NativeCLIStatusConfiguration.read(library: handle, id: "missing").state, .missing)
+        let missing = NativeCLIRuntimeStatus.snapshot(rootURL: root, id: "missing")
+        XCTAssertEqual(missing.savedConfiguration.state, .missing)
+        XCTAssertTrue(missing.text.contains(NativeLibraryConfigLoader.unknownID("missing")))
+        XCTAssertFalse(missing.text.contains("isn’t running"))
         let entry = root.appendingPathComponent("broken")
         try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
         let bytes = Data("invalid config".utf8), config = entry.appendingPathComponent("vm.json")
@@ -59,6 +62,11 @@ final class NativeCLIStatusTests: XCTestCase {
                 complete: true, runtimeState: sessions.isEmpty ? "unobserved" : "observed", unavailableReason: nil,
                 appInstanceID: NativeRuntimeControlTestSupport.app, observedAt: 1, sessions: sessions)
         }
+        // The app can retain the connection and the old settings during teardown.
+        let ended = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
+            acceptedConfigurationDigest: nil, configurationMatch: .different, ownedProcess: running.ownedProcess,
+            lastOwnedExit: .init(process: try XCTUnwrap(running.ownedProcess), reason: "exit", status: 0), graphicsMode: nil)
+        XCTAssertEqual(ended.cliLines, ["State: Stopped", "  Last run ended with exit status 0."])
         let observed = status([running, attached])
         XCTAssertEqual(observed.text, """
         VM status: vm
