@@ -127,6 +127,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             return HvfSuspend.resumeFirst
         case .settingsUnsaved?:
             return "Undo the pending settings changes or start the VM once to apply them before \(action)."
+        case .missingMedia?:
+            return "BridgeVM can’t find this VM’s folder. Reconnect its drive before \(action)."
         case .notLibraryVM?:
             return "Open the VM from the BridgeVM library to use snapshots."
         case .helperMissing?:

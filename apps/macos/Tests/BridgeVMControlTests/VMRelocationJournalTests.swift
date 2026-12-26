@@ -104,6 +104,84 @@ final class VMRelocationJournalTests: XCTestCase {
         XCTAssertEqual(VMLibrary.list(rootURL: f.library).map(\.slug), [f.config.slug])
     }
 
+    /// Another VM wins the destination while the first VM is syncing its staged copy.
+    private final class PublishWinner: FileManager {
+        let winner: URL
+        let destination: URL
+        init(winner: URL, destination: URL) {
+            self.winner = winner
+            self.destination = destination
+        }
+        override func subpathsOfDirectory(atPath path: String) throws -> [String] {
+            let paths = try super.subpathsOfDirectory(atPath: path)
+            try super.moveItem(at: winner, to: destination)
+            return paths
+        }
+    }
+
+    func testAnotherMoveWinsTheSameDestinationDuringCopy() throws {
+        let f = try fixture()
+        let base = ProcessInfo.processInfo.environment["BRIDGEVM_TEST_SECOND_VOLUME"].map { URL(fileURLWithPath: $0) } ?? f.root
+        let parent = base.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let destination = parent.appendingPathComponent("bundle.vmbridge")
+        let winner = f.root.appendingPathComponent("winner")
+        let fm = PublishWinner(winner: winner, destination: destination)
+        try fm.createDirectory(at: winner, withIntermediateDirectories: false)
+        try Data([42]).write(to: winner.appendingPathComponent("disk.raw"))
+        XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: parent, rootURL: f.library,
+                                                     fileManager: fm, acrossVolumes: true))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("disk.raw")), Data([42]))
+        let source = URL(fileURLWithPath: f.config.bundlePath)
+        XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("disk.raw")), Data("retained-media".utf8))
+        XCTAssertEqual(VMLibrary.list(rootURL: f.library).map(\.bundlePath), [source.path])
+        try fm.removeItem(at: destination)
+        try fm.createDirectory(at: winner, withIntermediateDirectories: false)
+        XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: parent, rootURL: f.library,
+                                                     fileManager: fm, acrossVolumes: true))
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: destination.path).isEmpty)
+        XCTAssertEqual(VMLibrary.list(rootURL: f.library).map(\.bundlePath), [source.path])
+    }
+
+    func testOrdinaryMoveToExternalDrive() throws {
+        let f = try fixture()
+        let fm = FileManager.default
+        let base = ProcessInfo.processInfo.environment["BRIDGEVM_TEST_SECOND_VOLUME"].map { URL(fileURLWithPath: $0) } ?? f.root
+        let parent = base.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: parent) }
+        let source = URL(fileURLWithPath: f.config.bundlePath)
+        try fm.removeItem(at: source.appendingPathComponent("metadata/vtpm-lifecycle"))
+        let moved = try XCTUnwrap(VMLibrary.moveWindowsHVFBundle(f.config, to: parent, rootURL: f.library))
+        XCTAssertEqual(VMLibrary.list(rootURL: f.library).map(\.bundlePath), [moved.bundlePath])
+        XCTAssertFalse(fm.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: moved.bundlePath).appendingPathComponent("disk.raw")),
+                       Data("retained-media".utf8))
+        let home = f.library.appendingPathComponent(f.config.slug)
+        let returned = try XCTUnwrap(VMLibrary.moveWindowsHVFBundle(moved, to: home, rootURL: f.library))
+        XCTAssertEqual(returned.bundlePath, home.appendingPathComponent("bundle.vmbridge").path)
+    }
+
+    private final class LostAfterPublication: FileManager {
+        let destination: URL
+        init(destination: URL) { self.destination = destination }
+        override func removeItem(at url: URL) throws {
+            if url.lastPathComponent == ".relocation-pending.json" { return try super.removeItem(at: url) }
+            try super.moveItem(at: destination, to: destination.appendingPathExtension("offline"))
+            throw CocoaError(.fileWriteFileExists)
+        }
+    }
+
+    func testLostDestinationAfterPublicationKeepsTheMoveBlocked() throws {
+        let f = try fixture()
+        let parent = f.root.appendingPathComponent("drive")
+        let fm = LostAfterPublication(destination: parent.appendingPathComponent("bundle.vmbridge"))
+        XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: parent, rootURL: f.library,
+                                                     fileManager: fm, acrossVolumes: true))
+        XCTAssertTrue(fm.fileExists(atPath: fm.destination.appendingPathExtension("offline").path))
+        XCTAssertTrue(VMRelocationJournal.isPending(f.config, rootURL: f.library))
+        XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
+    }
+
     func testInitialPartialMoveRetainsBothLocationsAndBlocksEntry() throws {
         let f = try fixture()
         let faults = Faults(registration: f.library.appendingPathComponent(f.config.slug), partial: true)
@@ -122,16 +200,85 @@ final class VMRelocationJournalTests: XCTestCase {
         let f = try fixture()
         var moved = f.config
         moved.bundlePath = f.root.appendingPathComponent("drive/bundle.vmbridge").path
-        let copy = VMRelocationJournal.unfinishedCopy(of: moved.bundlePath)
-        _ = try VMRelocationJournal.begin(original: f.config, moved: moved, rootURL: f.library)
+        let id = UUID()
+        let copy = VMRelocationJournal.unfinishedCopy(of: moved.bundlePath, id: id)
+        _ = try VMRelocationJournal.begin(original: f.config, moved: moved, rootURL: f.library, copyID: id)
         // The drive is not attached: the original may be half removed, so nothing is assumed.
         XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).configs.isEmpty)
-        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertTrue(VMLibrary.cloneOrCopyFile(from: f.config.bundlePath, to: copy.path, clone: false))
+        let fd = try XCTUnwrap(VMRelocationJournal.lock(f.config, rootURL: f.library))
+        XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).configs.isEmpty)
+        close(fd)
         let scan = LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false)
         XCTAssertEqual(scan.configs.map(\.bundlePath), [f.config.bundlePath])
         XCTAssertEqual(scan.issues.count, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
         XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).issues.isEmpty)
+    }
+
+    func testRelaunchAfterFinalRenameDoesNotChooseOrRemoveEitherFolder() throws {
+        let f = try fixture()
+        let fm = FileManager.default
+        var moved = f.config
+        let destination = f.root.appendingPathComponent("drive/bundle.vmbridge")
+        moved.bundlePath = destination.path
+        let pending = try VMRelocationJournal.begin(original: f.config, moved: moved, rootURL: f.library)
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = URL(fileURLWithPath: f.config.bundlePath)
+        try fm.moveItem(at: original, to: destination)
+        XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).configs.isEmpty)
+        try fm.createDirectory(at: original, withIntermediateDirectories: true)
+        let scan = LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false)
+        XCTAssertTrue(scan.configs.isEmpty)
+        XCTAssertTrue(fm.fileExists(atPath: original.path))
+        XCTAssertTrue(fm.fileExists(atPath: pending.path))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("disk.raw")), Data("retained-media".utf8))
+    }
+
+    func testStartupNeverDiscardsAChangedRegistrationOrItsFiles() throws {
+        let f = try fixture()
+        var moved = f.config
+        moved.bundlePath = f.root.appendingPathComponent("drive/bundle.vmbridge").path
+        let id = UUID()
+        let copy = VMRelocationJournal.unfinishedCopy(of: moved.bundlePath, id: id)
+        _ = try VMRelocationJournal.begin(original: f.config, moved: moved, rootURL: f.library, copyID: id)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        let source = URL(fileURLWithPath: f.config.bundlePath)
+        let saved = f.root.appendingPathComponent("saved")
+        try FileManager.default.moveItem(at: source, to: saved)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).configs.isEmpty)
+        try FileManager.default.removeItem(at: source)
+        try FileManager.default.moveItem(at: saved, to: source)
+        var changed = f.config
+        changed.bundlePath = copy.path
+        XCTAssertTrue(VMLibrary.save(changed, rootURL: f.library))
+        let scan = LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false)
+        XCTAssertTrue(scan.configs.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertTrue(VMRelocationJournal.isPending(f.config, rootURL: f.library))
+    }
+
+    @MainActor
+    func testRefreshAfterReconnectingAnInterruptedMove() throws {
+        let f = try fixture()
+        var moved = f.config
+        moved.bundlePath = f.root.appendingPathComponent("drive/bundle.vmbridge").path
+        let id = UUID()
+        let copy = VMRelocationJournal.unfinishedCopy(of: moved.bundlePath, id: id)
+        _ = try VMRelocationJournal.begin(original: f.config, moved: moved, rootURL: f.library, copyID: id)
+        let model = LibraryModel(rootURL: f.library, migrateLegacy: false, startsModelsAutomatically: false)
+        XCTAssertTrue(model.vms.isEmpty)
+        XCTAssertTrue(model.libraryIssues.first?.message.contains("Refresh Library") == true)
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        let unrelated = copy.appendingPathComponent("keep")
+        try Data([42]).write(to: unrelated)
+        model.reload()
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data([42]))
+        XCTAssertEqual(model.vms.map(\.bundlePath), [f.config.bundlePath])
+        model.reload()
+        XCTAssertEqual(model.vms.map(\.slug), [f.config.slug])
     }
 
     /// Every bundle is named bundle.vmbridge, so a second VM moved into the same folder, or a VM moved to
@@ -146,7 +293,7 @@ final class VMRelocationJournalTests: XCTestCase {
         let leftover = occupied.appendingPathComponent("bundle.vmbridge.unfinished")
         try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
         XCTAssertEqual(LibraryModel.moveDestinationRefusal(f.config, to: occupied),
-                       "Delete the unfinished copy “bundle.vmbridge.unfinished” in “VMs” using Finder, or choose another folder.")
+                       "“VMs” contains an unfinished copy. Keep it and choose another folder.")
         XCTAssertTrue(FileManager.default.fileExists(atPath: leftover.path))
         try FileManager.default.createDirectory(at: occupied.appendingPathComponent("bundle.vmbridge"),
                                                 withIntermediateDirectories: true)

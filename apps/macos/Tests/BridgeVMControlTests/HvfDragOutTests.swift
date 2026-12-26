@@ -55,7 +55,13 @@ final class HvfDragOutTests: XCTestCase {
         // Dropped nowhere: the runtime stops copying and nothing stays.
         let second = try ask(session)
         session.dragOutReported("BVAGENT DRAGOUT offered \(second.id) items=2 files=2 bytes=5")
-        session.cancelDragOut(try XCTUnwrap(second.offer()))
+        let cancelled = try XCTUnwrap(second.offer())
+        var replies = 0
+        cancelled.deliver(cancelled.items[1], to: out) { XCTAssertNotNil($0); replies += 1 }
+        session.cancelDragOut(cancelled)
+        session.dragOutReported("BVAGENT DRAGOUT done \(second.id)")
+        XCTAssertEqual(replies, 1)
+        XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), "hello")
         XCTAssertTrue(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).hasSuffix("BVDRAGOUT cancel \(second.id)\n"))
         XCTAssertFalse(files.fileExists(atPath: second.folder.path))
 
@@ -74,6 +80,48 @@ final class HvfDragOutTests: XCTestCase {
         session.dragOutReported("BVAGENT DRAGOUT none \(fourth.id)")
         XCTAssertNil(fourth.offer())
         XCTAssertNil(session.dragOutNotice)
+    }
+
+    func testOpenOnMacBeforeFinderRequestsTheFirstPromise() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let out = fixture.root.appendingPathComponent("dropped.txt"), folder: URL
+        var provider: NSFilePromiseProvider?
+        do {
+            let library = fixture.library(probe: HvfClipboardSyncProbe())
+            let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+            let control = URL(fileURLWithPath: session.config.ctlFilePath)
+            try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: control)
+            session.connectionState = .connected(host: "WIN")
+            session.serviceStarted = true
+            session.guestDragOut = true
+            let drag = try ask(session)
+            folder = drag.folder
+            session.dragOutReported("BVAGENT DRAGOUT offered \(drag.id)")
+            let offer = try XCTUnwrap(drag.offer()), item = offer.items[1]
+            let promise = HvfDragOutPromise(offer: offer, item: item)
+            provider = NSFilePromiseProvider(fileType: item.type.identifier, delegate: promise)
+            provider?.userInfo = promise
+            try Data("dragged".utf8).write(to: item.staged)
+            session.dragOutReported("BVAGENT DRAGOUT done \(drag.id)")
+
+            session.guestFilesWaiting.append(#"C:\other.txt"#)
+            session.fetchNextGuestFile()
+            session.dragOutReported("BVAGENT DRAGOUT none \(try XCTUnwrap(session.dragOutAsked).id)")
+            session.markStopped()
+        }
+        // Only the provider remains. Finder takes the text but never asks for Photos.
+        let landed = expectation(description: "promised file")
+        if let provider {
+            provider.delegate?.filePromiseProvider(provider, writePromiseTo: out) { error in
+                XCTAssertNil(error); landed.fulfill()
+            }
+        }
+        await fulfillment(of: [landed], timeout: 5)
+        XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), "dragged")
+        provider = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
     /// Files of one name from two Windows folders (a search result), dropped into one Mac folder, both land.

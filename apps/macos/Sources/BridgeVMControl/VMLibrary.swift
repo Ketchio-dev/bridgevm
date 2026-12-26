@@ -38,7 +38,7 @@ enum VMLibrary {
 
     /// Enumerate all VMs in the library (sorted by display name).
     /// `moving`: VMs this app is moving right now, whose unfinished-move record is not a problem.
-    static func scan(rootURL: URL = root, moving: Set<String> = []) -> VMLibraryScan {
+    static func scan(rootURL: URL = root, moving: Set<String> = [], recoverMoves: Bool = false) -> VMLibraryScan {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
@@ -118,6 +118,12 @@ enum VMLibrary {
         var out: [VMConfig] = []
         for (slug, candidates) in Dictionary(grouping: decoded, by: { $0.config.slug }) {
             if !moving.contains(slug), candidates.contains(where: { VMRelocationJournal.isPending($0.config, rootURL: rootURL) }) {
+                if recoverMoves, candidates.count == 1, let candidate = candidates.first,
+                   let message = VMRelocationJournal.recoverCopy(candidate.config, rootURL: rootURL) {
+                    issues.append(VMLibraryIssue(candidate.directory, message: message))
+                    out.append(candidate.config)
+                    continue
+                }
                 for candidate in candidates {
                     issues.append(VMLibraryIssue(candidate.directory,
                         message: VMRelocationJournal.recoveryIssue(candidate.config, rootURL: rootURL)))
@@ -186,10 +192,18 @@ extension VMLibrary {
 
 extension VMLibrary {
     static func recoverWindowsHVFMove(original: VMConfig, moved: VMConfig, pending: URL,
-                                     rootURL: URL, fileManager: FileManager) {
+                                     rootURL: URL, fileManager: FileManager, acrossVolumes: Bool?) {
         let source = URL(fileURLWithPath: original.bundlePath, isDirectory: true)
         let destination = URL(fileURLWithPath: moved.bundlePath, isDirectory: true)
-        try? relocateItem(at: destination, to: source, fileManager: fileManager)
+        do {
+            try relocateItem(at: destination, to: source, fileManager: fileManager,
+                             acrossVolumes: acrossVolumes, registration: pending.deletingLastPathComponent())
+        } catch MoveFailure.uncertain {
+            // The only visible folder may be the one rollback was partway through removing.
+            return
+        } catch {
+            // A refused rollback can still leave the complete VM at the destination.
+        }
         if let observed = VMRelocationRecovery.configuration(original: original, moved: moved,
                                                              fileManager: fileManager) {
             if save(observed, rootURL: rootURL) {
@@ -205,22 +219,52 @@ extension VMLibrary {
     /// pulled or a power loss just after the move left neither the source nor a whole copy.
     /// The copy has its own name until it is whole: while that name exists, the source was not touched.
     static func relocateItem(at source: URL, to destination: URL, fileManager fm: FileManager,
-                             acrossVolumes: Bool? = nil) throws {
+                             acrossVolumes: Bool? = nil, copyID: UUID = UUID(), registration: URL? = nil) throws {
         let across = acrossVolumes ?? isOnAnotherVolume(source, than: destination.deletingLastPathComponent())
-        guard across else { return try fm.moveItem(at: source, to: destination) }
-        let copy = VMRelocationJournal.unfinishedCopy(of: destination.path)
+        guard across else { return try moveWithoutReplacing(source, to: destination, fileManager: fm, registration: registration) }
+        let copy = VMRelocationJournal.unfinishedCopy(of: destination.path, id: copyID)
         guard cloneOrCopyFile(from: source.path, to: copy.path) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: copy.path])
         }
         do {
             try syncTree(copy, fileManager: fm)
-            try fm.moveItem(at: copy, to: destination)
+            try moveWithoutReplacing(copy, to: destination, fileManager: fm, registration: registration)
         } catch {
+            // A missing stage after a rename error could mean the rename took effect.
+            guard fm.fileExists(atPath: copy.path) else { throw MoveFailure.uncertain }
             try? fm.removeItem(at: copy)
             throw error
         }
-        try DurableFile.sync(destination.deletingLastPathComponent())
-        try fm.removeItem(at: source)
+        do {
+            try DurableFile.sync(destination.deletingLastPathComponent())
+            try fm.removeItem(at: source)
+        } catch {
+            // The new drive may already have disappeared. Absence now says nothing about publication.
+            throw MoveFailure.uncertain
+        }
+    }
+
+    private enum MoveFailure: Error { case occupied, uncertain }
+
+    /// FileManager refuses an occupied destination, including an empty folder. Serialize just that
+    /// rename across BridgeVM moves on drives such as exFAT without RENAME_EXCL. Unrelated programs
+    /// need not respect this advisory lock.
+    private static func moveWithoutReplacing(_ source: URL, to destination: URL, fileManager fm: FileManager,
+                                             registration: URL?) throws {
+        let parent = destination.deletingLastPathComponent()
+        let fd = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { throw DurableFile.posixError() }
+        defer { close(fd) }
+        // Moving back into the VM’s own library entry (also during rollback) already holds this lock.
+        let alreadyLocked = registration?.resolvingSymlinksInPath().path == parent.resolvingSymlinksInPath().path
+        guard alreadyLocked || flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw MoveFailure.occupied }
+        do {
+            try fm.moveItem(at: source, to: destination)
+        } catch CocoaError.fileWriteFileExists {
+            // A failure after the rename is not a collision.
+            guard fm.fileExists(atPath: source.path) else { throw MoveFailure.uncertain }
+            throw MoveFailure.occupied
+        }
     }
 
     /// Files first, then the folders that name them, then the folder that names the whole tree.
@@ -322,7 +366,8 @@ extension VMLibrary {
         _ config: VMConfig,
         to destinationParent: URL,
         rootURL: URL = root,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        acrossVolumes: Bool? = nil
     ) -> VMConfig? {
         guard VMRelocationReferences.permits(config, rootURL: rootURL) else { return nil }
         let fm = fileManager
@@ -356,11 +401,23 @@ extension VMLibrary {
         do {
             try fm.createDirectory(at: destinationParent, withIntermediateDirectories: true)
         } catch { return nil }
-        guard let pending = try? VMRelocationJournal.begin(original: config, moved: moved, rootURL: rootURL) else {
+        guard let fd = VMRelocationJournal.lock(config, rootURL: rootURL) else { return nil }
+        defer { close(fd) }
+        let copyID = UUID()
+        guard let pending = try? VMRelocationJournal.begin(original: config, moved: moved, rootURL: rootURL, copyID: copyID) else {
             return nil
         }
         do {
-            try relocateItem(at: source, to: destination, fileManager: fm)
+            try relocateItem(at: source, to: destination, fileManager: fm, acrossVolumes: acrossVolumes,
+                             copyID: copyID, registration: pending.deletingLastPathComponent())
+        } catch MoveFailure.uncertain {
+            return nil
+        } catch MoveFailure.occupied {
+            // Another move won. The winner is not our copy and the original is untouched.
+            if isCurrentRegistration(config, rootURL: rootURL), fm.fileExists(atPath: config.bundlePath) {
+                try? fm.removeItem(at: pending)
+            }
+            return nil
         } catch {
             // Nothing reached the destination (a folder BridgeVM can't write to, or the drive with the VM
             // dropped out during the copy, which removes its partial copy): the bundle is where vm.json
@@ -384,7 +441,7 @@ extension VMLibrary {
             return moved
         } catch {
             recoverWindowsHVFMove(original: config, moved: moved, pending: pending,
-                                  rootURL: rootURL, fileManager: fm)
+                                  rootURL: rootURL, fileManager: fm, acrossVolumes: acrossVolumes)
             return nil
         }
     }

@@ -7,6 +7,22 @@ enum VMRelocationJournal {
         let schema: String
         let original: VMConfig
         let destination: VMConfig
+        let copyID: UUID?
+        let source: Folder?
+    }
+
+    struct Folder: Codable, Equatable {
+        let volume: String
+        let inode: UInt64
+
+        init?(_ path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+                  let uuid = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+            else { return nil }
+            volume = uuid
+            inode = info.st_ino
+        }
     }
 
     static func url(_ config: VMConfig, rootURL: URL) -> URL {
@@ -26,7 +42,16 @@ enum VMRelocationJournal {
         }
     }
 
-    static func begin(original: VMConfig, moved: VMConfig, rootURL: URL) throws -> URL {
+    /// A second app opening the same library must not recover a copy still being written.
+    static func lock(_ config: VMConfig, rootURL: URL) -> Int32? {
+        let entry = rootURL.appendingPathComponent(config.slug)
+        let fd = open(entry.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); return nil }
+        return fd
+    }
+
+    static func begin(original: VMConfig, moved: VMConfig, rootURL: URL, copyID: UUID = UUID()) throws -> URL {
         let recordURL = url(original, rootURL: rootURL)
         let directory = recordURL.deletingLastPathComponent()
         let fm = FileManager.default
@@ -36,7 +61,8 @@ enum VMRelocationJournal {
               try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let record = Record(schema: "bridgevm.relocation-pending.v1", original: original, destination: moved)
+        let record = Record(schema: "bridgevm.relocation-pending.v1", original: original, destination: moved,
+                            copyID: copyID, source: Folder(original.bundlePath))
         try VMRelocationRecordWriter.write(JSONEncoder().encode(record), to: recordURL)
         return recordURL
     }
@@ -44,30 +70,31 @@ enum VMRelocationJournal {
 
 extension VMRelocationJournal {
     static func recoveryIssue(_ config: VMConfig, rootURL: URL) -> String {
-        let fallback = "BridgeVM found a move that didn’t finish, so either copy of this VM may be missing files. Check both folders in Finder before you open it."
+        let fallback = "BridgeVM couldn’t confirm the move. Reconnect both drives, then press Command-K and choose Refresh Library. If this warning remains, keep both folders and check them in Finder against a backup."
         guard let record = record(slug: config.slug, rootURL: rootURL) else { return fallback }
         return fallback + "\nOriginal folder: " + record.original.bundlePath +
             "\nNew folder: " + record.destination.bundlePath
     }
 
-    static func unfinishedCopy(of destination: String) -> URL {
-        URL(fileURLWithPath: destination + ".unfinished", isDirectory: true)
+    static func unfinishedCopy(of destination: String, id: UUID? = nil) -> URL {
+        URL(fileURLWithPath: destination + (id.map { "." + $0.uuidString } ?? "") + ".unfinished", isDirectory: true)
     }
 
-    /// At app start: BridgeVM quit or died while it copied a VM to another drive. The unfinished copy shows
-    /// that the original was not touched, so the VM stays where it was and the copy goes.
-    static func undoInterruptedCopies(rootURL: URL, fileManager fm: FileManager = .default) -> [VMLibraryIssue] {
-        ((try? fm.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: nil)) ?? []).compactMap { entry in
-            guard let record = record(slug: entry.lastPathComponent, rootURL: rootURL) else { return nil }
-            let copy = unfinishedCopy(of: record.destination.bundlePath)
-            guard fm.fileExists(atPath: copy.path),
-                  VMRelocationRecovery.configuration(original: record.original, moved: record.destination,
-                                                     fileManager: fm) == record.original,
-                  (try? fm.removeItem(at: url(record.original, rootURL: rootURL))) != nil else { return nil }
-            let removed = (try? fm.removeItem(at: copy)) != nil
-            return VMLibraryIssue(entry, message: "Moving “\(record.original.displayName)” didn’t finish, so it is still in its original folder. You can move it again."
-                + (removed ? "" : "\nDelete the unfinished copy in Finder: \(copy.path)"))
-        }
+    /// Only this move’s staging name proves that the final rename and source removal haven’t happened.
+    /// Leave the staging folder alone: it may now contain other files.
+    static func recoverCopy(_ config: VMConfig, rootURL: URL) -> String? {
+        guard let fd = lock(config, rootURL: rootURL) else { return nil }
+        defer { close(fd) }
+        guard let record = record(slug: config.slug, rootURL: rootURL), record.original == config,
+              let source = record.source, source == Folder(config.bundlePath), let id = record.copyID,
+              VMRelocationRecovery.isAbsent(record.destination.bundlePath) else { return nil }
+        let copy = unfinishedCopy(of: record.destination.bundlePath, id: id)
+        var info = stat()
+        guard lstat(copy.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              VMLibrary.isCurrentRegistration(config, rootURL: rootURL),
+              VMRelocationReferences.permits(config, rootURL: rootURL),
+              unlink(url(config, rootURL: rootURL).path) == 0 else { return nil }
+        return "Moving “\(config.displayName)” didn’t finish. It’s still in its original folder. You can move it again.\nBridgeVM left the unfinished copy here: \(copy.path)"
     }
 
     private static func record(slug: String, rootURL: URL) -> Record? {
