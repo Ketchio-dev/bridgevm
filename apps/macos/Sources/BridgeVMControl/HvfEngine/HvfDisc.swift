@@ -73,7 +73,6 @@ extension HvfEngineSession {
         } else if line.hasPrefix("BVDISC ejected") {
             disc = nil
             chosenDisc = nil
-            discNotice = nil
         }
     }
 
@@ -94,9 +93,11 @@ extension HvfEngineSession {
             guard let self else { return ("", -1) }
             return await HvfDisplayDriverInstall.runInGuest(command, session: self, timeout: timeout)
         }
+        let insertion = discInsertion, boot = guestBoot
         return Task { @MainActor in
+            guard discInsertion == insertion, guestBoot == boot else { return }
             let reply = await run(HvfDisc.mountCommand, HvfDisc.mountTimeout)
-            guard self.disc == disc else { return }
+            guard discInsertion == insertion, guestBoot == boot else { return }
             discNotice = HvfDisc.mountNotice(reply: reply.output, name: URL(fileURLWithPath: disc).lastPathComponent)
         }
     }

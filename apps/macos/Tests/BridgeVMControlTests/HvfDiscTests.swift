@@ -59,6 +59,33 @@ final class HvfDiscTests: XCTestCase {
         XCTAssertNil(guest.discSaveFailure(failure), "Linux uses its own installer ISO setting")
     }
 
+    func testMountNoticeBelongsToOneInsertionEvenWhenThePathIsReused() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let inserted = "BVDISC inserted: /Discs/Setup.iso"
+        session.discReported(inserted)
+        session.serviceStarted = true
+        let work = session.mountDisc { _, _ in
+            session.discReported("BVDISC ejected")
+            session.serviceStarted = false
+            session.discReported(inserted)
+            return ("BVDISC mounted D", 0)
+        }
+        await work?.value
+        XCTAssertNil(session.discNotice, "A late drive letter belongs to the ejected disc")
+        session.serviceStarted = true
+        await session.mountDisc { _, _ in ("BVDISC mounted F", 0) }?.value
+        XCTAssertEqual(session.discNotice, "“Setup.iso” is in Windows as drive F:")
+        let pending = session.mountDisc { _, _ in XCTFail("Old mount sent after restart"); return ("", -1) }
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        session.discReported(inserted)
+        await pending?.value
+        XCTAssertNil(session.discNotice, "Windows needs to report its new drive letter")
+    }
+
     func testADiscIsInsertedMountedPutBackAfterARestartAndEjected() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

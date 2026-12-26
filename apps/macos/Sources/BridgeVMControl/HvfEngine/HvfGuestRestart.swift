@@ -133,6 +133,7 @@ extension HvfEngineSession {
         pauseEnded()
         agentSilenceNotice.reset()
         guestToolsMessage = nil
+        if discNotice != nil { discNotice = nil }
         if restartRequest != nil { restartRequest = nil }
         if resetConfirmation != nil { resetConfirmation = nil }
         if restartNotice != nil { restartNotice = nil }
