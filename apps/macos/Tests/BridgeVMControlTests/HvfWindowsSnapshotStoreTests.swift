@@ -55,6 +55,27 @@ final class HvfWindowsSnapshotStoreTests: XCTestCase {
         XCTAssertEqual(Set(questions).count, 2)
     }
 
+    @MainActor
+    func testOnlyIndistinguishableSnapshotsIncludeIDsInRestoreAndDeleteQuestions() throws {
+        let bundle = temporaryBundle(); defer { try? FileManager.default.removeItem(at: bundle) }
+        // A legacy snapshot with the same displayed second reproduces the collision in any time zone.
+        for filename in ["latest.snapshot", "19700101-000000.snapshot", "19700101-000001.snapshot"] {
+            let snapshot = try entry(bundle, filename, date: 0)
+            try Store.rename(snapshot, to: "Work", bundle: bundle)
+        }
+        let entries = Store.list(bundle: bundle)
+        let labels = HvfWindowsSnapshotCard.labelsForCollisions(in: entries)
+        XCTAssertEqual(Set(labels.keys), ["latest.snapshot", "19700101-000000.snapshot"])
+        let model = HvfWindowsSnapshotModel()
+        for entry in entries where labels[entry.id] != nil {
+            for operation in [HvfWindowsSnapshotCommand.Operation.restore, .delete] {
+                let asked = try XCTUnwrap(model.confirmation(for: operation, snapshotDate: entry.date,
+                                                             label: labels[entry.id]) { _ in nil })
+                XCTAssertTrue(asked.title.contains("\(entry.label) · \(entry.id)"))
+            }
+        }
+    }
+
     func testDeleteRefusesSymlinkOutsideEntryAndSymlinkedParentWithoutTouchingData() throws {
         let bundle = temporaryBundle(); defer { try? FileManager.default.removeItem(at: bundle) }
         let safe = try entry(bundle, "latest.snapshot", date: 100)
