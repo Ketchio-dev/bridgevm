@@ -80,8 +80,12 @@ if [[ ${0##*/} == rm ]]; then
 else
   /bin/mv "$@"
   if [[ $1 == "$app" && $2 == "$app.backup-"* ]]; then
+    if [[ $INTERRUPT_AT == occupied ]]; then
+      /bin/mv "$INSTALL_TEST_DEST/other" "$app"
+      exit 0
+    fi
     [[ $INTERRUPT_AT == backup ]] || exit 0
-  elif [[ $1 == "$INSTALL_TEST_DEST/.BridgeVM.app.install-"*/BridgeVM.app && $2 == "$app" ]]; then
+  elif [[ $1 == -n && $2 == "$INSTALL_TEST_DEST/.BridgeVM.app.install-"*/BridgeVM.app && $3 == "$INSTALL_TEST_DEST/" ]]; then
     case $INTERRUPT_AT in
       published) ;;
       replaced) /bin/mv "$app" "$INSTALL_TEST_DEST/aside"; /bin/mv "$INSTALL_TEST_DEST/other" "$app" ;;
@@ -124,6 +128,17 @@ check "cancel after destination was replaced" ok interrupted_install "$FRESH" re
 [[ $(stat -f %i "$FRESH/BridgeVM.app") == "$other_inode" ]]
 stat -f %i "$FRESH"/BridgeVM.app.backup-* | grep -qx "$verified_inode"
 codesign --verify --deep --strict "$FRESH/BridgeVM.app.backup-earlier"
+
+# A different bundle appears after the backup but before publication. Neither
+# publication nor rollback may nest a bundle inside that directory.
+mkdir "$FRESH/other"
+occupied_inode=$(stat -f %i "$FRESH/other")
+PATH="$INTERRUPT_BIN:$PATH" INSTALL_TEST_DEST="$FRESH" INTERRUPT_AT=occupied \
+  check "destination filled before publication" fail run_installer "$GOOD_ASSETS" "$FRESH"
+said "could not move the new app into place"
+said "The previous app is at $FRESH/BridgeVM.app.backup-"
+[[ $(stat -f %i "$FRESH/BridgeVM.app") == "$occupied_inode" && -z $(ls -A "$FRESH/BridgeVM.app") ]]
+stat -f %i "$FRESH"/BridgeVM.app.backup-* | grep -qx "$other_inode"
 
 # --- checksum failures -------------------------------------------------------
 BAD_SUM="$WORK/bad-sum"; cp -R "$GOOD_ASSETS" "$BAD_SUM"
