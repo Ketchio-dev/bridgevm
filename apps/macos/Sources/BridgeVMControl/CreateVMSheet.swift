@@ -14,7 +14,6 @@ struct CreateVMSheet: View {
     @State var creationFailureCode = ""
     @State var creationState = CreateVMCreationState()
     private var working: Bool { library.preparingNewVM }
-    private var maxCPU: Int { max(1, library.hostCPU - 1) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -124,13 +123,13 @@ struct CreateVMSheet: View {
                 }.labelsHidden().frame(width: 150)
             }
             row("CPU") {
-                Stepper(VMResourceLimits.cpuText(draft.cpuCount), value: $draft.cpuCount, in: 1...maxCPU).frame(width: 150)
+                Stepper(VMResourceLimits.cpuText(draft.cpuCount), value: $draft.cpuCount, in: 1...NewVMDraft.maximumCPUs).frame(width: 150)
             }
             if draft.createsDisk {
                 row("Disk") {
                     Picker("Disk", selection: $draft.diskGiB) {
                         // Windows 11 needs 64 GB.
-                        ForEach((draft.kind == .linux ? [16, 32] : []) + [64, 96, 128, 256, 512, 1024, 2048], id: \.self) {
+                        ForEach((draft.kind == .linux ? [16, 32] : []) + NewVMDraft.windowsDiskSizes, id: \.self) {
                             Text("\($0) GiB").tag($0)
                         }
                     }.labelsHidden().frame(width: 150)
