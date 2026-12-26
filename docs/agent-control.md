@@ -51,7 +51,12 @@ in it. With exactly one `--vm`, the client can leave out `vm`.
 | Look | `bridgevm_windows`: all windows, and the front one's controls | `bridgevm_screenshot` |
 | Act | `bridgevm_press_control` or `bridgevm_set_field` by exact name | `bridgevm_pointer`, `bridgevm_text`, `bridgevm_key` |
 | Check | The action itself returns the new state | `bridgevm_screenshot` with `changedSince` |
-| Stop | Save first, then `bridgevm_power` with `stop` | The same |
+| Before stopping | Read saved settings with `bridgevm_status` and `{"vm":"dev-vm","about":"settings"}` | The same |
+| Stop | Save your work. If `rollbackEnabled` is `true`, copy important files outside the VM. Then use `bridgevm_power` with `stop`. | The same |
+
+With **Discard changes at shutdown** on, even saved files on the system disk are lost
+at shutdown. If the VM is suspended, use `start` to continue it before copying files
+out. If the client can’t copy them, ask the user to do so before stopping.
 
 For example, `{"window":"123:456","type":"button","name":"Equals"}`
 presses Calculator's **=** and returns the new display in one call. If a dialog opened,

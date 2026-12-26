@@ -33,6 +33,8 @@ final class NativeCLISettingsTests: XCTestCase {
             XCTAssertFalse(fields.keys.contains { $0.hasSuffix("Path") })
             XCTAssertEqual(fields["sharedFolderConfigured"] as? Bool, sharedFolderConfigured)
             XCTAssertTrue(settings.text.contains("Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")"))
+            XCTAssertEqual(settings.text.contains("Discard changes at shutdown: on"), saved.rollbackEnabled == true)
+            XCTAssertEqual(fields["rollbackEnabled"] as? Bool, saved.rollbackEnabled)
             return fields
         }
         let value = try read()
@@ -47,6 +49,9 @@ final class NativeCLISettingsTests: XCTestCase {
         for key in ["networkEnabled", "hardwareCursor", "clipboardSyncEnabled", "microphoneEnabled", "openGuestLinksOnMac"] {
             XCTAssertEqual(value[key] as? Bool, false, key)
         }
+        saved.rollbackEnabled = true
+        _ = try read()
+        saved.rollbackEnabled = false
         // The host path alone above is incomplete. A saved pair counts even before the folder exists.
         saved.sharedFolderHostPath = entry.appendingPathComponent("private-missing-share").path
         saved.sharedFolderGuestPath = "C:\\private-guest"
