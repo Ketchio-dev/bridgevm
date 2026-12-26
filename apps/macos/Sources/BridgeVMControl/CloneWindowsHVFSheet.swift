@@ -12,6 +12,8 @@ struct CloneWindowsHVFSheet: View {
         _name = State(initialValue: Self.suggestedName(for: config.name))
     }
 
+    var sourceID: String? { library.disambiguatingID(for: config) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Duplicate Virtual Machine").font(.title2.bold())
@@ -21,6 +23,10 @@ struct CloneWindowsHVFSheet: View {
                     Text("Original VM").font(.caption).foregroundStyle(.secondary)
                     Text(config.name).font(.headline).lineLimit(2).truncationMode(.middle)
                         .help(config.name)
+                    if let sourceID {
+                        Text("VM ID: \(sourceID)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("bridgevm.clone.source")
@@ -40,8 +46,11 @@ struct CloneWindowsHVFSheet: View {
                 Text(config.isLinux
                     ? "The duplicate gets its own disk, boot settings and copies of any snapshots. The original VM doesn’t change."
                     : "The duplicate gets its own disk, boot settings, copies of any snapshots and a new TPM. The original VM doesn’t change.")
+                if !HvfDataDisks.names(config.dataDisks).isEmpty {
+                    Text("The duplicate gets its own copies of data disks in the VM’s folder. Any missing disk stays missing.")
+                }
                 if config.sharedFolder != nil {
-                    Text("The duplicate won’t sync the original VM’s shared folder.")
+                    Text("The duplicate won’t share the original VM’s Mac folder.")
                 }
                 Text(config.isLinux
                     ? "Both have the same host name, machine ID and SSH keys until you change them in Linux."
