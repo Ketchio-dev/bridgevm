@@ -353,9 +353,10 @@ created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
 down Windows and change it in the VM's **Settings** under **Sharing**. A file you
 delete from it in Windows moves to the Mac's Trash; on a drive without a Trash,
-such as some network drives, it is deleted. If both sides changed the same file
-while disconnected, look for the Windows copy named in BridgeVM’s notice. It
-may not have reached the Mac yet.
+such as some network drives, it is deleted. If both sides changed a file while
+disconnected, check the shared folder on both sides for the Windows copy. It
+may not have synced to the other side yet. BridgeVM shows up to three recent
+copy names for the current run.
 
 Files you drop on the VM window are copied into Windows: on a folder window they move into
 that folder, apps that accept drops can open them, and anywhere else they stay

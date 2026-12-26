@@ -1,7 +1,43 @@
 import XCTest
+import SwiftUI
 @testable import BridgeVMControl
 
 final class HvfShareRecoveredCopyTests: XCTestCase {
+    @MainActor
+    func testRecentCopiesStayVisibleThroughRetriesUntilRestart() throws {
+        let notice = HvfShareRootNotice()
+        var stream = BvAgentEvent.Stream()
+        func report(_ name: String) -> String {
+            "BVAGENT SHARE guest-copy " + Data(name.utf8).base64EncodedString()
+        }
+        @MainActor func feed(_ lines: [String]) {
+            for event in stream.parse(lines) { notice.consume(event) }
+        }
+        @MainActor func height() throws -> CGFloat {
+            let copy = try XCTUnwrap(notice.recoveredCopyNotice)
+            let row = HvfNoticeRow(id: "share.recoveredCopy", symbol: "doc.on.doc", text: copy.text, help: copy.help)
+            return NSHostingView(rootView: row.frame(width: 320)).fittingSize.height
+        }
+        let first = "Budget (Windows copy).xlsx", second = "회의 (Windows copy).txt"
+        feed(["BVAGENT SHARE conflict kept-mac=Budget.xlsx windows-copy=\(first)", report(first)])
+        XCTAssertEqual(notice.recoveredCopyNotice?.help, first)
+        let single = try height()
+        feed([report(second), report(second), "BVAGENT SHARE put-error 회의.txt ERR PUT denied"])
+        XCTAssertNotNil(notice.putFailed)
+        feed(["BVAGENT SHARE host->guest 회의.txt bytes=8 t=10"])
+        XCTAssertNil(notice.putFailed)
+        XCTAssertEqual(notice.recoveredCopyNotice?.help, second + "\n" + first)
+        XCTAssertGreaterThan(try height(), single)
+        feed(["BVAGENT SHARE skip video.mov too-large 18000000000", report("Third.txt"), report("Fourth.txt")])
+        XCTAssertTrue(notice.displayed?.text.contains("video.mov") == true)
+        XCTAssertEqual(notice.recoveredCopyNotice?.help, "Fourth.txt\nThird.txt\n" + second)
+        XCTAssertTrue(notice.recoveredCopyNotice?.text.contains("older") == true)
+        feed(["PSCI SYSTEM_RESET: reboot 1/3"])
+        XCTAssertNil(notice.recoveredCopyNotice)
+        feed([report(first)])
+        XCTAssertEqual(notice.recoveredCopyNotice?.text, "Both versions were kept. The Windows copy is named:")
+    }
+
     @MainActor
     func testWindowsKeptACopyDuringUploadBeforeTheMacHasIt() {
         let notice = HvfShareRootNotice()

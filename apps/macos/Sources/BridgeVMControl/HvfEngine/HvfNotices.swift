@@ -71,9 +71,8 @@ struct HvfDashboardNotices: View {
                          help: notice?.help, warning: true)
                 // Already guest-specific. A Mac folder name can itself contain “Windows”.
                 .environment(\.hvfLinuxGuest, false)
-            HvfNoticeRow(id: "share.recoveredCopy", symbol: "doc.on.doc",
-                         text: $0.lastRecoveredCopy.map { _ in "Both versions were kept. The Windows copy is named:" },
-                         help: $0.lastRecoveredCopy)
+            let recovery = $0.recoveredCopyNotice
+            HvfNoticeRow(id: "share.recoveredCopy", symbol: "doc.on.doc", text: recovery?.text, help: recovery?.help)
         }
         HvfObserving(session.portForwardNotice) {
             HvfNoticeRow(id: "port-forward.notice", symbol: "network.slash", text: $0.text)
