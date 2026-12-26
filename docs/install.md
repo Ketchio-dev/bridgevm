@@ -537,7 +537,10 @@ starting them.
 - **Roll back the app only**: this does not roll back VM files, Guest Tools or
   settings. Run the installer with `--version <older-tag>`, or if you
   updated with `--keep-backup`, remove the new app and rename the
-  `BridgeVM.app.backup-*` bundle back.
+  `BridgeVM.app.backup-*` bundle back. Older builds may ignore newer settings.
+  **Don’t start a VM that relies on Discard changes at shutdown in v0.1.2.**
+  It can write to the original disk. Omit `--launch` and hold Option when
+  opening the older app to prevent automatic starts.
 - **Uninstall**: delete the copy of `BridgeVM.app` you want to remove
   (by default `/Applications/BridgeVM.app`). That removes the app only.
   Your VMs live under `~/Library/Application Support/BridgeVM/vms` (or
