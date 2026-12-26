@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 import vmctl_fixture
@@ -160,10 +159,13 @@ class FixtureTest(unittest.TestCase):
         self.assertIn("No such file", self.cli("get-file", "/nope", root / "nope", success=False))
         self.assertFalse((root / "nope").exists())
         (root / "full").touch()
-        f.commands.clear()
+        channel = f.library / f.vm / "metadata/hvf.ctl"
+        before = channel.stat().st_size
         self.cli("put-file", root / "full", success=False)
-        time.sleep(0.1)
-        self.assertEqual(base64.b64decode(f.commands[-1].split()[-1]).decode(), "rm -rf /var/tmp/bridgevm-put.abcdefghij")
+        # Cleanup is fire-and-forget. Check the actual writes, not how far the fixture thread got.
+        commands = channel.read_bytes()[before:].splitlines()
+        self.assertEqual([line.split()[1] for line in commands], [b"exec", b"put", b"exec"])
+        self.assertEqual(base64.b64decode(commands[-1].split()[-1]).decode(), "rm -rf /var/tmp/bridgevm-put.abcdefghij")
 
     def test_the_linux_script_saves_as_the_active_user_without_replacing_anything(self):
         root = self.fixture.library.parent / "linux"
