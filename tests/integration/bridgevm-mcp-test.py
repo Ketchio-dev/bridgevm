@@ -100,7 +100,7 @@ sys.exit(1)
             ("start", f"{launch}\nThe file “private.log” couldn’t be opened: {folder}", launch),
             ("start", f"Could not open {folder}", generic),
             ("start", r"Could not open C:\private file", generic),
-            ("start", "ownerUnavailable", "BridgeVM isn't open. Ask the user to open it, then try again."),
+            ("start", "ownerUnavailable", "The user must check that BridgeVM is open with this library."),
             ("stop", observed, observed),
             ("stop", gone, gone.replace("check `bridgevm app status`", see)),
             ("stop", "deadlineExceeded", generic),
