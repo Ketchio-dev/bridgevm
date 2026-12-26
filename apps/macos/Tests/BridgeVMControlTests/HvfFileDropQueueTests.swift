@@ -228,6 +228,20 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(session.fileDrops.notice, .init(text: copied, failed: false))
     }
 
+    func testMissingCopyReceiptAsksToCheckForFilesBeforeRetrying() throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for reason in ["stalled", "agent-restarted"] {
+            let queue = HvfFileDropQueue()
+            let job = queue.begin(in: root)
+            queue.staged(job.id, summary(files: 1, bytes: 10), sent: true)
+            queue.consume(.unknown("BVAGENT DROP failed \(job.id) \(reason) files=0/1 bytes=10/10"))
+            let notice = try XCTUnwrap(queue.notice)
+            XCTAssertTrue(notice.failed)
+            XCTAssertTrue(notice.text.contains("Check for the files in Windows before you try again."), notice.text)
+        }
+    }
+
     func testAGuestRestartAbandonsDropsInFlightButNotOneStillStaging() {
         let root = scratch()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -260,7 +274,7 @@ final class HvfFileDropQueueTests: XCTestCase {
         queue.consume(.unknown("BVAGENT DROP done \(next.id) files=1 bytes=10"))
         XCTAssertEqual(queue.notice?.failed, true, "the lost copy keeps the notice up")
         XCTAssertEqual(queue.notice?.text.contains("“report.docx”"), true)
-        XCTAssertEqual(queue.notice?.text.contains("Windows restarted before the copy finished"), true)
+        XCTAssertEqual(queue.notice?.text.contains("Check for the files in Windows before you try again."), true)
     }
 
     /// Finder's Open With sends files to a VM that is still booting (HvfOpenFiles), and a drop can come

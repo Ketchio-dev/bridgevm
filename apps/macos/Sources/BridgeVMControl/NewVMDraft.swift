@@ -14,7 +14,8 @@ struct NewVMDraft {
         }
     }
     var name = "Windows 11"
-    var isoPath = "" { didSet { if isoPath != oldValue { iso = nil } } }
+    /// Choosing the same path again can mean a reconnected drive or a replacement download.
+    var isoPath = "" { didSet { iso = nil } }
     /// What the chosen ISO holds, once CreateVMSheet has read it.
     var iso: HvfWindowsInstallISOCheck.Result? { didSet { edition = iso?.editions.first?.index } }
     var edition: Int?
@@ -26,6 +27,17 @@ struct NewVMDraft {
         default: nil
         }
     }
+    /// Create reopens the ISO. An edition index can mean something different on replacement media.
+    mutating func confirmWindowsISO(_ current: HvfWindowsInstallISOCheck.Result) -> String? {
+        guard current != iso else { return current.problem }
+        iso = current
+        if let problem = current.problem { return problem }
+        if current.editions.count == 1, let only = current.editions.first {
+            return "This ISO now offers only \(only.name). Choose Create again to install it."
+        }
+        return "The editions on this Windows ISO changed. Check the installer and edition, then choose Create again."
+    }
+
     /// The user's own Windows drivers. Left empty, Create downloads them.
     var driverFolder = ""
     var driverManifest = ""

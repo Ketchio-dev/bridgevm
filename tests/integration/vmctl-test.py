@@ -451,13 +451,13 @@ class ReplyTests(Run):
         self.assertEqual(self.result("exec", stdin=b"1")["output"].count("x" * 1022), 4096)
 
     def test_a_timeout_or_restart_is_uncertain_and_never_resent(self):
-        for text, message in (("", "may still run"), ("BVAGENT re-READY guest\r\n", "restarted"),
-                              ("PSCI SYSTEM_RESET: reboot 1/2\n", "restarted")):
+        for text, message in (("", "may still run"), ("BVAGENT re-READY guest\r\n", "restarted.*may have run"),
+                              ("PSCI SYSTEM_RESET: reboot 1/2\n", "restarted.*may have run")):
             self.ctl.write_text("")
             self.sent.clear()
             self.answer = lambda command: self.write(text)
             with self.subTest(text=text):
-                self.assertIn(message, self.result("exec", status=1, stdin=b"1")["error"])
+                self.assertRegex(self.result("exec", status=1, stdin=b"1")["error"], message)
                 self.assertEqual(len(self.ctl.read_text().splitlines()), 1)
 
     def test_resize_requires_the_requested_size_to_be_read_back(self):
@@ -615,6 +615,8 @@ class FileTests(Run):
         self.assertEqual(list(self.received), ["b.txt"])
         for state, message in (("BVAGENT DROP failed {} guest-error bad-name files=0/1\n", "file name"),
                                ("BVAGENT DROP failed {} agent-too-old files=0/1\n", "Update Guest Tools"),
+                               ("BVAGENT DROP failed {} stalled files=0/1 bytes=13/13 t=2\n", "may still arrive"),
+                               ("BVAGENT DROP failed {} agent-restarted files=0/1 bytes=13/13 t=2\n", "may still arrive"),
                                ("", "may still arrive")):
             self.answer = self.put(state)
             self.assertIn(message, self.result("put-file", self.source, status=1)["error"])
