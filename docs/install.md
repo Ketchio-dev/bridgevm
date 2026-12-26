@@ -556,6 +556,10 @@ apps/macos/scripts/package-hvf-control-app.sh --output target/BridgeVM.app
 open target/BridgeVM.app
 ```
 
+By default a local build reports version `0.1.0` (build `1`), not the source
+revision. For a problem report, include the commit or archive tag you built.
+`install.sh` installs a published release, not the code in your checkout.
+
 The builder keeps its sources and build trees below `BRIDGEVM_3D_DIR` and
 installs into `BRIDGEVM_VENUS_PREFIX`, which the Rust linker reads. The
 packager always builds the Windows HVF probe with its `venus` feature and
