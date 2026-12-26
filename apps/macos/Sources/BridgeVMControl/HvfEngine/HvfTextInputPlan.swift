@@ -34,9 +34,13 @@ struct HvfTextInputPlan: Equatable {
         return plan
     }
 
+    static func needsPasteOnLegacyInput(_ value: String) -> Bool {
+        !value.utf8.allSatisfy { (0x20...0x7e).contains($0) }
+    }
+
     /// Shared by immediate delivery and deferred admission without building keys.
     static func clipboardBase64(for value: String) -> String? {
-        guard !value.utf8.allSatisfy({ (0x20...0x7e).contains($0) }) else { return nil }
+        guard needsPasteOnLegacyInput(value) else { return nil }
         return Data(value.utf8).base64EncodedString()
     }
 }
