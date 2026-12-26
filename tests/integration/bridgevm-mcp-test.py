@@ -153,6 +153,8 @@ print(Path(__file__).with_name('reply').read_text())
 import json, sys
 from pathlib import Path
 assert sys.argv[2] == 'install-status'
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
 report = json.loads(Path(__file__).with_name('reply').read_text())
 print(json.dumps(report))
 sys.exit(0 if report['complete'] else 1)
@@ -168,6 +170,16 @@ sys.exit(0 if report['complete'] else 1)
                                  (phase, phase == "done", phase == "installing"))
                 self.assertIn(guidance, data["note"])
                 self.assertNotIn("private", str(data))
+            failure = ("BridgeVM can’t find this VM’s folder. Reconnect its drive or put the whole folder back at this location:\n"
+                       "/Volumes/개발 드라이브/odd\tname\nprivate.bundle")
+            observation = dict(phase="failed", canCancel=False, failure=failure, logTail=["private setup log"])
+            app.with_name("reply").write_text(json.dumps(dict(complete=True, disposition="status", observation=observation)))
+            before = len(self.fixture.calls)
+            data = await self.call(client, "status", about="installation")
+            self.assertEqual(data, dict(ok=True, phase="failed", complete=False, canCancel=False,
+                                        note="Reconnect the VM’s drive or put the whole VM folder back in its original location, "
+                                             "then choose Check Again in BridgeVM."))
+            self.assertEqual(len(self.fixture.calls), before + 1)
             app.with_name("reply").write_text(json.dumps(dict(complete=False, unavailableReason="targetUnavailable")))
             missing = await self.call(client, "status", about="installation", error=True)
             self.assertIn("readiness", missing["error"])
