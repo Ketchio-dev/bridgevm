@@ -36,6 +36,9 @@ enum WindowsFileFailureFeedback {
         if let error = error as? CocoaError, error.code == .executableNotLoadable {
             return reinstall
         }
+        if error is HvfImportSpace.FileTooLarge {
+            return "This disk is larger than the new drive’s file size limit. In Advanced settings, choose a Location on an APFS drive, then import again."
+        }
         if isImportOutOfSpace(error) { return importingOutOfSpace }
         if error is HvfMediaSourceHolder.InUse { return importingInUse }
         // The helper's writer-lease refusal (snapshot_pair.rs writer_refusal), also matched by the snapshot UI.
