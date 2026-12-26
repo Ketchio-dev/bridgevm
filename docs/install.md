@@ -490,6 +490,11 @@ updating or rolling back with the terminal installer. Otherwise it installs in
 `/Applications` and leaves your custom copy in place. `--dest` selects the app
 folder, not the VM library.
 
+VMs with **Start this VM when BridgeVM opens** enabled can start as soon as the new app
+opens. To review the library first, omit `--launch` and hold Option while
+opening BridgeVM. Check the VM locations and reconnect external drives before
+starting them.
+
 - **Update a release**: run the installer again (optionally `--version <tag>` to
   pin). The previous app is preserved until the new one verifies in place. If you
   installed from the DMG, verify the new DMG and replace the app in the same

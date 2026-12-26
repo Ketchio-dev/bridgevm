@@ -62,7 +62,7 @@ struct HvfDashboardNotices: View {
         HvfObserving(session.agentSilenceNotice) {
             let waiting = $0.shown == .awaitingFirstConnection
             HvfNoticeRow(id: "agent-silence.notice", symbol: waiting ? "info.circle" : "exclamationmark.triangle",
-                         text: $0.text, warning: !waiting)
+                         text: $0.toolsMissing && session.guestToolsActionText != nil ? nil : $0.text, warning: !waiting)
         }
         HvfGuestToolsAction(session: session)
         HvfObserving(session.shareRootNotice) {
