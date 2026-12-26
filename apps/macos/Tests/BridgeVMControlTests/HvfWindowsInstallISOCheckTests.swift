@@ -61,6 +61,15 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
             draft.linuxISO = HvfWindowsInstallISOCheck.inspect(isoPath: file.path, linux: true)
             XCTAssertEqual(draft.ready, file == linux, file.lastPathComponent)
         }
+
+        // The user replaces the download, then chooses the same path again.
+        try FileManager.default.removeItem(at: linux)
+        try FileManager.default.moveItem(at: pc, to: linux)
+        draft.diskPath = linux.path
+        XCTAssertFalse(draft.ready)
+        let replacement = try XCTUnwrap(draft.installerToRead)
+        draft.linuxISO = HvfWindowsInstallISOCheck.inspect(isoPath: replacement, linux: true)
+        XCTAssertFalse(draft.ready)
     }
 
     func testChoosingTheSamePathAgainReadsTheReplacementInstaller() throws {
