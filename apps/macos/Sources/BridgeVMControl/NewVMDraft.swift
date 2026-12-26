@@ -111,18 +111,33 @@ struct NewVMDraft {
         editingWindowsDisk = nil
         return clear
     }
-    var linuxVarsPath = ""
+    // Intermediate keystrokes hide the variables; retyping the same disk brings them back.
+    private(set) var linuxVariables = (disk: "", path: "")
+    var linuxVarsPath: String {
+        get { linuxVariables.disk.utf8.elementsEqual(linuxMedia.utf8) ? linuxVariables.path : "" }
+        set { linuxVariables = (linuxMedia, newValue) }
+    }
     var linuxMedia = "" {
         didSet {
             isInstallerISO = VMLibrary.isInstallerISO(linuxMedia)
             linuxISO = nil
-            if linuxMedia != oldValue || isInstallerISO { linuxVarsPath = "" }
+            if isInstallerISO { linuxVarsPath = "" }
         }
+    }
+    var selectedLinuxMedia: String {
+        get { linuxMedia }
+        set {
+            linuxMedia = newValue
+            finishTypingLinuxMedia()
+        }
+    }
+    mutating func finishTypingLinuxMedia() {
+        if !linuxVariables.disk.utf8.elementsEqual(linuxMedia.utf8) { linuxVarsPath = "" }
     }
     var importsLinuxDisk: Bool { kind == .linux && !linuxMedia.isEmpty && !isInstallerISO }
     var diskPath: String {
         get { kind == .linux ? linuxMedia : typedWindowsDisk }
-        set { if kind == .linux { linuxMedia = newValue } else { chooseWindowsDisk(newValue) } }
+        set { if kind == .linux { selectedLinuxMedia = newValue } else { chooseWindowsDisk(newValue) } }
     }
     private(set) var isInstallerISO = false
     var varsPath = "" { didSet { originalFilesCleared = false } }

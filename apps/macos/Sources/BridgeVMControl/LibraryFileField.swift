@@ -11,6 +11,7 @@ struct LibraryFileField: View {
     var extensions: [String]?
     /// For a path whose change can clear other form fields, don't treat each keystroke as a file choice.
     var typing: Binding<String>?
+    var finishTyping: (() -> Void)?
     @FocusState private var editing: Bool
     @State private var isDropTarget = false
     @State private var dropRejected = false
@@ -23,7 +24,7 @@ struct LibraryFileField: View {
                 TextField(chooseDirectory ? "Folder path" : "File path", text: typing ?? $path)
                     .focused($editing)
                     .onChange(of: editing) { _, focused in
-                        if !focused, let typing { path = typing.wrappedValue }
+                        if !focused { finishTyping?() }
                     }
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel(title).accessibilityIdentifier("\(accessibilityIdentifier).path")
