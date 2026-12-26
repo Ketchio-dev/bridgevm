@@ -215,7 +215,9 @@ undoing any later disk expansion. By default it restores the newest snapshot.
 To restore a specific snapshot, run `vmctl snapshot-list dev-vm` and copy the exact
 snapshot ID, not its display name. For example, if that ID is `20261112-120000.snapshot`,
 use `vmctl snapshot-restore dev-vm --snapshot 20261112-120000.snapshot`. If the ID isn’t
-listed, the command won’t restore another snapshot instead.
+listed, the command won’t restore another snapshot instead. If an older build rejects
+`--snapshot`, don’t remove it: that restores the newest snapshot. Use a matching app
+and CLI whose `bridgevm app --help` lists `--snapshot`.
 
 After restoring a live snapshot, `start`
 continues the saved session.

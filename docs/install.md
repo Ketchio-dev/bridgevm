@@ -252,8 +252,10 @@ To share a Mac folder, shut Linux down and turn on **Share a folder** in the VM'
 settings. From the next start a Linux with systemd 254 or later, such as current Fedora
 and Ubuntu, has it at `/media/Mac`. Linux can read and copy the files there but not
 change them, and links in the folder that lead out of it don't reach your Mac. A file
-that is open in Linux stays readable there if you move or delete it on the Mac. If the
-folder is on an external drive, shut the VM down before you eject the drive.
+that is open in Linux stays readable while the VM runs if you move or delete it on
+the Mac. After resuming or restoring a live snapshot, close and reopen any shared
+files that changed on the Mac. If the folder is on an external drive, shut the VM
+down before you eject the drive.
 With **Share a folder** on, some Linux kernels (including Fedora 45’s) can’t put
 the VM to sleep. Use [**Suspend** in BridgeVM](#suspend) instead.
 
