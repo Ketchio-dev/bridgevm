@@ -103,7 +103,7 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
             (try helper("Operation not permitted (os error 1)"), .create,
              "Try creating a snapshot again."),
             (try helper(nil), .restore,
-             "Try restoring the snapshot again."),
+             "BridgeVM couldn’t confirm the restore, so check the VM’s files before deciding whether to restore again."),
         ]
         for (error, operation, expected) in cases {
             let message = HvfWindowsSnapshotModel.message(for: error, operation: operation)

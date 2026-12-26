@@ -106,8 +106,12 @@ final class HvfWindowsSnapshotModel: ObservableObject {
     /// SnapshotError and io::Error texts) is matched for the failures that happen in practice;
     /// anything else gets the operation's general sentence.
     nonisolated static func message(for error: Error, operation: Operation) -> String {
-        knownMessage(for: error, operation: operation)
-            ?? "Try \(operation == .create ? "creating a snapshot" : operation == .restore ? "restoring the snapshot" : "deleting the snapshot") again."
+        if let message = knownMessage(for: error, operation: operation) { return message }
+        // The helper can fail after selecting the restored disk and boot settings.
+        if operation == .restore {
+            return "BridgeVM couldn’t confirm the restore, so check the VM’s files before deciding whether to restore again."
+        }
+        return operation == .create ? "Try creating a snapshot again." : "Try deleting the snapshot again."
     }
 
     /// The sentence for a failure this matches, else nil (the CLI then keeps the helper's own text).
