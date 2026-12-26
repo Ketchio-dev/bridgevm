@@ -49,6 +49,23 @@ final class HvfFramebufferPacingTests: XCTestCase {
             session.markStopped()
             XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber,
                            identity, "a stopped session writes nothing more")
+
+            // Starting again without a window or input must not inherit the first run's ticks.
+            try HvfRuntimePreparation.prepare(config: session.config)
+            session.resetObservedRuntimeState(clearEvents: false)
+            session.markStopped()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "the second run recorded nothing")
+        }
+    }
+
+    func testPacingCleanupLeavesAnUnexpectedDirectoryAlone() throws {
+        try withView { _, path, session in
+            let folder = path.deletingLastPathComponent().appendingPathComponent("app-pacing.log")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let other = folder.appendingPathComponent("keep")
+            try Data([1]).write(to: other)
+            try HvfRuntimePreparation.prepare(config: session.config)
+            XCTAssertEqual(try Data(contentsOf: other), Data([1]))
         }
     }
 
