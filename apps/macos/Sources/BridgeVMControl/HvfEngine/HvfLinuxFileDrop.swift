@@ -97,7 +97,7 @@ enum HvfLinuxFileDrop {
       [ -d "$desktop" ] || desktop=$home/Desktop
       for folder in "$desktop" "$home"; do
         as_user sh -c "$unpack" sh "$folder" < "$stage/files.tar" >/dev/null 2>&1
-        case $? in 0) [ "$folder" != "$home" ] || exit 10; exit 0 ;; 3) exit 3 ;; esac
+        case $? in 0) [ "$folder" -ef "$home" ] && exit 10; exit 0 ;; 3) exit 3 ;; esac
       done
     fi
     folder=${shared%/*}
