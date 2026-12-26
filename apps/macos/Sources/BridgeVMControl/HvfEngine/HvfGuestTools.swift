@@ -49,7 +49,7 @@ extension HvfEngineSession {
     }
 
     var showsGuestToolsStrip: Bool {
-        !serviceStarted && (guestToolsPreparing || agentSilenceNotice.toolsMissing || guestToolsMessage != nil)
+        !serviceStarted && (agentSilenceNotice.toolsMissing || guestToolsActionText != nil)
     }
 
     var guestToolsActionText: String? {

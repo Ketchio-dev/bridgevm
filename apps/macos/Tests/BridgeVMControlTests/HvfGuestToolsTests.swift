@@ -88,6 +88,8 @@ final class HvfGuestToolsTests: XCTestCase {
         session.refreshAgentSilence()
         now += HvfAgentSilenceNotice.readyTimeout
         session.refreshAgentSilence()
+        XCTAssertEqual(session.agentSilenceNotice.shown, .notConnected)
+        XCTAssertTrue(session.showsGuestToolsStrip, "Show the prepared repair instead of generic restart advice")
         XCTAssertTrue(session.guestToolsActionText?.contains("outside the VM") == true)
         session.config.rollback = false
         XCTAssertEqual(session.guestToolsActionText, HvfGuestTools.nextStart)
