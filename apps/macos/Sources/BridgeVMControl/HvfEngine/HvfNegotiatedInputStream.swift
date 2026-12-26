@@ -21,7 +21,6 @@ struct HvfNegotiatedInputStream {
     private var heldBeforeSent: HvfPointerHeldState?
     /// The cleanup: those releases, one at a time on the same transport, ahead of any new input.
     private var cleanup = HvfOrderedInputQueue()
-    private var releasing: [HvfOrderedInputQueue.Event] = []
     private var recovering = false, blocked = false
     /// Events that did not reach Windows, in their original order (`takeNotInserted`).
     private var notInserted: [HvfOrderedInputQueue.Event] = []
@@ -122,23 +121,28 @@ struct HvfNegotiatedInputStream {
     /// Starts the cleanup; the next polls report its outcome.
     mutating func releaseOwed(now: Date) {
         guard !recovering, !blocked else { return }
-        releasing = held.releases
-        guard !releasing.isEmpty else { return }
-        recovering = releasing.allSatisfy { cleanup.enqueue($0, now: now) }
-        if !recovering { blocked = true; releasing = []; cleanup.cancel(.transportFailed) }
+        // Keep waiting for a release already on the wire. Only queue the others behind it.
+        var remaining = held
+        if let pending = cleanup.events.first { remaining.inserted(pending) }
+        guard remaining.releases.allSatisfy({ cleanup.enqueue($0, now: now) }) else {
+            blocked = true
+            cleanup.cancel(.transportFailed)
+            return
+        }
+        recovering = cleanup.count > 0
     }
 
     private mutating func pollCleanup(serviceReady: Bool, lines: [String], now: Date,
                                       send: (String) -> Bool) -> HvfOrderedInputQueue.Update {
+        let first = cleanup.events.first
         let update = serviceReady ? cleanup.advance(lines: lines, now: now, send: send) : cleanup.cancel(.sessionChanged)
-        if case .inserted = update, !releasing.isEmpty {
-            held.inserted(releasing.removeFirst())
-            if releasing.isEmpty { recovering = false; held = HvfPointerHeldState() }
+        if case .inserted = update, let first {
+            held.inserted(first)
+            recovering = cleanup.count > 0
         }
         // A release Windows inserted nothing of (a secure desktop) is still owed, and so is every release after it: the
         // router's next attempt to leave its fallback, or the next target change, retries them.
         if case let .cancelled(reason, _) = update {
-            releasing = []
             if reason == .notInserted { recovering = false } else { blocked = true }
         }
         return update
@@ -150,11 +154,11 @@ struct HvfNegotiatedInputStream {
     mutating func reset(_ reason: HvfOrderedInputQueue.Failure, now: Date = Date()) -> HvfOrderedInputQueue.Update {
         heldBeforeSent = nil
         if reason == .targetChanged {
+            if let pending = queue.takePendingRelease() { cleanup = pending }
             defer { releaseOwed(now: now) }
             return usesAgent || phase == .waitingForLegacy ? queue.cancel(reason) : endAgent(reason)
         }
         cleanup.cancel(reason)
-        releasing = []
         recovering = false
         held = HvfPointerHeldState()
         return endAgent(reason)

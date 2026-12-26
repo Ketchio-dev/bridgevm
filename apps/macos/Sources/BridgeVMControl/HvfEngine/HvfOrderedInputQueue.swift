@@ -34,6 +34,17 @@ struct HvfOrderedInputQueue {
     var events: [Event] { ([active?.entry].compactMap { $0 } + entries).map(\.event) }
     var count: Int { entries.count + (active == nil ? 0 : 1) }
 
+    /// A target change can drop the backlog but must keep the receipt of a release already sent.
+    mutating func takePendingRelease() -> Self? {
+        guard let active, active.entry.event.isRelease else { return nil }
+        var pending = Self()
+        pending.active = active
+        pending.byteCount = active.entry.event.byteCount
+        self.active = nil
+        byteCount -= pending.byteCount
+        return pending
+    }
+
     mutating func sealTail() { tailSealed = true }
 
     /// False means the caller must surface rejection; existing input is retained.
