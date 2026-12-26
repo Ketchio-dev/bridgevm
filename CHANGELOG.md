@@ -55,9 +55,10 @@ next sign in to Windows.
   or recreating the folder in Windows no longer deletes unrelated Mac files.
   Windows deletions normally go to the Mac Trash. Drives without a Trash and
   some temporary files are exceptions.
-- An interrupted move to another drive no longer leaves the VM missing from
-  the library. Moves, imports and duplicates also handle free space on exFAT
-  drives correctly.
+- If BridgeVM quits while copying a VM to another drive, it can reopen the
+  original when both drives are connected and the unfinished copy is still
+  there. If it can’t tell which copy is complete, it asks you to check both
+  folders in Finder. Free-space checks now recognize available space on exFAT.
 - Fixed dropped large UDP packets that could prevent VPN connections. Sound
   output can recover after playback stalls, and BridgeVM retries a microphone
   that wasn't ready when recording started.
