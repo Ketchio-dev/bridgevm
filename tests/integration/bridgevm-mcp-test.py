@@ -351,6 +351,26 @@ print(Path(__file__).with_name("reply").read_text())
             await self.call(client, "screenshot", error=True, **args)
             self.assertEqual(self.fixture.commands, [])
 
+    async def test_resize_invalidates_the_crop_even_if_the_old_size_returns(self):
+        async with self.client("--vm", self.vm, "--allow", "screen") as client:
+            crop = dict(x=0, y=0, width=1, height=1)
+            first = await self.call(client, "screenshot", crop=crop)
+            display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+            original = bytearray(display.read_bytes())
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 3, 1, 12, 0x34325258, 4) + bytes(12))
+            old = dict(changedSince=first["frameId"])
+            resized = await self.call(client, "screenshot", error=True, **old)
+            self.assertIn("size changed", resized["error"])
+            original[24], original[64] = 6, 42
+            display.write_bytes(original)
+            stale = await self.call(client, "screenshot", error=True, **old)
+            self.assertIn("new screenshot", stale["error"])
+            fresh = await self.call(client, "screenshot", crop=crop)
+            original[24], original[64] = 8, 43
+            display.write_bytes(original)
+            await self.call(client, "screenshot", changedSince=fresh["frameId"])
+            self.assertEqual(self.fixture.commands, [])
+
     async def test_changed_image_does_not_grant_or_preserve_pixel_input(self):
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
             first = await self.call(client, "screenshot", vm=self.vm)
