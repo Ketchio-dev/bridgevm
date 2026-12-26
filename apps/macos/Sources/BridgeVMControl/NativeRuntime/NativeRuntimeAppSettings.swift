@@ -42,7 +42,7 @@ extension LibraryModel {
               !VMRelocationJournal.isPending(saved, rootURL: rootURL) else { return .configurationChanged }
         guard saved.engineKind == .hvfEngine, saved.installPending != true else { return .unsupportedTarget }
         let hostSettingPending = HvfHostSettingLiveSave.pending[saved.slug] != nil
-        let driverPending = HvfDisplayDriverFlag.pending[saved.slug] ?? saved.waitingDisplayDriver
+        let driverPending = hvfRuntimeSessions.existingSession(for: saved)?.pendingDisplayDriver ?? saved.waitingDisplayDriver
         // A failed save at stop can still be pending. Saving now would drop that choice or report a false no-op.
         var pending = false
         switch setting {

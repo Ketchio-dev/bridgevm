@@ -67,13 +67,13 @@ final class HvfExperimental3DSettingTests: XCTestCase {
         for use3D in [true, false] {
             session.connectionState = .connected(host: "guest")
             XCTAssertNil(HvfDisplayDriverFlag.record3D(use3D, session, publish: publish))
-            XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], .init(use3D: use3D))
+            XCTAssertEqual(session.pendingDisplayDriver, .init(use3D: use3D))
             XCTAssertFalse(session.displayDriverRestartRequired, "the 2D driver's Restart Now stays the 2D driver's")
             session.markStopped()
             let latest = library.latestConfiguration(for: saved)
             XCTAssertEqual(latest.experimental3DAllowed, use3D)
             XCTAssertEqual(session.config.virtioGpu3d, use3D)
-            XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug])
+            XCTAssertNil(session.pendingDisplayDriver)
         }
     }
 
@@ -97,20 +97,20 @@ final class HvfExperimental3DSettingTests: XCTestCase {
                         HvfDisplayDriverFlag.record3D(use3D, session)
                         let waiting = HvfDisplayDriverFlag.Pending(displayDriver: driver, use3D: use3D)
                         XCTAssertNotNil(session.applyExperimental3DToggle(!use3D, publish: publish).message, "running")
-                        XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], waiting)
+                        XCTAssertEqual(session.pendingDisplayDriver, waiting)
                         session.connectionState = .stopped
                         XCTAssertNotNil(HvfDisplayDriverFlag.saveIfStopped(session, publish: stopSave))
                         if !session.config.virtioGpu3d == use3D {
                             // Nothing reached vm.json, so the switch still shows the old value: turn it over, then back.
                             XCTAssertNotNil(session.applyExperimental3DToggle(use3D, publish: refused).message)
-                            XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], waiting, "a failed save drops nothing")
+                            XCTAssertEqual(session.pendingDisplayDriver, waiting, "a failed save drops nothing")
                             XCTAssertNotNil(session.displayDriverFlagMessage)
                             XCTAssertNil(session.applyExperimental3DToggle(use3D, publish: publish).message)
                         }
                         XCTAssertNotNil(session.applyExperimental3DToggle(!use3D, publish: refused).message)
                         XCTAssertEqual(session.config.virtioGpu3d, use3D)
                         XCTAssertEqual(session.applyExperimental3DToggle(!use3D, publish: choiceSave).isOn, !use3D)
-                        XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], driver ? .init(displayDriver: true) : nil)
+                        XCTAssertEqual(session.pendingDisplayDriver, driver ? .init(displayDriver: true) : nil)
                         XCTAssertEqual(session.displayDriverFlagMessage != nil, driver)
 
                         XCTAssertNil(HvfDisplayDriverFlag.saveIfStopped(session, publish: publish))
@@ -118,7 +118,7 @@ final class HvfExperimental3DSettingTests: XCTestCase {
                         XCTAssertEqual(latest.experimental3DAllowed, !use3D, "the retry must not undo the Settings choice")
                         XCTAssertEqual(session.config.virtioGpu3d, !use3D)
                         XCTAssertEqual(latest.virtioDisplayDriverInstalled == true, driver)
-                        XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug])
+                        XCTAssertNil(session.pendingDisplayDriver)
                         XCTAssertNil(session.displayDriverFlagMessage)
                     }
                 }

@@ -516,7 +516,7 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
             XCTAssertTrue(library.hvfRuntimeDetailSession(for: latest) === session, status)
             XCTAssertNil(library.operationError, status)
             XCTAssertNil(session.displayDriverFlagMessage, status)
-            XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug], status)
+            XCTAssertNil(session.pendingDisplayDriver, status)
         }
     }
 
@@ -576,6 +576,36 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
         XCTAssertNil(later.displayDriverNotice)
     }
 
+    func testFailedActivationCannotFollowAReusedSlug() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config("reused-driver"); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let original = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        original.connectionState = .connected(host: "guest")
+        HvfDisplayDriverFlag.record(original)
+        HvfDisplayDriverFlag.record3D(true, original)
+        probe.running = true
+        original.markStopped()
+        XCTAssertNotNil(original.displayDriverFlagMessage)
+        probe.running = false
+        try fixture.removeRegistration(saved)
+        library.reload()
+
+        var replacement = saved
+        replacement.bundlePath = fixture.root.appendingPathComponent("new-bundle").path
+        replacement.waitingDisplayDriver = .init(use3D: false)
+        fixture.save(replacement)
+        library.reload()
+        let later = try XCTUnwrap(library.hvfRuntimeDetailSession(for: replacement))
+        XCTAssertFalse(later === original)
+        later.markStopped()
+        let latest = library.latestConfiguration(for: replacement)
+        XCTAssertNil(latest.virtioDisplayDriverInstalled)
+        XCTAssertEqual(latest.experimental3DAllowed, false, "Only this VM’s saved suspend choice applies")
+        XCTAssertNil(latest.waitingDisplayDriver)
+    }
+
     func testARefusedSaveStaysPendingForTheNextStop() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
@@ -588,7 +618,7 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
         probe.running = true // another process still holds the VM's disk
         session.markStopped()
         XCTAssertNil(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled)
-        XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], .init(displayDriver: true))
+        XCTAssertEqual(session.pendingDisplayDriver, .init(displayDriver: true))
         XCTAssertTrue(try XCTUnwrap(session.runtimeFailureText).contains("Display"))
         XCTAssertEqual(session.runtimeFailureText, session.displayDriverFlagMessage)
         let reopened = fixture.library(probe: HvfClipboardSyncProbe())
@@ -599,6 +629,6 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
         XCTAssertEqual(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled, true)
         XCTAssertNil(session.runtimeFailureText)
         XCTAssertNil(session.displayDriverFlagMessage)
-        XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug])
+        XCTAssertNil(session.pendingDisplayDriver)
     }
 }

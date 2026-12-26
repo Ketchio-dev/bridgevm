@@ -444,7 +444,7 @@ extension HvfDisplayDriverInstall.Driver {
 /// start, and the 3D choice (`experimental3DAllowed`) that installing or removing the 3D driver makes.
 /// They are saved like the other per-VM settings, through `saveLibraryPreference`, which refuses
 /// while the VM runs (a running VM keeps the launch it was admitted with). The install always runs
-/// in a running guest, so the change waits here, per VM for this app session, and the session
+/// in a running guest, so the change waits on that runtime session, which
 /// saves it when it marks the VM stopped, whether or not the VM's view is open.
 @MainActor
 enum HvfDisplayDriverFlag {
@@ -453,24 +453,23 @@ enum HvfDisplayDriverFlag {
         var displayDriver = false
         var use3D: Bool?
     }
-    private(set) static var pending: [String: Pending] = [:]
 
-    /// This app session's change, or the one a suspended Windows left in vm.json.
-    private static func waiting(_ session: HvfEngineSession, _ slug: String) -> Pending {
-        pending[slug] ?? session.config.libraryContext?.config.waitingDisplayDriver ?? Pending()
+    /// This runtime session's change, or the one a suspended Windows left in vm.json.
+    private static func waiting(_ session: HvfEngineSession) -> Pending {
+        session.pendingDisplayDriver ?? session.config.libraryContext?.config.waitingDisplayDriver ?? Pending()
     }
 
     /// For an installed or staged outcome: saves now if the VM is stopped, otherwise once it is.
     @discardableResult
     static func record(_ session: HvfEngineSession,
                        publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
-        guard let slug = session.config.libraryContext?.config.slug else { return nil }
+        guard session.persistsLibraryPreferences else { return nil }
         // Dismissing the install offer does not dismiss the next action after installation.
         session.displayDriverNoticeDismissed = false
         session.displayDriverRestartRequired = true
-        var change = waiting(session, slug)
+        var change = waiting(session)
         change.displayDriver = true
-        pending[slug] = change
+        session.pendingDisplayDriver = change
         return saveIfStopped(session, publish: publish)
     }
 
@@ -478,19 +477,18 @@ enum HvfDisplayDriverFlag {
     @discardableResult
     static func record3D(_ use3D: Bool, _ session: HvfEngineSession,
                          publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
-        guard let slug = session.config.libraryContext?.config.slug else { return nil }
-        var change = waiting(session, slug)
+        guard session.persistsLibraryPreferences else { return nil }
+        var change = waiting(session)
         change.use3D = use3D
-        pending[slug] = change
+        session.pendingDisplayDriver = change
         return saveIfStopped(session, publish: publish)
     }
 
     /// The user's own 3D choice in Settings replaces one still waiting here. The 2D driver flag keeps waiting.
     static func drop3D(_ session: HvfEngineSession) {
-        guard let slug = session.config.libraryContext?.config.slug, var change = pending[slug],
-              change.use3D != nil else { return }
+        guard var change = session.pendingDisplayDriver, change.use3D != nil else { return }
         change.use3D = nil
-        pending[slug] = change.displayDriver ? change : nil
+        session.pendingDisplayDriver = change.displayDriver ? change : nil
         if !change.displayDriver { session.displayDriverFlagMessage = nil }
     }
 
@@ -500,8 +498,8 @@ enum HvfDisplayDriverFlag {
     @discardableResult
     static func saveIfStopped(_ session: HvfEngineSession,
                               publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
-        guard let slug = session.config.libraryContext?.config.slug, session.libraryPreferencesEditable else { return nil }
-        let change = waiting(session, slug), suspended = session.isSuspended
+        guard session.persistsLibraryPreferences, session.libraryPreferencesEditable else { return nil }
+        let change = waiting(session), suspended = session.isSuspended
         guard change != Pending() else { return nil }
         var message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", publish: publish) {
             $0.waitingDisplayDriver = suspended ? change : nil
@@ -509,7 +507,7 @@ enum HvfDisplayDriverFlag {
             if change.displayDriver { $0.virtioDisplayDriverInstalled = true }
             if let use3D = change.use3D { $0.experimental3DAllowed = use3D }
         }
-        if message == nil { pending[slug] = nil }
+        if message == nil { session.pendingDisplayDriver = nil }
         // The Settings button may not be on screen at shutdown. Also show a refused save on the
         // stopped VM, and clear only our own warning when reopening Display retries the save.
         if change.displayDriver {
