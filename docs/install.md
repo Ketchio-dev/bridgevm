@@ -284,6 +284,18 @@ Restarting from inside the guest or suspending the VM keeps the changes. Shared 
 data disks and the TPM aren't rolled back. The VM must be on APFS. The copy uses
 Mac storage only for what the VM changes.
 
+### Move a VM to another folder
+
+Shut down the VM, Control-click it in the library and choose **Move to Another
+Folder…**. Select the folder that should contain the VM. Keep both drives
+connected until the move finishes.
+
+If a move is interrupted, reconnect both drives, press **Command-K** in the
+library and choose **Refresh Library**. If BridgeVM says the VM is still in
+its original folder, you can try the move again. It shows the path of any
+unfinished copy it left behind. If it can’t confirm the move, keep both
+folders and compare them with a backup before deleting anything.
+
 ### Data disks
 
 Shut down Windows, open the VM's **Settings**, enter a size beside **New data
