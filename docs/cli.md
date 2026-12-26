@@ -4,7 +4,9 @@ Use a [current source build](install.md#build-the-current-source) and its matchi
 checkout. The v0.1.2 download has an older CLI; use its own `bridgevm app --help`,
 not these examples. This guide assumes you run commands from the repository root.
 
-- **`bridgevm app`** is in the app. It creates, installs, starts, stops, sets up and snapshots VMs.
+- **`bridgevm app`** creates and installs Windows VMs and manages existing Windows and Linux VMs.
+  For [Linux setup](install.md#install-or-import-linux-experimental) or
+  [Windows disk import](install.md#import-an-installed-windows-disk), use **New VM** in the app.
 - **`scripts/vmctl.py`**, in a checkout of this repository, passes all of those on and also works
   inside a running VM: windows, controls, keys, mouse, screenshots, scripts and files.
 
@@ -27,6 +29,9 @@ If you installed that build in `/Applications`, use that path instead of
 Windows automation works through Guest Tools, not Mac screen recording or Accessibility.
 
 ## From start to stop
+
+These examples use Windows. Choose an ID marked `Guest: Windows` in `vmctl list`.
+For [Linux VMs](#linux-vms-experimental), `exec` runs a root shell, not PowerShell.
 
 ```sh
 vmctl list                                  # Find the VM's ID, here dev-vm
