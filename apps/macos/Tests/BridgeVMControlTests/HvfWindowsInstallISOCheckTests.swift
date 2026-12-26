@@ -77,7 +77,7 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         let file = root.appendingPathComponent("Windows.iso")
         var draft = NewVMDraft.new(.installWindows, file: file)
         draft.iso = HvfWindowsInstallISOCheck.inspect(isoPath: file.path)
-        XCTAssertEqual(draft.hint, CreateFailure.isoUnreadable)
+        XCTAssertTrue(try XCTUnwrap(draft.hint).contains("then choose the ISO again"))
 
         try FileManager.default.moveItem(at: arm, to: file)
         draft.isoPath = file.path
