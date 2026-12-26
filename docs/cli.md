@@ -15,13 +15,14 @@ Use `bridgevm app --help`, `vmctl --help` or `vmctl COMMAND --help`. For an AI c
 
 ## Installing the command
 
-Open the app you built. In the same terminal, put its CLI on your PATH for
-this session. `vmctl.py` needs Python 3.9 or later.
+Open the app you built. In the terminal, use its CLI by full path so a missing
+build won’t run a different installed version. `vmctl.py` needs Python 3.9 or later.
 
 ```sh
-export PATH="$PWD/target/BridgeVM.app/Contents/Resources/target/release:$PATH"
+cli="$PWD/target/BridgeVM.app/Contents/Resources/target/release/bridgevm"
+bridgevm() { "$cli" "$@"; }
+vmctl() { python3 scripts/vmctl.py --bridgevm "$cli" "$@"; }
 bridgevm app --help
-vmctl() { python3 scripts/vmctl.py --bridgevm "$(command -v bridgevm)" "$@"; }
 ```
 
 If you installed that build in `/Applications`, use that path instead of
@@ -127,7 +128,8 @@ or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance
 Windows it is PowerShell, up to about 2,990 characters, as the user Guest Tools runs as. Copy a longer
 one with `put-file` and run it from there. A timeout doesn't stop the script.
 
-In Windows, `put-file` copies one file to the desktop and says which name it got; it never replaces a file.
+In Windows, `put-file` copies one file to the desktop without replacing existing files.
+If a successful copy doesn’t report its final name, look for a renamed copy there rather than sending it again.
 `get-file` needs the full path in the VM and a new name on the Mac.
 
 **Don't send passwords or keys.** Scripts, output, window titles and control values can
