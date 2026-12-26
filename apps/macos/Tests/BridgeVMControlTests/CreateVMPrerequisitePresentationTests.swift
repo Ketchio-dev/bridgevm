@@ -12,6 +12,31 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         }
     }
 
+    func testWindowsDoesNotInheritALinuxOnlyDiskSize() {
+        var draft = NewVMDraft()
+        draft.kind = .linux
+        draft.diskGiB = 16
+        draft.kind = .installWindows
+        XCTAssertEqual(draft.diskGiB, 64)
+        draft.kind = .linux
+        draft.diskGiB = 128
+        draft.kind = .installWindows
+        XCTAssertEqual(draft.diskGiB, 128)
+    }
+
+    func testSwitchingGuestKeepsEachDiskWithItsOwnSettings() {
+        var draft = NewVMDraft(kind: .importDisk, windowsDisk: "Windows.raw", varsPath: "Windows.fd")
+        draft.kind = .linux
+        XCTAssertFalse(draft.ready)
+        draft.diskPath = "Fedora.raw"
+        XCTAssertEqual(draft.importInputs?.varsPath, "")
+        draft.kind = .importDisk
+        XCTAssertEqual(draft.importInputs?.diskPath, "Windows.raw")
+        XCTAssertEqual(draft.importInputs?.varsPath, "Windows.fd")
+        draft.kind = .linux
+        XCTAssertEqual(draft.importInputs?.diskPath, "Fedora.raw")
+    }
+
     func testEveryChoiceStartsWithoutCreationWarning() throws {
         try withLibrary { library in
             for (kind, hint): (NewVMDraft.Kind, String) in [
@@ -52,10 +77,10 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
             XCTAssertEqual(cleared.hint, "Enter a name to create this VM.")
             XCTAssertFalse(cleared.canCreate)
 
-            let disk = try footer(of: sheet(library, NewVMDraft(kind: .importDisk, name: "  ", diskPath: "Windows.raw")))
+            let disk = try footer(of: sheet(library, NewVMDraft(kind: .importDisk, name: "  ", windowsDisk: "Windows.raw")))
             XCTAssertEqual(disk.hint, "Enter a name to create this VM.")
             XCTAssertFalse(disk.canCreate)
-            let named = try footer(of: sheet(library, NewVMDraft(kind: .importDisk, name: "연구실 Windows 東京", diskPath: "Windows.raw")))
+            let named = try footer(of: sheet(library, NewVMDraft(kind: .importDisk, name: "연구실 Windows 東京", windowsDisk: "Windows.raw")))
             XCTAssertNil(named.hint)
             XCTAssertTrue(named.canCreate)
         }

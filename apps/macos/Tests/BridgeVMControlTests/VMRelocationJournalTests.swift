@@ -143,6 +143,11 @@ final class VMRelocationJournalTests: XCTestCase {
                        "This VM is already in that folder. Choose another one.")
         let occupied = f.root.appendingPathComponent("VMs")
         XCTAssertNil(LibraryModel.moveDestinationRefusal(f.config, to: occupied))
+        let leftover = occupied.appendingPathComponent("bundle.vmbridge.unfinished")
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        XCTAssertEqual(LibraryModel.moveDestinationRefusal(f.config, to: occupied),
+                       "Delete the unfinished copy “bundle.vmbridge.unfinished” in “VMs” using Finder, or choose another folder.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: leftover.path))
         try FileManager.default.createDirectory(at: occupied.appendingPathComponent("bundle.vmbridge"),
                                                 withIntermediateDirectories: true)
         XCTAssertEqual(LibraryModel.moveDestinationRefusal(f.config, to: occupied),

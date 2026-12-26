@@ -16,5 +16,8 @@ final class HvfWindowsStaleInjectionMarkerTests: XCTestCase {
             launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "",
             leasesPath: "", guestName: "vm", displayWidth: 1280, displayHeight: 800,
             installPending: false)))
+        let arguments = config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
+        XCTAssertFalse(arguments.contains(injector.path))
+        XCTAssertFalse(arguments.contains("--virtio-gpu-3d"))
     }
 }
