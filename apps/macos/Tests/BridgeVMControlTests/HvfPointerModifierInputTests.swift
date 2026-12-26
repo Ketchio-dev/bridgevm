@@ -414,6 +414,77 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    func testSecondDisplayFrameLossDoesNotReleaseTheFirstDisplaysCapturedKeys() throws {
+        try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { view, session, fixture in
+            session.config.virtioGpu2d = true
+            session.config.secondDisplay = true
+            let second = FBLayerView(session: session, display: .second)
+            second.windowIsKey = { false }
+            second.holdMacPointer = { _ in XCTFail("the other display never captured the pointer") }
+            defer { second.teardown() }
+            second.show(NSImage(size: view.frame.size), guestSize: view.frame.size)
+            var held: [Bool] = []
+            capture(view, session) { held.append($0) }
+            view.flagsChanged(with: try modifier(0x3b, flags: .control))
+            second.invalidateDisplay()
+            XCTAssertTrue(session.mouseCaptured)
+            XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT down:ctrl"])
+            negotiated = try fixture.commands().count
+            view.releaseMouse()
+            XCTAssertEqual(held, [true, false])
+            XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT up:ctrl"])
+        }
+    }
+
+    func testReleaseFromTheOtherDisplayAndReplacingACapturedView() throws {
+        try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { first, session, _ in
+            session.config.virtioGpu2d = true
+            session.config.secondDisplay = true
+            first.holdMacPointer = { _ in XCTFail("the first window never captured") }
+            let window = NSWindow(contentRect: first.frame, styleMask: [], backing: .buffered, defer: true)
+            let second = FBLayerView(session: session, display: .second)
+            window.contentView = second
+            second.stopDisplayLink()
+            second.show(NSImage(size: first.frame.size), guestSize: first.frame.size)
+            var held: [Bool] = []
+            capture(second, session) { held.append($0) }
+            second.windowIsKey = { false }
+            first.windowIsKey = { true }
+            XCTAssertTrue(session.captureView === second, "the menu still releases the owner")
+            let shortcut = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .control],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "m",
+                isARepeat: false, keyCode: 0x2e))
+            XCTAssertTrue(first.performKeyEquivalent(with: shortcut))
+            XCTAssertEqual(held, [true, false])
+            XCTAssertFalse(session.mouseCaptured)
+
+            capture(second, session) { held.append($0) }
+            second.windowResignedKey()
+            XCTAssertFalse(session.mouseCaptured)
+            capture(second, session) { held.append($0) }
+            session.connectionState = .stopping
+            second.hostPointer = { nil }
+            second.guestCursor.setCursor = { _ in }
+            second.guestCursor.hideUntilMouseMoves = {}
+            second.refreshFrame(at: 1)
+            XCTAssertFalse(session.mouseCaptured)
+            XCTAssertEqual(held, [true, false, true, false, true, false])
+            session.connectionState = .connected(host: "draft-fixture")
+            second.show(NSImage(size: first.frame.size), guestSize: first.frame.size)
+            held = []
+            capture(second, session) { held.append($0) }
+            second.teardown(whileSwiftUITearsDown: true)
+            let replacement = FBLayerView(session: session, display: .second)
+            replacement.holdMacPointer = { _ in XCTFail("a new view never captured") }
+            window.contentView = replacement
+            replacement.stopDisplayLink()
+            defer { replacement.teardown(); window.contentView = nil }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(held, [true, false])
+            XCTAssertFalse(session.mouseCaptured)
+        }
+    }
+
     /// Capture Mouse from the menu while the second display's window is key.
     func testTheMenuCapturesInTheDisplayWithTheKeyWindow() throws {
         try withOrderedDisplay(pointer: Self.capturing) { view, session, _ in

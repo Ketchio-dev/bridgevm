@@ -566,11 +566,11 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard crop == nil, session?.mouseCaptured == true, HvfMouseCapture.isShortcut(event) else {
+        guard crop == nil, let session, session.mouseCaptured, HvfMouseCapture.isShortcut(event) else {
             return super.performKeyEquivalent(with: event)
         }
         cancelModifierTap()
-        releaseMouse()
+        session.captureView?.releaseMouse()
         return true
     }
 
