@@ -88,6 +88,8 @@ final class NativeCLIReadinessTests: XCTestCase {
         let text = NativeCLI.render(result)
         let disk = try XCTUnwrap(result.launchBlockers.first { $0.code == "target-disk-missing" })
         XCTAssertTrue(text.contains("Can’t start: " + disk.summary), text)
+        XCTAssertTrue(text.contains("after reconnecting the drive"), text)
+        XCTAssertFalse(text.contains("backup copy"), text)
         XCTAssertFalse(text.contains("target-disk-missing"), text)
         XCTAssertTrue(text.contains("Product release gate [secure-boot-live-receipt]"))
     }

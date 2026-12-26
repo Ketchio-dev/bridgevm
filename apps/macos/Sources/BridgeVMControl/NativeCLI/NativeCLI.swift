@@ -134,8 +134,14 @@ extension NativeCLI {
         if !snapshot.engineChecksPerformed {
             lines.append("Engine prerequisite and product release checks were not evaluated.")
         }
+        let diskMissing = snapshot.launchBlockers.contains { $0.code == "target-disk-missing" }
         for issue in snapshot.launchBlockers {
-            lines.append("Can’t start: \(value(issue.summary))")
+            // An unplugged drive hides both files. Don't advise restoring a backup yet.
+            if diskMissing && issue.code == "uefi-vars-missing" {
+                lines.append("The startup settings are also unavailable. Check readiness again after reconnecting the drive.")
+            } else {
+                lines.append("Can’t start: \(value(issue.summary))")
+            }
         }
         for issue in snapshot.releaseBlockers {
             lines.append("Product release gate [\(value(issue.code))]: \(value(issue.summary))")

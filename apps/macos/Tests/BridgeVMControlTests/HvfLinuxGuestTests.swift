@@ -322,6 +322,8 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(session.askLinuxAgentToShutDown(), "no agent answers")
         session.handle(.unknown("BVQGA ready"))
         XCTAssertFalse(session.serviceStarted, "not Windows' agent")
+        XCTAssertEqual(session.pauseNotice, HvfLinuxGuest.clockNotice, "The agent answered but hasn’t set the clock yet")
+        XCTAssertTrue(try XCTUnwrap(session.pauseNotice).contains("installed and running"))
         session.handle(.unknown("BVQGA clock set"))
         XCTAssertNil(session.pauseNotice)
         session.handle(.unknown("BVQGA clock behind"))

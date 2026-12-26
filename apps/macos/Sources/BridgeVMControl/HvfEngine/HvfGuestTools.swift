@@ -43,16 +43,30 @@ extension HvfEngineSession {
     /// Offered while the agent is missing, and also once an agent that ran here can't connect (an antivirus
     /// took a file, the task was deleted): only a reinstall brings that back.
     var offersGuestToolsInstall: Bool {
-        !serviceStarted && (agentSilenceNotice.toolsMissing || agentSilenceNotice.shown == .notConnected
-            || guestToolsMessage != nil)
+        showsGuestToolsStrip || (!serviceStarted && agentSilenceNotice.shown == .notConnected)
+    }
+
+    var showsGuestToolsStrip: Bool {
+        !serviceStarted && (guestToolsPreparing || agentSilenceNotice.toolsMissing || guestToolsMessage != nil)
+    }
+
+    var guestToolsActionText: String? {
+        guard guestToolsPreparing else { return guestToolsMessage }
+        if let percent = guestToolsDownloadPercent, percent < 100 { return "Downloading Windows drivers… \(percent)%" }
+        return "Preparing Guest Tools…"
     }
 
     func prepareGuestTools() {
-        guard !guestToolsPreparing, let image = HvfGuestTools.image(config) else { return }
+        guard !serviceStarted, !guestToolsPreparing, let image = HvfGuestTools.image(config) else { return }
         guestToolsPreparing = true
         let marker = agentSeenMarker, root = repoRoot
+        let serviceStarts = guestToolsServiceStarts
         let driveInWindows = guestToolsDriveAttached && connectionState != .stopped
         Task {
+            defer {
+                guestToolsPreparing = false
+                guestToolsDownloadPercent = nil
+            }
             do {
                 if !driveInWindows {
                     try await Task.detached {
@@ -62,6 +76,8 @@ extension HvfEngineSession {
                         }
                     }.value
                 }
+                // Even if Windows has already restarted, a service start supersedes this repair.
+                guard guestToolsServiceStarts == serviceStarts else { return }
                 // The drive is attached only while no agent was seen here (attachment): a reinstall brings it back,
                 // and the next SERVICE start writes the marker again.
                 try? FileManager.default.removeItem(at: marker)
@@ -69,10 +85,9 @@ extension HvfEngineSession {
                 let attaches = connectionState == .stopped || driveInWindows
                 guestToolsMessage = attaches ? HvfGuestTools.attached : HvfGuestTools.nextStart
             } catch {
+                guard guestToolsServiceStarts == serviceStarts else { return }
                 guestToolsMessage = (error as? HvfWindowsDriverPayloadFetch.Failure)?.message ?? HvfGuestTools.failed
             }
-            guestToolsPreparing = false
-            guestToolsDownloadPercent = nil
         }
     }
 }
@@ -88,13 +103,13 @@ struct HvfGuestToolsStrip: View {
     }
 
     var body: some View {
-        let needsTools = !session.serviceStarted && (notice.toolsMissing || session.guestToolsMessage != nil)
+        let needsTools = session.showsGuestToolsStrip
         Group {
             if needsTools && !dismissed {
                 HvfNoticeStrip(identifier: "bridgevm.display.guest-tools", title: "Guest Tools notice",
-                               announcement: session.guestToolsMessage ?? notice.text ?? "", dismiss: { dismissed = true }) {
+                               announcement: session.guestToolsActionText ?? notice.text ?? "", dismiss: { dismissed = true }) {
                     VStack(alignment: .leading, spacing: 6) {
-                        if session.guestToolsMessage == nil {
+                        if session.guestToolsActionText == nil {
                             Text(notice.text ?? "").fixedSize(horizontal: false, vertical: true)
                         }
                         HvfGuestToolsAction(session: session)
@@ -120,9 +135,7 @@ struct HvfGuestToolsAction: View {
     var body: some View {
         if session.offersGuestToolsInstall {
             VStack(alignment: .leading, spacing: 6) {
-                if let percent = session.guestToolsDownloadPercent {
-                    Text("Downloading Windows drivers… \(percent)%").font(.callout).monospacedDigit()
-                } else if let text = session.guestToolsMessage { Text(text).font(.callout) }
+                if let text = session.guestToolsActionText { Text(text).font(.callout).monospacedDigit() }
                 Button("Install Guest Tools", action: session.prepareGuestTools)
                     .disabled(session.guestToolsPreparing)
                     .accessibilityIdentifier("bridgevm.runtime.guest-tools.install")

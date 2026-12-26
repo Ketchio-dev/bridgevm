@@ -99,6 +99,23 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
         }
     }
 
+    func testFullDriveDuringTransferExplainsRecoveryAndRetryUsesTheCache() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = try fixture.stubbed("full.zip")
+        let folder = fixture.cache.appendingPathComponent(source.name)
+        XCTAssertThrowsError(try HvfWindowsDriverPayloadFetch.prepare(source: source, root: fixture.cache)) {
+            let failure = $0 as? HvfWindowsDriverPayloadFetch.Failure
+            XCTAssertTrue(failure?.message.contains("Free up space") == true, "\($0)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        try FileManager.default.copyItem(at: fixture.archive, to: folder.appendingPathComponent("archive.zip"))
+        let retry = try HvfWindowsDriverPayloadFetch.prepare(source: source, root: fixture.cache) { _ in
+            XCTFail("The pinned archive is already cached")
+        }
+        XCTAssertNil(HvfWindowsOwnDrivers.problem(retry))
+    }
+
     /// Closing the Create sheet cancels its fetch task.
     func testCancellingStopsTheDownloadAndLeavesNoPartialFile() async throws {
         let fixture = try Fixture()
@@ -178,6 +195,9 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
             let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
             client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client.urlProtocol(self, didLoad: Data(repeating: 0x3c, count: 4096))
+            if url.lastPathComponent == "full.zip" {
+                return client.urlProtocol(self, didFailWithError: CocoaError(.fileWriteOutOfSpace))
+            }
             if status == 404 { client.urlProtocolDidFinishLoading(self) }
         }
     }

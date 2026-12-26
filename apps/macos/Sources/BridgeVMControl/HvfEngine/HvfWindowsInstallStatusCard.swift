@@ -4,14 +4,26 @@ struct HvfWindowsInstallStatusCard: View {
     @ObservedObject var session: HvfWindowsInstallSession
     @Environment(\.libraryWindowPresentation) private var presentation
 
+    // v0.1.2 create-windows without --fetch-drivers saved the ISO but no setup drivers.
+    private var installerWithoutDrivers: URL? {
+        guard session.stage == .idle else { return nil }
+        let files = session.plan.files, fm = FileManager.default
+        guard session.plan.request.isoPath == files.iso.path, !files.isInterrupted,
+              !fm.fileExists(atPath: files.earlierTransaction.path),
+              !fm.fileExists(atPath: files.drivers.path), !fm.fileExists(atPath: files.driverManifest.path),
+              VMLibrary.isReadableRegularFile(files.iso.path) else { return nil }
+        return files.iso
+    }
+
     var body: some View {
+        let driverlessInstaller = installerWithoutDrivers
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 if session.isRunning {
                     // The stage beside it says what is running.
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                 }
-                Text(session.stage.label).font(.headline)
+                Text(driverlessInstaller == nil ? session.stage.label : "Windows setup drivers required").font(.headline)
                     .accessibilityIdentifier("bridgevm.windows.install.stage")
                 Spacer(minLength: 4)
                 if let startedAt = session.startedAt, session.isRunning {
@@ -58,7 +70,11 @@ struct HvfWindowsInstallStatusCard: View {
                 }
                 .font(.callout)
             }
-            if case let .failed(failure) = session.stage, let replacement = session.replacement {
+            if let installer = driverlessInstaller {
+                Text("This VM has no setup drivers. Choose New VM to reuse this ISO and let BridgeVM download the drivers.")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                newVM(installer: installer)
+            } else if case let .failed(failure) = session.stage, let replacement = session.replacement {
                 HStack(spacing: 16) {
                     if !HvfWindowsInstallSession.retryIsUseless(failure) { controls.controlSize(.large) }
                     newVM(installer: replacement == .drivers ? URL(fileURLWithPath: session.plan.request.isoPath) : nil)

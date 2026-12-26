@@ -35,6 +35,7 @@ final class HvfEngineSession: ObservableObject {
     @Published var driveDisconnected = false // the drive with this run's disk was unmounted (HvfDriveDisconnect)
     @Published var guestToolsMessage: String?
     @Published var guestToolsPreparing = false
+    var guestToolsServiceStarts = 0 // not reset by a Windows restart during preparation
     @Published var guestToolsDownloadPercent: Int?
     var guestToolsDriveAttached = false // this run's VMM attached the BVTOOLS drive (BVGUESTTOOLS attached)
     var pendingDisplayDriver: HvfDisplayDriverFlag.Pending?

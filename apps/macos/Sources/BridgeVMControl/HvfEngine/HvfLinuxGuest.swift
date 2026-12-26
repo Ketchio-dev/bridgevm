@@ -8,7 +8,7 @@ import SwiftUI
 enum HvfLinuxGuest {
     static let bootMode = "linux-hvf"
     static let label = "Linux · Experimental"
-    static let clockNotice = "Linux’s clock may be behind, because it stops while the VM or your Mac does. Install the qemu-guest-agent package in Linux to have BridgeVM set it, or restart Linux."
+    static let clockNotice = "Linux’s clock may be behind. BridgeVM will try to set it automatically when qemu-guest-agent responds. If the clock stays behind, check that the agent is installed and running in Linux."
 
     /// The app's sentences name Windows. The ones a Linux VM shares name Linux.
     static func text(_ sentence: String, linux: Bool) -> String {

@@ -25,6 +25,7 @@ extension HvfEngineSession {
     }
 
     func noteAgentServiceStarted() {
+        guestToolsServiceStarts += 1
         guestToolsMessage = nil
         let path = agentSeenMarker.path
         if !FileManager.default.fileExists(atPath: path) { _ = FileManager.default.createFile(atPath: path, contents: nil) }

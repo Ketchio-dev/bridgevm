@@ -325,6 +325,20 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    func testCapturedShiftStaysDownUntilBothShiftKeysAreUp() throws {
+        try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { view, session, fixture in
+            capture(view, session)
+            view.flagsChanged(with: try modifier(0x38, flags: .shift))
+            view.flagsChanged(with: try modifier(0x3c, flags: .shift))
+            view.flagsChanged(with: try modifier(0x38, flags: .shift)) // only the right Shift remains
+            XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT down:shift"])
+            negotiated = try fixture.commands().count
+            view.flagsChanged(with: try modifier(0x3c, flags: []))
+            XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT up:shift"])
+            XCTAssertTrue(session.heldKeys.actions.isEmpty)
+        }
+    }
+
     /// Captured from the menu mid-syllable, the text goes first: the keyboard holds keys from then on.
     func testCapturingWhileComposingSendsTheSyllable() throws {
         try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { view, session, fixture in

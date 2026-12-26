@@ -144,6 +144,9 @@ enum HvfWindowsDriverPayloadFetch {
         }
         try? file.close()
         if let error = transfer.error {
+            if WindowsFileFailureFeedback.isOutOfSpace(error) {
+                throw Failure(message: "There isn’t enough room to save the Windows drivers. Free up space on your Mac and try again.")
+            }
             guard let code = (error as? URLError)?.code else { throw unsaved }
             if code == .cancelled { throw CancellationError() }
             throw Failure(message: unreachable.contains(code) ? unreachableMessage : incompleteMessage)
