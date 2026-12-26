@@ -116,7 +116,7 @@ struct HvfWindowsSnapshotCard: View {
                presenting: renaming) { entry in
             TextField("Snapshot name", text: $newName)
             Button("Rename") {
-                if let bundle = HvfDiskGrow.bundle(config: config) { model.rename(entry.url, to: newName, bundle: bundle) }
+                if let bundle = HvfDiskGrow.bundle(config: config) { model.rename(entry.url, to: newName, bundle: bundle, session: session) }
             }
             Button("Cancel", role: .cancel) {}
         }

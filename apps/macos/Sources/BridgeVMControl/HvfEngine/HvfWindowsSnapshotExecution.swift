@@ -8,6 +8,17 @@ extension HvfEngineSession {
     /// Why a setting can't change now. During a snapshot Windows is already off, so not `stopFirst`.
     func settingsWait(_ stopFirst: String) -> String { mutationReservation?.kind == .snapshot ? Self.snapshotBusy : stopFirst }
 
+    /// Settings can outlive the registration it was opened for. Switching library selection alone
+    /// is fine; replacing that VM on disk or replacing its session is not.
+    var storageRegistrationChanged: Bool {
+        guard workAdmission != nil, let context = config.libraryContext else { return false }
+        guard let library, library.hvfRuntimeSessions.owns(self, for: context.config),
+              library.vms.contains(context.config) else { return true }
+        return !VMLibrary.isCurrentRegistration(context.config, rootURL: context.rootURL)
+    }
+
+    nonisolated static let refreshStorage = "This VM’s settings changed. Close Settings, press Command-K in the library and choose Refresh Library, then reopen Settings."
+
     /// Creates or restores the stopped VM's powered-off snapshot under a runtime-mutation
     /// reservation, rechecked before every file and helper effect. A failure's technical detail goes
     /// to the event feed; the card shows HvfWindowsSnapshotModel.message for it.
@@ -15,6 +26,9 @@ extension HvfEngineSession {
     func runSnapshot(_ operation: HvfWindowsSnapshotCommand.Operation, configuration: HvfEngineConfig,
                      target: URL? = nil, name: String? = nil) async throws -> String? {
         do {
+            if storageRegistrationChanged || configuration.libraryContext != config.libraryContext {
+                throw HvfWindowsSnapshotCommand.failure(Self.refreshStorage, .registrationChanged)
+            }
             if operation == .delete { return try await deleteSnapshot(configuration: configuration, target: target) }
             if operation == .create, liveSnapshotAvailable, configuration == config {
                 return try await createLiveSnapshot(name: name)
