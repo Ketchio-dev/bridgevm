@@ -118,9 +118,11 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
                 : "restore this VM’s ISO to its original location and choose Try Again.")
     }
 
+    static let missingBundle = "BridgeVM can’t find this VM’s folder. Reconnect its drive or put the whole folder back at this location:"
+
     static func missingBundleMessage(_ path: String) -> String? {
         guard path.hasPrefix("/"), (try? HvfUnavailableMediaDeletion.absent(path)) == true else { return nil }
-        return "BridgeVM can’t find this VM’s folder. Reconnect its drive or put the whole folder back at \(path)."
+        return missingBundle + "\n" + path
     }
 
     func validationError() -> String? {

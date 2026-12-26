@@ -20,8 +20,16 @@ struct LibraryDetailView: View {
                         .id(detail.config.slug)
                 } else {
                     VStack(spacing: 12) {
-                        Text(HvfWindowsInstallPlan.missingBundleMessage(detail.config.bundlePath)
-                             ?? LibraryModel.unreadableInstallRequest).foregroundColor(.secondary)
+                        Text(detail.config.name).font(.headline).lineLimit(2).truncationMode(.middle)
+                        if let id = library.disambiguatingID(for: detail.config) {
+                            Text("VM ID: \(id)").font(.caption.monospaced())
+                        }
+                        if (try? detail.config.bundleIsAbsent()) == true {
+                            Text(HvfWindowsInstallPlan.missingBundle).foregroundStyle(.secondary)
+                            Text(detail.config.bundlePath).textSelection(.enabled)
+                        } else {
+                            Text(LibraryModel.unreadableInstallRequest).foregroundStyle(.secondary)
+                        }
                         Button("Check Again") { library.reload() }
                     }
                     .padding(20)
