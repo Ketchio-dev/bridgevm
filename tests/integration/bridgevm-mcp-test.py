@@ -107,13 +107,17 @@ print(Path(__file__).with_name('reply').read_text())
             ("stop", gone, gone.replace("check `bridgevm app status`", see)),
             ("stop", "deadlineExceeded", generic),
             ("stop", "stillShuttingDown", "The VM is still running. Let updates finish. If the screen is locked, the user must sign in; "
-             "if an app blocks shutdown, save work and close it. Another stop can request shutdown again."),
+             "if an app blocks shutdown, save work before closing it. "
+             "If Discard changes at shutdown is on, copy important files outside the VM before shutdown. "
+             "Another stop can request shutdown again."),
             ("pause", preparing, preparing),
             ("resume", only, only),
             ("suspend", no_3d, no_3d),
             ("suspend", None, generic),
         )
         async with self.client("--vm", self.vm, "--allow", "lifecycle", "--allow", "stop") as client:
+            power = next(t for t in (await client.list_tools()).tools if t.name == "bridgevm_power")
+            self.assertIn("If Discard changes at shutdown is on, copy important files outside the VM", power.description)
             for command, reason, error in cases:
                 with self.subTest(command=command, reason=reason):
                     kind, field = {"start": ("start.v2", "started"), "stop": ("stop.v2", "complete")}.get(
@@ -194,6 +198,10 @@ sys.exit(0 if report['complete'] else 1)
                     self.assertNotIn("Private", str(data))
                     if reason == "suspended" and "networkEnabled" in args:
                         self.assertNotIn("auto-start", data["error"])
+                        self.assertIn("If Discard changes at shutdown is on, copy important files outside the VM", data["error"])
+                    else:
+                        self.assertNotIn("Discard changes", data["error"])
+        self.assertEqual([call[1] for call in self.fixture.calls], ["set"] * len(cases))
 
     async def test_lost_setting_reply_suggests_reading_saved_settings_without_replaying(self):
         reply = self.refusing_app()
