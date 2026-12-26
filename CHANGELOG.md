@@ -26,6 +26,9 @@ administrator rights.
   disk. Share a Mac folder read-only at `/media/Mac` on recent systemd desktops.
   Copy text both ways with `spice-vdagent` and drop files into Linux with
   `qemu-guest-agent`. See [Linux setup](docs/install.md#install-or-import-linux-experimental).
+- **Recognize a VM by its screen.** Turn on [Show screen in library](docs/install.md#library-previews)
+  in the VM’s General settings to keep a small picture of its main display.
+  Off by default. Not available with 3D graphics.
 - **Keep your place.** **Suspend** saves open apps to disk and frees the VM's
   memory. **Resume** brings them back. You can name and rename snapshots,
   take one while the VM runs and return to it after shutdown. To restore a

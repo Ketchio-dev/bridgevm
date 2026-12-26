@@ -51,6 +51,23 @@ final class HvfUnavailableMediaDeletionTests: XCTestCase {
         }
     }
 
+    func testAPreviewDoesNotBlockDeletingAnUnavailableVM() throws {
+        for external in [false, true] {
+            let f = try HvfPendingDeletionFixture(external: external)
+            var installed = try install(f, media: false)
+            installed.libraryScreenPreview = UUID()
+            try f.save(installed)
+            let preview = f.entry.appendingPathComponent(try XCTUnwrap(installed.libraryPreviewName))
+            try Data("preview".utf8).write(to: preview)
+            let unknown = f.entry.appendingPathComponent("screen-\(UUID().uuidString).jpg")
+            try Data("another file".utf8).write(to: unknown)
+            XCTAssertEqual(HvfUnavailableMediaDeletion.delete(installed, rootURL: f.library), false)
+            try f.fm.removeItem(at: unknown)
+            XCTAssertEqual(HvfUnavailableMediaDeletion.delete(installed, rootURL: f.library), true)
+            XCTAssertFalse(f.fm.fileExists(atPath: f.entry.path))
+        }
+    }
+
     func testDetachedExternalVolumeRemovesOnlyTheRegistrationWithRealHelper() throws {
         let f = try HvfPendingDeletionFixture(external: true)
         let installed = try install(f, media: true)

@@ -87,6 +87,7 @@ extension VMConfig {
         copy.name = other.name
         copy.displayName = other.displayName
         copy.startWithBridgeVM = other.startWithBridgeVM
+        copy.libraryScreenPreview = other.libraryScreenPreview
         copy.memMiB = other.memMiB
         copy.cpuCount = other.cpuCount
         copy.clipboardSyncEnabled = other.clipboardSyncEnabled

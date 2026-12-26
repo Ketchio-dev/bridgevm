@@ -340,6 +340,7 @@ final class HvfEngineSession: ObservableObject {
         }
         flushDisplayResize()
         if config.usesSecondDisplay { secondDisplay.poll() }
+        HvfScreenPreviews.shared.poll(self)
         pollOrderedInput(lines: lines)
         sendDueGuestCaret()
     }
@@ -417,6 +418,7 @@ final class HvfEngineSession: ObservableObject {
         if stopWait != nil { stopWait = nil }
         guestBootChanged()
         if config.usesSecondDisplay { secondDisplay.windowsStopped() }
+        HvfScreenPreviews.shared.stopped(self)
         guiStartCleanupOnly = false
         connectionState = .stopped
         runtimeTransitionInProgress = false

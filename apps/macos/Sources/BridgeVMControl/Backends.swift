@@ -42,6 +42,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var displayWidth: Int
     var displayHeight: Int
     var startWithBridgeVM: Bool? = nil
+    var libraryScreenPreview: UUID? = nil  // opt in to showing and keeping this VM’s screen in the Mac library
     var installPending: Bool? = nil  // true for a freshly-created ISO VM not yet installed
     var isoPath: String? = nil       // a Linux VM's installer ISO, read where the user keeps it
     var diskPath: String? = nil      // qcow2/raw install target

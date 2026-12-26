@@ -18,6 +18,13 @@ struct HvfStartCloseSettings: View {
                 HvfSettingToggle(title: "Start this VM when BridgeVM opens", id: "auto-start", isOn: session.startsWithBridgeVM,
                     caption: "Hold Option while opening BridgeVM to skip automatic startup.",
                     enabled: session.canChange(.live)) { session.setStartWithBridgeVM($0) }
+                HvfSettingToggle(title: "Show screen in library", id: "library-screen",
+                    isOn: session.config.libraryContext?.config.libraryScreenPreview != nil,
+                    caption: session.config.virtioGpu3d ? "Previews are unavailable with 3D graphics. Turn this off to delete a saved picture."
+                        : "Shows the main screen and saves a small picture on this Mac at shutdown or suspend, except on temporary disks. Turn off to delete it.",
+                    enabled: session.canChange(.saved) && (!session.config.virtioGpu3d || session.config.libraryContext?.config.libraryScreenPreview != nil)) {
+                    session.setLibraryScreenPreview($0)
+                }
             }
         }
     }
