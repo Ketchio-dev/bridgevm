@@ -59,8 +59,9 @@ at shutdown. If the VM is suspended, use `start` to continue it before copying f
 out. If the client can’t copy them, ask the user to do so before stopping.
 
 For example, `{"window":"123:456","type":"button","name":"Equals"}`
-presses Calculator's **=** and returns the new display in one call. If a dialog opened,
-it is the front window in that answer.
+presses Calculator’s **=** and reads the controls once. The display may not have
+updated yet. If you expect a dialog, use `bridgevm_windows` with `waitForTitle`
+and check the window ID before acting.
 
 Some Windows apps don't describe their controls. Take a screenshot and use
 `bridgevm_pointer` with its `frameId`; count pixels in the returned image.

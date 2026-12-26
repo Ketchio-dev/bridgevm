@@ -93,15 +93,18 @@ can lose work.
 
 **Look before you repeat anything.** A timeout or a lost reply means that the action may have
 happened. For `launch-app`, `focus-window`, `press-control` and `set-field`,
-JSON `requested` is `false` if nothing was sent, `true` if it was, and `null` if that isn't known.
+JSON `requested: true` means Windows accepted the request, not that the app finished it.
+`false` can mean the action wasn’t needed, wasn’t sent or was refused. `null` means the
+outcome is unknown.
 Use `windows` or `screenshot` for the VM, `status` for a start or stop, and `settings` for `set`.
 
 ## Windows and controls
 
 `windows` lists the windows from front to back, then the controls of the front one, or of the
 window you name. `press-control` and `set-field` take a control's type and exact name from that
-list and show the new state afterwards; a dialog that opened is the front window. Positions are
-in pixels of the VM's screen.
+list. By default they read the screen state once afterwards. A dialog can appear later.
+If you expect one, use `vmctl windows dev-vm --wait-title TITLE` and check the window ID
+before acting. Positions are in pixels of the VM’s screen.
 
 With `--wait-title`, an existing window counts. If the only matches are minimized, restore one
 and list the windows again to read its controls.
@@ -123,10 +126,12 @@ vmctl pointer dev-vm click:37x51 --on REF        # Pixel 37,51 of that image
 vmctl screenshot dev-vm next.png --after-change REF   # Waits until that area looks different
 ```
 
-`--window` or `--crop` saves only a part, and `--on` then counts in the pixels of that part. It
-refuses if the VM restarted, the screen size changed or the window moved. `drag:X1xY1,X2xY2` and
-`scroll:-3@XxY` use the same coordinates. On Windows, `vmctl` checks the screen size and window
-before sending a scroll. They can still change before Windows handles it.
+With `--window` or `--crop`, `--on` counts pixels from the top left of the saved image.
+`drag:X1xY1,X2xY2` and `scroll:-3@XxY` use the same coordinates. Take a new screenshot
+after a restart or screen resize. Only `--window` checks whether the window moved or
+resized. `--crop` targets a fixed area, even if a different window is there now.
+On Windows, `vmctl` checks scroll targets before sending. They can still change
+before Windows handles the scroll.
 
 A screenshot is the last picture the VM published, without the mouse pointer.
 `--window` crops the screen, so anything on top of the window is in it too.
