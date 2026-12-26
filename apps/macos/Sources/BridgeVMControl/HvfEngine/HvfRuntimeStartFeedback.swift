@@ -56,7 +56,7 @@ extension HvfEngineSession {
 extension HvfRuntimeStartOutcome {
     /// The VMM's `BVTPM failed: <reason>`: nothing ran, and the TPM's files are as they were.
     static let tpmFailed = "BridgeVM couldn’t open this VM’s TPM, so Windows didn’t start. Nothing in the TPM was changed. Restart your Mac and start Windows again. If that doesn’t help, restore the TPM from its recovery package in Advanced Controls."
-    static let didNotStart = "BridgeVM couldn’t start Windows. Start it again. If that doesn’t help, restart your Mac."
+    static let didNotStart = "BridgeVM couldn’t start the VM. Start it again. If that doesn’t help, restart your Mac."
 
     /// The one sentence the app and the CLI show for a start that did not launch: what happened, then what to do.
     /// The system's own error stays in the run's event log (HvfGUIStartCompletion), except an unexpected one.

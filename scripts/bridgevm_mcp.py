@@ -54,7 +54,7 @@ REASONS = {
     "ownerUnavailable": "BridgeVM isn't open. Ask the user to open it, then try again.",
     "modelUnavailable": "BridgeVM is still opening. Try again in a moment.",
     "stillShuttingDown": "The VM is still shutting down and still runs; it may be installing updates. Use stop again to wait again. "
-                         "If Windows is locked, the user must sign in first; if an app blocks it, close the app.",
+                         "If the screen is locked, the user must sign in first; if an app blocks it, close the app.",
     "ownerBusy": "BridgeVM is busy. Try again in a moment.",
     "busy": "Another operation is using this VM. Try again when it finishes."}
 ABOUT = {"running": "status", "settings": "settings", "readiness": "readiness", "snapshots": "snapshot-list",

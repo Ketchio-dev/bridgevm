@@ -69,13 +69,13 @@ struct NativeCLISetPreference: Encodable {
             return "Choose an installed BridgeVM Windows VM with the VirtIO display driver.\n"
         case ("unsupportedTarget", .toggle(.retina, _)):
             return "Choose an installed BridgeVM Windows VM with the signed 2D display driver and 3D graphics off.\n"
-        case ("unsupportedTarget", _): return "Choose an installed Windows VM that uses the BridgeVM engine.\n"
+        case ("unsupportedTarget", _): return "Choose an installed VM that uses the BridgeVM engine.\n"
         case ("suspended", .toggle(.autoStart, _)):
-            return "Windows is suspended. Change automatic startup in BridgeVM Settings, or hold Option when opening BridgeVM to skip it once.\n"
+            return "The VM is suspended. Change automatic startup in BridgeVM Settings, or hold Option when opening BridgeVM to skip it once.\n"
         case ("suspended", _): return HvfSuspend.resumeFirst + "\n"
         case ("mediaUnavailable", _): return "Reconnect the VM’s disk and check its boot settings.\n"
         case ("configurationChanged", _): return "Refresh the library in BridgeVM and check the saved settings.\n"
-        case ("busy", _): return "Shut down Windows, close Settings and wait for other VM operations to finish.\n"
+        case ("busy", _): return "Shut down the VM, close Settings and wait for other VM operations to finish.\n"
         case ("pendingSetting", _):
             return "A change from the last run hasn’t been saved. Check this VM’s settings in BridgeVM.\n"
         case ("saveRefused", _): return "Couldn’t save these settings. Check disk space and whether the VM is in use.\n"
@@ -112,7 +112,7 @@ extension NativeRuntimeSetting {
           resolution=MODE            At startup: \(resolutionChoices.prefix(5).joined(separator: ", ")),
                                      \(resolutionChoices.dropFirst(5).joined(separator: ", ")).
           retina=on|off              Experimental: native pixels at 200%. Off later sets 100%.
-          command-key=mac|windows    What the Command key does in Windows.
+          command-key=mac|windows    What the Command key does in the VM.
           hardware-cursor=on|off     On: the Mac draws the pointer.
           auto-start=on|off          Start or resume this VM when BridgeVM opens.
           durable-disk-writes=on|off Slower. Off can lose the last second of writes

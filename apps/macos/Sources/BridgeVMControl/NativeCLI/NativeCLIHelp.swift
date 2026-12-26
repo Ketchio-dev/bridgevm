@@ -12,9 +12,9 @@ extension NativeCLI {
       snapshot-list ID     Saved snapshots, newest first.
 
     Run. BridgeVM must be open; no window opens.
-      status ID            Is BridgeVM running the VM, and does Windows answer?
-      start ID             Start the VM, or continue a suspended one. Windows may still be
-                           starting up when this returns.
+      status ID            Is BridgeVM running the VM, and does the guest answer?
+      start ID             Start the VM, or continue a suspended one. The guest OS may
+                           still be starting up when this returns.
       pause ID             Keep the VM in memory.
       resume ID
       suspend ID           Save the VM to disk. start continues it.

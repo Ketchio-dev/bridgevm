@@ -25,7 +25,7 @@ struct NativeCLISnapshotResult: Encodable {
         if let snapshotPath { lines.append("Snapshot: \(snapshotPath)") }
         if let unavailableReason { lines.append("Reason: \(unavailableReason)") }
         if let warning { lines.append("Warning: \(warning)") }
-        lines.append("This host operation does not prove a Windows boot or guest-visible restore.")
+        lines.append("This host operation does not prove a guest boot or guest-visible restore.")
         return lines.joined(separator: "\n") + "\n"
     }
 
