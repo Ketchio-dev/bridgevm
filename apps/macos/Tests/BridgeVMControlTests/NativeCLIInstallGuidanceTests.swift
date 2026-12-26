@@ -42,6 +42,17 @@ final class NativeCLIInstallGuidanceTests: XCTestCase {
         XCTAssertEqual(accepted.text, "Windows installation: vm\nInstallation started.\n")
     }
 
+    func testAcceptedRequestThatFailedImmediatelyDoesNotClaimInstallationStarted() {
+        func accepted(_ phase: NativeInstallObservation.Phase) -> String {
+            NativeCLIInstallResult(command: "install", vmID: "vm", libraryPath: "/library", appInstanceID: nil,
+                disposition: .accepted, observation: result(phase).observation, unavailableReason: nil,
+                complete: phase != .failed).text
+        }
+        XCTAssertFalse(accepted(.failed).contains("Installation started."))
+        XCTAssertTrue(accepted(.failed).contains("Status: Failed"))
+        XCTAssertTrue(accepted(.installing).contains("Installation started.\nStatus: Installing Windows"))
+    }
+
     func testTextGuidanceDoesNotChangeVersionedJSON() throws {
         let value = result(.done)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
