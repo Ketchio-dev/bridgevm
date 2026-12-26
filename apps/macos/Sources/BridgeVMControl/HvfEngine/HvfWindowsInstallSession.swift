@@ -17,7 +17,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
 
     /// Whether trying again can't end differently. The CLI has only the failure's sentence.
     nonisolated static func retryIsUseless(_ failure: String) -> Bool {
-        failure == notArm64ISO || failure.hasPrefix(unusableDriversPrefix)
+        failure.hasPrefix(unusableDriversPrefix)
     }
     private nonisolated static let unusableDriversPrefix = "The driver files for this VM can’t be used"
 
@@ -37,7 +37,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     nonisolated static let editionMismatch =
         "BridgeVM couldn’t confirm the selected Windows edition. Restore the original ISO and choose Try Again, or create a new VM to choose another edition."
     nonisolated static let notArm64ISO =
-        "This ISO isn’t Windows 11 for Arm. Create a new VM with the Windows 11 Arm ISO from Microsoft."
+        "This ISO isn’t Windows 11 for Arm. Restore the original Arm ISO and choose Try Again, or create a new VM with a Windows 11 Arm ISO from Microsoft."
     /// The screen shows a sentence, not the log's path (WindowsFileFailureFeedback): Try Again deletes
     /// that log, and its path stays in the log lines below the progress.
     nonisolated static let setupDidNotFinish = "Windows Setup stopped before it finished. Choose Try Again to start Setup over. If it stops again, the log shows where."

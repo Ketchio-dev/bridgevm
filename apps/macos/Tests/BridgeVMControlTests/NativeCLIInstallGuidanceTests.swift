@@ -12,6 +12,12 @@ final class NativeCLIInstallGuidanceTests: XCTestCase {
         XCTAssertFalse(active.text.contains("Request: completed"))
     }
 
+    func testRestoringTheArmISOAllowsRetryWithoutDeletingTheVM() {
+        let text = result(.failed, failure: HvfWindowsInstallSession.notArm64ISO).text
+        XCTAssertTrue(text.contains("bridgevm app install 개발-vm"), text)
+        XCTAssertFalse(text.contains("Delete this VM"), text)
+    }
+
     /// Status and install text use plain step words; operation IDs, phase codes and the scope stay in JSON.
     func testTextUsesPlainStepsAndKeepsIDsInJSON() throws {
         let active = result(.installing), failed = result(.failed, failure: "Windows installation couldn’t start.")
