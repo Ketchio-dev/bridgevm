@@ -503,13 +503,24 @@ enum HvfDisplayDriverFlag {
         guard let slug = session.config.libraryContext?.config.slug, session.libraryPreferencesEditable else { return nil }
         let change = waiting(session, slug), suspended = session.isSuspended
         guard change != Pending() else { return nil }
-        let message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", publish: publish) {
+        var message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", publish: publish) {
             $0.waitingDisplayDriver = suspended ? change : nil
             if suspended { return }
             if change.displayDriver { $0.virtioDisplayDriverInstalled = true }
             if let use3D = change.use3D { $0.experimental3DAllowed = use3D }
         }
         if message == nil { pending[slug] = nil }
+        // The Settings button may not be on screen at shutdown. Also show a refused save on the
+        // stopped VM, and clear only our own warning when reopening Display retries the save.
+        if change.displayDriver {
+            if let reason = message, let saved = session.config.libraryContext?.config,
+               saved.virtioDisplayDriverInstalled != true, saved.waitingDisplayDriver?.displayDriver != true {
+                message = "Display driver activation wasn’t saved. \(reason) Reopen Display in Settings before quitting to retry."
+            }
+            if message != nil || session.displayDriverRestartNote == session.displayDriverFlagMessage {
+                session.displayDriverRestartNote = message
+            }
+        }
         if session.displayDriverFlagMessage != message { session.displayDriverFlagMessage = message }
         return message
     }
@@ -550,7 +561,7 @@ struct HvfDisplayDriverInstallButton: View {
                 Text(outcome.message)
                     .font(.caption).foregroundColor(outcome.takesEffect ? .green : .orange)
                     .textSelection(.enabled)
-                if outcome.takesEffect && session.persistsLibraryPreferences {
+                if outcome.takesEffect && session.persistsLibraryPreferences && session.displayDriverFlagMessage == nil {
                     Text("The new display will be available the next time you start this VM.")
                         .font(.caption).foregroundColor(.secondary)
                 }

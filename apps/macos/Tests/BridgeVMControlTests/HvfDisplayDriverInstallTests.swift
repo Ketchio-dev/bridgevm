@@ -554,6 +554,28 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
         }
     }
 
+    func testGuestRestartKeepsTheRestartNoticeUntilPowerOffAndRelaunch() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config("display-cycle"); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "guest")
+        session.serviceStarted = true
+        HvfDisplayDriverFlag.record(session)
+        session.guestBootChanged()
+        session.serviceStarted = true
+        XCTAssertEqual(session.displayDriverNotice, .restart)
+        XCTAssertFalse(session.config.virtioGpu2d)
+        session.markStopped()
+        let reopened = fixture.library(probe: HvfClipboardSyncProbe())
+        let later = try XCTUnwrap(reopened.hvfRuntimeDetailSession(for: reopened.latestConfiguration(for: saved)))
+        XCTAssertTrue(later.config.virtioGpu2d)
+        later.connectionState = .connected(host: "guest")
+        later.serviceStarted = true
+        XCTAssertNil(later.displayDriverNotice)
+    }
+
     func testARefusedSaveStaysPendingForTheNextStop() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
@@ -567,11 +589,15 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
         session.markStopped()
         XCTAssertNil(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled)
         XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], .init(displayDriver: true))
-        XCTAssertNotNil(session.displayDriverFlagMessage)
+        XCTAssertTrue(try XCTUnwrap(session.runtimeFailureText).contains("Display"))
+        XCTAssertEqual(session.runtimeFailureText, session.displayDriverFlagMessage)
+        let reopened = fixture.library(probe: HvfClipboardSyncProbe())
+        XCTAssertNil(reopened.latestConfiguration(for: saved).virtioDisplayDriverInstalled)
 
         probe.running = false
         session.markStopped()
         XCTAssertEqual(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled, true)
+        XCTAssertNil(session.runtimeFailureText)
         XCTAssertNil(session.displayDriverFlagMessage)
         XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug])
     }
