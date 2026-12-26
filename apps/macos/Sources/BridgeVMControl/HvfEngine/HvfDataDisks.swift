@@ -33,15 +33,21 @@ enum HvfDataDisks {
     }
 
     /// A sparse file: it takes Mac space only as Windows writes. Never replaces a file.
-    static func create(at url: URL, gib: Int) throws {
-        try Data().write(to: url, options: [.withoutOverwriting])
+    @discardableResult
+    static func create(at url: URL, gib: Int) throws -> Removal {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw DurableFile.posixError() }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw DurableFile.posixError() }
+        let created = Removal.trash(info.st_dev, info.st_ino)
         do {
-            let file = try FileHandle(forWritingTo: url)
-            defer { try? file.close() }
             try file.truncate(atOffset: UInt64(gib) << 30)
             try file.synchronize()
+            return created
         } catch {
-            try? FileManager.default.removeItem(at: url)
+            if removal(at: url) == created { unlink(url.path) }
             throw error
         }
     }
@@ -51,12 +57,12 @@ enum HvfDataDisks {
         return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_size > 0 && info.st_blocks == 0
     }
 
-    enum Removal { case trash, forget }
+    enum Removal: Equatable { case trash(dev_t, ino_t), forget }
 
     /// A disconnected drive is not evidence that one disk is gone. A link is itself a trashable item.
     static func removal(at url: URL) -> Removal? {
         var info = stat()
-        if lstat(url.path, &info) == 0 { return .trash }
+        if lstat(url.path, &info) == 0 { return .trash(info.st_dev, info.st_ino) }
         guard errno == ENOENT, lstat(url.deletingLastPathComponent().path, &info) == 0,
               info.st_mode & S_IFMT == S_IFDIR else { return nil }
         return .forget
@@ -129,19 +135,24 @@ extension HvfEngineSession {
         guard names.count < HvfDataDisks.maximum else { return "A VM can have up to \(HvfDataDisks.maximum) data disks." }
         let name = HvfDataDisks.nextName(saved: names, bundlePath: saved.bundlePath)
         let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
-        do { try HvfDataDisks.create(at: url, gib: gib) } catch {
+        let created: HvfDataDisks.Removal
+        do { created = try HvfDataDisks.create(at: url, gib: gib) } catch {
             NSLog("Data disk: couldn’t create %@: %@", url.path, String(describing: error))
             return "Couldn’t create the disk. Make sure the drive that holds this VM is connected and has free space, then try again."
         }
-        let message = saveLibraryPreference("Data disks", machine: true, publish: publish) { $0.dataDisks = names + [name] }
-        if !HvfDataDisks.names(config.libraryContext?.config.dataDisks).contains(name) {
-            try? FileManager.default.removeItem(at: url) // vm.json doesn't have it: nothing was written there
+        let message = saveLibraryPreference("Data disks", machine: true, publish: { bytes, registration in
+            guard HvfDataDisks.removal(at: url) == created else { return .notPublished(CocoaError(.fileNoSuchFile)) }
+            return publish(bytes, registration)
+        }) { $0.dataDisks = names + [name] }
+        if !HvfDataDisks.names(config.libraryContext?.config.dataDisks).contains(name),
+           HvfDataDisks.removal(at: url) == created {
+            unlink(url.path)
         }
         return message
     }
 
     /// Recheck the action the user confirmed. Forget never moves a file, even if it comes back.
-    func removeDataDisk(_ name: String, action: HvfDataDisks.Removal = .trash,
+    func removeDataDisk(_ name: String, action: HvfDataDisks.Removal,
                         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) },
                         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> String? {
         guard let saved = config.libraryContext?.config else { return nil }
@@ -151,13 +162,19 @@ extension HvfEngineSession {
         let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
         guard let current = HvfDataDisks.removal(at: url) else { return HvfDataDisks.unavailable }
         guard current == action else {
+            if current != .forget && action != .forget {
+                return "“\(name)” was replaced. Check the file in Finder before removing the disk."
+            }
             return current == .forget
                 ? "BridgeVM can’t find “\(name)”. Reconnect the VM’s drive or restore the file to the VM’s disks folder, then try again."
                 : "“\(name)” is back. BridgeVM kept the disk attached."
         }
         let left = names.filter { $0 != name }
         let message = saveLibraryPreference("Data disks", machine: true, publish: publish) { $0.dataDisks = left.isEmpty ? nil : left }
-        guard action == .trash, !HvfDataDisks.names(config.libraryContext?.config.dataDisks).contains(name) else { return message }
+        guard action != .forget, !HvfDataDisks.names(config.libraryContext?.config.dataDisks).contains(name) else { return message }
+        guard HvfDataDisks.removal(at: url) == action else {
+            return "Removed the disk from this VM, but its file changed or disappeared. Check the VM’s disks folder in Finder."
+        }
         do { try trash(url) } catch {
             return "Removed the disk from this VM, but couldn’t move its file to the Trash. It’s still at \(url.path)."
         }
