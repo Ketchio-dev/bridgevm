@@ -377,6 +377,10 @@ def refusal(command, reason, report, settings):
         # Unrecognized reasons may be raw helper output, including host paths.
         if report.get("cancelSignal"):
             return "Snapshot creation was canceled. Check bridgevm_status with about: snapshots to see whether it finished."
+        if reason.startswith("Shutdown discards changes to the system disk."):
+            return "Shutdown discards changes to the system disk. Copy important files outside the VM first, then shut down and wait for other operations to finish."
+        if reason.startswith("The VM is suspended. Resume it and copy important files outside the VM"):
+            return "The VM is suspended. Resume it and copy important files outside the VM before shutdown discards system disk changes."
         if reason.startswith("The VM is suspended."):
             return "The VM is suspended. Start it, save your work and shut it down before creating a snapshot."
         if reason == "Shut down the VM and wait for other operations to finish before creating a snapshot.":

@@ -31,10 +31,10 @@ struct NativeCLISnapshotResult: Encodable {
 
     /// The app's sentence for a failure it knows (a running VM, no snapshot, a full drive…), with the
     /// helper's text kept as detail; BridgeVM's own refusals and other helper text pass through.
-    static func reason(for error: Error, operation: HvfWindowsSnapshotCommand.Operation) -> (String, String?) {
+    static func reason(for error: Error, operation: HvfWindowsSnapshotCommand.Operation, discardChanges: Bool) -> (String, String?) {
         let raw = error.localizedDescription
         guard !(error is NativeCLIError),
-              let plain = HvfWindowsSnapshotModel.knownMessage(for: error, operation: operation), plain != raw
+              let plain = HvfWindowsSnapshotModel.knownMessage(for: error, operation: operation, discardChanges: discardChanges), plain != raw
         else { return (raw, nil) }
         return (plain, raw)
     }
@@ -66,8 +66,10 @@ enum NativeCLISnapshot {
         case .restore: command = "restore"
         case .delete: command = "delete"
         }
+        var discardChanges = false
         do {
             let config = try NativeLibraryReader.readConfig(rootURL: rootURL, id: id)
+            discardChanges = config.rollbackEnabled == true
             guard config.backendKind == "hvf-engine" else {
                 throw NativeCLIError.unavailable("Powered-off snapshots require the saved own-HVF backend.")
             }
@@ -101,7 +103,7 @@ enum NativeCLISnapshot {
         } catch let cancel as HvfHelperProcess.Cancelled {
             return .cancelled(cancel, command: command, vmID: id, libraryPath: rootURL.path)
         } catch {
-            let (reason, detail) = NativeCLISnapshotResult.reason(for: error, operation: operation)
+            let (reason, detail) = NativeCLISnapshotResult.reason(for: error, operation: operation, discardChanges: discardChanges)
             return NativeCLISnapshotResult(command: command, vmID: id, libraryPath: rootURL.path, snapshotPath: nil,
                                            complete: false, unavailableReason: reason, detail: detail)
         }
@@ -130,12 +132,14 @@ enum NativeCLISnapshotExport {
         options: NativeCLISnapshotExportOptions,
         repoRoot: URL = HvfEngineSession.defaultRepoRoot()
     ) -> NativeCLISnapshotResult {
+        var discardChanges = false
         do {
             let resolved = NativeCLISnapshotExportOptions(
                 id: options.id,
                 output: resolvedOutput(options.output)
             )
             let config = try NativeLibraryReader.readConfig(rootURL: rootURL, id: options.id)
+            discardChanges = config.rollbackEnabled == true
             guard config.backendKind == "hvf-engine" else { throw unavailable("Powered-off snapshot export requires the saved own-HVF backend.") }
             guard config.installPending != true else { throw unavailable("Windows installation must finish before snapshot export.") }
             let engine = try NativeCLISnapshotAdmission.engine(config, rootURL: rootURL)
@@ -148,7 +152,7 @@ enum NativeCLISnapshotExport {
         } catch let cancel as HvfHelperProcess.Cancelled {
             return .cancelled(cancel, command: "export", vmID: options.id, libraryPath: rootURL.path)
         } catch {
-            var (reason, detail) = NativeCLISnapshotResult.reason(for: error, operation: .create)
+            var (reason, detail) = NativeCLISnapshotResult.reason(for: error, operation: .create, discardChanges: discardChanges)
             // An export writes only to its destination, often another drive: that one is full, not the VM's.
             if reason == HvfWindowsSnapshotModel.knownMessage(for: CocoaError(.fileWriteOutOfSpace), operation: .create) {
                 reason = Self.destinationFull
