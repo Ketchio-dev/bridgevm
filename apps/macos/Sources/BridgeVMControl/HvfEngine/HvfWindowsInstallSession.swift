@@ -17,7 +17,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
 
     /// Whether trying again can't end differently. The CLI has only the failure's sentence.
     nonisolated static func retryIsUseless(_ failure: String) -> Bool {
-        failure.hasPrefix(unusableDriversPrefix)
+        failure.hasPrefix(unusableDriversPrefix) || failure == HvfWindowsInstallPlan.invalidDiskSize
     }
     private nonisolated static let unusableDriversPrefix = "The driver files for this VM can’t be used"
 
@@ -180,6 +180,11 @@ extension HvfWindowsInstallSession {
                 self.appendLog("Recovering the previous Windows installation.")
                 await self.save(as: .recovering, failure: WindowsFileFailureFeedback.recovery)
             }
+            return
+        }
+        guard plan.targetDiskBytes != nil else {
+            replacement = .installer
+            finish(.failed(HvfWindowsInstallPlan.invalidDiskSize))
             return
         }
         let error = await Task.detached(priority: .userInitiated) { [plan, validate] in validate(plan) }.value

@@ -62,6 +62,8 @@ extension NativeInstallObservation {
         switch phase {
         case .done:
             return "Next: run `bridgevm app readiness \(vmID)`, and start the VM only if it’s ready."
+        case .failed where failure == HvfWindowsInstallPlan.invalidDiskSize:
+            return "In BridgeVM, select this VM and choose New VM… to choose a disk size."
         case .failed where failure.map(HvfWindowsInstallSession.retryIsUseless) == true:
             return "In BridgeVM, select this VM and choose New VM… to reuse its ISO with new drivers."
         case .failed, .cancelled:

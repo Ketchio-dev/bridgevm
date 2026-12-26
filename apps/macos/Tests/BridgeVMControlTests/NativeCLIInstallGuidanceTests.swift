@@ -21,6 +21,12 @@ final class NativeCLIInstallGuidanceTests: XCTestCase {
         XCTAssertFalse(text.contains("To try again"), text)
     }
 
+    func testInvalidSavedSizeDoesNotSuggestRetryOrDriverReplacement() {
+        let text = result(.failed, failure: HvfWindowsInstallPlan.invalidDiskSize).text
+        XCTAssertTrue(text.contains("New VM…"))
+        XCTAssertFalse(text.contains("To try again") || text.contains("drivers"))
+    }
+
     func testRestoringTheArmISOAllowsRetryWithoutDeletingTheVM() {
         let text = result(.failed, failure: HvfWindowsInstallSession.notArm64ISO).text
         XCTAssertTrue(text.contains("bridgevm app install 개발-vm"), text)

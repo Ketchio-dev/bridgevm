@@ -23,6 +23,16 @@ final class HvfWindowsInstallStagingTests: XCTestCase {
         XCTAssertTrue(root.hasPrefix(f.bundle.path + "/"), "staging directory \(root) is outside \(f.bundle.path)")
     }
 
+    func testInvalidSavedSizeLeavesPreviousSetupFilesIntact() throws {
+        let f = try Fixture(diskGiB: 1 << 34) // Shifting this GiB count to bytes wraps to zero.
+        defer { f.remove() }
+        let log = Data("previous attempt".utf8)
+        let previous = try f.writeInstallerOutputs(log: log)
+        XCTAssertThrowsError(try HvfWindowsInstallStaging.prepare(f.plan))
+        XCTAssertEqual(Fixture.status(previous.target)?.st_size, 4096)
+        XCTAssertEqual(try Data(contentsOf: previous.evidence.appendingPathComponent("run.log")), log)
+    }
+
     func testPreparedStagingIsOwnerOnlyAndHoldsTheBundledSeed() throws {
         let f = try Fixture(diskGiB: 1)
         defer { f.remove() }
