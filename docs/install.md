@@ -264,6 +264,19 @@ the VM to sleep. Use [**Suspend** in BridgeVM](#suspend) instead.
 Linux VMs have no BridgeVM Guest Tools, virtual TPM or **Insert Disc Image…**
 command. For automated text input, select the US keyboard layout in Linux.
 
+### Library previews
+
+With the VM stopped, open **Settings › General** and turn on **Show screen in
+library**. The library shows a small picture of the main display and updates it
+while the VM runs. Only runs started by the app with the VM’s registered disk
+and boot settings update the preview. This is off by default and unavailable with 3D graphics.
+
+The picture may contain private information. At shutdown or suspend, BridgeVM
+keeps the last nonblank preview as a JPEG beside `vm.json` on your Mac.
+Turn the setting off to delete it. With **Discard changes at shutdown**, the
+library only shows a live preview on a fresh start. It doesn’t save a picture
+from that run or display a resumed temporary disk. A duplicate starts with previews off.
+
 ### Disc images
 
 While Windows runs, choose **Insert Disc Image…** in the VM's menu in the

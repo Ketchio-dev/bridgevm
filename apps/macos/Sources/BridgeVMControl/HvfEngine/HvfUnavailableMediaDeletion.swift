@@ -4,7 +4,7 @@ import Foundation
 /// The ordinary lease opens the final media and the pending guard needs the bundle,
 /// so a VM whose bundle (or, once installed, both final media paths) is gone can
 /// never be deleted through them. Those cases remove the entry without a lease: an
-/// external registration's entry holding only vm.json (no external path is
+/// external registration's entry holding only vm.json and its optional preview (no external path is
 /// modified), or an installed VM's entry holding nothing but BridgeVM's records.
 /// Absence is lstat/ENOENT, never fileExists; other lookup errors refuse. Caller
 /// checks liveness/admission.
@@ -20,7 +20,7 @@ enum HvfUnavailableMediaDeletion {
         } catch { return false }
         // The saved path proves nothing about what the recursive delete removes: a
         // managed bundle behind a stale absolute path still lives in the entry.
-        guard onlyRegistration(in: rootURL.appendingPathComponent(config.slug, isDirectory: true)) else { return false }
+        guard onlyRegistration(in: rootURL.appendingPathComponent(config.slug, isDirectory: true), config: config) else { return false }
         return LibraryDeletionReferences.delete(config, rootURL: rootURL)
     }
 
@@ -34,7 +34,7 @@ enum HvfUnavailableMediaDeletion {
             guard try absent(media.disk) && absent(media.vars) else { return nil }
         } catch { return false }
         let entry = rootURL.appendingPathComponent(config.slug, isDirectory: true)
-        guard holdsOnlyRecords(entry, bundle: VMLibrary.deletionTarget(for: config, rootURL: rootURL)) else { return false }
+        guard holdsOnlyRecords(entry, bundle: VMLibrary.deletionTarget(for: config, rootURL: rootURL), config: config) else { return false }
         return LibraryDeletionReferences.delete(config, rootURL: rootURL)
     }
 
@@ -42,7 +42,7 @@ enum HvfUnavailableMediaDeletion {
     /// whose disk and vars are gone: logs, the installer copy, vTPM state, the driver copy and the
     /// files directly in metadata. A snapshot, a restored disk (disks/.bridgevm-pair-*), install
     /// staging or any other file keeps the entry. A link is judged by its own path, never followed.
-    private static func holdsOnlyRecords(_ entry: URL, bundle: URL?) -> Bool {
+    private static func holdsOnlyRecords(_ entry: URL, bundle: URL?, config: VMConfig) -> Bool {
         let entryPath = entry.standardizedFileURL.path + "/"
         let bundlePath = bundle?.standardizedFileURL.path
         let bundlePrefix = bundlePath.flatMap { $0.hasPrefix(entryPath) ? String($0.dropFirst(entryPath.count)) + "/" : nil }
@@ -53,6 +53,7 @@ enum HvfUnavailableMediaDeletion {
             if info.st_mode & S_IFMT == S_IFDIR || path == "vm.json" || (path as NSString).lastPathComponent == ".DS_Store" {
                 return true
             }
+            if path == config.libraryPreviewName, info.st_mode & S_IFMT == S_IFREG { return true }
             guard let bundlePrefix, path.hasPrefix(bundlePrefix) else { return false }
             let parts = path.dropFirst(bundlePrefix.count).split(separator: "/").map(String.init)
             switch parts.first {
@@ -65,14 +66,15 @@ enum HvfUnavailableMediaDeletion {
         }
     }
 
-    private static func onlyRegistration(in entry: URL) -> Bool {
+    private static func onlyRegistration(in entry: URL, config: VMConfig) -> Bool {
         var info = stat()
         guard lstat(entry.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
               let names = try? FileManager.default.contentsOfDirectory(atPath: entry.path),
-              Set(names).subtracting([".DS_Store"]) == ["vm.json"],
-              lstat(entry.appendingPathComponent("vm.json").path, &info) == 0, info.st_mode & S_IFMT == S_IFREG
-        else { return false }
-        return true
+              names.contains("vm.json") else { return false }
+        return names.allSatisfy { name in
+            name == ".DS_Store" || ((name == "vm.json" || name == config.libraryPreviewName)
+                && lstat(entry.appendingPathComponent(name).path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG)
+        }
     }
 
     private static func isRegistrationOnly(_ config: VMConfig, rootURL: URL) -> Bool {

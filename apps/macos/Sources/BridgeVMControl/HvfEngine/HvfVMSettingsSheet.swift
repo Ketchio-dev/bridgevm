@@ -33,7 +33,7 @@ struct HvfVMSettingsSheet: View {
 
         private func terms(linux: Bool) -> String {
             switch self {
-            case .general: "VM name rename start this VM when BridgeVM opens startup"
+            case .general: "VM name rename start this VM when BridgeVM opens startup show screen in library preview thumbnail"
             case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio sound recording"
             case .display: linux ? "startup resolution automatic firmware desktop" : "startup resolution automatic install display driver GPU second monitor"
             case .sharing: linux ? "share a shared Mac folder clipboard copy paste read-only mount systemd virtiofs \(HvfLinuxGuest.sharedFolderPath)"

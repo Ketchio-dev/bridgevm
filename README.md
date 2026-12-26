@@ -55,6 +55,7 @@ They are not in v0.1.2 or release-verified.
 | [Linux VMs](docs/install.md#install-or-import-linux-experimental) (experimental) | Install ARM64 Linux or import a UEFI disk. Share text with `spice-vdagent`, read a Mac folder at `/media/Mac` on recent systemd desktops, and drop files into Linux with `qemu-guest-agent`. |
 | [App Windows](docs/install.md#app-windows) (experimental) | Each Windows app window as its own Mac window, without the Windows desktop. |
 | [Second display](docs/install.md#second-display) (experimental) | A second Windows monitor in a window of its own. Off by default. Not with 3D graphics. |
+| [Library previews](docs/install.md#library-previews) | Opt in to a small picture of a VM’s main screen in the library. Off by default. |
 | [Capture Mouse](docs/install.md#capture-mouse) (experimental) | For Windows games that turn with the mouse. Not yet tried in a game. |
 | [Suspend](docs/install.md#suspend) and [live snapshots](docs/install.md#snapshots) | Save a running VM with its open apps to disk and continue later. Not with 3D graphics. |
 | Disks and files | [Data disks](docs/install.md#data-disks), [disc images](docs/install.md#disc-images), [discarding changes at shutdown](docs/install.md#discard-changes-at-shutdown), [Parallels disk import](docs/install.md#parallels-disks), [dragging files out of Windows](docs/install.md#shared-folder-and-dropped-files) and [**Open Windows files on Mac**](docs/install.md#open-windows-files-on-mac). |

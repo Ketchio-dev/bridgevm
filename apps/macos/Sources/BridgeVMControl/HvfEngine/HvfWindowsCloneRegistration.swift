@@ -19,6 +19,7 @@ extension VMConfig {
         cfg.createSharedFolderOnStart = nil
         cfg.portForwards = nil
         cfg.startWithBridgeVM = nil
+        cfg.libraryScreenPreview = nil
         return cfg
     }
 }
