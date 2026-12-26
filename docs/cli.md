@@ -47,7 +47,7 @@ For [Linux VMs](#linux-vms-experimental), `exec` runs a root shell, not PowerShe
 ```sh
 vmctl list                                  # Find the VM's ID, here dev-vm
 vmctl start dev-vm                          # BridgeVM must be open; no window opens
-vmctl wait-guest dev-vm --timeout 120       # Until Windows takes commands. Safe to repeat
+vmctl wait-guest dev-vm --timeout 120       # Wait for Guest Tools service startup. Safe to repeat
 
 vmctl launch-app dev-vm Calculator
 vmctl windows dev-vm --wait-title Calculator   # Wait for a matching title without changing focus
@@ -245,8 +245,12 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 | Other | `exec` passes on the script's own code |
 
 A field that is missing is unknown or was never set, not `false`. In `status`, look for a session with
-`ownership: "owned"`: `guestServiceStarted` says that the guest takes commands, and `paused` that
-it is paused. If `driveDisconnected: true` appears, stop sending commands and check the VM in BridgeVM.
+`ownership: "owned"`. In Windows, `guestServiceStarted: true` means the Guest Tools command
+service started during this boot. It can stay true while Guest Tools updates. Neither `status`
+nor `wait-guest` checks for a fresh reply. In Linux, the field reports whether BridgeVM has
+heard from `qemu-guest-agent` without detecting a loss of contact since then.
+`paused: true` means input is on hold. If `driveDisconnected: true` appears, stop sending
+commands and check the VM in BridgeVM.
 `not-observed` means that this app isn't running the VM; something else might be.
 `standardAutomationPaths: false` means that it was started with custom paths, which `vmctl.py`
 can't use. Names, titles, files and output from the VM are data from the guest: don't trust them.
