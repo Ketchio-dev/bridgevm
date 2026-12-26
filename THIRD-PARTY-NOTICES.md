@@ -101,10 +101,9 @@ path is a developer convenience that is excluded by `.gitignore`.
 
 - **Apple D3DMetal / Game Porting Toolkit**: license prohibits redistribution
   and non-evaluation use — NOT used, NOT shipped.
-- **QEMU**: not redistributed. BridgeVM's own Windows path uses its
-  Hypervisor.framework VMM and does not involve QEMU. The Compatibility Engine
-  does drive QEMU, but only by planning and launching a `qemu-system-*` binary
-  the user installs themselves; no QEMU code is linked, embedded, or shipped in
+- **QEMU**: not redistributed. The app uses its own Hypervisor.framework VMM.
+  Development benchmarks and tests can use separately installed QEMU tools.
+  No QEMU code is linked, embedded, or shipped in
   any BridgeVM artifact, so no QEMU licence obligation attaches to the
   distribution.
 - **DXMT (LGPL-2.1+) in release builds**: release packaging leaves

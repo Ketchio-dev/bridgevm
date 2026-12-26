@@ -2,16 +2,16 @@
 
 Document status: **Decision**
 
-Last revised: 2026-08-13
+Last revised: 2026-12-26
 
 ## Objective
 
 BridgeVM's Windows HVF engine runs Windows 11 Arm on Apple silicon through a
 BridgeVM-owned VMM built directly on Hypervisor.framework.
 
-The engine is intentionally separate from the QEMU Compatibility Engine. QEMU is
-still useful when broad compatibility or emulation is the goal, but the Windows
-HVF path owns its process lifecycle and virtual devices.
+The app has one engine. It owns the VM process lifecycle and virtual devices.
+Current source builds also use it for experimental ARM64 Linux guests. The
+[download and source builds](../../README.md#what-you-can-try) differ in guest support.
 
 ## Guest platform contract
 
@@ -50,7 +50,7 @@ BridgeVM owns:
 - networking and audio integration;
 - virtio-gpu 2D/3D device behavior;
 - guest-agent transport;
-- vTPM process/key lifecycle;
+- vTPM state and key lifecycle;
 - process-recreate reset handling;
 - snapshots and evidence surfaces.
 
@@ -58,27 +58,12 @@ Third-party firmware, rendering libraries, guest drivers, and TPM components sta
 inside their respective licensed component boundaries. See
 [`../THIRD-PARTY-NOTICES.md`](../../THIRD-PARTY-NOTICES.md).
 
-## Why keep multiple engines
+## VMs saved with earlier engines
 
-A single virtualization backend is not optimal for every workload.
-
-### Windows HVF
-
-Use when the goal is BridgeVM's custom Windows 11 Arm path and its device,
-security, integration, and graphics work.
-
-### Apple VZ
-
-Use for the narrower Linux/macOS Arm path where Apple's
-Virtualization.framework is the appropriate product boundary.
-
-### Compatibility Engine
-
-Use when broad QEMU guest support, unusual hardware, or architecture emulation
-matters more than the custom Windows runtime.
-
-Keeping these engines explicit avoids hiding materially different security,
-compatibility, and lifecycle behavior behind one vague "fast mode" switch.
+The app no longer starts Apple VZ or QEMU VMs. It reads their saved engine
+names as [unsupported](../../apps/macos/Sources/BridgeVMControl/BackendKind.swift)
+so they stay visible in the library without silently changing the virtual
+hardware. Reading the library leaves their files in place.
 
 ## Windows HVF runtime layers
 
