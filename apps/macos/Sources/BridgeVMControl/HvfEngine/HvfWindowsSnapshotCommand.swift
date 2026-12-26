@@ -32,6 +32,8 @@ enum HvfWindowsSnapshotCommand {
         var snapshot: URL
         let vmID: String
         var name: String? = nil
+        var rollback = false
+        var hasDataDisks = false
         var bundle: URL { disk.deletingLastPathComponent().deletingLastPathComponent() }
 
         func arguments(for operation: Operation) throws -> [String] {
@@ -106,7 +108,8 @@ enum HvfWindowsSnapshotCommand {
             }
         }
         return Plan(
-            executable: executable, disk: disk, vars: vars, snapshot: snapshot, vmID: vmID, name: name)
+            executable: executable, disk: disk, vars: vars, snapshot: snapshot, vmID: vmID, name: name,
+            rollback: config.rollback, hasDataDisks: !config.dataDisks.isEmpty)
     }
 
     /// A successful operation may carry a non-fatal display-name notice.
@@ -134,11 +137,22 @@ enum HvfWindowsSnapshotCommand {
     /// before they were installed): forgetting that the replaced one had them attaches their drive at the
     /// next start and says they are missing if no agent comes; one that has them notes it again at its start.
     /// Returns what to tell the user about a restore that worked.
-    static func restore(plan: Plan, arguments: [String]) throws -> String? {
+    static func restore(plan: Plan, arguments: [String], libraryRoot: URL? = nil) throws -> String? {
         _ = try invoke(plan.executable, arguments)
         try? FileManager.default.removeItem(at: plan.bundle.appendingPathComponent("metadata/agent-update.json"))
         try? FileManager.default.removeItem(at: plan.bundle.appendingPathComponent("logs/hvf/" + VMLibrary.agentSeenMarkerName))
-        return HvfLiveSnapshot.restoreMemory(snapshot: plan.snapshot, bundle: plan.bundle)
+        // Unlike the app's reservation, the standalone CLI doesn't hold the Settings sheet.
+        // Use the saved choices after the disk copy, not the ones at the start of a long restore.
+        if let libraryRoot, FileManager.default.fileExists(atPath: HvfLiveSnapshot.stateFile(plan.snapshot).path) {
+            guard let latest = try? NativeLibraryReader.readConfig(rootURL: libraryRoot, id: plan.vmID),
+                  URL(fileURLWithPath: latest.bundlePath).standardizedFileURL.path == plan.bundle.path else {
+                return HvfLiveSnapshot.memoryLost
+            }
+            return HvfLiveSnapshot.restoreMemory(snapshot: plan.snapshot, bundle: plan.bundle,
+                rollback: latest.rollbackEnabled == true, hasDataDisks: !HvfDataDisks.names(latest.dataDisks).isEmpty)
+        }
+        return HvfLiveSnapshot.restoreMemory(snapshot: plan.snapshot, bundle: plan.bundle,
+                                             rollback: plan.rollback, hasDataDisks: plan.hasDataDisks)
     }
 
     /// Shared by the session and native CLI: mkdir claims an empty destination exclusively.

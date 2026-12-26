@@ -22,7 +22,17 @@ enum HvfRollback {
     static let copyFailure = "The VM couldn’t start because BridgeVM couldn’t prepare the temporary disk copy. "
         + "Check write access to the VM’s folder and free space on its drive."
 
-    static func discardCopies(bundlePath: String) {
-        try? FileManager.default.removeItem(at: directory(bundlePath: bundlePath))
+    /// As in the runner, remove only the known temporary files. Never follow a replacement folder link.
+    @discardableResult
+    static func discardCopies(bundlePath: String) -> Bool {
+        let path = directory(bundlePath: bundlePath).path
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return errno == ENOENT }
+        defer { close(fd) }
+        for name in ["disk.raw", "vars.fd", "vars.fd.share-sync", "vars.fd.share-sync-puts"] {
+            if unlinkat(fd, name, 0) != 0, errno != ENOENT { return false }
+        }
+        _ = rmdir(path)
+        return true
     }
 }

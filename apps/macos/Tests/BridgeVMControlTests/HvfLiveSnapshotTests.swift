@@ -95,6 +95,31 @@ final class HvfLiveSnapshotTests: XCTestCase {
         XCTAssertFalse(left.contains { $0.hasPrefix(snapshot.id) }, "\(left)")
     }
 
+    func testMemoryWaitsForDiscardedMediaToBeCleared() throws {
+        let files = FileManager.default
+        let bundle = files.temporaryDirectory.appendingPathComponent("restore-" + UUID().uuidString)
+        let copies = HvfRollback.directory(bundlePath: bundle.path)
+        try files.createDirectory(at: copies, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: bundle) }
+        let disk = copies.appendingPathComponent("disk.raw"), unrelated = copies.appendingPathComponent("notes")
+        let snapshot = bundle.appendingPathComponent("work.snapshot")
+        let memory = HvfLiveSnapshot.stateFile(snapshot), active = HvfSuspend.stateURL(bundlePath: bundle.path)
+        try Data([1]).write(to: disk)
+        try Data([2]).write(to: unrelated)
+        try Data([3]).write(to: memory)
+        XCTAssertEqual(chflags(disk.path, UInt32(UF_IMMUTABLE)), 0)
+        defer { _ = chflags(disk.path, 0) }
+        let warning = HvfLiveSnapshot.restoreMemory(snapshot: snapshot, bundle: bundle, rollback: true, hasDataDisks: false)
+        XCTAssertTrue(warning?.contains("temporary disk") == true, warning ?? "missing warning")
+        XCTAssertFalse(files.fileExists(atPath: active.path))
+        XCTAssertEqual(try Data(contentsOf: memory), Data([3]))
+        XCTAssertEqual(chflags(disk.path, 0), 0)
+        XCTAssertNil(HvfLiveSnapshot.restoreMemory(snapshot: snapshot, bundle: bundle, rollback: true, hasDataDisks: false))
+        XCTAssertEqual(try Data(contentsOf: active), Data([3]))
+        XCTAssertFalse(files.fileExists(atPath: disk.path))
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data([2]))
+    }
+
     /// Deleting removed the files one by one: stopped in between, the snapshot stayed in the list without its disk,
     /// and a file with Windows' memory could stay for good.
     func testAnInterruptedDeleteLeavesNoBrokenSnapshotAndTheNextStartFinishesIt() throws {

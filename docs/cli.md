@@ -219,8 +219,8 @@ listed, the command won’t restore another snapshot instead. If an older build 
 `--snapshot`, don’t remove it: that restores the newest snapshot. Use a matching app
 and CLI whose `bridgevm app --help` lists `--snapshot`.
 
-After restoring a live snapshot, `start`
-continues the saved session.
+Check the hardware settings before restoring a live snapshot. The next `start`
+tries to resume the saved session. It can’t resume with added data disks attached.
 
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
   memory couldn't be copied, the disk is restored and the VM starts as after a power loss.

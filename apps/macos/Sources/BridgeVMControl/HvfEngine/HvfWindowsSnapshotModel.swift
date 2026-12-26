@@ -17,11 +17,14 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         var title: String {
             operation == .restore ? "Restore “\(label)”?" : "Delete “\(label)”?"
         }
-        var message: String {
-            operation == .restore
-                ? "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change."
-                    + (live ? " The next start continues Windows as it was then." : "")
-                : "You can’t undo this. The VM and its other snapshots stay as they are."
+        func message(hasDataDisks: Bool) -> String {
+            guard operation == .restore else { return "You can’t undo this. The VM and its other snapshots stay as they are." }
+            let warning = "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change."
+            guard live else { return warning }
+            if hasDataDisks {
+                return warning + " " + HvfLiveSnapshot.dataDiskWarning
+            }
+            return warning + " Windows may not resume if the VM’s hardware settings have changed."
         }
         var action: String { operation == .restore ? "Restore" : "Delete" }
     }

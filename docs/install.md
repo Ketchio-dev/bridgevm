@@ -286,10 +286,12 @@ up to the VM's memory size in extra space. The saved memory can contain private 
 
 Shut down the VM to **Restore…**. This returns the system disk to its size and
 contents at the snapshot, undoing any later expansion. It doesn’t restore shared
-files or data disks. After restoring
-a live snapshot, choose **Resume**. If the hardware settings changed, change them
-back. You may need the BridgeVM version that made the snapshot. You can rename or
-delete snapshots while the VM runs.
+files or data disks. **Before** restoring a live snapshot, check that the hardware
+settings match the saved session. It can’t resume with added data disks attached.
+After restoring, choose **Resume**. You may need the BridgeVM version that made
+the snapshot. If you can’t resume, [Discard Suspended State](#suspend) loses
+unsaved work but keeps the named snapshot. You can rename or delete snapshots
+while the VM runs.
 
 ### Suspend
 
