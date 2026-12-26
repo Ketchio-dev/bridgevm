@@ -204,7 +204,12 @@ struct HvfSessionInputRouter {
     /// release deferred window commands or write a HID barrier inside the pause write.
     mutating func sendPendingRelease(now: Date, send: (String) -> Bool) -> HvfOrderedInputQueue.Update? {
         guard stream.isRecovering else { return nil }
-        return stream.poll(serviceReady: true, legacyQuiescent: false, lines: [], now: now, send: send)
+        let update = stream.poll(serviceReady: true, legacyQuiescent: false, lines: [], now: now, send: send)
+        if case .cancelled = update {
+            failure = .requestFailed
+            fallback = true
+        }
+        return update
     }
 
     /// A changed target discards what waits for the old one: the stream's queue, and input held behind a

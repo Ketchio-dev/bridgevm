@@ -143,7 +143,13 @@ struct HvfNegotiatedInputStream {
         // A release Windows inserted nothing of (a secure desktop) is still owed, and so is every release after it: the
         // router's next attempt to leave its fallback, or the next target change, retries them.
         if case let .cancelled(reason, _) = update {
-            if reason == .notInserted { recovering = false } else { blocked = true }
+            recovering = false
+            if reason == .expired || reason == .transportFailed, let first {
+                // This release may have reached Windows. Never repeat it, but other buttons still need their own up.
+                held.inserted(first)
+                phase = .failed
+                releaseOwed(now: now)
+            } else if reason != .notInserted { blocked = true }
         }
         return update
     }

@@ -34,6 +34,24 @@ final class HvfPointerFailureRecoveryTests: XCTestCase {
         XCTAssertEqual(fixture.payloads(), ["rightpress:1x2", "rightrelease:1x2"])
     }
 
+    func testExpiryAtPauseStillReleasesTheOtherButtonAndLeavesBasicInput() {
+        var fixture = HvfPointerFailureFixture()
+        for press in ["press:1x2", "rightpress:3x4"] {
+            let command = fixture.send(.pointer(press))
+            fixture.poll(lines: fixture.receipt(command))
+        }
+        fixture.send(.pointer("rightrelease:5x6"))
+        fixture.now += 31
+        _ = fixture.router.cancelTarget(now: fixture.now)
+        _ = fixture.router.sendPendingRelease(now: fixture.now) { _ in XCTFail("still waiting"); return false }
+        fixture.poll()
+        fixture.poll()
+        fixture.assertBasicInput()
+        XCTAssertEqual(fixture.payloads(), ["press:1x2", "rightpress:3x4", "rightrelease:5x6", "release:5x6"])
+        fixture.poll(lines: fixture.receipt(fixture.commands.last!))
+        XCTAssertEqual(fixture.router.count, 0)
+    }
+
     func testConfirmedPressGetsOneCleanupWithoutReopeningTheOrderedRoute() {
         var fixture = HvfPointerFailureFixture()
         fixture.failAfterConfirmedPress()
