@@ -20,7 +20,8 @@ struct LibraryDetailView: View {
                         .id(detail.config.slug)
                 } else {
                     VStack(spacing: 12) {
-                        Text(LibraryModel.unreadableInstallRequest).foregroundColor(.secondary)
+                        Text(HvfWindowsInstallPlan.missingBundleMessage(detail.config.bundlePath)
+                             ?? LibraryModel.unreadableInstallRequest).foregroundColor(.secondary)
                         Button("Check Again") { library.reload() }
                     }
                     .padding(20)
