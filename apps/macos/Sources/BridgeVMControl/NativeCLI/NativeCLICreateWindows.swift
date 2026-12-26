@@ -27,7 +27,11 @@ enum NativeCLICreateWindows {
     /// --edition takes the name as the ISO has it, in any letter case; without it, the first one is installed.
     static func edition(_ name: String?, in editions: [HvfWindowsEdition]) throws -> HvfWindowsEdition? {
         guard let name else { return nil }
-        guard let edition = editions.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+        let matches = editions.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        guard matches.count < 2 else {
+            throw NativeCLIError.invalid("More than one image is named “\(name)”. Choose the image number in BridgeVM’s Edition menu.")
+        }
+        guard let edition = matches.first else {
             throw NativeCLIError.invalid(editions.isEmpty ? "BridgeVM can’t read the editions in this ISO. Leave out --edition to install the first one."
                 : "This ISO has no edition “\(name)”. It has: " + editions.map(\.name).joined(separator: ", ") + ".")
         }

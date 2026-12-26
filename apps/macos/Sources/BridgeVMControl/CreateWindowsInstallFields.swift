@@ -12,7 +12,7 @@ struct CreateWindowsInstallFields: View {
                 accessibilityIdentifier: "bridgevm.create.windows.iso", path: $draft.isoPath, extensions: ["iso", "img", "dmg"])
             if let editions = draft.iso?.editions, editions.count > 1 {
                 Picker("Edition", selection: $draft.edition) {
-                    ForEach(editions, id: \.index) { Text($0.name).tag(Optional($0.index)) }
+                    ForEach(editions, id: \.index) { Text($0.pickerLabel(in: editions)).tag(Optional($0.index)) }
                 }
                 .fixedSize()
                 .accessibilityIdentifier("bridgevm.create.windows.edition")
