@@ -312,7 +312,12 @@ final class FBLayerView: HvfFramebufferTextInput {
             DispatchQueue.main.async { [pointerCapture] in pointerCapture.cancel() }
             cancelModifierTap()
             cancelTextComposition()
-            if isMain { DispatchQueue.main.async { [weak session] in session?.cancelOrderedInputTarget() } }
+            if isMain {
+                DispatchQueue.main.async { [weak session] in
+                    guard session?.mouseCaptureOwner == nil else { return }
+                    session?.cancelOrderedInputTarget()
+                }
+            }
         } else {
             pointerCapture.cancel()
             cancelGuestInputTarget()
@@ -648,6 +653,8 @@ final class FBLayerView: HvfFramebufferTextInput {
         cancelModifierTap()
         cancelTextComposition()
         releaseMouse()
+        // A different display (or a replacement view) still owns the guest keys and buttons.
+        guard session?.mouseCaptureOwner == nil else { return }
         if isMain { session?.cancelOrderedInputTarget() } else if windowIsKey() { session?.releaseHeldKeys() }
     }
 

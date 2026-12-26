@@ -194,7 +194,7 @@ final class HvfEngineSession: ObservableObject {
     var guestCaretQuery: HvfGuestCaretQuery? // where the guest's text caret is, asked once per composition
     let inputDriver = HvfSessionInputDriver()
     @Published var mouseCaptured = false // HvfMouseCapture
-    var mouseCaptureOwner: ObjectIdentifier? // cleared immediately even when SwiftUI defers the published change
+    weak var mouseCaptureOwner: FBLayerView? // cleared immediately even when SwiftUI defers the published change
     var mouseLook = CGVector.zero // captured movement not yet sent to the guest
     var reportedKeyboard: String? // what Guest Tools said of Windows' keyboard since this session began
     var scrollAccumulator = HvfScrollAccumulator() // the scroll fraction not yet sent to the guest

@@ -35,10 +35,8 @@ extension HvfEngineSession {
 
     /// Release the display that captured the mouse, even if the key window has changed.
     var captureView: FBLayerView? {
+        if mouseCaptured { return mouseCaptureOwner }
         let second = config.usesSecondDisplay ? secondDisplay.frameSource.vmView : nil
-        if let owner = mouseCaptureOwner {
-            return [second, frameSource.vmView].compactMap { $0 }.first { ObjectIdentifier($0) == owner }
-        }
         return second?.windowIsKey() == true ? second : frameSource.vmView
     }
 
@@ -69,7 +67,7 @@ extension FBLayerView {
         commitTextComposition()
         releaseForDragOut() // a button held now goes up at its own place
         session.mouseLook = .zero
-        session.mouseCaptureOwner = ObjectIdentifier(self)
+        session.mouseCaptureOwner = self
         session.mouseCaptured = true
         let middle = window.convertPoint(toScreen: convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil))
         holdMacPointer(CGPoint(x: middle.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - middle.y))
@@ -77,7 +75,7 @@ extension FBLayerView {
 
     /// `later`: SwiftUI is tearing the view down and must not see the session change now, as a release's poll would.
     func releaseMouse(later: Bool = false) {
-        guard let session, session.mouseCaptureOwner == ObjectIdentifier(self) else { return }
+        guard let session, session.mouseCaptureOwner === self else { return }
         session.mouseCaptureOwner = nil
         holdMacPointer(nil)
         let release = { [self] in
