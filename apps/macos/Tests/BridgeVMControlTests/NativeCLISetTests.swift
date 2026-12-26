@@ -136,6 +136,31 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertEqual(limits["memoryChoicesMiB"] as? [Int], CreateVMMemoryOptions.current.choicesMiB)
     }
 
+    func testLinuxCanSetStartupResolutionButCannotEnableRetina() throws {
+        let vm = try installedVM("fedora") {
+            $0.bootMode = HvfLinuxGuest.bootMode
+            $0.virtioDisplayDriverInstalled = nil
+        }
+        let model = f.library(probe: probe)
+        let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: vm))
+        XCTAssertFalse(session.config.offersRetinaResolution)
+        XCTAssertEqual(try send(.toggle(.retina, true), vm, model), .unsupportedTarget)
+        XCTAssertNil(model.latestConfiguration(for: vm).retinaResolution)
+        XCTAssertEqual(try send(.resolution("1920x1080"), vm, model), .saved)
+        XCTAssertEqual(session.config.guestResolution, "1920x1080")
+    }
+
+    func testLinuxCanTurnOffAPreviouslySavedRetinaChoice() throws {
+        let vm = try installedVM("fedora") {
+            $0.bootMode = HvfLinuxGuest.bootMode
+            $0.virtioDisplayDriverInstalled = nil
+            $0.retinaResolution = true
+        }
+        let model = f.library(probe: probe)
+        XCTAssertEqual(try send(.toggle(.retina, false), vm, model), .saved)
+        XCTAssertEqual(model.latestConfiguration(for: vm).retinaResolution, false)
+    }
+
     func testRefusalsLeaveTheSavedSettingsAlone() throws {
         let vm = try installedVM(), file = f.registration(vm), before = try Data(contentsOf: file)
         let basic = try installedVM("basic") { $0.virtioDisplayDriverInstalled = nil }
