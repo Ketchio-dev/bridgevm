@@ -225,9 +225,10 @@ continues the saved session.
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
   memory couldn't be copied, the disk is restored and the VM starts as after a power loss.
 - Export copies the **current** disk and boot settings, not an older snapshot. It writes
-  `disk.raw`, `vars.fd` and `manifest.json` to a folder outside the VM. Reusing a BridgeVM
-  export folder can replace **another VM’s backup**. Choose a new folder to keep both.
-  On an exFAT drive use a new folder each time.
+  `disk.raw`, `vars.fd` and `manifest.json` to a folder outside the VM. Choose a new
+  folder to keep an earlier backup. Export refuses a backup with a different VM ID,
+  but **replaces a backup with the same ID**, even from another library. On an exFAT
+  drive use a new folder each time.
 - A VM on an exFAT drive can restore only once. Move it to an APFS drive to restore again.
 - Ctrl-C leaves the VM and the export as they were, or complete.
 

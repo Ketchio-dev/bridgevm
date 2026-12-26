@@ -34,14 +34,10 @@ enum HvfWindowsSnapshotCommand {
         var name: String? = nil
         var bundle: URL { disk.deletingLastPathComponent().deletingLastPathComponent() }
 
-        func createArguments(destination: URL) -> [String] {
-            ["create", disk.path, vars.path, destination.path, vmID]
-        }
-
         func arguments(for operation: Operation) throws -> [String] {
             switch operation {
             case .create:
-                return createArguments(destination: snapshot)
+                return ["create", disk.path, vars.path, snapshot.path, vmID]
             case .restore:
                 return ["restore", snapshot.path, disk.path, vars.path]
             case .delete:

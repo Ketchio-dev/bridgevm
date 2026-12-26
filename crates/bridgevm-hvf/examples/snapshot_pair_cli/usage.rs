@@ -4,6 +4,7 @@ pub(super) fn usage() -> ExitCode {
         "usage:\n  \
          snapshot_pair_cli import-disk <disk> <dest>\n  \
          snapshot_pair_cli create <disk> <vars> <dest> <vm-id>\n  \
+         snapshot_pair_cli export <disk> <vars> <dest> <vm-id>\n  \
          snapshot_pair_cli verify <snapshot-dir>\n  \
          snapshot_pair_cli restore <snapshot-dir> <disk> <vars>\n  \
          snapshot_pair_cli lease <disk> <vars>\n  \

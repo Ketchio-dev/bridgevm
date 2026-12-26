@@ -57,7 +57,7 @@ final class NativeCLISnapshotExportTests: XCTestCase {
         XCTAssertEqual(
             try fixture.invocations(),
             [
-                ["create", fixture.disk.path, fixture.vars.path, fixture.output.path, fixture.id],
+                ["export", fixture.disk.path, fixture.vars.path, fixture.output.path, fixture.id],
             ]
         )
         XCTAssertTrue(result.text.contains("does not prove a guest boot"))
@@ -138,10 +138,10 @@ final class NativeCLISnapshotExportTests: XCTestCase {
             let script = """
             #!/bin/sh
             printf '%s\\n' "$@" | "\(try NativeTestPython.executable().path)" -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' >> "\(log.path)"
-            if [ "$1" = size ]; then printf 'disk_bytes 64\\nvars_bytes 4\\n'; elif [ "$1" = create ]; then mkdir -p "$4"; fi
+            if [ "$1" = size ]; then printf 'disk_bytes 64\\nvars_bytes 4\\n'; elif [ "$1" = export ]; then mkdir -p "$4"; fi
             """ + (createOutOfSpace ? """
 
-            if [ "$1" = create ]; then rm -rf "$4"; echo 'No space left on device. Free space on the destination volume and try again.' >&2; exit 1; fi
+            if [ "$1" = export ]; then rm -rf "$4"; echo 'No space left on device. Free space on the destination volume and try again.' >&2; exit 1; fi
             """ : "")
             try Data(script.utf8).write(to: helper)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)

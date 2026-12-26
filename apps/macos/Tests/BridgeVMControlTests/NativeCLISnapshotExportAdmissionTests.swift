@@ -23,6 +23,20 @@ final class NativeCLISnapshotExportAdmissionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
     }
 
+    func testExportDoesNotReplaceAnotherVMsBackup() throws {
+        let first = try Fixture(id: "office"), second = try Fixture(id: "home")
+        defer { first.remove(); second.remove() }
+        let output = first.root.appendingPathComponent("exports/backup")
+        XCTAssertTrue(first.export(to: output).complete)
+        let manifest = output.appendingPathComponent("manifest.json")
+        let before = try Data(contentsOf: manifest)
+        let result = second.export(to: output)
+        XCTAssertFalse(result.complete)
+        XCTAssertNil(result.snapshotPath)
+        XCTAssertTrue(result.unavailableReason?.contains("different VM ID") == true, result.unavailableReason ?? "")
+        XCTAssertEqual(try Data(contentsOf: manifest), before)
+    }
+
     func testExportReplacesItsOwnPreviousSnapshot() throws {
         let fixture = try Fixture()
         addTeardownBlock { fixture.remove() }
@@ -41,9 +55,10 @@ final class NativeCLISnapshotExportAdmissionTests: XCTestCase {
         let root: URL
         let library: URL
         let repo: URL
-        let id = "admission-vm"
+        let id: String
 
-        init() throws {
+        init(id: String = "admission-vm") throws {
+            self.id = id
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("native-cli-export-admission-" + UUID().uuidString)
             library = root.appendingPathComponent("library", isDirectory: true)

@@ -158,7 +158,8 @@ enum NativeCLISnapshotExport {
             let bundle = plan.disk.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL
             guard !resolved.output.pathComponents.starts(with: bundle.pathComponents) else { throw unavailable("Snapshot export output must be outside the managed VM bundle.") }
             // Create hashes both members into the manifest; restore verifies them before use.
-            _ = try HvfWindowsSnapshotCommand.invoke(plan.executable, plan.createArguments(destination: resolved.output))
+            _ = try HvfWindowsSnapshotCommand.invoke(plan.executable,
+                ["export", plan.disk.path, plan.vars.path, resolved.output.path, plan.vmID])
             return result(rootURL, resolved, complete: true, reason: nil)
         } catch let cancel as HvfHelperProcess.Cancelled {
             return .cancelled(cancel, command: "export", vmID: options.id, libraryPath: rootURL.path)

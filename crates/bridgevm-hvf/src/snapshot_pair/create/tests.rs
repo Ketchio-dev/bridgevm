@@ -97,6 +97,24 @@ fn an_export_keeps_everything_in_its_way_that_is_not_a_snapshot() {
     assert!(!staging_path(&dest).exists());
 }
 
+#[test]
+fn export_checks_the_destination_id_again_after_copying() {
+    let s = Scratch::new("export-id-changed");
+    let (disk, vars) = (s.write("disk", b"d"), s.write("vars", b"v"));
+    let backup = s.path("backup");
+    let other = s.path("other");
+    let previous = create_snapshot(&disk, &vars, &other, "work").unwrap();
+    let result = capture(&disk, &vars, &backup, "home", Some("home"), |from, to| {
+        if !backup.exists() {
+            fs::rename(&other, &backup)?;
+        }
+        copy_and_sync(from, to)
+    });
+    assert!(result.unwrap_err().to_string().contains("different VM ID"));
+    assert_eq!(verify_snapshot(&backup).unwrap(), previous);
+    assert!(!staging_path(&backup).exists());
+}
+
 /// A full drive, or Cancel: the partial copy can be tens of gigabytes.
 #[test]
 fn a_copy_that_stops_leaves_the_old_snapshot_and_no_partial_copy() {
