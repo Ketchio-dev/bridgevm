@@ -74,7 +74,7 @@ extension HvfEngineSession {
         suspendSentAt = nil // the probe has the request
         if line.hasPrefix("BVSUSPEND failed: ") {
             pause = .running
-            pauseNotice = HvfSuspend.failedNotice(line)
+            pauseNotice = discSaveFailure(line) ?? HvfSuspend.failedNotice(line)
         } else if line.hasPrefix("BVSUSPEND refused: ") {
             startRefusal = HvfSuspend.refusedText(line, files: [config.installerISO].compactMap(\.self) + config.dataDisks)
         } else if line.hasPrefix("BVSUSPEND saving") {
