@@ -15,7 +15,7 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
 
         let asked = try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: made, run: run))
         XCTAssertEqual(asked.title, "Restore “\(HvfWindowsSnapshotModel.dateText(made))”?")
-        XCTAssertEqual(asked.message, "Restoring replaces the system disk and boot settings. Changes to them since the snapshot will be lost. It won’t restore data disks or ISO files.")
+        XCTAssertEqual(asked.message, "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change.")
         XCTAssertEqual(asked.action, "Restore")
         XCTAssertEqual(ran, [], "asking runs nothing")
         await Task.yield()

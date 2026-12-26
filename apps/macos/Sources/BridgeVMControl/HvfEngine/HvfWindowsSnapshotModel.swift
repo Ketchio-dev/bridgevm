@@ -19,7 +19,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         }
         var message: String {
             operation == .restore
-                ? "Restoring replaces the system disk and boot settings. Changes to them since the snapshot will be lost. It won’t restore data disks or ISO files."
+                ? "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change."
                     + (live ? " The next start continues Windows as it was then." : "")
                 : "You can’t undo this. The VM and its other snapshots stay as they are."
         }

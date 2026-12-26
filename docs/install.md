@@ -18,8 +18,8 @@ curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.s
 
 This command installs the newest General Preview (currently `v0.1.2`). It uses
 only tools that come with macOS, so it works on a Mac without the Xcode Command
-Line Tools. Shut down your VMs and quit BridgeVM first: the installer refuses to
-replace an app that is running.
+Line Tools. If you already use BridgeVM, [prepare your VMs for the update](#updating-rolling-back-uninstalling)
+first. The installer refuses to replace an app that is running.
 
 The bootstrap verifies the installer against a pinned SHA-256. The installer
 checks the General Preview release description, archive checksums and paths,
@@ -278,8 +278,9 @@ pauses during the save, then continues while BridgeVM finishes the snapshot.
 Live snapshots need APFS, 3D off, no data disks and no Guest Tools drive attached. Allow
 up to the VM's memory size in extra space. The saved memory can contain private data.
 
-Shut down the VM to **Restore…**. This replaces the system disk, losing changes
-since the snapshot. It doesn't restore shared files or data disks. After restoring
+Shut down the VM to **Restore…**. This returns the system disk to its size and
+contents at the snapshot, undoing any later expansion. It doesn’t restore shared
+files or data disks. After restoring
 a live snapshot, choose **Resume**. If the hardware settings changed, change them
 back. You may need the BridgeVM version that made the snapshot. You can rename or
 delete snapshots while the VM runs.
@@ -465,7 +466,10 @@ setting is on.
 
 ## Updating, rolling back, uninstalling
 
-Back up important VMs, shut them down and quit BridgeVM before switching builds.
+Before switching builds, resume suspended VMs with the app that saved them.
+If **Discard changes at shutdown** is on, copy important files outside the VM
+first. Then shut down the VMs, quit BridgeVM and back up the VMs you want to
+keep. `--keep-backup` saves the old app, not your VMs.
 If you installed outside `/Applications`, pass the same `--dest` folder whenever
 updating or rolling back with the terminal installer. Otherwise it installs in
 `/Applications` and leaves your custom copy in place. `--dest` selects the app
@@ -579,8 +583,9 @@ Packaging with `BRIDGEVM_BUNDLE_3D_STACK=1` adds the render server, DXMT and
 MoltenVK to that development build. Release builds never carry them: DXMT is
 LGPL-licensed, and shipping it publicly is an operator licensing decision.
 
-The packager does not overwrite existing output, so delete `target/BridgeVM.app`
-before building again.
+The packager won’t overwrite `target/BridgeVM.app`. Before rebuilding,
+[resume and shut down your VMs](#updating-rolling-back-uninstalling), quit
+BridgeVM and move the old app aside.
 
 The result is an ad-hoc-signed app; the packager refuses to finish if a resource
 the app requires for ISO installation is missing. Choose your own Windows ISO,

@@ -204,7 +204,8 @@ shutting down. A snapshot or export made afterward won't include the discarded c
 `snapshot-create`, `snapshot-restore` or `snapshot-export`. The CLI saves the system disk
 and UEFI settings, not memory, data disks or TPM state. Only the app can [take a live
 snapshot](install.md#snapshots). Restore replaces the current system disk with the newest
-snapshot; use the app to select an older one. After restoring a live snapshot, `start`
+snapshot, undoing any later disk expansion. Use the app to select an older one.
+After restoring a live snapshot, `start`
 continues the saved session.
 
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
