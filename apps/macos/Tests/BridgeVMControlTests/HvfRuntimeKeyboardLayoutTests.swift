@@ -65,6 +65,13 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
                             .buttonStyle(InstallCancellationProbeStyle(probe: buttons))
                     }
                     let host = NSHostingView(rootView: editor(first))
+                    @MainActor func sendButton(_ view: NSView) -> InstallCancellationButtonProbe.Entry? {
+                        if let entry = buttons.entries[ObjectIdentifier(view)] { return entry }
+                        for child in view.subviews {
+                            if let entry = sendButton(child) { return entry }
+                        }
+                        return nil
+                    }
                     defer { buttons.entries.removeAll() }
                     host.frame = NSRect(x: 0, y: 0, width: 324, height: 140)
                     @MainActor func show(_ session: HvfEngineSession) throws -> String {
@@ -77,15 +84,18 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
                     XCTAssertEqual(try show(first), "café")
                     for edited in [false, true] {
                         draft.text = "café"
-                        host.layoutSubtreeIfNeeded()
-                        let send = try XCTUnwrap(buttons.entries.values.first)
+                        // Only the installed editor matters; SwiftUI can defer dismantling the last one.
+                        XCTAssertEqual(try show(first), "café")
+                        let send = try XCTUnwrap(sendButton(host))
+                        XCTAssertTrue(send.enabled)
                         send.activateIfEnabled()
                         let command = try XCTUnwrap(a.commands().last)
                         XCTAssertTrue(command.hasPrefix("TEXTINPUT "))
                         let id = try XCTUnwrap(command.split(separator: " ").dropFirst().first)
                         XCTAssertEqual(try show(second), "other VM")
                         XCTAssertEqual(try show(first), "café")
-                        XCTAssertFalse(try XCTUnwrap(buttons.entries.values.first).enabled)
+                        XCTAssertNotNil(first.submittedKeyboardDraft)
+                        XCTAssertFalse(try XCTUnwrap(sendButton(host)).enabled)
                         send.activateIfEnabled() // A retained callback must not dispatch twice.
                         if edited { draft.text = "cafe\u{301}" }
                         try a.appendLog("BVAGENT CMD TEXTINPUT \(id) exit=0\nBVINPUT_INSERTED \(id) 8\nBVAGENT END TEXTINPUT \(id)\n")
