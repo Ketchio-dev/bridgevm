@@ -119,7 +119,7 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
 
     /// Deleting a VM forgets its window's frame and full screen: a new VM given the same name (and so the same
     /// id) opens as a new window, not in the deleted VM's full screen.
-    func testDeletingAVMForgetsItsWindowFrameAndFullScreen() throws {
+    func testDeletingAVMForgetsItsWindowFrameAndFullScreen() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
         let saved = fixture.config("window-state-" + UUID().uuidString.prefix(8).lowercased())
@@ -128,7 +128,17 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         defer { NSWindow.removeFrame(usingName: name); UserDefaults.standard.removeObject(forKey: name + " full screen") }
         UserDefaults.standard.set(true, forKey: name + " full screen")
         UserDefaults.standard.set("0 0 800 600 0 0 1920 1080 ", forKey: "NSWindow Frame " + name)
-        XCTAssertTrue(LibraryDeletionReferences.delete(saved, rootURL: fixture.root))
+        var pending: LibraryActionJob?
+        let library = LibraryModel(rootURL: fixture.root, migrateLegacy: false,
+            actionScheduler: { pending = $0 }, deletionOperation: { config, root, _ in
+                let deleted = LibraryDeletionReferences.delete(config, rootURL: root)
+                XCTAssertTrue(UserDefaults.standard.bool(forKey: name + " full screen"), "leave window state to the main actor")
+                return LibraryDeletionResult(outcome: deleted ? .deleted : .failed)
+            }, startsModelsAutomatically: false)
+        library.confirmDeletion(saved)
+        let job = try XCTUnwrap(pending)
+        await job()
+        XCTAssertTrue(library.vms.isEmpty)
         XCTAssertNil(UserDefaults.standard.object(forKey: name + " full screen"))
         XCTAssertNil(UserDefaults.standard.object(forKey: "NSWindow Frame " + name))
     }

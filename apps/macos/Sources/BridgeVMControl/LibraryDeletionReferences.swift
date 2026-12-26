@@ -5,12 +5,7 @@ import Foundation
 /// Check immediately before removal; this is not a concurrent-writer lock.
 enum LibraryDeletionReferences {
     static func delete(_ config: VMConfig, rootURL: URL) -> Bool {
-        guard refusal(for: config, rootURL: rootURL) == nil,
-              VMLibrary.delete(config.slug, rootURL: rootURL) else { return false }
-        #if canImport(AppKit)
-        HvfDisplayWindowPlacement.forget(slug: config.slug)
-        #endif
-        return true
+        refusal(for: config, rootURL: rootURL) == nil && VMLibrary.delete(config.slug, rootURL: rootURL)
     }
 
     static func refusal(for config: VMConfig, rootURL: URL) -> String? {
