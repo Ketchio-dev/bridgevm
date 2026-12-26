@@ -7,7 +7,7 @@ struct HvfDiskSizeSetting: View {
     @State private var currentBytes: UInt64?
     @State private var range: ClosedRange<Int>?
     @Environment(\.locale) private var locale
-    @State private var targetText = ""
+    @State private var editedSize: String?
     @State private var busy = false
     @State private var confirmationSize: Int?
 
@@ -28,8 +28,16 @@ struct HvfDiskSizeSetting: View {
         return size
     }
 
+    /// An untouched suggestion follows a restored disk’s size. Even an edit equal to the old
+    /// suggestion belongs to the user, so keep it while it is still in range.
+    static func targetText(_ edit: String?, in range: ClosedRange<Int>, locale: Locale) -> String {
+        edit ?? range.lowerBound.formatted(.number.locale(locale))
+    }
+
     private var validSize: Int? {
-        range.flatMap { Self.targetSize(targetText, in: $0, locale: locale) }
+        guard let range else { return nil }
+        guard let editedSize else { return range.lowerBound }
+        return Self.targetSize(editedSize, in: range, locale: locale)
     }
 
     var body: some View {
@@ -48,12 +56,15 @@ struct HvfDiskSizeSetting: View {
                         Text("New size")
                         Spacer()
                         if busy { ProgressView().controlSize(.small).accessibilityLabel("Expanding the disk") }
-                        TextField("New size", text: $targetText)
+                        TextField("New size", text: Binding(
+                            get: { Self.targetText(editedSize, in: range, locale: locale) },
+                            set: { editedSize = $0 }
+                        ))
                             .labelsHidden().textFieldStyle(.roundedBorder).frame(width: 64)
                             .accessibilityLabel("New virtual disk size in GiB")
                         Stepper("New virtual disk size", value: Binding(
                             get: { validSize ?? range.lowerBound },
-                            set: { targetText = $0.formatted(.number.locale(locale)) }
+                            set: { editedSize = $0.formatted(.number.locale(locale)) }
                         ), in: range).labelsHidden()
                             .fixedSize()
                             .accessibilityValue("\((validSize ?? range.lowerBound).formatted(.number.locale(locale))) GiB")
@@ -109,7 +120,7 @@ struct HvfDiskSizeSetting: View {
             guard let (current, available) = measured else { return }
             currentBytes = current
             range = HvfDiskGrow.sizeRange(currentBytes: current, availableBytes: available)
-            if let range, validSize == nil { targetText = range.lowerBound.formatted(.number.locale(locale)) }
+            if range != nil, validSize == nil { editedSize = nil }
         }
     }
 

@@ -22,6 +22,15 @@ final class HvfDiskGrowTests: XCTestCase {
         XCTAssertEqual(HvfDiskGrow.gibText(gib * 3 / 2), "1.5 GiB")
     }
 
+    func testRestoredDiskSuggestsItsNewMinimumWithoutReplacingAnExplicitTarget() {
+        let locale = Locale(identifier: "de_DE")
+        let before = HvfDiskSizeSetting.targetText(nil, in: 1000...1200, locale: locale)
+        XCTAssertEqual(before, "1.000")
+        XCTAssertEqual(HvfDiskSizeSetting.targetText(nil, in: 2...1200, locale: locale), "2")
+        XCTAssertEqual(HvfDiskSizeSetting.targetText(before, in: 2...1200, locale: locale), "1.000")
+        XCTAssertEqual(HvfDiskSizeSetting.targetText("", in: 2...1200, locale: locale), "")
+    }
+
     func testDiskEntryRequiresAWholeLocalizedSizeInTheOfferedRange() {
         let range = 65...1200
         let locale = Locale(identifier: "en_US")
