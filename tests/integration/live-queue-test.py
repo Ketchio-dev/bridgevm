@@ -73,7 +73,8 @@ class LiveQueueTest(unittest.TestCase):
 
     def test_cancel_queued_and_running(self):
         self.submit("slow")
-        worker = subprocess.Popen([self.live / "bridgevm-live-worker.sh"], env=self.environment, stdout=subprocess.DEVNULL)
+        worker = subprocess.Popen([self.live / "bridgevm-live-worker.sh"], env=self.environment,
+                                  stdout=subprocess.PIPE, text=True)
         deadline = time.monotonic() + 30
         while not (self.queue / "running/slow/started").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -81,7 +82,9 @@ class LiveQueueTest(unittest.TestCase):
         self.assertEqual(self.worker(), 0)  # a second worker leaves the running job alone
         for job in ("waiting", "slow"):
             self.assertEqual(self.cli("cancel", job).returncode, 0)
-        self.assertEqual(worker.wait(timeout=60), 0)
+        output, _ = worker.communicate(timeout=60)
+        fence = self.queue / "worker-cleanup-required"
+        self.assertEqual(worker.returncode, 0, output + (fence.read_text() if fence.exists() else ""))
         for job in ("waiting", "slow"):
             self.assertIn("result=canceled", self.cli("status", job).stdout)
 
