@@ -434,17 +434,32 @@ setting is on.
 
 ## Updating, rolling back, uninstalling
 
-- **Update**: back up important VMs. Shut them down, quit BridgeVM, then run the installer again
-  (optionally `--version <tag>` to pin). The previous app is preserved until the
-  new one verifies in place. If you installed from the DMG, download the new
-  version's DMG, verify it and drag BridgeVM into Applications again; its first
-  launch is blocked again, so repeat **Open Anyway** as described above.
+Back up important VMs, shut them down and quit BridgeVM before switching builds.
+If you installed outside `/Applications`, pass the same `--dest` folder whenever
+updating or rolling back with the terminal installer. Otherwise it installs in
+`/Applications` and leaves your custom copy in place. `--dest` selects the app
+folder, not the VM library.
+
+- **Update a release**: run the installer again (optionally `--version <tag>` to
+  pin). The previous app is preserved until the new one verifies in place. If you
+  installed from the DMG, verify the new DMG and replace the app in the same
+  folder. If macOS blocks the first launch again, repeat **Open Anyway** as above.
+- **Try a [source build](#build-the-current-source) after v0.1.2**: open
+  `target/BridgeVM.app` from the checkout. It does not replace the downloaded app.
+  Both builds use the same default library. Select your existing VM rather than
+  importing its disk again. For terminal commands, use
+  [that build’s CLI](cli.md#installing-the-command).
+- **Windows Guest Tools**: replacing the Mac app doesn’t update Windows files.
+  When you start Windows with the new build, BridgeVM tries to update existing
+  Guest Tools automatically. If it reports a failed update, quit and reopen
+  BridgeVM to retry; restarting Windows alone doesn’t retry it.
 - **Roll back the app only**: this does not roll back VM files, Guest Tools or
   settings. Run the installer with `--version <older-tag>`, or if you
   updated with `--keep-backup`, remove the new app and rename the
   `BridgeVM.app.backup-*` bundle back.
-- **Uninstall**: delete `/Applications/BridgeVM.app`. That removes the app
-  only. Your VMs live under `~/Library/Application Support/BridgeVM/vms` (or
+- **Uninstall**: delete the copy of `BridgeVM.app` you want to remove
+  (by default `/Applications/BridgeVM.app`). That removes the app only.
+  Your VMs live under `~/Library/Application Support/BridgeVM/vms` (or
   the storage folder you chose); delete them only if you also want to destroy
   their disks and vTPM state. New Windows VMs use
   `~/BridgeVM Shared Folders/<VM name>` by default. VMs created by v0.1.0

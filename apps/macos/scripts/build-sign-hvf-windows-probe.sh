@@ -87,6 +87,22 @@ if [[ "$RELEASE" == "1" ]]; then
   fi
 fi
 
+# otool paths can contain spaces. Strip its labels and trailing annotations
+# rather than selecting a whitespace-delimited field.
+linked_dylib() {
+  otool -L "$1" | awk -v leaf="$2" 'NR > 1 {
+    sub(/^[[:space:]]+/, ""); sub(/ \(compatibility version .*/, "")
+    n = split($0, parts, "/")
+    if (parts[n] == leaf) print
+  }'
+}
+
+probe_rpaths() {
+  otool -l "$1" | awk '/cmd LC_RPATH/ {
+    getline; getline; sub(/^[[:space:]]*path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print
+  }'
+}
+
 verify_probe() {
   local bin="$1"
   codesign --verify --strict "$bin" >/dev/null 2>&1 || {
@@ -127,7 +143,7 @@ verify_probe() {
     fi
     # A build-prefix rpath would let dlopen by leaf name (the renderer opens
     # libdxmt-native.dylib that way) load a development copy.
-    if otool -l "$bin" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | grep -v '^@' >/dev/null; then
+    if probe_rpaths "$bin" | grep -v '^@' >/dev/null; then
       echo "hvf_gic_boot_probe retains an absolute rpath" >&2
       exit 1
     fi
@@ -189,12 +205,12 @@ bundle_runtime() {
   local bin="$1"
   local frameworks="$2"
   local virgl_source epoxy_source virgl_name epoxy_name
-  virgl_source="$(otool -L "$bin" | awk '/libvirglrenderer[^[:space:]]*\.dylib/ { print $1; exit }')"
+  virgl_source="$(linked_dylib "$bin" libvirglrenderer.1.dylib)"
   [[ -f "$virgl_source" ]] || {
     echo "hvf_gic_boot_probe libvirglrenderer dependency is missing: ${virgl_source:-<not linked>}" >&2
     exit 1
   }
-  epoxy_source="$(otool -L "$virgl_source" | awk '/libepoxy[^[:space:]]*\.dylib/ { print $1; exit }')"
+  epoxy_source="$(linked_dylib "$virgl_source" libepoxy.0.dylib)"
   [[ -f "$epoxy_source" ]] || {
     echo "libvirglrenderer libepoxy dependency is missing: ${epoxy_source:-<not linked>}" >&2
     exit 1
@@ -213,7 +229,7 @@ bundle_runtime() {
   install_name_tool -id "@rpath/$epoxy_name" "$frameworks/$epoxy_name"
   install_name_tool -change "$virgl_source" "@loader_path/../../../../Frameworks/$virgl_name" "$bin"
   # build.rs links the renderer with an rpath to its build prefix.
-  if otool -l "$bin" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | grep -qxF "$(dirname "$virgl_source")"; then
+  if probe_rpaths "$bin" | grep -xF "$(dirname "$virgl_source")" >/dev/null; then
     install_name_tool -delete_rpath "$(dirname "$virgl_source")" "$bin"
   fi
   sign_bundled "$frameworks/$epoxy_name"
