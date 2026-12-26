@@ -14,18 +14,32 @@ struct NewVMDraft {
         }
     }
     var name = "Windows 11"
-    var isoPath = "" { didSet { if isoPath != oldValue { iso = nil; edition = nil } } }
-    /// What the chosen ISO holds, once CreateWindowsInstallFields has read it.
+    var isoPath = "" { didSet { if isoPath != oldValue { iso = nil } } }
+    /// What the chosen ISO holds, once CreateVMSheet has read it.
     var iso: HvfWindowsInstallISOCheck.Result? { didSet { edition = iso?.editions.first?.index } }
     var edition: Int?
-    var readingISO = false
+    var linuxISO: HvfWindowsInstallISOCheck.Result?
+    var installerToRead: String? {
+        switch kind {
+        case .installWindows where !isoPath.isEmpty && iso == nil: isoPath
+        case .linux where isInstallerISO && linuxISO == nil: linuxMedia
+        default: nil
+        }
+    }
     /// The user's own Windows drivers. Left empty, Create downloads them.
     var driverFolder = ""
     var driverManifest = ""
     var showsOwnDrivers = false
     /// Never pair a Linux disk with the Windows import’s boot settings and TPM.
     var windowsDisk = ""
-    var linuxMedia = "" { didSet { isInstallerISO = VMLibrary.isInstallerISO(linuxMedia) } }
+    var linuxMedia = "" {
+        didSet {
+            if linuxMedia != oldValue {
+                isInstallerISO = VMLibrary.isInstallerISO(linuxMedia)
+                linuxISO = nil
+            }
+        }
+    }
     var diskPath: String {
         get { kind == .linux ? linuxMedia : windowsDisk }
         set { if kind == .linux { linuxMedia = newValue } else { windowsDisk = newValue } }
@@ -66,12 +80,14 @@ struct NewVMDraft {
         case .installWindows where isoPath.isEmpty: return "Choose a Windows 11 Arm ISO to continue."
         case .installWindows where driverFolder.isEmpty != driverManifest.isEmpty:
             return driverFolder.isEmpty ? "Choose the driver folder to continue." : "Choose the SHA-256 manifest to continue."
-        case .installWindows where readingISO: return "Reading the ISO…"
         case .importDisk where diskPath.isEmpty: return "Choose the Windows disk to continue."
         case .linux where diskPath.isEmpty: return "Choose a Linux installer ISO or disk to continue."
         default: break
         }
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Enter a name to create this VM." }
+        if installerToRead != nil { return "Reading the ISO…" }
+        if kind == .installWindows, let problem = iso?.problem { return problem }
+        if kind == .linux, let problem = linuxISO?.problem { return problem }
         if kind == .importDisk, FirstRunImportVTPMValidation.trimmed(vtpmPath) != nil,
            case .failure(let missing) = FirstRunImportVTPMValidation.recoveryFiles(package: vtpmPackagePath, code: vtpmCodePath) {
             return missing.description

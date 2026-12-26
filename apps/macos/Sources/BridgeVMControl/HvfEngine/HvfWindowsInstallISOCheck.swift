@@ -18,11 +18,11 @@ enum HvfWindowsInstallISOCheck {
     static func problem(isoPath: String) -> String? { inspect(isoPath: isoPath).problem }
 
     /// It attaches the image, so call it off the main thread.
-    static func inspect(isoPath: String) -> Result {
+    static func inspect(isoPath: String, linux: Bool = false) -> Result {
         // A file that can't be read (its drive was ejected, say) gets Create's own sentence for that.
-        guard VMLibrary.isReadableRegularFile(isoPath) else { return Result(problem: CreateFailure.isoUnreadable) }
+        guard VMLibrary.isReadableRegularFile(isoPath) else { return Result(problem: HvfLinuxGuest.text(CreateFailure.isoUnreadable, linux: linux)) }
         // Attaching a file that is already open in Finder fails: read the user's own mount.
-        if let mounts = mountsOfOpenImage(isoPath) { return inspect(mounts: mounts) }
+        if let mounts = mountsOfOpenImage(isoPath) { return inspect(mounts: mounts, linux: linux) }
         // Disk Arbitration wants a mount point the user owns: the user's temporary folder, as the script.
         let mountRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("bridgevm-iso-check-\(UUID().uuidString)", isDirectory: true)
@@ -33,8 +33,8 @@ enum HvfWindowsInstallISOCheck {
         let attach = hdiutil(["attach", "-readonly", "-nobrowse", "-noverify", "-noautoopen",
                               "-mountrandom", mountRoot.path, "-plist", isoPath])
         let entities = attach.status == 0 ? plist(attach.output)?["system-entities"] as? [[String: Any]] : nil
-        guard let mounts = entities.map({ $0.compactMap { $0["mount-point"] as? String } }) else { return Result(problem: notDiskImage) }
-        let result = inspect(mounts: mounts)
+        guard let mounts = entities.map({ $0.compactMap { $0["mount-point"] as? String } }) else { return Result(problem: linux ? nil : notDiskImage) }
+        let result = inspect(mounts: mounts, linux: linux)
         // Detach what this check attached (also an image that mounted nothing), never the user's own mount.
         if entities != nil, mounts.allSatisfy({ $0.contains("/\(mountRoot.lastPathComponent)/") }),
            let device = entities?.compactMap({ $0["dev-entry"] as? String }).min(by: { $0.count < $1.count }),
@@ -44,9 +44,19 @@ enum HvfWindowsInstallISOCheck {
         return result
     }
 
-    private static func inspect(mounts: [String]) -> Result {
-        guard let mount = mounts.first(where: { find("efi/boot/bootaa64.efi", in: $0) != nil }) else { return Result(problem: notArm64) }
-        guard let image = find("sources/install.wim", in: mount) ?? find("sources/install.esd", in: mount) else { return Result(problem: noWindows) }
+    private static func inspect(mounts: [String], linux: Bool) -> Result {
+        guard let mount = mounts.first(where: { find("efi/boot/bootaa64.efi", in: $0) != nil }) else {
+            guard linux else { return Result(problem: notArm64) }
+            // Some Linux images keep their boot files in a separate EFI image. Don't reject an unknown layout.
+            if mounts.contains(where: { find("efi/boot/bootx64.efi", in: $0) != nil }) {
+                return Result(problem: "This ISO is for Intel or AMD PCs. Choose a Linux ISO for ARM64 (aarch64).")
+            }
+            return Result()
+        }
+        guard let image = find("sources/install.wim", in: mount) ?? find("sources/install.esd", in: mount) else {
+            return Result(problem: linux ? nil : noWindows)
+        }
+        if linux { return Result(problem: "This is a Windows ISO. Choose Install Windows or use a Linux ISO for ARM64.") }
         return Result(editions: HvfWindowsEdition.read(image))
     }
 

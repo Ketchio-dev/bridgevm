@@ -70,7 +70,10 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         try withLibrary { library in
             let half = try footer(of: sheet(library, NewVMDraft(isoPath: "Windows.iso", driverFolder: "drivers")))
             XCTAssertEqual(half.hint, "Choose the SHA-256 manifest to continue.")
-            let install = sheet(library, NewVMDraft(isoPath: "Windows.iso"))
+            var draft = NewVMDraft(isoPath: "Windows.iso")
+            XCTAssertFalse(draft.ready, "wait for the edition list")
+            draft.iso = .init()
+            let install = sheet(library, draft)
             XCTAssertEqual(install.draft.name, "Windows 11")
             XCTAssertTrue(install.canCreate)
             let cleared = try footer(of: sheet(library, NewVMDraft(name: "", isoPath: "Windows.iso")))

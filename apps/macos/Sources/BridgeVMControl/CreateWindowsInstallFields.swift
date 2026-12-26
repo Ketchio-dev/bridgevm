@@ -10,10 +10,6 @@ struct CreateWindowsInstallFields: View {
         VStack(alignment: .leading, spacing: 14) {
             LibraryFileField(title: "Windows 11 Arm ISO", detail: "BridgeVM copies the ISO into the new VM and downloads the Microsoft-signed drivers Windows needs (about 95 MB, once).",
                 accessibilityIdentifier: "bridgevm.create.windows.iso", path: $draft.isoPath, extensions: ["iso", "img", "dmg"])
-                .task(id: draft.isoPath) { await readISO() }
-            if let problem = draft.iso?.problem {
-                Text(problem).font(.caption).foregroundColor(.red).fixedSize(horizontal: false, vertical: true)
-            }
             if let editions = draft.iso?.editions, editions.count > 1 {
                 Picker("Edition", selection: $draft.edition) {
                     ForEach(editions, id: \.index) { Text($0.name).tag(Optional($0.index)) }
@@ -42,15 +38,5 @@ struct CreateWindowsInstallFields: View {
             .font(.callout)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func readISO() async {
-        let path = draft.isoPath
-        guard !path.isEmpty, draft.iso == nil else { draft.readingISO = false; return }
-        draft.readingISO = true
-        let result = await Task.detached { HvfWindowsInstallISOCheck.inspect(isoPath: path) }.value
-        guard draft.isoPath == path else { return } // another ISO was chosen meanwhile
-        draft.iso = result
-        draft.readingISO = false
     }
 }

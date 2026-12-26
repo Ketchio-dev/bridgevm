@@ -30,6 +30,13 @@ struct CreateVMSheet: View {
         }
         .frame(width: 540, height: 640)
         .interactiveDismissDisabled(working)
+        .task(id: [draft.kind.identifier, draft.installerToRead]) {
+            guard let path = draft.installerToRead else { return }
+            let linux = draft.kind == .linux
+            let result = await Task.detached { HvfWindowsInstallISOCheck.inspect(isoPath: path, linux: linux) }.value
+            guard !Task.isCancelled, draft.installerToRead == path, linux == (draft.kind == .linux) else { return }
+            if linux { draft.linuxISO = result } else { draft.iso = result }
+        }
         .onChange(of: [draft.kind.identifier, draft.name, draft.isoPath, draft.driverFolder, draft.driverManifest, draft.diskPath, draft.varsPath, draft.vtpmPath,
                        draft.vtpmPackagePath, draft.vtpmCodePath]) { clearInputError() }
     }

@@ -47,6 +47,22 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertFalse(try hdiutil(["info"]).contains(root.lastPathComponent))
     }
 
+    func testNewVMDoesNotOfferToCreateWithTheWrongInstaller() throws {
+        let windows = try image("Windows", bootFile: "efi/boot/bootaa64.efi")
+        let pc = try image("PC", bootFile: "efi/boot/bootx64.efi", windows: "other/file")
+        let linux = try image("Linux", bootFile: "efi/boot/bootaa64.efi", windows: "other/file")
+        var draft = NewVMDraft.new(.installWindows, file: pc)
+        draft.iso = HvfWindowsInstallISOCheck.inspect(isoPath: pc.path)
+        XCTAssertFalse(draft.ready)
+        draft.kind = .linux
+        for file in [windows, pc, linux] {
+            draft.diskPath = file.path
+            XCTAssertFalse(draft.ready, "wait for inspection")
+            draft.linuxISO = HvfWindowsInstallISOCheck.inspect(isoPath: file.path, linux: true)
+            XCTAssertEqual(draft.ready, file == linux, file.lastPathComponent)
+        }
+    }
+
     func testAnImageTheUserAlreadyOpenedStaysOpen() throws {
         let arm = try image("arm", bootFile: "efi/boot/bootaa64.efi")
         let mount = root.appendingPathComponent("open", isDirectory: true)
