@@ -43,6 +43,7 @@ final class HvfFramebufferFrameSource {
         guard !views.contains(view) else { return }
         views.add(view)
         if let frame { view.show(frame.contents, guestSize: frame.size) }
+        else { view.invalidateDisplay(waitingForFirstFrame: true) }
     }
 
     /// A replacement helper starts with a fresh mouse. A pause keeps releases the HID mouse still needs.

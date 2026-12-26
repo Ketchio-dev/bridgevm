@@ -93,7 +93,7 @@ struct HvfVMSettingsSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bridgevm.runtime.settings")
         .onAppear(perform: draft.didAppear)
-        .onChange(of: session.config.libraryContext?.config.name) { draft.refreshName() }
+        .onChange(of: session.config.libraryContext.map { Array($0.config.name.utf8) }) { draft.refreshName() }
         .onChange(of: draft.currentShare) { draft.refreshShare() }
         .onChange(of: draft.currentForwards) { draft.refreshForwards() }
         .onDisappear(perform: draft.didDisappear)

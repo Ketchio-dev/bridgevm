@@ -41,7 +41,7 @@ final class FirstRunImportDestinationTests: XCTestCase {
         guard case .failed(let message) = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library) else {
             return XCTFail("An occupied VM name must be refused before copying")
         }
-        XCTAssertEqual(message, "That name is already in your library. Enter a different name and import again.")
+        XCTAssertEqual(message, "That name would use an existing VM ID. Enter a different name and import again.")
         XCTAssertEqual(try Data(contentsOf: existing.diskURL), Data([1, 2, 3, 4]))
         XCTAssertEqual(try Data(contentsOf: existing.varsURL), Data([5, 6, 7, 8]))
     }

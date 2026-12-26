@@ -4,7 +4,7 @@ import Darwin
 /// Owns one newly created registration directory; existing entries are never reused.
 struct FirstRunImportDestination {
     struct NameInUse: Error {
-        static let sentence = "That name is already in your library. Enter a different name and import again."
+        static let sentence = "That name would use an existing VM ID. Enter a different name and import again."
     }
 
     let root: URL

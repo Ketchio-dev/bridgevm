@@ -38,11 +38,15 @@ final class HvfLinuxGuestTests: XCTestCase {
                                                   agentAssetsDir: "/assets")
         XCTAssertEqual(args.firstIndex(of: "--agent-share-host").map { args[$0 + 1] }, root.path)
 
+        let sharing = HvfSharedFolderSettings(session: session, enabled: .constant(true),
+                                             hostDir: .constant(root.path), guestDir: .constant(draft.guest))
+        XCTAssertEqual(sharing.caption, HvfLinuxGuest.sharedFolderText)
         // A snapshot taken without sharing is restored: it continues only once sharing is off again.
         try Data().write(to: HvfSuspend.stateURL(bundlePath: saved.bundlePath))
         XCTAssertTrue(session.isSuspended)
-        XCTAssertFalse(HvfSharedFolderSettings(session: session, enabled: .constant(true), hostDir: .constant(""),
-                                               guestDir: .constant("")).isDisabled)
+        XCTAssertFalse(sharing.isDisabled)
+        XCTAssertTrue(sharing.caption.contains("on or off"))
+        XCTAssertTrue(sharing.caption.contains("recommend choosing the same folder"))
         XCTAssertNil(session.saveSharedFolderPreference(nil))
         XCTAssertNil(session.config.shareHostDir)
     }

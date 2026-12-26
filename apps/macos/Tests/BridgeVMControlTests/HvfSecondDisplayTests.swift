@@ -308,8 +308,60 @@ final class HvfSecondDisplayTests: XCTestCase {
         }
     }
 
-    /// Windows has the second display on the right and the Mac has that screen on the left: the pointer still goes to
-    /// what is under it on the Mac.
+    /// The guest can move the window before the second display has published a picture.
+    func testAppWindowWaitsForItsNewDisplaysPictureBeforeAcceptingInput() throws {
+        try withSession { session, sent, root in
+            let controller = try enter(session, root, factory: FakeFactory(), second: Self.leftScreen)
+            defer { controller.leave() }
+            try list(session, root)
+            let first = root.appendingPathComponent("display.fb"), second = root.appendingPathComponent("display2.fb")
+            try HvfFramebufferAvailabilityFixture.writeFrame(first)
+            let crop = CGRect(x: 0, y: 0, width: 1, height: 1)
+            let view = FBLayerView(session: session, crop: crop)
+            view.hostPointer = { nil }
+            view.guestCursor.setCursor = { _ in }
+            view.guestCursor.hideUntilMouseMoves = {}
+            let frame = CGRect(x: -1010, y: 477, width: 100, height: 100)
+            let window = NSWindow(contentRect: frame, styleMask: [], backing: .buffered, defer: true)
+            window.contentView = view
+            view.stopDisplayLink()
+            defer { view.teardown(); window.contentView = nil }
+            view.refreshFrame(at: 0)
+            XCTAssertTrue(view.guestInputAvailable)
+            let down = try HvfFramebufferAvailabilityFixture.mouse(.leftMouseDown)
+            let up = try HvfFramebufferAvailabilityFixture.mouse(.leftMouseUp)
+            view.mouseDown(with: down)
+            XCTAssertEqual(try sent(), ["press:16384x16384"])
+            view.show(display: .second)
+            view.crop = crop
+            view.visibleFrame = crop
+            XCTAssertFalse(view.guestInputAvailable)
+            XCTAssertNil(view.layer?.contents)
+            view.mouseUp(with: up)
+            XCTAssertEqual(try sent(), ["release:16384x16384"], "finish the held button on the original display")
+            view.mouseDown(with: down); view.mouseUp(with: up)
+            XCTAssertEqual(try sent(), [], "nothing sent to an unseen display")
+            view.refreshFrame(at: 1)
+            XCTAssertFalse(view.guestInputAvailable)
+            for sequence: UInt64 in [2, 4] {
+                try HvfFramebufferAvailabilityFixture.writeFrame(second, sequence: sequence)
+                view.refreshFrame(at: Double(sequence))
+                XCTAssertTrue(view.guestInputAvailable)
+                view.mouseDown(with: down); view.mouseUp(with: up)
+                let actions = try sent()
+                XCTAssertEqual(actions.count, 2)
+                XCTAssertTrue(actions.first?.hasPrefix("press:2/") == true && actions.last?.hasPrefix("release:2/") == true)
+                if sequence == 2 {
+                    try FileManager.default.removeItem(at: second)
+                    view.refreshFrame(at: 3)
+                    XCTAssertFalse(view.guestInputAvailable)
+                    view.mouseDown(with: down); view.mouseUp(with: up)
+                    XCTAssertEqual(try sent(), [])
+                }
+            }
+        }
+    }
+
     func testAppWindowHoverAfterPausedDragUsesTheCurrentDisplay() throws {
         try withSession { session, sent, root in
             let controller = try enter(session, root, factory: FakeFactory(), second: Self.leftScreen)
@@ -349,6 +401,8 @@ final class HvfSecondDisplayTests: XCTestCase {
         }
     }
 
+    /// Windows has the second display on the right and the Mac has that screen on the left: the pointer still goes to
+    /// what is under it on the Mac.
     func testAnAppWindowDraggedToTheOtherMacDisplayGoesThereInWindows() throws {
         try withSession { session, sent, root in
             for display in [HvfGuestDisplay.first, .second] {
@@ -375,11 +429,15 @@ final class HvfSecondDisplayTests: XCTestCase {
             view.mouseDragged(with: try event(.leftMouseDragged, end))
             view.refreshFrame(at: 1)
             view.show(display: .second) // Windows moved the window there meanwhile
-            view.mouseUp(with: try event(.leftMouseUp, end))
             let actions = try sent()
-            XCTAssertEqual(actions.count, 3, "\(actions)")
             XCTAssertTrue(actions.first?.hasPrefix("press:") == true && actions.first?.contains("2/") == false)
-            XCTAssertEqual(Array(actions.dropFirst()), ["move:2/16384x16384", "release:2/16384x16384"])
+            XCTAssertEqual(Array(actions.dropFirst()), ["move:2/16384x16384"], "switching displays is not a mouse-up")
+            view.refreshFrame(at: 2)
+            let farther = CGPoint(x: -1440, y: 527.5)
+            view.mouseDragged(with: try event(.leftMouseDragged, farther))
+            view.refreshFrame(at: 3)
+            view.mouseUp(with: try event(.leftMouseUp, farther))
+            XCTAssertEqual(try sent(), ["move:2/8192x16384", "release:2/8192x16384"])
         }
     }
 }

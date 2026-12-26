@@ -5,7 +5,7 @@ typealias LibraryActionScheduler = @MainActor (@escaping LibraryActionJob) -> Vo
 
 enum LibraryFileAction { case deletion, clone, move }
 
-private enum LibraryBusy {
+@MainActor private enum LibraryBusy {
     static let unregistered = "This VM’s settings changed on disk. Press Command-K in the library window and choose Refresh Library, then try again."
     static let fileAction = "This VM is being deleted, duplicated or moved. Try again when the operation finishes."
     static let install = "Windows is being installed. Finish or cancel installation before trying again."

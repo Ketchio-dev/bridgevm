@@ -102,6 +102,9 @@ final class LibraryModel: ObservableObject {
                 self.deletingSlugs.remove(slug)
                 let deleted = result.outcome == .deleted
                 if deleted {
+                    #if canImport(AppKit)
+                    HvfDisplayWindowPlacement.forget(slug: slug)
+                    #endif
                     self.modelCache[slug] = nil; self.deletionWarning = result.warning ?? self.deletionWarning
                 } else {
                     self.deletionError = result.outcome == .running

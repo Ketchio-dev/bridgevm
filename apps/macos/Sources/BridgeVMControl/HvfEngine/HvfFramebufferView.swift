@@ -435,6 +435,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         pointerMoves.reset()
         // Nothing armed: its press was refused or never sent, or a focus loss already released it.
         guard pointerCapture.isArmed(button: button) else { return }
+        guard hasGuestSize else { return pointerCapture.cancel() }
         if let place = appWindowPointer(event) {
             pointerCapture.disarm(button: button)
             return release(at: place, modifiers: guestModifiers(event), button: button)()
@@ -772,9 +773,11 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     /// The session's display went away (HvfFramebufferFrameSource).
-    func invalidateDisplay() {
+    func invalidateDisplay(waitingForFirstFrame: Bool = false) {
+        // The first crop on a display has no cached picture. Keep its cross-screen drag until
+        // mouse-up or a real display loss, but accept no new input against the old picture.
+        if !waitingForFirstFrame || dragPlace == nil { pointerCapture.cancel() }
         guard hasGuestSize else { return }
-        pointerCapture.cancel()
         cancelGuestInputTarget()
         pointerMoves.reset()
         guestCursor.reset()

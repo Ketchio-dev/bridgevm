@@ -98,6 +98,10 @@ struct LibraryDashboardDetail: View {
             LibraryVMEmblem(engine: config.engineKind)
             VStack(alignment: .leading, spacing: 8) {
                 Text(config.name).font(.system(size: 27, weight: .bold)).lineLimit(2)
+                if let id = library.disambiguatingID(for: config) {
+                    Text("VM ID: \(id)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 7) {
                     LibraryVMRunState(text: statusText, color: statusColor,
                         session: library.hvfRuntimeSessions.existingRecord(slug: config.slug)?.session, dot: 8)

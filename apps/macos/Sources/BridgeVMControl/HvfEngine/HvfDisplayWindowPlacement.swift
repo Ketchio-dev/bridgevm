@@ -31,7 +31,7 @@ final class HvfDisplayWindowPlacement {
     nonisolated static func frameName(slug: String) -> String { "BridgeVM display vm " + slug }
 
     /// A deleted VM's window state goes with it: a new VM given the same name gets the same id.
-    nonisolated static func forget(slug: String) {
+    static func forget(slug: String) {
         let name = frameName(slug: slug)
         NSWindow.removeFrame(usingName: name)
         NSWindow.removeFrame(usingName: name + " second")

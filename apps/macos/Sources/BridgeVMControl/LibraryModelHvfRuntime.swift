@@ -1,6 +1,14 @@
 import Foundation
 import Observation
 
+extension VMConfig {
+    /// Settings must see spelling-only renames on refresh, even though String equality ignores them.
+    func matchesSettings(_ other: VMConfig) -> Bool {
+        self == other && name.utf8.elementsEqual(other.name.utf8)
+            && displayName.utf8.elementsEqual(other.displayName.utf8)
+    }
+}
+
 @MainActor
 @Observable
 final class HvfRuntimeSessionStore {
@@ -13,7 +21,7 @@ final class HvfRuntimeSessionStore {
     func existingRecord(slug: String) -> HvfRuntimeSessionRecord? { entries[.libraryVM(slug)] }
     func existingSession(for config: VMConfig) -> HvfEngineSession? {
         guard let entry = existingRecord(slug: config.slug),
-              entry.sourceConfig == config || entry.session.hasActiveRuntimeWork else { return nil }
+              entry.sourceConfig?.matchesSettings(config) == true || entry.session.hasActiveRuntimeWork else { return nil }
         return entry.session
     }
 
@@ -31,7 +39,7 @@ final class HvfRuntimeSessionStore {
         if let entry = entries[key], entry.session.hasActiveRuntimeWork { return entry.session }
         guard let launch = HvfEngineConfig.libraryVM(config, rootURL: libraryRoot, e2eHostDiagnosticStopAdmitted: e2eHostDiagnosticStopAdmitted) else { return nil }
         // Compare the saved input, not the session's accepted launch options.
-        if let entry = entries[key], entry.sourceConfig == config { return entry.session }
+        if let entry = entries[key], entry.sourceConfig?.matchesSettings(config) == true { return entry.session }
         let session = makeSession(launch)
         entries[key] = HvfRuntimeSessionRecord(sourceConfig: config, session: session)
         return session

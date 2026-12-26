@@ -1,5 +1,15 @@
 import SwiftUI
 
+extension LibraryModel {
+    var vmNameCounts: [String: Int] {
+        vms.reduce(into: [:]) { $0[$1.name, default: 0] += 1 }
+    }
+
+    func disambiguatingID(for config: VMConfig) -> String? {
+        vmNameCounts[config.name, default: 0] > 1 ? config.slug : nil
+    }
+}
+
 struct LibraryWorkspaceList: View {
     @Environment(\.libraryWindowPresentation) private var presentation
     @ObservedObject var library: LibraryModel
@@ -27,7 +37,7 @@ struct LibraryWorkspaceList: View {
                 LibrarySearchField(query: $query, focusesOnAppear: focusesSearchOnAppear)
                     .padding(.horizontal, 22).padding(.vertical, 16)
                 let results = matchingVMs
-                let nameCounts = library.vms.reduce(into: [String: Int]()) { $0[$1.name, default: 0] += 1 }
+                let nameCounts = library.vmNameCounts
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         ForEach(results) { config in

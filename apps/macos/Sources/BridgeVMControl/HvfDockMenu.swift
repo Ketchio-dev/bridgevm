@@ -64,6 +64,7 @@ enum HvfDockMenu {
         let menu = NSMenu()
         for display in displays {
             let session = display.session
+            let boot = session.guestBoot
             let state = HvfVirtualMachineMenuState(session: session)
             if state.windowsAppsUnavailable == nil { display.startApps.loadIfStale() }
             let lines = entries(state: state, apps: display.startApps.menuApps, appsStatus: display.startApps.statusText)
@@ -76,7 +77,11 @@ enum HvfDockMenu {
                 let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
                 if let action = line.action {
                     let run = HvfMenuAction { [weak display] in
-                        whenActive { if let display { perform(action, display: display) } }
+                        // Windows can restart while the menu is open or while BridgeVM comes forward.
+                        whenActive {
+                            guard let display, display.session.guestBoot == boot else { return }
+                            perform(action, display: display)
+                        }
                     }
                     item.target = run
                     item.action = #selector(HvfMenuAction.run)

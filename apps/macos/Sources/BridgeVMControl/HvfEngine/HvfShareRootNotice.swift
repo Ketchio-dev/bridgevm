@@ -28,7 +28,6 @@ final class HvfShareRootNotice: ObservableObject {
     func consume(_ event: BvAgentEvent) {
         // A whole file's arrival; a large one logs this line too.
         if case let .shareEvent(.guestToHost, name, _, _) = event { synced(name); return arrived(name) }
-        // A file skipped under the lower limit before a Guest Tools update syncs after it.
         if case let .shareEvent(.hostToGuest, name, _, _) = event {
             synced(name)
             if let putFailed, putFailed.isWaiting(for: name) { self.putFailed = putFailed.arrived(name) }
@@ -99,7 +98,7 @@ final class HvfShareRootNotice: ObservableObject {
         return String(shortened)
     }
 
-    /// The file the too-large notice names was synced after all (the limit rose), or one of the names
+    /// The file the too-large notice names was synced after all, or one of the names
     /// Windows couldn't keep apart was (a rename ended the hold), so that notice is stale.
     private func synced(_ name: String) {
         if tooLarge?.last == name { tooLarge = nil }

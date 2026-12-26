@@ -43,7 +43,8 @@ extension HvfEngineSession {
         current.id = context.config.slug
         var updated = current
         change(&updated)
-        guard updated != current else { return nil }
+        // A rename can change only the Unicode spelling, leaving VMConfig equal.
+        guard updated != current || !updated.name.utf8.elementsEqual(current.name.utf8) else { return nil }
         guard let persisted = onConfigurationPersisted, workAdmission != nil else {
             return "The VM library is unavailable. Return to the library and try again."
         }
@@ -53,7 +54,9 @@ extension HvfEngineSession {
         guard !diskProcessIsRunning(context) else {
             return "Another process is using this VM’s disk. Shut down the VM and try again."
         }
-        guard VMLibrary.isCurrentRegistration(context.config, rootURL: context.rootURL) else {
+        // VMConfig equality alone would let a stale setting overwrite a spelling-only rename.
+        guard let registered = try? NativeLibraryReader.readConfig(rootURL: context.rootURL, id: context.config.slug),
+              registered.matchesSettings(current) else {
             return "This VM’s settings changed on disk. Press Command-K in the library window and choose Refresh Library, then try again."
         }
         switch VMLibrary.saveOutcome(updated, rootURL: context.rootURL, publish: publish) {
