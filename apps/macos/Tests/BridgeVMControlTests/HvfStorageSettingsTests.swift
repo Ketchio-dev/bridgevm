@@ -43,7 +43,7 @@ final class HvfStorageSettingsTests: XCTestCase {
         }
         replaceOnCheck(2) // reserve, validate in the scheduled grow task
         let plan = try XCTUnwrap(HvfDiskGrow.plan(config: config, repoRoot: f.root))
-        await session.growDisk(plan, toGiB: 2)?.value
+        await session.growDisk(plan, from: 2, toGiB: 2)?.value
         XCTAssertFalse(fm.fileExists(atPath: marker))
         XCTAssertTrue(session.diskGrowNotice?.contains("Refresh Library") == true)
         XCTAssertTrue(VMLibrary.save(saved, rootURL: f.root))
@@ -127,7 +127,7 @@ final class HvfStorageSettingsTests: XCTestCase {
         await model.confirm(restore)?.value
         XCTAssertTrue(model.status?.contains("Refresh Library") == true, model.status ?? "")
         XCTAssertFalse(fm.fileExists(atPath: helper.path + ".ran"))
-        await session.growDisk(plan, toGiB: 2)?.value
+        await session.growDisk(plan, from: 2, toGiB: 2)?.value
         XCTAssertFalse(fm.fileExists(atPath: helper.path + ".ran"))
         XCTAssertTrue(session.diskGrowNotice?.contains("Refresh Library") == true)
         library.reload()

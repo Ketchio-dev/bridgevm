@@ -129,6 +129,17 @@ const SECTOR_BYTES: u64 = crate::nvme::LBA_SIZE as u64;
 /// Extend the selected disk to `new_bytes`; returns its length afterwards.
 /// A disk only grows: a smaller size is refused and the same size changes nothing.
 pub fn grow_selected_disk(disk: &Path, vars: &Path, new_bytes: u64) -> io::Result<u64> {
+    grow_if_unchanged(disk, vars, new_bytes, None)?;
+    Ok(new_bytes)
+}
+
+/// False means a restore or another grow changed the size shown for confirmation.
+fn grow_if_unchanged(
+    disk: &Path,
+    vars: &Path,
+    new_bytes: u64,
+    expected: Option<u64>,
+) -> io::Result<bool> {
     if new_bytes % SECTOR_BYTES != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -150,6 +161,9 @@ pub fn grow_selected_disk(disk: &Path, vars: &Path, new_bytes: u64) -> io::Resul
         ));
     }
     let current = metadata.len();
+    if expected.is_some_and(|bytes| bytes != current) {
+        return Ok(false);
+    }
     if new_bytes < current {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -161,23 +175,32 @@ pub fn grow_selected_disk(disk: &Path, vars: &Path, new_bytes: u64) -> io::Resul
         // F_FULLFSYNC on macOS: the new length is durable before the app reports it.
         file.sync_all()?;
     }
-    Ok(new_bytes)
+    Ok(true)
 }
 
 /// Exit status for a pair a runtime or another powered-off operation holds.
 pub const IN_USE_EXIT: u8 = 3;
 
-/// `snapshot_pair_cli grow <disk> <vars> <bytes>`: print `disk_bytes <n>`.
+/// `snapshot_pair_cli grow <disk> <vars> <bytes> [expected-bytes]`: print `disk_bytes <n>`.
 pub fn grow_command(arguments: &[String]) -> ExitCode {
-    let [disk, vars, bytes] = arguments else {
-        return ExitCode::from(2);
+    let (disk, vars, bytes, expected) = match arguments {
+        [disk, vars, bytes] => (disk, vars, bytes, None),
+        [disk, vars, bytes, expected] => match expected.parse::<u64>() {
+            Ok(size) => (disk, vars, bytes, Some(size)),
+            Err(_) => return ExitCode::from(2),
+        },
+        _ => return ExitCode::from(2),
     };
     let Ok(bytes) = bytes.parse::<u64>() else {
         eprintln!("grow: the size must be a number of bytes");
         return ExitCode::from(2);
     };
-    match grow_selected_disk(Path::new(disk), Path::new(vars), bytes) {
-        Ok(length) => match writeln!(io::stdout().lock(), "disk_bytes {length}") {
+    match grow_if_unchanged(Path::new(disk), Path::new(vars), bytes, expected) {
+        Ok(false) => {
+            eprintln!("grow: the disk size changed before expansion");
+            ExitCode::from(4)
+        }
+        Ok(true) => match writeln!(io::stdout().lock(), "disk_bytes {bytes}") {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         },

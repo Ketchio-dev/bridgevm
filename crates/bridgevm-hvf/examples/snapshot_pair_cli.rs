@@ -29,7 +29,7 @@ fn main() -> ExitCode {
         ("lease-pending-delete", 3) => return pending_delete::command(&args[1..]),
         ("digest", 3) => return bridgevm_hvf::snapshot_pair::selected::digest_command(&args[1..]),
         ("size", 3) => return bridgevm_hvf::snapshot_pair::selected::size_command(&args[1..]),
-        ("grow", 4) => return bridgevm_hvf::snapshot_pair::selected::grow_command(&args[1..]),
+        ("grow", 4 | 5) => return bridgevm_hvf::snapshot_pair::selected::grow_command(&args[1..]),
         ("convert-to-raw", 3) => return bridgevm_hvf::disk_import::command(&args[1..]),
         ("import-disk", 3) => {
             return match bridgevm_hvf::snapshot_pair::import_disk(
