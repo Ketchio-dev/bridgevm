@@ -133,6 +133,11 @@ resized. `--crop` targets a fixed area, even if a different window is there now.
 On Windows, `vmctl` checks scroll targets before sending. They can still change
 before Windows handles the scroll.
 
+To see the second Windows display, use `vmctl screenshot dev-vm second.png --display 2`.
+You can add `--crop`. Its ref remembers the display for `--after-change`; pass the ref
+alone. This display is view only in vmctl: use the VM window to click there.
+`--window` and pointer input still use the primary display.
+
 A screenshot is the last picture the VM published, without the mouse pointer.
 `--window` crops the screen, so anything on top of the window is in it too.
 

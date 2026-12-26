@@ -69,6 +69,10 @@ Each pointer action needs a fresh screenshot. Use `changedSince` only to watch
 for a change, not to aim a click. After a resize or restart, take a new
 screenshot without `changedSince`.
 
+For a second Windows display, call `bridgevm_screenshot` with `display: 2` and
+an optional `crop`. Pass only its `frameId` as `changedSince` to watch that area.
+This image is view only: take a new primary screenshot before using `bridgevm_pointer`.
+
 Try: **“Open Calculator, multiply 7 by 6 by pressing its buttons, and tell me the result.”**
 
 ## Rules for the client

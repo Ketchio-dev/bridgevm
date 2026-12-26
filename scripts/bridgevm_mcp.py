@@ -129,11 +129,12 @@ TOOLS = {
     "focus_window": (("input", "windows"), "Bring a window from bridgevm_windows to the front, for keys, text or a window screenshot.",
                      {"window": WINDOW}, {}),
     "screenshot": (("screen",), "See the VM's screen, or part of it, as an image.", {}, {
+        "display": {"type": "integer", "enum": [1, 2], "description": "1: primary (default); 2: second Windows display, view only. Works with crop."},
         "crop": {**record(x=COORDINATE, y=COORDINATE, width={"type": "integer", "minimum": 1}, height={"type": "integer", "minimum": 1}),
                  "description": "Guest pixels"},
         "changedSince": {**FRAME, "description": "Wait for a change in the last screenshot’s area. Use its frameId alone. "
                          "After a resize or restart, take a new screenshot without changedSince. Do the same before pointer input."}}),
-    "pointer": (("input", "screen"), "Use the latest screenshot once. x and y are pixels of that image, from its top left. "
+    "pointer": (("input", "screen"), "Use the latest primary screenshot once. x and y are pixels of that image, from its top left. "
                 "To aim at a control, subtract the image's cropX and cropY from its at. drag needs toX and toY; scroll needs ticks, "
                 "positive up. A click may only wake Linux, or reach an app if already awake. Take a new screenshot to see the result.",
                 {"frameId": FRAME, "action": {"type": "string", "enum": [
@@ -508,9 +509,11 @@ async def copy_file(options, command, args):
 async def screenshot(options, args, frames, changes):
     vm = args["vm"]
     waiting = "changedSince" in args
-    if len(args) > 2:
+    if len(args.keys() & {"crop", "window", "changedSince"}) > 1:
         return failure("Use only one of crop, window and changedSince.")
-    operands = []
+    if waiting and "display" in args:
+        return failure("Use changedSince alone. Its frameId already identifies the display.")
+    operands = ["--display", str(int(args["display"]))] if "display" in args else []
     if waiting:
         baseline = changes.get(vm)
         if not baseline or args["changedSince"] != baseline["frameId"]:
@@ -519,9 +522,9 @@ async def screenshot(options, args, frames, changes):
         del changes[vm]  # A failed or interrupted wait can outlive a resize or restart.
         frames.pop(vm, None)  # The first difference can be halfway through a change: never click on it.
     elif "window" in args:
-        operands = ["--window", args["window"]]
+        operands += ["--window", args["window"]]
     elif "crop" in args:
-        operands = ["--crop", "{x},{y},{width},{height}".format(**args["crop"])]
+        operands += ["--crop", "{x},{y},{width},{height}".format(**args["crop"])]
     with tempfile.TemporaryDirectory() as temp:
         image = Path(temp) / "frame.png"
         data = await vmctl(options, "screenshot", args, image, *operands)
@@ -535,16 +538,18 @@ async def screenshot(options, args, frames, changes):
     meta = data["metadata"]
     frame = uuid.uuid4().hex
     changes[vm] = dict(meta, frameId=frame)
-    if not waiting:
+    if meta.get("display") == 2:
+        frames.pop(vm, None)  # A second-display image cannot aim the primary display's pointer.
+    elif not waiting:
         frames[vm] = changes[vm]
-    return result(dict(ok=True, frameId=frame, **select(meta, "width height cropX cropY")), png)
+    return result(dict(ok=True, frameId=frame, **select(meta, "width height cropX cropY display")), png)
 
 
 async def pointer(options, args, frames):
     vm, action = args["vm"], args["action"]
     frame = frames.get(vm)
     if frame is None or frame["frameId"] != args["frameId"]:
-        return failure("This frameId can't be used for the pointer (any more). Take a new screenshot, without changedSince, and use its frameId.")
+        return failure("This frameId can't be used for the pointer (any more). Take a new screenshot of the primary display without changedSince and use its frameId.")
     if {"toX", "toY", "ticks"} & args.keys() != {"drag": {"toX", "toY"}, "scroll": {"ticks"}}.get(action, set()):
         return failure("Only drag takes toX and toY, and needs both. Only scroll takes ticks, and needs it. Nothing was sent.")
     # Checked here too, so that a slip doesn't cost the frame.
