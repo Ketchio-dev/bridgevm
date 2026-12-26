@@ -379,6 +379,7 @@ def refusal(command, reason, report, settings):
         if reason == "Shut down the VM and wait for other operations to finish before creating a snapshot.":
             return "If the VM is paused, resume it. Save your work, shut down the VM and wait for other operations to finish."
         if reason in ("Open the VM from the BridgeVM library to use snapshots.",
+                      "BridgeVM can’t access the VM’s system disk or boot settings. Check both files in the VM’s folder before creating a snapshot.",
                       "BridgeVM can’t find this VM’s folder. Reconnect its drive before creating a snapshot.",
                       "Free up space on the drive that holds the VM before creating a snapshot."):
             return reason

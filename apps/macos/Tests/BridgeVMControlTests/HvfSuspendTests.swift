@@ -102,6 +102,22 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertNotNil(library.requestWindowsClone(saved))
     }
 
+    func testReplacedLinuxInstallerCanExplainADiskChangeOnResume() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            session.config.linuxGuest = true
+            let changed = "BVSUSPEND refused: the VM's disk changed since it was suspended"
+            session.suspendReported(changed)
+            XCTAssertFalse(try XCTUnwrap(session.runtimeFailureText).contains("installer ISO"))
+            session.config.installerISO = fixture.root.appendingPathComponent("Fedora.iso").path
+            session.suspendReported(changed)
+            XCTAssertTrue(try XCTUnwrap(session.runtimeFailureText).contains("disk or installer ISO changed"))
+            session.suspendReported("BVSUSPEND refused: the VM's UEFI variables changed since it was suspended")
+            XCTAssertFalse(try XCTUnwrap(session.runtimeFailureText).contains("installer ISO"))
+        }
+    }
+
     /// The ISO deleted while the VM was suspended read as "settings changed", which nobody had.
     func testARefusedResumeNamesTheMissingFile() {
         let changed = "BVSUSPEND refused: the VM's settings changed since it was suspended"
@@ -153,6 +169,20 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertEqual(latest.virtioDisplayDriverInstalled, true)
         XCTAssertNil(latest.waitingDisplayDriver)
         XCTAssertTrue(later.config.virtioGpu2d)
+    }
+
+    func testDiscardKeepsSavedMemoryWhenTheVMChangedBeforeConfirmation() throws {
+        let (fixture, library, saved, _, state) = try suspendedVM(); defer { fixture.clean() }
+        XCTAssertTrue(library.canDiscardSuspendedState(saved))
+        var replacement = saved
+        replacement.displayName = "Another VM"
+        fixture.save(replacement)
+        try Data("another session".utf8).write(to: state, options: .atomic)
+        XCTAssertNotNil(library.discardSuspendedState(saved))
+        XCTAssertEqual(try Data(contentsOf: state), Data("another session".utf8))
+        library.reload()
+        XCTAssertNil(library.discardSuspendedState(replacement))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
     }
 
     func testDiscardingTheSuspendedStateAppliesTheWaitingDisplayDriver() throws {

@@ -54,6 +54,8 @@ typealias FirstRunImportOperation = @Sendable (FirstRunImport.Inputs, URL, URL,
 struct FirstRunImportProgress {
     private(set) var operationID: UUID?
     private(set) var displayName: String?
+    /// Another New VM sheet can replace the window's draft while this import runs.
+    private(set) var retryDraft: NewVMDraft?
     private(set) var stage: FirstRunImportStage?
     private(set) var error: String?
     private(set) var publishedConfig: VMConfig?
@@ -63,7 +65,8 @@ struct FirstRunImportProgress {
     private(set) var cancelHandle: HvfHelperProcess.CancelHandle?
     var isBusy: Bool { operationID != nil }
 
-    mutating func begin(displayName: String? = nil) -> UUID {
+    mutating func begin(displayName: String? = nil, draft: NewVMDraft? = nil) -> UUID {
+        retryDraft = draft
         self.displayName = displayName
         error = nil
         cancelHandle = HvfHelperProcess.CancelHandle()
@@ -90,6 +93,7 @@ struct FirstRunImportProgress {
         cancelHandle = nil
         self.error = error
         self.publishedConfig = publishedConfig
+        if error == nil || publishedConfig != nil { retryDraft = nil }
         self.savedWithNotice = savedWithNotice
         publicationWarning = publishedConfig == nil ? nil : error
         if error == nil || savedWithNotice { stage = .complete }
@@ -108,7 +112,7 @@ extension LibraryModel {
     /// Accepted transactions outlive cancellation of their waiting UI task.
     @discardableResult
     func importExistingHvfVM(
-        _ inputs: FirstRunImport.Inputs,
+        _ inputs: FirstRunImport.Inputs, draft: NewVMDraft? = nil,
         snapshotHelper: URL = HvfMediaImportHelper.bundled,
         worker: @escaping FirstRunImportOperation = {
             FirstRunImportWorker.run($0, libraryRoot: $1, snapshotHelper: $2, progress: $3)
@@ -118,7 +122,7 @@ extension LibraryModel {
         guard !firstRunImportBusy else { return "An import is already in progress." }
         guard firstRunImport.publishedConfig == nil else { return firstRunImportError }
         guard !Task.isCancelled else { return "The import did not start." }
-        let operation = firstRunImport.begin(displayName: inputs.displayName)
+        let operation = firstRunImport.begin(displayName: inputs.displayName, draft: draft)
         let cancel = firstRunImport.cancelHandle
         let root = rootURL
         let result = await Task.detached(priority: .userInitiated) {
@@ -147,10 +151,7 @@ extension LibraryModel {
             }
             let adopted = adopt?(config) ?? add(config)
             error = adopted ? HvfWindowsImportNotice.read(bundlePath: config.bundlePath) : "The VM was saved, but it did not appear in the library. Its files are safe. Choose Open Saved VM."
-            if adopted, error != nil {
-                savedWithNotice = true
-                selectedID = Self.firstRunImportSelectionID
-            }
+            savedWithNotice = adopted && error != nil
             published = error == nil ? nil : config
         case .publishedButUnsynced(let config, let message):
             published = config
@@ -160,6 +161,8 @@ extension LibraryModel {
         case .cancelled:
             error = nil // back to the import fields; a waiting quit may go ahead
         }
+        // The user may have selected another VM during the copy. The retry actions live only here.
+        if error != nil { selectedID = Self.firstRunImportSelectionID }
         firstRunImport.finish(error: error, publishedConfig: published, savedWithNotice: savedWithNotice)
         finishVMPreparation(succeeded: error == nil)
         return error
@@ -185,6 +188,7 @@ extension LibraryModel {
             readback(expected, root)
         }.value
         guard let persisted, add(persisted) else {
+            selectedID = Self.firstRunImportSelectionID
             firstRunImport.recoveryFailed(
                 "The saved VM could not be opened. Check the library folder and choose Open Saved VM again.")
             return firstRunImportError

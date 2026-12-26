@@ -742,6 +742,7 @@ print(Path(__file__).with_name("reply").read_text())
             cases = [
                 (dict(unavailableReason="BridgeVM can’t find this VM’s folder. Reconnect its drive before creating a snapshot."), "Reconnect"),
                 (dict(unavailableReason="Open the VM from the BridgeVM library to use snapshots."), "library"),
+                (dict(unavailableReason="BridgeVM can’t access the VM’s system disk or boot settings. Check both files in the VM’s folder before creating a snapshot."), "system disk"),
                 (dict(unavailableReason="The VM is suspended. Start it and shut it down."), "suspended"),
                 (dict(unavailableReason="Shut down the VM and wait for other operations to finish before creating a snapshot."), "paused"),
                 (dict(cancelSignal=15, unavailableReason="Canceled; no partial snapshot was added."), "canceled"),

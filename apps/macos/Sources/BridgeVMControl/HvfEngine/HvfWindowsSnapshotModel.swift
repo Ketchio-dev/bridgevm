@@ -19,7 +19,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         }
         var message: String {
             operation == .restore
-                ? "The VM’s disk goes back to this snapshot. Everything changed on it since then is lost."
+                ? "Restoring replaces the system disk and boot settings. Changes to them since the snapshot will be lost. It won’t restore data disks or ISO files."
                     + (live ? " The next start continues Windows as it was then." : "")
                 : "You can’t undo this. The VM and its other snapshots stay as they are."
         }
@@ -143,6 +143,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             return HvfEngineSession.refreshStorage
         case .missingMedia?:
             return "BridgeVM can’t find this VM’s folder. Reconnect its drive before \(action)."
+        case .unavailablePair?:
+            return "BridgeVM can’t access the VM’s system disk or boot settings. Check both files in the VM’s folder before \(action)."
         case .notLibraryVM?:
             return "Open the VM from the BridgeVM library to use snapshots."
         case .helperMissing?:

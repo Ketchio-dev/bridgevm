@@ -70,6 +70,11 @@ struct HvfWindowsInstallStatusCard: View {
                 }
                 .font(.callout)
             }
+            if session.stage == .idle, !session.plan.files.isInterrupted,
+               FileManager.default.fileExists(atPath: session.plan.files.earlierTransaction.path) {
+                Text("Windows setup was interrupted in an earlier version of BridgeVM. Choosing Start Installation starts setup over.")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             if let installer = driverlessInstaller {
                 Text("This VM has no setup drivers. Choose New VM to reuse this ISO and let BridgeVM download the drivers.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)

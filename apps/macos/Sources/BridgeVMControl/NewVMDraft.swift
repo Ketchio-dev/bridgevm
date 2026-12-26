@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The New VM form: one draft for its three choices, with the only checks on it. The window keeps it
-/// (LibraryWindowPresentation), so an import that fails later opens again as it was filled in.
+/// The New VM form: one draft for its three choices. An import keeps its submitted draft for retry.
 struct NewVMDraft {
     enum Kind: CaseIterable { case installWindows, importDisk, linux }
 
