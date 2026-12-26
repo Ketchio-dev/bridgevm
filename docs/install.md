@@ -219,9 +219,12 @@ The VM has a display, keyboard, mouse, sound output, NAT networking with port
 forwards, pause, suspend and snapshots. Linux needs its virtio GPU,
 virtio network, NVMe, USB and Intel HDA (`snd-hda-intel`) drivers; some cloud
 images leave the sound driver out. **Shut Down** and **Restart** press the virtual
-power button, so a desktop may ask first; for a restart BridgeVM starts the VM
-again once Linux has shut down. Save your work before choosing **Shut Down Again**:
-if `qemu-guest-agent` is running, it may shut down Linux without asking.
+power button, so a desktop may ask first. For **Restart**, Linux must shut down
+within three minutes of the press to restart automatically. A later shutdown
+can discard even saved files with **Discard changes at shutdown** on. If Linux
+sleeps or ignores the press, wake it and choose Restart inside Linux instead.
+Save your work before choosing **Shut Down Again**: if `qemu-guest-agent` is
+running, it may shut down Linux without asking.
 
 After a suspend, a snapshot of the running VM, a pause or your Mac's sleep, the clock in
 Linux may be behind. With the `qemu-guest-agent` package in Linux, BridgeVM sets it;
@@ -309,7 +312,7 @@ Restarting from inside the guest or suspending the VM keeps the changes. Shared 
 data disks and the TPM aren't rolled back. The VM must be on APFS. The copy uses
 Mac storage only for what the VM changes. A duplicate keeps this setting.
 
-Leave this setting off for Windows updates, Guest Tools and display drivers you
+Leave this setting off for OS installations, Windows updates, Guest Tools and display drivers you
 want to keep. If it’s already on, copy important files outside the VM **before**
 shutting down to turn it off. Turning it off won’t recover discarded changes.
 

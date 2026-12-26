@@ -16,6 +16,10 @@ final class HvfGuestRestartTests: XCTestCase {
             XCTAssertEqual(session.requestRestart(), .requested(.windowsAsked))
             XCTAssertEqual(try fixture.commands(), negotiated + ["shutdown.exe /r /t 0"])
             XCTAssertEqual(session.restartRequest?.kind, .windowsAsked)
+            XCTAssertEqual(session.restartStatus(nil), HvfRestartRequest.windowsAsked.message(linux: false))
+            session.connectionState = .stopping
+            XCTAssertNil(session.restartStatus(nil), "Shut Down supersedes the restart message")
+            session.connectionState = .connected(host: "fixture")
 
             // Windows has not restarted yet (an app may hold it): a second press offers Reset.
             XCTAssertEqual(session.requestRestart(), .needsResetConfirmation(.windowsHasNotRestarted))

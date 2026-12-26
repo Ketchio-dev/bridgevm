@@ -7,11 +7,11 @@ enum HvfRestartRequest: Equatable, Sendable {
     /// `RESET` went to the VMM: the boot ends at once, as after a power cut.
     case reset
 
-    func message(linux: Bool) -> String {
+    func message(linux: Bool, discardChanges: Bool = false) -> String {
         switch self {
         case .windowsAsked where linux:
-            return "BridgeVM pressed the power button in Linux and will start it again after it shuts down. "
-                + "Answer any prompt in the VM window."
+            return "Answer any prompt in Linux. To restart automatically, Linux must shut down within 3 minutes of the power button press."
+                + (discardChanges ? " A later shutdown discards changes to the system disk." : "")
         case .windowsAsked:
             return "BridgeVM asked Windows to restart. Check the VM display for apps blocking the restart."
         case .reset:

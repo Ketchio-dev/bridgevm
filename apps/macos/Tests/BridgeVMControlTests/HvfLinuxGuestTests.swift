@@ -344,6 +344,36 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertNil(session.restartRequest)
     }
 
+    func testLinuxRestartAdviceAfterADelayFailedRetryAndShutdown() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        session.config.rollback = true
+        var now: TimeInterval = 10
+        session.ownedStartNow = { now }
+        XCTAssertEqual(session.requestRestart(), .requested(.windowsAsked))
+        now += 210
+        session.poll()
+        let advice = try XCTUnwrap(session.restartStatus(nil))
+        XCTAssertTrue(advice.contains("within 3 minutes"))
+        XCTAssertTrue(advice.contains("discards changes"))
+        session.restartFromMenu(tell: { XCTFail($0 ?? "") }) { alert, answer in
+            XCTAssertTrue(alert.informativeText.contains(advice))
+            XCTAssertTrue(alert.informativeText.contains("unsaved work"))
+            answer(.alertFirstButtonReturn) // Cancel
+        }
+        XCTAssertEqual(session.requestRestart(), .needsResetConfirmation(.windowsHasNotRestarted))
+        let input = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        let away = input.appendingPathExtension("away")
+        try FileManager.default.moveItem(at: input, to: away)
+        let refusal = try XCTUnwrap(session.requestWindowsRestart().message)
+        XCTAssertEqual(session.restartStatus(refusal), refusal)
+        try FileManager.default.moveItem(at: away, to: input)
+        session.requestTerminationStop()
+        XCTAssertNil(session.restartStatus(refusal))
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "POWERBUTTON restart\nPOWERBUTTON\n")
+    }
+
     func testALinuxVMSuspendsAndSaysItsClockMayBeBehindAfterwards() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
