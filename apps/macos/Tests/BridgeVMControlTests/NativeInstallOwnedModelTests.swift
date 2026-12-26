@@ -27,6 +27,34 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         return finished
     }
 
+    func testAFailedInstallDoesNotFollowAReplacementRequestOrBundle() async throws {
+        let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
+        defer { fixture.clean() }
+        try fixture.save(config)
+        let library = fixture.library()
+        fixture.validator.setError("Previous install failed")
+        func fail() async throws {
+            let session = library.windowsInstallSession(for: config)
+            let task = try XCTUnwrap(session.start())
+            await task.value
+            session.appendLog("previous setup log")
+            XCTAssertEqual(try library.requestOwnedInstall(vmID: config.slug, .installStatus).observation?.phase, .failed)
+        }
+        func noOldStatus() {
+            XCTAssertThrowsError(try library.requestOwnedInstall(vmID: config.slug, .installStatus)) {
+                XCTAssertEqual($0 as? NativeInstallRefusal, .targetUnavailable)
+            }
+        }
+        try await fail()
+        try fixture.save(config, diskGiB: 96)
+        noOldStatus() // same vm.json; the installation request changed
+        try await fail()
+        let bundle = URL(fileURLWithPath: config.bundlePath), backup = fixture.root.appendingPathComponent("old")
+        try FileManager.default.moveItem(at: bundle, to: backup)
+        try FileManager.default.copyItem(at: backup, to: bundle)
+        noOldStatus() // same request, different VM folder
+    }
+
     func testAcceptedInstallStartsOneRetainedSessionAndCanBeCancelled() async throws {
         let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
         defer { fixture.clean() }
