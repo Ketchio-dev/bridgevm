@@ -13,6 +13,7 @@ from pathlib import Path
 from unicodedata import normalize
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -139,7 +140,8 @@ TOOLS = {
     "exec": (("exec",), "Run a short script: PowerShell in Windows (about 2,990 characters), /bin/sh as root in Linux. It is logged.",
              {"script": text(60000, minLength=1)}, {}),
     "put_file": (("put-file",), "Copy a file from the user's transfer folder on the Mac to the desktop in the VM. "
-                 "Never overwrites: file says where it is and its final name.", {"name": text(255, pattern=r"^[^./\\][^/\\]*$")}, {}),
+                 "Linux also tries the user’s home folder, then /var/tmp/bridgevm. Never overwrites. "
+                 "Check file.folder and file.name for the final location.", {"name": text(255, pattern=r"^[^./\\][^/\\]*$")}, {}),
     "get_file": (("get-file",), "Copy a file from the VM to the user's transfer folder on the Mac. Never overwrites.",
                  {"guestPath": text(1024, pattern=r"^([A-Za-z]:\\(.*\\)?|/(.*/)?)[^./\\][^/\\]*$", description="Full path")}, {}),
     "snapshot_create": (("snapshot",), "Save the disk of a shut-down VM. Can take minutes.", {}, {}),
@@ -446,12 +448,18 @@ async def copy_file(options, command, args):
     """The user chose the folder; the client only names a file directly inside it."""
     if command == "put-file":
         source = Path(options.files, args["name"])
-        if source.is_symlink() or not source.is_file():
+        try:
+            mode = source.lstat().st_mode
+        except OSError:
+            mode = 0
+        if stat.S_ISDIR(mode):
+            return failure("Choose a single file. Ask the user to put the folder in a ZIP first.")
+        if not stat.S_ISREG(mode):
             return failure("The transfer folder has no such file. Ask the user to put it there.")
         return result(await vmctl(options, command, args, "--", source))
     name = re.split(r"[/\\]", args["guestPath"])[-1]
     if os.path.lexists(Path(options.files, name)):
-        return failure("The transfer folder already has a file with this name. Ask the user to move it.")
+        return failure("The transfer folder already has a file or folder with this name. Ask the user to move or rename it.")
     data = await vmctl(options, command, args, "--", args["guestPath"], Path(options.files, name))
     if data["ok"]:
         data["output"] = "Saved in the transfer folder."

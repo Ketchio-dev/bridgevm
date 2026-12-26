@@ -22,7 +22,7 @@ struct HvfWindowsInstallView: View {
                     Text("Install Windows").font(.title.bold())
                     Text(config.displayName).font(.headline).foregroundStyle(.secondary)
                 }
-                HvfWindowsInstallStatusCard(session: session)
+                HvfWindowsInstallStatusCard(session: session, config: config)
                 if case .failed = session.stage, !session.logLines.isEmpty {
                     logCard(showsLog ? "Hide error log" : "Show error log")
                     requestCard

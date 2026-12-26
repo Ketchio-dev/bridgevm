@@ -683,6 +683,7 @@ class FileTests(Run):
         self.assertTrue(mark.stdout.startswith("0081;"))  # Still quarantined, like any other file from Windows.
         sent = len(self.ctl.read_text())
         self.assertIn("already exists", self.result(*get, status=1)["error"])
+        self.assertIn("file or folder", self.result(*get[:2], self.root, status=1)["error"])
         self.assertEqual(len(self.ctl.read_text()), sent)
         self.assertFalse([folder for folder in self.staged if folder.exists()])
 

@@ -23,6 +23,14 @@ struct LibraryWindowPresentation {
         var id: Self { self }
     }
 
+    /// Keep the original network and sharing choices, never the actual shared folder.
+    mutating func replaceWindowsSetup(_ config: VMConfig, installer: URL?) {
+        newVM(file: installer)
+        newVMDraft.network = config.networkEnabled ?? true
+        newVMDraft.shareClipboard = config.sharesClipboard
+        newVMDraft.shareFolder = config.sharedFolder != nil
+    }
+
     /// Opens a new form; `sheet = .create` alone opens the last one again.
     mutating func newVM(_ kind: NewVMDraft.Kind = .installWindows, file: URL? = nil) {
         newVMDraft = .new(kind, file: file)

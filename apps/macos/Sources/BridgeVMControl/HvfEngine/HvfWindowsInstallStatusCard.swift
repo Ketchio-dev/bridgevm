@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HvfWindowsInstallStatusCard: View {
     @ObservedObject var session: HvfWindowsInstallSession
+    let config: VMConfig
     @Environment(\.libraryWindowPresentation) private var presentation
 
     // v0.1.2 create-windows without --fetch-drivers saved the ISO but no setup drivers.
@@ -109,7 +110,7 @@ struct HvfWindowsInstallStatusCard: View {
     }
 
     private func newVM(installer: URL?) -> some View {
-        Button("New VM…") { presentation?.wrappedValue.newVM(file: installer) }
+        Button("New VM…") { presentation?.wrappedValue.replaceWindowsSetup(config, installer: installer) }
             .buttonStyle(.borderedProminent).controlSize(.large)
             .accessibilityIdentifier("bridgevm.windows.install.new-vm")
     }

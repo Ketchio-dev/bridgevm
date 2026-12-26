@@ -152,7 +152,8 @@ position. Choose **New VM…** to use a different installer or edition.
 4. After the first start, choose **Install Guest Tools** when BridgeVM offers
    it. Shut down Windows and start it again, then run **install.cmd** from the
    **BVTOOLS** drive in Windows and approve the administrator prompt. This installs the
-   signed VirtIO serial and network drivers and enables networking, clipboard sharing and shared folders.
+   signed VirtIO serial and network drivers. Networking, clipboard sharing and the shared
+   folder follow the settings you chose for the VM.
 
 Until then Windows has no network, unless it already has the Red Hat NetKVM
 driver. The first time, **Install Guest Tools** downloads the drivers to your Mac
@@ -327,8 +328,10 @@ Disk**. This removes the entry from Settings without moving any files.
 
 ### Shared folder and dropped files
 
-Every new Windows installation or Windows disk import shares the Mac folder
-`~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows. VMs
+By default, a new Windows installation or disk import shares
+`~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows.
+A folder left by an earlier VM can contain files. To start without sharing them,
+turn off **Share a folder** in **New VM** before choosing **Create**. VMs
 created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
 down Windows and change it in the VM's **Settings** under **Sharing**. A file you
@@ -348,7 +351,8 @@ two longer. One drag carries up to 16 GB and 4,096 files and folders.
 
 ### Clipboard, printing and sound
 
-In **Settings › Sharing**, **Share clipboard** and **Print to Mac** are on by
+**Share clipboard** is on by default for new VMs. You can turn it off in **New VM**
+before choosing **Create**, or later in **Settings › Sharing**. **Print to Mac** is on by
 default for Windows. Turning clipboard sharing back on can send your Mac’s current
 clipboard to Windows. Printing to **Mac (BridgeVM)** in Windows opens the Mac
 print dialog. Turn **Print to Mac** off to remove that printer.

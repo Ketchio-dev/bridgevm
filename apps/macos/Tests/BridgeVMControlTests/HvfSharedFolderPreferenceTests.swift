@@ -157,6 +157,28 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved)).config.shareHostDir)
     }
 
+    func testLinuxNamesTheMissingMacFolderWithoutPromisingSync() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config("fedora")
+        saved.bootMode = HvfLinuxGuest.bootMode
+        saved.sharedFolderHostPath = fixture.root.appendingPathComponent("Windows Projects").path
+        saved.sharedFolderGuestPath = HvfLinuxGuest.sharedFolderPath
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.resetObservedRuntimeState(clearEvents: true)
+        let missing = "Linux can’t read the shared folder “Windows Projects”."
+        XCTAssertEqual(session.sharedFolderNotice?.text, missing)
+        session.append(.unknown("BVAGENT SHARE root-state ready"))
+        XCTAssertNil(session.sharedFolderNotice)
+        session.append(.unknown("BVAGENT SHARE root-state blocked"))
+        XCTAssertEqual(session.sharedFolderNotice?.text, missing)
+        XCTAssertTrue(try XCTUnwrap(session.sharedFolderNotice).help.contains("Reconnect"))
+        session.append(.unknown("BVAGENT SHARE root-state ready"))
+        XCTAssertNil(session.sharedFolderNotice)
+    }
+
     /// A relaunched app shares the saved folder. One that has since gone (an unplugged drive) no longer
     /// blocks Start (6ebec8d0 refused it, `share-invalid`): the VM starts with that same folder, which
     /// the runtime shares once it appears, and the notice names it until the folder is back.

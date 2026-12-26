@@ -1188,7 +1188,8 @@ def parser():
     guest_command("resize", "Change the display size now").add_argument("value", metavar="WIDTHxHEIGHT")
     guest_command("exec", "Run a script: PowerShell in Windows, /bin/sh as root in Linux").add_argument(
         "--file", type=Path, help="The script (default: standard input)")
-    command = guest_command("put-file", "Copy a Mac file to the desktop in the VM, never replacing one")
+    command = guest_command("put-file", "Copy a Mac file to the VM’s desktop without overwriting. "
+                            "Linux also tries the user’s home folder, then /var/tmp/bridgevm. Check the reported location.")
     command.add_argument("file", type=Path, help="File on this Mac")
     command.add_argument("--name", help="Another name to use in the VM")
     command = guest_command("get-file", "Copy a file from the VM to this Mac")
@@ -1220,7 +1221,7 @@ def failed(options, error, **fields):
     if not options.json or isinstance(error, (ControlError, CropError)):
         message = str(error)
     elif isinstance(error, FileExistsError):
-        message = "A file with this name already exists. Choose a new path."
+        message = "A file or folder with this name already exists. Choose a new path."
     elif isinstance(error, OSError):
         message = "Could not access BridgeVM or a required file. Check the VM, paths and permissions."
     else:
@@ -1255,6 +1256,9 @@ def main(argv=None):
         return COMMANDS[options.command](guest, options)
     except OPERATION_ERRORS as error:
         if guest and guest.acted:
+            if guest.linux and options.command == "put-file":
+                return report(options, 1, error="Copy not confirmed. The file may still arrive. Before copying it again, "
+                              "check the Linux desktop, the user’s home folder and /var/tmp/bridgevm.")
             return report(options, 1, error=UNCERTAIN[options.command],
                           **({"requested": None} if options.command in REQUESTS else {}))
         return failed(options, error)

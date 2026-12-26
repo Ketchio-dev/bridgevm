@@ -37,6 +37,7 @@ extension VMLibrary {
                                         guestResolution: String? = nil,
                                         memMiB: Int = 6144, cpuCount: Int = 4,
                                         networkEnabled: Bool = true,
+                                        shareClipboard: Bool = true, shareFolder: Bool = true,
                                         libraryRoot: URL = root,
                                         repoRoot: URL = HvfEngineSession.defaultRepoRoot(),
                                         persist: Bool = true,
@@ -88,9 +89,10 @@ extension VMLibrary {
                            isoPath: nil, diskPath: "\(b)/disks/hvf-target.raw",
                            memMiB: memMiB, cpuCount: cpuCount, networkEnabled: networkEnabled, experimental3DAllowed: false)
         cfg.guestResolution = guestResolution
+        cfg.setSharesClipboard(shareClipboard)
         VMLibrary.windowsShareRegistrationLock.lock()
         defer { VMLibrary.windowsShareRegistrationLock.unlock() }
-        cfg.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs)
+        if shareFolder { cfg.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs) }
         guard let outcome = HVFCreationOutcome.publish(cfg, libraryRoot: libraryRoot,
             persist: persist, preserving: { preserveDestination = true }, using: publish) else { return nil }
         preserveDestination = true

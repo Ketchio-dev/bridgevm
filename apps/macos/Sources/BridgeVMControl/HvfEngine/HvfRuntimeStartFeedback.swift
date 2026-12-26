@@ -12,11 +12,11 @@ extension HvfEngineSession {
     }
 
     var runtimeSupervisionFailureText: String? {
-        if driveDisconnected, hasActiveRuntimeWork { return HvfDriveDisconnect.text }
+        if driveDisconnected, hasActiveRuntimeWork { return guestText(HvfDriveDisconnect.text) }
         // A failed lifecycle receipt alone says nothing about storage, and must not hide
         // a specific startup error or the runner-death sentence.
         if guiStartFailureText == nil, diskSyncNotice.finalSaveFailed {
-            return "BridgeVM couldn’t finish saving the Windows disk at shutdown. Check your Mac’s free space and drive connection."
+            return guestText("BridgeVM couldn’t finish saving the Windows disk at shutdown. Check your Mac’s free space and drive connection.")
         }
         if guiStartFailureText == nil, let runEndedText { return runEndedText }
         guard !runnerDiedWithoutCleanup, let controller = ownedController, controller.failure != nil,
@@ -34,8 +34,8 @@ extension HvfEngineSession {
               controller.teardownConfirmed else { return nil }
         switch controller.completion?.failure {
         case "mediaAdmissionFailed":
-            return "Windows couldn’t start because another process is still using this VM’s disk. Wait a minute, then start it again."
-        case "helperFailed": return "Windows stopped unexpectedly. You can start it again."
+            return guestText("Windows couldn’t start because another process is still using this VM’s disk. Wait a minute, then start it again.")
+        case "helperFailed": return guestText("Windows stopped unexpectedly. You can start it again.")
         case "startupFailed": return HvfRuntimeStartOutcome.didNotStart
         default: return nil
         }
@@ -44,7 +44,7 @@ extension HvfEngineSession {
     /// What the dashboard, the display window and the Advanced view say about a run that needs
     /// attention: a disk not saved at shutdown or lost contact, else a start that failed.
     var runtimeFailureText: String? {
-        runtimeSupervisionFailureText.map(guestText) ?? guiStartFailureText
+        runtimeSupervisionFailureText ?? guiStartFailureText
             ?? (connectionState == .stopped ? displayDriverRestartNote : nil)
     }
 
@@ -113,7 +113,7 @@ extension HvfEngineSession {
     var startRemedy: HvfStartRemedy? {
         if case let .failed(stage, _)? = guiStartOperation?.outcome { return HvfStartRemedy(stage) }
         // Refused with nothing suspended: the disk copy for Discard changes at shutdown (HvfRollback).
-        if startRefusal == HvfRuntimeStartOutcome.tpmFailed { return .advanced }
+        if startRefusal == guestText(HvfRuntimeStartOutcome.tpmFailed) { return .advanced }
         return startRefusal != nil && !isSuspended ? .settings : nil
     }
 }

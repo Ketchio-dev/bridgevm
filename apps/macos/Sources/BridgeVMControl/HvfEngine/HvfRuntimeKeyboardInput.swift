@@ -20,6 +20,11 @@ struct HvfRuntimeKeyboardInput: View {
                     .accessibilityIdentifier("bridgevm.runtime.keyboard.send")
                     .help("When BridgeVM uses paste to send text, it replaces the contents of the Windows clipboard.")
             }
+            if !session.isLinuxGuest && HvfTextInputPlan.needsPasteOnLegacyInput(draft) {
+                Text("If BridgeVM pastes this text, it replaces what’s on the Windows clipboard even when Share clipboard is off.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if draftPending {
                 Label("Waiting for Windows to confirm input…", systemImage: "clock")
                     .font(.callout).foregroundStyle(.secondary)

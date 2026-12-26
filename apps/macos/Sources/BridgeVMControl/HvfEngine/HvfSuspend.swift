@@ -29,7 +29,7 @@ enum HvfSuspend {
 
     /// `BVSUSPEND refused: <reason>`: nothing ran, and the saved state is still there.
     /// The runtime skips missing media (changed settings) and counts a replaced installer ISO as a changed disk.
-    static func refusedText(_ reason: String, files: [String] = [], installerISO: String? = nil) -> String {
+    static func refusedText(_ reason: String, files: [String] = [], installerISO: String? = nil, linux: Bool = false) -> String {
         var missing = reason.split(separator: "is missing: ", maxSplits: 1).dropFirst().first.map(String.init)
         if missing == nil, reason.contains("settings changed") {
             missing = ([installerISO].compactMap(\.self) + files).first { !FileManager.default.isReadableFile(atPath: $0) }
@@ -41,7 +41,9 @@ enum HvfSuspend {
             else if reason.contains("TPM did not open") { "because its TPM didn’t open. Restart your Mac and try again" }
             else if reason.contains("another version") { "because another version of BridgeVM saved it. Use that version" }
             else { "from its saved state. Try again" }
-        return "Windows couldn’t continue \(cause), or choose Discard Suspended State to start Windows as after a power loss."
+        // The cause can include a verbatim Mac path, not guest-specific wording.
+        let guest = linux ? "Linux" : "Windows"
+        return "\(guest) couldn’t continue \(cause), or choose Discard Suspended State to start \(guest) as after a power loss."
     }
 }
 
@@ -77,7 +79,8 @@ extension HvfEngineSession {
             pause = .running
             pauseNotice = discSaveFailure(line) ?? HvfSuspend.failedNotice(line)
         } else if line.hasPrefix("BVSUSPEND refused: ") {
-            startRefusal = HvfSuspend.refusedText(line, files: config.dataDisks, installerISO: isLinuxGuest ? config.installerISO : nil)
+            startRefusal = HvfSuspend.refusedText(line, files: config.dataDisks,
+                installerISO: isLinuxGuest ? config.installerISO : nil, linux: isLinuxGuest)
         } else if line.hasPrefix("BVSUSPEND saving") {
             pause = .suspending // also for a request this app didn't send
         } else if line.hasPrefix("BVSUSPEND resumed"), isLinuxGuest {

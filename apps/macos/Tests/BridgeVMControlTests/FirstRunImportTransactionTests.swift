@@ -173,6 +173,26 @@ final class FirstRunImportTransactionTests: XCTestCase {
         XCTAssertFalse(HvfImportSpace.tooLittle(disk: fixture.disk, into: fixture.root, available: free))
     }
 
+    func testNewVMCanStartWithoutClipboardOrFolderSharing() throws {
+        for kind in [NewVMDraft.Kind.importDisk, .linux] {
+            let f = try FirstRunImportTransactionFixture()
+            defer { f.remove() }
+            var draft = NewVMDraft.new(kind, file: f.disk)
+            draft.shareClipboard = false
+            draft.shareFolder = false
+            let inputs = try XCTUnwrap(draft.importInputs)
+            let result = FirstRunImportWorker.run(inputs, libraryRoot: f.library, snapshotHelper: HvfMediaImportTestSupport.helper)
+            guard case .committed = result else { return XCTFail("import failed: \(result)") }
+            let saved = try XCTUnwrap(VMLibrary.list(rootURL: f.library).first)
+            let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: f.library))
+            XCTAssertFalse(launch.clipboardSync)
+            XCTAssertNil(launch.shareHostDir)
+            XCTAssertNil(launch.shareGuestDir)
+            XCTAssertNil(saved.createSharedFolderOnStart)
+            XCTAssertTrue(launch.virtioNet)
+        }
+    }
+
     func testCommittedImportPersistsIndependentPairAndConfig() throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }

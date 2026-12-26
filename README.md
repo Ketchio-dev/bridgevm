@@ -85,12 +85,13 @@ In a **source build**, choose a card in the empty library or open **New VM**:
   BridgeVM export, select both `disk.raw` and its `vars.fd` to keep the boot settings.
   Choose **Create**, then **Start**. [Linux setup and limitations](docs/install.md#install-or-import-linux-experimental).
 
-**Advanced settings** lets you choose a location, memory, CPUs and, for an ISO,
+Before **Create**, you can turn off **Share clipboard** and, for Windows,
+**Share a folder**. **Advanced settings** lets you choose a location, memory, CPUs and, for an ISO,
 disk size. New disks default to 64 GiB. Memory defaults to 6 GiB, or 4 GiB on
 an 8 GiB Mac.
 
 Once Windows connects, [install the display driver](docs/install.md#display-drivers-after-setup)
-and choose **Restart Now** to make the desktop follow the VM window. New Windows
+and choose **Restart Now** to make the desktop follow the VM window. By default, new Windows
 VMs sync files both ways between `C:\bridgevm-share` and
 `~/BridgeVM Shared Folders/<VM name>`. [Windows can change or delete these Mac files](docs/install.md#shared-folder-and-dropped-files).
 

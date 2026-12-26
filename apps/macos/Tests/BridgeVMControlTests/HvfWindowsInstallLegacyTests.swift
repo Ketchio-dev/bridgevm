@@ -2,9 +2,30 @@ import XCTest
 @testable import BridgeVMControl
 
 @MainActor final class HvfWindowsInstallLegacyTests: XCTestCase {
-    private func statusCard(_ session: HvfWindowsInstallSession) -> String {
+    func testReplacementKeepsSharingChoicesWithOrWithoutTheISO() {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        var window = LibraryWindowPresentation()
+        for reuseISO in [true, false] {
+            var vm = fixture.config("original")
+            vm.setSharesClipboard(!reuseISO)
+            vm.networkEnabled = false
+            if reuseISO { vm.enableNewWindowsShare(otherRegistrations: [], home: fixture.root) }
+            let iso = reuseISO ? fixture.root.appendingPathComponent("setup.iso") : nil
+            window.replaceWindowsSetup(vm, installer: iso)
+            XCTAssertEqual(window.sheet, .create)
+            XCTAssertEqual(window.newVMDraft.isoPath, iso?.path ?? "")
+            XCTAssertEqual(window.newVMDraft.shareClipboard, !reuseISO)
+            XCTAssertEqual(window.newVMDraft.shareFolder, reuseISO)
+            XCTAssertFalse(window.newVMDraft.network)
+            window.newVM()
+            XCTAssertTrue(window.newVMDraft.shareClipboard && window.newVMDraft.shareFolder && window.newVMDraft.network)
+        }
+    }
+
+    private func statusCard(_ session: HvfWindowsInstallSession, _ config: VMConfig) -> String {
         var text = ""
-        dump(HvfWindowsInstallStatusCard(session: session).body, to: &text)
+        dump(HvfWindowsInstallStatusCard(session: session, config: config).body, to: &text)
         return text
     }
 
@@ -14,14 +35,14 @@ import XCTest
         try manager.createDirectory(at: files.earlierTransaction, withIntermediateDirectories: true)
         library.reload()
         XCTAssertTrue(library.shouldShowWindowsInstall(for: vm))
-        let card = statusCard(session)
+        let card = statusCard(session, vm)
         XCTAssertTrue(card.contains("starts setup over"))
         XCTAssertTrue(card.contains("bridgevm.install.start"))
 
         // A current interrupted save takes precedence even if the old directory remains.
         try manager.createDirectory(at: files.staging, withIntermediateDirectories: true)
         try Data().write(to: files.installed)
-        XCTAssertFalse(statusCard(session).contains("starts setup over"))
+        XCTAssertFalse(statusCard(session, vm).contains("starts setup over"))
         try manager.removeItem(at: files.installed)
 
         var committed = vm
@@ -79,7 +100,7 @@ import XCTest
                 XCTAssertEqual(environment["WINDOWS_GUEST_PAYLOAD_MANIFEST"], request["guestPayloadManifest"] as? String)
             }
             XCTAssertNil(session.plan.request.editionName)
-            let card = statusCard(session)
+            let card = statusCard(session, saved)
             XCTAssertFalse(card.contains("starts setup over"))
             XCTAssertEqual(card.contains("Start Installation"), drivers, slug)
             XCTAssertEqual(card.contains("New VM…"), !drivers, slug)

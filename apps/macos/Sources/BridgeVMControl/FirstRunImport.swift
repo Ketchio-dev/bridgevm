@@ -20,6 +20,8 @@ enum FirstRunImport {
         /// Where the VM's files go; nil is the library.
         var storageDir: URL?
         var networkEnabled = true
+        var shareClipboard = true
+        var shareFolder = true
     }
 
     enum ValidationError: LocalizedError, Equatable, CustomStringConvertible {
@@ -97,7 +99,7 @@ enum FirstRunImport {
     ) throws -> VMConfig {
         let prepared = try prepare(inputs, slug: slug, libraryRoot: libraryRoot,
             fileManager: fileManager, snapshotHelper: snapshotHelper)
-        VMLibrary.windowsShareRegistrationLock.withLock { prepared.assignNewShare(in: libraryRoot) }
+        VMLibrary.windowsShareRegistrationLock.withLock { prepared.assignNewShare(in: libraryRoot, enabled: inputs.shareFolder) }
         prepared.preserve()
         return prepared.config
     }
@@ -117,8 +119,8 @@ final class FirstRunImportPreparation {
         self.importedVTPMKey = importedVTPMKey
     }
 
-    func assignNewShare(in libraryRoot: URL) {
-        if config.isLinux { return }
+    func assignNewShare(in libraryRoot: URL, enabled: Bool) {
+        guard enabled, !config.isLinux else { return }
         config.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs)
     }
 
@@ -175,10 +177,8 @@ extension FirstRunImport {
             displayWidth: 1280,
             displayHeight: 720
         )
-        if inputs.linux {
-            config.bootMode = HvfLinuxGuest.bootMode
-            config.setSharesClipboard(true)
-        }
+        if inputs.linux { config.bootMode = HvfLinuxGuest.bootMode }
+        config.setSharesClipboard(inputs.shareClipboard)
         if installs { config.isoPath = URL(fileURLWithPath: inputs.diskPath).standardizedFileURL.path }
         config.diskPath = layout.diskURL.path
         config.memMiB = inputs.memMiB
@@ -218,7 +218,7 @@ enum FirstRunImportWorker {
                 converting: { progress(.converting($0, percent: $1)) })
             progress(.saving)
             return VMLibrary.windowsShareRegistrationLock.withLock {
-                prepared.assignNewShare(in: libraryRoot)
+                prepared.assignNewShare(in: libraryRoot, enabled: inputs.shareFolder)
                 return finishPublication(publish(prepared.config, libraryRoot), prepared: prepared)
             }
         } catch let error as FirstRunImport.ValidationError {

@@ -5,6 +5,27 @@ import XCTest
 
 @MainActor
 final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
+    func testPasteWarningWrapsAtCompactWidthEvenWithClipboardSharingOff() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            XCTAssertFalse(session.config.clipboardSync)
+            @MainActor func size(_ draft: String) -> CGSize {
+                let view = HvfRuntimeKeyboardInput(session: session, draft: .constant(draft))
+                return NSHostingView(rootView: view.frame(width: 324)).fittingSize
+            }
+            autoreleasepool {
+                let plain = size("First line")
+                XCTAssertGreaterThan(plain.height, 0)
+                for text in ["First\nSecond", "한 줄"] {
+                    let warned = size(text)
+                    XCTAssertEqual(warned.width, 324)
+                    XCTAssertGreaterThan(warned.height, plain.height + 20, "Visible guidance below the field")
+                }
+            }
+        }
+    }
+
     func testCompactDraftFieldShowsItsWholePrompt() async throws {
         let fixture = try HvfOwnedRuntimeFixture(readyForLaunch: false)
         defer { fixture.clean() }

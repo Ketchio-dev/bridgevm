@@ -61,9 +61,29 @@ struct CreateVMSheet: View {
             } else {
                 NewVMImportFields(draft: $draft)
             }
+            sharing
             DisclosureGroup("Advanced settings", isExpanded: $showAdvanced) { advanced.padding(.top, 8) }
                 .font(.callout)
         }
+    }
+
+    private var sharing: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Share clipboard", isOn: $draft.shareClipboard)
+                .accessibilityIdentifier("bridgevm.create.share-clipboard")
+            if draft.kind == .linux {
+                Text("Copy text both ways with spice-vdagent in Linux.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Toggle("Share a folder", isOn: $draft.shareFolder)
+                    .accessibilityIdentifier("bridgevm.create.share-folder")
+                if draft.shareFolder {
+                    Text("Windows can change or delete files in the VM’s folder under ~/BridgeVM Shared Folders, including files already there.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .font(.callout)
     }
 
     private func tile(_ kind: NewVMDraft.Kind) -> some View {
@@ -199,6 +219,7 @@ extension CreateVMSheet {
                     e2eUnattendedPath: e2eUnattendedPath,
                     storageDir: draft.storageDir, width: 1440, height: 900,
                     memMiB: draft.memMiB, cpuCount: draft.cpuCount, networkEnabled: draft.network,
+                    shareClipboard: draft.shareClipboard, shareFolder: draft.shareFolder,
                     libraryRoot: libraryRoot)
             } catch is CancellationError {
                 outcome = .refused("")

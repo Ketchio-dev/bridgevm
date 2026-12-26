@@ -15,7 +15,7 @@ final class RetainedInstallCancellationTests: XCTestCase {
             XCTAssertEqual(fixture.buttons.entries.count, 1)
             let retained = try XCTUnwrap(fixture.buttons.entries.values.first)
             let ordinaryButtons = InstallCancellationButtonProbe()
-            let ordinary = NSHostingView(rootView: HvfWindowsInstallStatusCard(session: session)
+            let ordinary = NSHostingView(rootView: HvfWindowsInstallStatusCard(session: session, config: fixture.config)
                 .buttonStyle(InstallCancellationProbeStyle(probe: ordinaryButtons)))
             ordinary.frame = NSRect(x: 0, y: 0, width: 700, height: 100)
             await fixture.settle(ordinary)
