@@ -85,7 +85,7 @@ extension HvfEngineSession {
     /// The supervision failure of a run that is still going, with no stop under way yet.
     var displayRunFailureText: String? {
         guard hasActiveRuntimeWork, stopWait == nil else { return nil }
-        return runtimeSupervisionFailureText.map(guestText)
+        return runtimeSupervisionFailureText
     }
 }
 
