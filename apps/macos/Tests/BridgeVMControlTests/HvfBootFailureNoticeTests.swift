@@ -36,6 +36,22 @@ final class HvfBootFailureNoticeTests: XCTestCase {
         XCTAssertNil(session.bootFailureNotice.text)
     }
 
+    func testLinuxRestartLeavesThePreviousBootFailureBehind() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            session.config.linuxGuest = true
+            let failure = BvAgentEvent.unknown("BVBOOT no-bootable-disk")
+            session.handle(failure)
+            XCTAssertNotNil(session.bootFailureNotice.text)
+            session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+            XCTAssertNil(session.bootFailureNotice.text)
+
+            session.handle(failure)
+            XCTAssertNotNil(session.bootFailureNotice.text, "The new boot can report its own problem")
+        }
+    }
+
     func testTheFirmwareFindingNothingToStartIsExplained() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
