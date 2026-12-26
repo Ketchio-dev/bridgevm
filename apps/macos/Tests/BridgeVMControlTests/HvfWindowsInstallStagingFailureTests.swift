@@ -23,6 +23,17 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
                      "BridgeVM's own tool is not the user's drivers")
     }
 
+    func testBadSavedDiskSizeStopsBeforePreparingOrDiscardingMedia() async throws {
+        let f = try Fixture(diskGiB: -1)
+        defer { f.remove() }
+        let previous = try f.writeInstallerOutputs(log: Data())
+        let result = try await runFreshAttempt(f.plan, FailingInstaller(), prepare: { _ in XCTFail("No fresh attempt") })
+        XCTAssertEqual(result.stage, .failed(HvfWindowsInstallPlan.invalidDiskSize))
+        XCTAssertEqual(result.replacement, .installer)
+        XCTAssertTrue(HvfWindowsInstallSession.retryIsUseless(HvfWindowsInstallPlan.invalidDiskSize))
+        XCTAssertEqual(Fixture.status(previous.target)?.st_size, 4096)
+    }
+
     func testFailedInstallerRunDiscardsStagedMediaAndKeepsItsLog() async throws {
         let f = try Fixture(diskGiB: 1)
         defer { f.remove() }

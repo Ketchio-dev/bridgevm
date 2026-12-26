@@ -119,6 +119,14 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
 
     // MARK: validation
 
+    static let invalidDiskSize = "This VM’s saved disk size is invalid. Create a new VM with the original Windows ISO."
+
+    var targetDiskBytes: UInt64? {
+        let gib = request.diskGiB
+        guard gib > 0, gib <= Int64.max >> 30 else { return nil }
+        return UInt64(gib) << 30
+    }
+
     var missingISOMessage: String {
         let relativePath = WindowsHVFProductPolicy.installerISO
         return "\(Self.isoUnreadable) Create a new VM with the Windows 11 Arm ISO, or "
