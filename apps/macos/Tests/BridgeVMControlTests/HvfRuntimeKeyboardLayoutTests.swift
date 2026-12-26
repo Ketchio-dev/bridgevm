@@ -10,6 +10,91 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
         return view.subviews.lazy.compactMap { self.editableField(in: $0) }.first
     }
 
+    func testReturnAndSendUseTheTextShownAfterUndo() throws {
+        for useReturn in [true, false] {
+            let fixture = try HvfRuntimeKeyboardDraftFixture()
+            defer { fixture.remove() }
+            try fixture.withSession { session in
+                try fixture.negotiateOrderedInput(session)
+                let draft = session.keyboardDraft
+                draft.text = "bravo"
+                let buttons = InstallCancellationButtonProbe()
+                try autoreleasepool {
+                    let host = NSHostingView(rootView: HvfRuntimeKeyboardInput(session: session)
+                        .buttonStyle(InstallCancellationProbeStyle(probe: buttons)))
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 324, height: 140),
+                                          styleMask: [], backing: .buffered, defer: true)
+                    window.contentView = host
+                    defer { window.contentView = nil; buttons.entries.removeAll() }
+                    host.layoutSubtreeIfNeeded()
+                    let field = try XCTUnwrap(editableField(in: host))
+                    XCTAssertTrue(window.makeFirstResponder(field))
+                    let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+                    let undo = try XCTUnwrap(editor.undoManager)
+                    editor.setSelectedRange(NSRange(location: 5, length: 0))
+                    editor.insertText(" two", replacementRange: NSRange(location: NSNotFound, length: 0))
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    XCTAssertEqual(draft.text, "bravo two")
+                    XCTAssertTrue(undo.canUndo)
+                    undo.undo()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    XCTAssertEqual(editor.string, "bravo")
+                    XCTAssertEqual(draft.text, editor.string)
+                    if !useReturn {
+                        undo.redo()
+                        XCTAssertEqual(draft.text, "bravo two")
+                        undo.undo()
+                        XCTAssertEqual(draft.text, "bravo")
+                    }
+                    if useReturn { editor.insertNewline(nil) }
+                    else { try XCTUnwrap(buttons.entries.values.first).activateIfEnabled() }
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                    let sent = try fixture.commands().filter { $0.hasPrefix("TEXTINPUT ") }
+                    XCTAssertEqual(sent.count, 1)
+                    XCTAssertEqual(try XCTUnwrap(sent.first).split(separator: " ").last.map(String.init),
+                                   Data("bravo".utf8).base64EncodedString())
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+        }
+    }
+
+    func testSendDoesNotSubmitAPrefixWhileTextIsMarked() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            let draft = session.keyboardDraft
+            draft.text = "hello "
+            let buttons = InstallCancellationButtonProbe()
+            try autoreleasepool {
+                let host = NSHostingView(rootView: HvfRuntimeKeyboardInput(session: session)
+                    .buttonStyle(InstallCancellationProbeStyle(probe: buttons)))
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 324, height: 140),
+                                      styleMask: [], backing: .buffered, defer: true)
+                window.contentView = host
+                defer { window.contentView = nil; buttons.entries.removeAll() }
+                host.layoutSubtreeIfNeeded()
+                let field = try XCTUnwrap(editableField(in: host))
+                XCTAssertTrue(window.makeFirstResponder(field))
+                let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+                let current = NSRange(location: NSNotFound, length: 0)
+                editor.setSelectedRange(NSRange(location: 6, length: 0))
+                editor.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: current)
+                XCTAssertTrue(editor.hasMarkedText())
+                try XCTUnwrap(buttons.entries.values.first).activateIfEnabled()
+                XCTAssertNil(draft.unconfirmed)
+                XCTAssertEqual(try fixture.commands().count, 1, "Only INPUTCAPS, not the committed prefix")
+                editor.insertText("한", replacementRange: current)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                XCTAssertEqual(draft.text, "hello 한")
+                XCTAssertEqual(try fixture.commands().count, 1, "Committing is not a Send")
+                _ = window.makeFirstResponder(nil)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
     func testLeavingTheFieldDoesNotResendAnUnconfirmedDraft() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
@@ -136,7 +221,8 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
     func testCompactDraftFieldShowsItsWholePrompt() async throws {
         let fixture = try HvfOwnedRuntimeFixture(readyForLaunch: false)
         defer { fixture.clean() }
-        let host = NSHostingView(rootView: HvfRuntimeKeyboardInput(session: fixture.session()))
+        let fixtureSession = fixture.session()
+        let host = NSHostingView(rootView: HvfRuntimeKeyboardInput(session: fixtureSession))
         host.sizingOptions = []
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 324, height: 80),
                               styleMask: [.borderless], backing: .buffered, defer: true)
@@ -151,5 +237,17 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
         let font = try XCTUnwrap(field.font)
         let promptWidth = (prompt as NSString).size(withAttributes: [.font: font]).width
         XCTAssertGreaterThanOrEqual(field.bounds.width, promptWidth)
+        let element = try XCTUnwrap(field.cell)
+        XCTAssertEqual(element.accessibilityIdentifier(), "bridgevm.runtime.keyboard.input")
+        XCTAssertTrue(window.makeFirstResponder(field))
+        element.setAccessibilityValue("First draft")
+        await Task.yield()
+        XCTAssertEqual(fixtureSession.keyboardDraft.text, "First draft")
+        XCTAssertEqual(field.stringValue, "First draft")
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        fixtureSession.keyboardDraft.text = String(repeating: "W", count: 600)
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(field.convert(field.bounds, to: host).maxX, host.bounds.width - 40)
     }
 }

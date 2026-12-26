@@ -15,8 +15,8 @@ struct LibrarySearchTextField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(query: $query, focusRequests: focusRequests) }
 
-    func makeNSView(context: Context) -> LibrarySearchNSTextField {
-        let field = LibrarySearchNSTextField()
+    func makeNSView(context: Context) -> AccessibleTextField {
+        let field = AccessibleTextField()
         field.placeholderString = "Search"
         field.isBordered = false
         field.isBezeled = false
@@ -30,13 +30,13 @@ struct LibrarySearchTextField: NSViewRepresentable {
         field.toolTip = "Search virtual machines (⌘F)"
         field.stringValue = query
         field.delegate = context.coordinator
-        (field.cell as? LibrarySearchFieldCell)?.report = { [weak coordinator = context.coordinator] in
+        (field.cell as? AccessibleTextFieldCell)?.report = { [weak coordinator = context.coordinator] in
             coordinator?.changed($0)
         }
         return field
     }
 
-    func updateNSView(_ field: LibrarySearchNSTextField, context: Context) {
+    func updateNSView(_ field: AccessibleTextField, context: Context) {
         context.coordinator.query = $query
         if field.stringValue != query { field.stringValue = query }
         guard context.coordinator.focusRequests != focusRequests else { return }
@@ -56,21 +56,21 @@ struct LibrarySearchTextField: NSViewRepresentable {
 }
 
 /// An AppKit text field is accessible through its cell; a set on the control goes there too.
-final class LibrarySearchNSTextField: NSTextField {
+final class AccessibleTextField: NSTextField {
     override class var cellClass: AnyClass? {
-        get { LibrarySearchFieldCell.self }
+        get { AccessibleTextFieldCell.self }
         set {}
     }
 
     override func setAccessibilityValue(_ value: Any?) {
-        guard let cell = cell as? LibrarySearchFieldCell else { return super.setAccessibilityValue(value) }
+        guard let cell = cell as? AccessibleTextFieldCell else { return super.setAccessibilityValue(value) }
         cell.setAccessibilityValue(value)
     }
 }
 
 /// AppKit applies an accessibility value set without a text-change notification; this cell
 /// applies it as the field's text and reports it, through either entry point a client uses.
-final class LibrarySearchFieldCell: NSTextFieldCell {
+final class AccessibleTextFieldCell: NSTextFieldCell {
     var report: ((String) -> Void)?
 
     override func setAccessibilityValue(_ value: Any?) {
