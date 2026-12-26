@@ -10,7 +10,11 @@ final class HvfGuestToolsTests: XCTestCase {
         }
     }
 
-    private func checkConnection(restart: Bool) async throws {
+    func testRepairDoesNotForgetAReconnectionFollowedByRestart() async throws {
+        try await checkConnection(restart: true, previouslyConnected: true)
+    }
+
+    private func checkConnection(restart: Bool, previouslyConnected: Bool = false) async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
         let vm = fixture.config("imported")
@@ -22,7 +26,8 @@ final class HvfGuestToolsTests: XCTestCase {
         try Data([1]).write(to: XCTUnwrap(HvfGuestTools.image(session.config)))
         session.connectionState = .booting
         session.guestToolsDriveAttached = true
-        session.guestToolsMessage = HvfGuestTools.attached
+        if previouslyConnected { try Data().write(to: session.agentSeenMarker) }
+        session.guestToolsMessage = previouslyConnected ? nil : HvfGuestTools.attached
         session.prepareGuestTools()
         session.serviceStarted = true
         session.noteAgentServiceStarted()

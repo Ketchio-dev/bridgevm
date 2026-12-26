@@ -57,38 +57,35 @@ extension HvfEngineSession {
     }
 
     func prepareGuestTools() {
-        guard !guestToolsPreparing, let image = HvfGuestTools.image(config) else { return }
+        guard !serviceStarted, !guestToolsPreparing, let image = HvfGuestTools.image(config) else { return }
         guestToolsPreparing = true
         let marker = agentSeenMarker, root = repoRoot
-        let agentRanHere = FileManager.default.fileExists(atPath: marker.path)
+        let serviceStarts = guestToolsServiceStarts
         let driveInWindows = guestToolsDriveAttached && connectionState != .stopped
         Task {
             defer {
                 guestToolsPreparing = false
                 guestToolsDownloadPercent = nil
             }
-            @MainActor func connectedDuringPreparation() -> Bool {
-                serviceStarted || (!agentRanHere && FileManager.default.fileExists(atPath: marker.path))
-            }
             do {
                 if !driveInWindows {
                     try await Task.detached {
                         try HvfGuestTools.build(repoRoot: root, image: image,
-                                                agentRanHere: agentRanHere) { percent in
+                                                agentRanHere: FileManager.default.fileExists(atPath: marker.path)) { percent in
                             Task { @MainActor in if self.guestToolsPreparing { self.guestToolsDownloadPercent = percent } }
                         }
                     }.value
                 }
-                // Windows may have connected while the drive was being prepared. Its marker wins.
-                guard !connectedDuringPreparation() else { return }
+                // Even if Windows has already restarted, a service start supersedes this repair.
+                guard guestToolsServiceStarts == serviceStarts else { return }
                 // The drive is attached only while no agent was seen here (attachment): a reinstall brings it back,
                 // and the next SERVICE start writes the marker again.
-                if agentRanHere { try? FileManager.default.removeItem(at: marker) }
+                try? FileManager.default.removeItem(at: marker)
                 // Stopped: the next start attaches the drive. Running with it already attached: no restart needed.
                 let attaches = connectionState == .stopped || driveInWindows
                 guestToolsMessage = attaches ? HvfGuestTools.attached : HvfGuestTools.nextStart
             } catch {
-                guard !connectedDuringPreparation() else { return }
+                guard guestToolsServiceStarts == serviceStarts else { return }
                 guestToolsMessage = (error as? HvfWindowsDriverPayloadFetch.Failure)?.message ?? HvfGuestTools.failed
             }
         }
