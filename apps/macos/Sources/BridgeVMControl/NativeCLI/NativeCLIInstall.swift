@@ -46,6 +46,10 @@ struct NativeCLIInstallResult: Encodable {
         }
         if let observation {
             lines.append("Status: \(observation.phase.cliStatus)")
+            if let index = observation.editionIndex {
+                let label = HvfWindowsInstallRequest.editionLabel(index: index, name: observation.editionName)
+                lines.append("Edition: " + NativeCLITextValue.escaped(label))
+            }
             if let failure = observation.failure { lines.append(failure) }
             if !observation.logTail.isEmpty { lines.append("Recent log:\n" + observation.logTail.joined(separator: "\n")) }
             lines.append(observation.cliNextAction(vmID: vmID))

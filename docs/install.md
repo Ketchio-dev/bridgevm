@@ -124,6 +124,11 @@ or open **Use drivers you already have**. Choose a folder with signed ARM64
 storage, serial and network drivers and a separate [manifest](../scripts/win-assets/windows-guest-payload-v1.example.tsv)
 listing every file and its SHA-256.
 
+**Which edition did I choose?** Check **Installation settings** in the VM’s
+window or run `bridgevm app install-status VM_ID` during setup. The image number
+identifies the choice even when two editions have the same name. If the name
+wasn’t saved, only the number appears.
+
 **Interrupted setup?** Quitting during installation cancels it unless BridgeVM
 is already saving the VM. Reopen that VM in the library and choose **Start
 Installation** or **Try Again**. After a full-drive error, free about 20 GB on

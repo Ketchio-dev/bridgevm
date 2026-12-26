@@ -55,6 +55,34 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         noOldStatus() // same request, different VM folder
     }
 
+    func testStatusShowsTheAcceptedImageEvenIfTheRequestChangesWhileRunning() async throws {
+        let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
+        defer { fixture.clean() }
+        try fixture.save(config)
+        var request = try HvfWindowsInstallRequest.read(bundlePath: config.bundlePath)
+        request.edition = 3
+        request.editionName = "윈도우\nPro"
+        XCTAssertTrue(request.save(bundlePath: config.bundlePath))
+        let library = fixture.library()
+        let session = library.windowsInstallSession(for: config)
+        let start = try XCTUnwrap(session.start())
+        await start.value
+        try fixture.save(config)
+        let response = try library.requestOwnedInstall(vmID: config.slug, .installStatus)
+        let result = NativeCLIInstallResult(command: "installStatus", vmID: config.slug, libraryPath: fixture.root.path,
+            appInstanceID: nil, disposition: response.disposition, observation: response.observation,
+            unavailableReason: nil, complete: true)
+        XCTAssertTrue(result.text.contains("Edition: Image 3: 윈도우\\nPro"), result.text)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any])
+        let observation = try XCTUnwrap(json["observation"] as? [String: Any])
+        XCTAssertEqual(observation["editionIndex"] as? Int, 3)
+        XCTAssertEqual(observation["editionName"] as? String, "윈도우\nPro")
+        XCTAssertNil(observation["isoPath"])
+        await fixture.finishCancelled(session)
+        XCTAssertThrowsError(try library.requestOwnedInstall(vmID: config.slug, .installStatus),
+                             "the previous attempt ended and the request has changed")
+    }
+
     func testAcceptedInstallStartsOneRetainedSessionAndCanBeCancelled() async throws {
         let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
         defer { fixture.clean() }

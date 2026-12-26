@@ -14,6 +14,15 @@ struct HvfWindowsInstallRequest: Codable, Equatable, Sendable {
     /// Absent in older requests and when installing the default image without a known name.
     var editionName: String?
 
+    /// The requested image, not proof that Windows Setup has applied it.
+    var editionLabel: String {
+        Self.editionLabel(index: edition ?? 1, name: editionName)
+    }
+
+    static func editionLabel(index: Int, name: String?) -> String {
+        "Image \(index)" + (name.map { ": " + $0 } ?? "")
+    }
+
     static let fileName = "metadata/hvf-install.json"
     static let doneFileName = "metadata/hvf-install-done.json"
 

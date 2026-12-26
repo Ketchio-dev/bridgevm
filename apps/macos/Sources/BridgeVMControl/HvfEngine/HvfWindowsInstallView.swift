@@ -43,6 +43,11 @@ struct HvfWindowsInstallView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Installation settings").font(.headline)
             row("ISO") { HvfWindowsInstallISOButton(path: session.plan.request.isoPath) }
+            row("Edition") {
+                Text(verbatim: session.plan.request.editionLabel)
+                    .help(session.plan.request.editionLabel)
+                    .accessibilityIdentifier("bridgevm.windows.install.edition")
+            }
             row("Disk") { Text("\(session.plan.request.diskGiB) GiB") }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
