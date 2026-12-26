@@ -46,4 +46,9 @@ if [[ "$actual" != "$INSTALLER_SHA256" ]]; then
   fail "$mismatch Refusing to run an unverified installer (expected $INSTALLER_SHA256, got $actual)."
 fi
 
-exec bash "$work/install-bridgevm.sh" "$@"
+# exec preserves the installer PID and exit status but skips our EXIT trap.
+# Keep the verified script open while removing its temporary directory.
+exec 7<"$work/install-bridgevm.sh"
+rm -rf "$work"
+trap - EXIT
+exec bash /dev/fd/7 "$@"

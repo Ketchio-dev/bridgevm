@@ -317,7 +317,16 @@ esac
 [[ -f "$FAKE_GITHUB_DIR/$name" ]] || exit 22
 if [[ -n "$out" ]]; then cp "$FAKE_GITHUB_DIR/$name" "$out"; else cat "$FAKE_GITHUB_DIR/$name"; fi
 EOF
-chmod +x "$FAKE_NET/curl"
+# Keep the bootstrap workspace observable even on macOS where mktemp -d
+# can ignore TMPDIR. Leave explicit destination staging paths alone.
+cat > "$FAKE_NET/mktemp" <<'EOF'
+#!/bin/bash
+if [[ $# == 1 && $1 == -d ]]; then
+  exec /usr/bin/mktemp -d "${0%/*}/work.XXXXXX"
+fi
+exec /usr/bin/mktemp "$@"
+EOF
+chmod +x "$FAKE_NET/curl" "$FAKE_NET/mktemp"
 NET="$WORK/github"; cp -R "$GOOD_ASSETS" "$NET"
 cp scripts/install-bridgevm.sh "$NET/"
 cat > "$NET/releases.json" <<EOF
@@ -372,6 +381,9 @@ STALE="$WORK/stale-github"; mkdir "$STALE"; cp "$BOOT/scripts/install-bridgevm.s
 check "curl | bash refuses a stale download" fail \
   online "$STALE" bash -c 'cd "$0" && bash -s -- --dry-run < "$1"' "$WORK" "$ROOT/install.sh"
 said "The downloaded installer didn't match"
+if compgen -G "$FAKE_NET/work.*" >/dev/null; then
+  fail=$((fail+1)); echo "FAIL: bootstrap left its temporary workspace behind" >&2
+fi
 
 # --- a running BridgeVM -------------------------------------------------------
 # Copied system binaries are killed by launch constraints, so rename sleep.
