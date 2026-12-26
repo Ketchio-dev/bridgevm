@@ -86,7 +86,10 @@ fn run_vm(
     let rollback = args.typed.helper_rollback_dir.as_deref();
     let suspend_state = args.typed.helper_suspend_state.as_deref();
     // What a killed session left; a suspended one continues on its copies.
-    discard_rollback(rollback, suspend_state);
+    if let Err(error) = discard_rollback(rollback, suspend_state) {
+        report(format_args!("rollback cleanup failed: {error}"));
+        return Some("rollbackCleanupFailed");
+    }
     let evidence = args.typed.helper_evidence_dir.clone().unwrap_or_default();
     // The helper's live input file, which the app creates.
     let owner = owner::Owner::new(evidence.join("input.ctl"));
@@ -111,7 +114,7 @@ fn run_vm(
         )?;
         Ok(())
     })();
-    discard_rollback(rollback, suspend_state);
+    let _ = discard_rollback(rollback, suspend_state);
     let error = result.err()?;
     report(format_args!("runtime failed: {error:#}"));
     (!owner.cancels()).then_some(failure)
@@ -121,22 +124,31 @@ fn run_vm(
 /// unless Windows is suspended on them, and the shared folder's state that
 /// describes that disk. Only these go, then the directory if nothing else is
 /// in it.
-fn discard_rollback(directory: Option<&Path>, suspend_state: Option<&Path>) {
+fn discard_rollback(directory: Option<&Path>, suspend_state: Option<&Path>) -> std::io::Result<()> {
     let Some(directory) = directory else {
-        return;
+        return Ok(());
     };
-    if suspend_state.is_some_and(Path::exists) {
-        return;
+    if let Some(state) = suspend_state {
+        if state.try_exists()? {
+            return Ok(());
+        }
     }
+    // The helper reuses any surviving copies. Try every file even on best-effort exit cleanup.
+    let mut result = Ok(());
     for name in [
         "disk.raw",
         "vars.fd",
         "vars.fd.share-sync",
         "vars.fd.share-sync-puts",
     ] {
-        let _ = std::fs::remove_file(directory.join(name));
+        if let Err(error) = std::fs::remove_file(directory.join(name)) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                result = Err(error);
+            }
+        }
     }
     let _ = std::fs::remove_dir(directory);
+    result
 }
 
 /// The repo firmware in a checkout; the app bundle passes --helper-firmware.
@@ -148,6 +160,26 @@ fn default_firmware_code() -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cold_start_requires_removable_copies_and_a_known_suspend_state() {
+        let root = std::env::temp_dir().join(format!("bridgevm-cold-{}", std::process::id()));
+        let directory = root.join("rollback");
+        std::fs::create_dir_all(&directory).unwrap();
+        let disk = directory.join("disk.raw");
+        std::fs::write(&disk, b"old session").unwrap();
+        // A regular file in place of the state parent causes a lookup error, not absence.
+        let state = disk.join("suspend.state");
+        assert!(discard_rollback(Some(&directory), Some(&state)).is_err());
+        assert_eq!(std::fs::read(&disk).unwrap(), b"old session");
+        // An unremovable entry must not be silently passed on or recursively deleted.
+        let vars = directory.join("vars.fd");
+        std::fs::create_dir(&vars).unwrap();
+        assert!(discard_rollback(Some(&directory), Some(&root.join("suspend.state"))).is_err());
+        std::fs::remove_dir(vars).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn a_rollback_sessions_copies_go_unless_windows_is_suspended_on_them() {
@@ -163,11 +195,11 @@ mod tests {
             std::fs::write(directory.join(name), b"copy").unwrap();
         }
         std::fs::write(&state, b"state").unwrap();
-        discard_rollback(None, Some(&state));
-        discard_rollback(Some(&directory), Some(&state));
+        discard_rollback(None, Some(&state)).unwrap();
+        discard_rollback(Some(&directory), Some(&state)).unwrap();
         assert!(directory.join("disk.raw").exists());
         std::fs::remove_file(&state).unwrap();
-        discard_rollback(Some(&directory), Some(&state));
+        discard_rollback(Some(&directory), Some(&state)).unwrap();
         assert!(!directory.exists());
         std::fs::remove_dir_all(&root).unwrap();
     }

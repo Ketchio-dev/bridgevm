@@ -5,6 +5,7 @@ import Foundation
 /// read, so a crash or power loss can't leave it half changed. The copies last through a Windows restart and a
 /// suspend.
 enum HvfRollback {
+    static let cleanupFailure = "BridgeVM couldn’t prepare a fresh temporary disk. Check that the VM’s drive is connected and its folder is writable, then start it again."
     static let shutdownWarning = "Shut Down discards changes to the system disk, including saved files. Copy files you need outside the VM first."
 
     static func directory(bundlePath: String) -> URL {
