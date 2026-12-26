@@ -2,6 +2,37 @@ import XCTest
 @testable import BridgeVMControl
 
 @MainActor final class HvfWindowsInstallLegacyTests: XCTestCase {
+    private func statusCard(_ session: HvfWindowsInstallSession) -> String {
+        var text = ""
+        dump(HvfWindowsInstallStatusCard(session: session).body, to: &text)
+        return text
+    }
+
+    private func checkEarlierTransaction(_ library: LibraryModel, _ session: HvfWindowsInstallSession,
+                                         _ vm: VMConfig) throws {
+        let files = session.plan.files, manager = FileManager.default
+        try manager.createDirectory(at: files.earlierTransaction, withIntermediateDirectories: true)
+        library.reload()
+        XCTAssertTrue(library.shouldShowWindowsInstall(for: vm))
+        let card = statusCard(session)
+        XCTAssertTrue(card.contains("starts setup over"))
+        XCTAssertTrue(card.contains("bridgevm.install.start"))
+
+        // A current interrupted save takes precedence even if the old directory remains.
+        try manager.createDirectory(at: files.staging, withIntermediateDirectories: true)
+        try Data().write(to: files.installed)
+        XCTAssertFalse(statusCard(session).contains("starts setup over"))
+        try manager.removeItem(at: files.installed)
+
+        var committed = vm
+        committed.installPending = false
+        XCTAssertTrue(VMLibrary.save(committed, rootURL: library.rootURL))
+        library.reload()
+        let saved = try XCTUnwrap(library.vms.first { $0.slug == vm.slug })
+        XCTAssertFalse(library.shouldShowWindowsInstall(for: saved))
+        XCTAssertTrue(library.hasHvfRuntimeDetail(saved))
+    }
+
     /// v0.1.2 create-windows stored no edition, and only --fetch-drivers staged the payload.
     func testReopenPendingWindowsSetupFromVersion012() throws {
         let fixture = HvfWindowsInstallStoreFixture()
@@ -48,12 +79,13 @@ import XCTest
                 XCTAssertEqual(environment["WINDOWS_GUEST_PAYLOAD_MANIFEST"], request["guestPayloadManifest"] as? String)
             }
             XCTAssertNil(session.plan.request.editionName)
-            var card = ""
-            dump(HvfWindowsInstallStatusCard(session: session).body, to: &card)
+            let card = statusCard(session)
+            XCTAssertFalse(card.contains("starts setup over"))
             XCTAssertEqual(card.contains("Start Installation"), drivers, slug)
             XCTAssertEqual(card.contains("New VM…"), !drivers, slug)
             XCTAssertEqual(card.contains("Windows setup drivers required"), !drivers, slug)
             XCTAssertEqual(try Data(contentsOf: files.pendingRequest), data)
+            if drivers { try checkEarlierTransaction(library, session, saved) }
         }
     }
 }
