@@ -9,6 +9,17 @@ enum HvfSuspend {
     static let command = "SUSPEND"
     static let resumeFirst = "The VM is suspended. Start it and shut it down, or choose Discard Suspended State in the VM’s menu, then try again."
 
+    static func resumeFirst(discardChanges: Bool) -> String {
+        discardChanges ? "The VM is suspended. Start it and copy important files outside the VM before shutdown discards changes to the system disk." : resumeFirst
+    }
+
+    static func discardWarning(for config: VMConfig) -> String {
+        if config.rollbackEnabled == true {
+            return "You’ll lose open work and changes to the temporary system disk, including saved files. Resume instead to copy files you need outside the VM."
+        }
+        return HvfLinuxGuest.text("Work that wasn’t saved in Windows is lost. The next start is like one after a power loss.", linux: config.isLinux)
+    }
+
     static func stateURL(bundlePath: String) -> URL {
         URL(fileURLWithPath: bundlePath).appendingPathComponent("metadata/suspend.state")
     }
@@ -141,7 +152,7 @@ extension LibraryModel {
     func confirmDiscardSuspendedState(_ config: VMConfig) {
         let alert = NSAlert()
         alert.messageText = "Discard the suspended state of “\(config.name)”?"
-        alert.informativeText = HvfLinuxGuest.text("Work that wasn’t saved in Windows is lost. The next start is like one after a power loss.", linux: config.isLinux)
+        alert.informativeText = HvfSuspend.discardWarning(for: config)
         alert.addButton(withTitle: "Discard").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         guard alert.runModal() == .alertFirstButtonReturn else { return }

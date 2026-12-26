@@ -19,6 +19,11 @@ struct LibraryDashboardRuntimeControls: View {
                               pauseEnabled: pauseEnabled, paused: paused, pause: pause)
                 }
             }
+            if runtimeActive && session.config.rollback {
+                Label("Shut Down discards changes to the system disk, including saved files. Copy files you need outside the VM first.",
+                      systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if session.stopWait != nil || session.forceStopTarget != nil {
                 // Full width under the actions: inside the Shut Down icon's column the sentence wrapped
                 // into a narrow block and pushed Restart and Pause aside.

@@ -139,10 +139,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         case .live?:
             return text
         case .suspended?:
-            if discardChanges {
-                return "The VM is suspended. Start it and copy important files outside the VM before shutdown discards changes to the system disk."
-            }
-            return HvfSuspend.resumeFirst
+            return HvfSuspend.resumeFirst(discardChanges: discardChanges)
         case .settingsUnsaved?:
             return "Undo the pending settings changes or start the VM once to apply them before \(action)."
         case .registrationChanged?:
