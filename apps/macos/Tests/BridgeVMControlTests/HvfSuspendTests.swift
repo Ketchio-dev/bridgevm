@@ -119,6 +119,21 @@ final class HvfSuspendTests: XCTestCase {
         }
     }
 
+    func testLinuxResumeKeepsTheExactMissingInstallerPath() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            session.config.linuxGuest = true
+            let path = fixture.root.appendingPathComponent("Windows Projects/Fedora.iso").path
+            session.config.installerISO = path
+            session.handle(.unknown("BVSUSPEND refused: the VM's settings changed since it was suspended"))
+            let message = try XCTUnwrap(session.runtimeFailureText)
+            XCTAssertTrue(message.hasPrefix("Linux couldn’t continue"))
+            XCTAssertTrue(message.contains("missing: \(path). Put that file back"))
+            XCTAssertTrue(message.contains("Discard Suspended State to start Linux"))
+        }
+    }
+
     /// The ISO deleted while the VM was suspended read as "settings changed", which nobody had.
     func testARefusedResumeNamesTheMissingFile() {
         let changed = "BVSUSPEND refused: the VM's settings changed since it was suspended"

@@ -44,8 +44,11 @@ extension HvfEngineSession {
     /// What the dashboard, the display window and the Advanced view say about a run that needs
     /// attention: a disk not saved at shutdown or lost contact, else a start that failed.
     var runtimeFailureText: String? {
-        runtimeSupervisionFailureText.map(guestText) ?? guiStartFailureText
-            ?? (connectionState == .stopped ? displayDriverRestartNote : nil)
+        if let failure = runtimeSupervisionFailureText {
+            // Start refusals already name the guest and may include a verbatim Mac path.
+            return failure == startRefusal ? failure : guestText(failure)
+        }
+        return guiStartFailureText ?? (connectionState == .stopped ? displayDriverRestartNote : nil)
     }
 
     var guiStartFailureText: String? {
@@ -113,7 +116,7 @@ extension HvfEngineSession {
     var startRemedy: HvfStartRemedy? {
         if case let .failed(stage, _)? = guiStartOperation?.outcome { return HvfStartRemedy(stage) }
         // Refused with nothing suspended: the disk copy for Discard changes at shutdown (HvfRollback).
-        if startRefusal == HvfRuntimeStartOutcome.tpmFailed { return .advanced }
+        if startRefusal == guestText(HvfRuntimeStartOutcome.tpmFailed) { return .advanced }
         return startRefusal != nil && !isSuspended ? .settings : nil
     }
 }
