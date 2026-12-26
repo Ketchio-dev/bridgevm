@@ -89,7 +89,7 @@ least one `--vm`. Tool descriptions carry the details.
 | `launch` | Open a Start menu app by name |
 | `exec` | Run PowerShell as the Guest Tools user in Windows or `/bin/sh` as **root** in Linux |
 | `put-file`, `get-file` | Copy one file to the desktop in the VM, or one back. In Linux, `get-file` reads as root. Both need `--files` and the absolute path of the only Mac folder they may use. Nothing is overwritten |
-| `snapshot` | Save the disk of a shut-down VM. No restore or deletion |
+| `snapshot` | Save the disk of a shut-down VM. No restore or deletion. If `rollbackEnabled` is true, shutdown discards system disk changes before the snapshot. |
 | `resources`, `resolution`, `network`, `retina`, `hardware-cursor`, `command-key`, `durability`, `auto-start` | Save that one setting while the VM is shut down and the app is open |
 
 `network` can also turn networking back on, and `auto-start` lets later launches of

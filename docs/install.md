@@ -258,6 +258,9 @@ drive is empty after Windows shuts down.
 
 ### Snapshots
 
+With **Discard changes at shutdown** on, copy important files outside the VM before
+shutting down. A snapshot taken after shutdown won’t include the discarded changes.
+
 In **Settings › Snapshots**, give the snapshot an optional name and choose
 **Create Snapshot**. With the VM shut down, this saves the system disk and UEFI
 boot settings. While the VM runs, it also saves memory and open apps. The VM
