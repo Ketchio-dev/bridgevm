@@ -38,6 +38,28 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
         XCTAssertTrue(restored.complete, restored.unavailableReason ?? "")
     }
 
+    func testDiscardModeWarnsBeforeRecommendingShutdown() throws {
+        let fixture = try Fixture(rollback: true)
+        defer { fixture.remove() }
+        XCTAssertTrue(fixture.run(.create).complete)
+        let lock = try RuntimeWriterLock(fixture.disk)
+        defer { lock.release() }
+        let export = fixture.root.appendingPathComponent("backup")
+        for result in [fixture.run(.restore), fixture.run(.create), fixture.export(to: export)] {
+            XCTAssertFalse(result.complete)
+            let reason = try XCTUnwrap(result.unavailableReason)
+            XCTAssertTrue(reason.hasPrefix("Shutdown discards"), reason)
+            XCTAssertTrue(reason.contains("outside the VM"))
+            XCTAssertFalse(result.text.contains("hvf-runner"))
+        }
+        lock.release()
+        let suspended = fixture.vars.deletingLastPathComponent().appendingPathComponent("suspend.state")
+        try Data([1]).write(to: suspended)
+        let reason = try XCTUnwrap(fixture.run(.create).unavailableReason)
+        XCTAssertTrue(reason.contains("suspended") && reason.contains("Start it and copy important files outside the VM"), reason)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: suspended.path))
+    }
+
     /// The runtime's lease: flock(LOCK_EX) on `<image>.bridgevm-writer.lock`.
     private final class RuntimeWriterLock {
         private var descriptor: Int32
@@ -72,7 +94,7 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
         }
         let id = "runtime-owned-vm"
 
-        init() throws {
+        init(rollback: Bool = false) throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("native-cli-runtime-owned-" + UUID().uuidString)
             library = root.appendingPathComponent("library", isDirectory: true)
@@ -89,13 +111,14 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
             try Data(repeating: 9, count: 4).write(to: vars)
             // A copy, not a link: the plan refuses a helper that is not canonical.
             try FileManager.default.copyItem(at: HvfMediaImportTestSupport.helper, to: helper)
-            let config = VMConfig(
+            var config = VMConfig(
                 id: id, name: "Runtime VM", displayName: "Runtime VM", backendKind: "hvf-engine",
                 bootMode: "windows-hvf", bundlePath: bundle.path, runnerPath: "", launchSpecPath: "",
                 handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "", guestName: "Windows",
                 displayWidth: 1280, displayHeight: 800, installPending: false, memMiB: 6144,
                 cpuCount: 4, experimental3DAllowed: false
             )
+            if rollback { config.rollbackEnabled = true }
             try JSONEncoder().encode(config).write(to: entry.appendingPathComponent("vm.json"))
         }
 

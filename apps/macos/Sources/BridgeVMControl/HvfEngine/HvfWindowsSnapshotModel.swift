@@ -119,7 +119,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
     }
 
     /// The sentence for a failure this matches, else nil (the CLI then keeps the helper's own text).
-    nonisolated static func knownMessage(for error: Error, operation: Operation) -> String? {
+    nonisolated static func knownMessage(for error: Error, operation: Operation, discardChanges: Bool = false) -> String? {
         let error = error as NSError
         let action = operation == .create ? "creating a snapshot" : operation == .restore ? "restoring the snapshot" : "deleting the snapshot"
         let text = error.localizedDescription
@@ -132,10 +132,16 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         if text.contains("media is in use") { failure = .notStopped } // the helper's writer-lease refusal
         switch failure {
         case .notStopped?:
+            if discardChanges {
+                return "Shutdown discards changes to the system disk. Copy important files outside the VM first, then shut down and wait for other operations to finish."
+            }
             return "Shut down the VM and wait for other operations to finish before \(action)."
         case .live?:
             return text
         case .suspended?:
+            if discardChanges {
+                return "The VM is suspended. Start it and copy important files outside the VM before shutdown discards changes to the system disk."
+            }
             return HvfSuspend.resumeFirst
         case .settingsUnsaved?:
             return "Undo the pending settings changes or start the VM once to apply them before \(action)."

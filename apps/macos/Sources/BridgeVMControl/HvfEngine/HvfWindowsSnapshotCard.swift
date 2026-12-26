@@ -27,6 +27,10 @@ struct HvfWindowsSnapshotCard: View {
         let refreshID: Int
     }
 
+    var discardWarning: String? {
+        config.rollback ? "Shutdown discards changes to the system disk. A snapshot taken afterward won’t include them. Copy files you need outside the VM before shutting down." : nil
+    }
+
     var statusText: String {
         if let status = model.status { return status }
         if session.isSuspended { return HvfSuspend.resumeFirst }
@@ -66,6 +70,11 @@ struct HvfWindowsSnapshotCard: View {
                 if model.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
             }
             .disabled(suspended || (session.hasActiveRuntimeWork && !session.liveSnapshotAvailable) || model.busy)
+            if let discardWarning {
+                Text(discardWarning)
+                    .font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HvfGuestText(statusText)
                 .font(.caption)
                 .foregroundColor(model.failed ? .red : .secondary)

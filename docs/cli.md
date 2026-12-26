@@ -107,8 +107,8 @@ refuses if the VM restarted, the screen size changed or the window moved. `drag:
 `scroll:-3@XxY` use the same coordinates. On Windows, `vmctl` checks the screen size and window
 before sending a scroll. They can still change before Windows handles it.
 
-A screenshot is the last picture the VM published, without the mouse pointer. It isn't available
-for 3D graphics. `--window` crops the screen, so anything on top of the window is in it too.
+A screenshot is the last picture the VM published, without the mouse pointer.
+`--window` crops the screen, so anything on top of the window is in it too.
 
 `text` types characters into the focused field, even a single `7`. `key` is for `enter`, `ctrl+c`
 or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance, and
@@ -175,6 +175,9 @@ might not expect:
 
 ## Snapshots
 
+If **Discard changes at shutdown** is on, copy important files outside the VM before
+shutting down. A snapshot or export made afterward won't include the discarded changes.
+
 `snapshot-list` shows saved snapshots, newest first. Shut down before using
 `snapshot-create`, `snapshot-restore` or `snapshot-export`. The CLI saves the system disk
 and UEFI settings, not memory, data disks or TPM state. Only the app can [take a live
@@ -183,7 +186,7 @@ snapshot; use the app to select an older one. After restoring a live snapshot, `
 continues the saved session.
 
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
-  memory couldn't be copied, the disk is restored and Windows starts as after a power loss.
+  memory couldn't be copied, the disk is restored and the VM starts as after a power loss.
 - Export copies the **current** disk and boot settings, not an older snapshot. It writes
   `disk.raw`, `vars.fd` and `manifest.json` to a new folder outside the VM. Reusing a folder
   that BridgeVM recognizes as a previous export can replace that export. On an exFAT drive

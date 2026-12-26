@@ -50,13 +50,12 @@ SAVE_REFUSALS = {
     "configurationUnavailable": "Check the VM ID with bridgevm_list and the saved settings in BridgeVM.",
     "configurationChanged": "Refresh the library in BridgeVM and check the saved settings. Nothing was changed.",
     "mediaUnavailable": "Reconnect the VM’s disk and check its boot settings in BridgeVM.",
-    "ownerUnavailable": "The user must check that BridgeVM is open with this library.",
     "saveRefused": "The setting wasn't saved. Check disk space and whether the VM is in use.",
     "suspended": "The VM is suspended. Start it and shut it down before changing this setting.",
     "pendingSetting": "A change from the last run hasn’t been saved. The user must check this VM’s settings in BridgeVM.",
     "unsupportedTarget": "This VM doesn't support that setting."}
 REASONS = {
-    "ownerUnavailable": "BridgeVM isn't open. Ask the user to open it, then try again.",
+    "ownerUnavailable": "The user must check that BridgeVM is open with this library.",
     "modelUnavailable": "BridgeVM is still opening. Try again in a moment.",
     "stillShuttingDown": "The VM is still running. Let updates finish. If the screen is locked, the user must sign in; "
                          "if an app blocks shutdown, save work and close it. Another stop can request shutdown again.",
@@ -377,6 +376,10 @@ def refusal(command, reason, report, settings):
         # Unrecognized reasons may be raw helper output, including host paths.
         if report.get("cancelSignal"):
             return "Snapshot creation was canceled. Check bridgevm_status with about: snapshots to see whether it finished."
+        if reason.startswith("Shutdown discards changes to the system disk."):
+            return "Shutdown discards changes to the system disk. Copy important files outside the VM first, then shut down and wait for other operations to finish."
+        if reason.startswith("The VM is suspended. Start it and copy important files outside the VM"):
+            return "The VM is suspended. Start it and copy important files outside the VM before shutdown discards system disk changes."
         if reason.startswith("The VM is suspended."):
             return "The VM is suspended. Start it, save your work and shut it down before creating a snapshot."
         if reason == "Shut down the VM and wait for other operations to finish before creating a snapshot.":

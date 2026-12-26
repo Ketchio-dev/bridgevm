@@ -4,15 +4,18 @@ import SwiftUI
 struct NewVMDraft {
     enum Kind: CaseIterable { case installWindows, importDisk, linux }
 
-    /// A name the user typed stays.
     var kind = Kind.installWindows {
         didSet {
             if kind == .installWindows { diskGiB = max(64, diskGiB) }
-            let names = ["Windows 11", "Linux"]
-            if names.contains(name) { name = names[kind == .linux ? 1 : 0] }
         }
     }
-    var name = "Windows 11"
+
+    /// Only an untouched name follows the selected guest. Even a blank edit is deliberate.
+    var enteredName: String?
+    var name: String {
+        get { enteredName ?? (kind == .linux ? "Linux" : "Windows 11") }
+        set { enteredName = newValue }
+    }
     /// Choosing the same path again can mean a reconnected drive or a replacement download.
     var isoPath = "" { didSet { iso = nil } }
     /// What the chosen ISO holds, once CreateVMSheet has read it.

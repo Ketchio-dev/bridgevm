@@ -3,6 +3,25 @@ import XCTest
 @testable import BridgeVMControl
 
 @MainActor final class FirstRunImportDraftTests: XCTestCase {
+    func testEditedNamesStayOnRetryEvenWhenTheyMatchGuestSuggestions() throws {
+        for name in ["Windows 11", "Linux"] {
+            var draft = NewVMDraft(kind: .importDisk, windowsDisk: "Windows.raw")
+            draft.name = name
+            var progress = FirstRunImportProgress()
+            _ = progress.begin(displayName: name, draft: draft)
+            progress.finish(error: "Copy interrupted")
+            var retry = try XCTUnwrap(progress.retryDraft)
+            retry.kind = .linux
+            XCTAssertEqual(retry.name, name)
+            retry.kind = .importDisk
+            XCTAssertEqual(retry.importInputs?.displayName, name)
+            retry.name = ""
+            retry.kind = .installWindows
+            retry.kind = .importDisk
+            XCTAssertEqual(retry.hint, "Enter a name to create this VM.")
+        }
+    }
+
     func testExplicitCancelOffersTheSubmittedDraftWithoutReopeningIt() throws {
         let fixture = HvfWindowsInstallStoreFixture()
         defer { fixture.clean() }
