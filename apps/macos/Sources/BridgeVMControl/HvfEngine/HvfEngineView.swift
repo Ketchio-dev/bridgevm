@@ -13,7 +13,6 @@ struct HvfEngineView: View {
     @State private var watchdogEnabled = false
     @State private var watchdogMs = 900_000
     @State private var nvmeBufferedIO = false
-    @State private var ctlInput = ""
     @State var vtpmRecoveryCode = ""
     @State var vtpmRecoveryPackagePath = ""
     @State var vtpmRecoveryCodeInput = ""
@@ -217,7 +216,12 @@ struct HvfEngineView: View {
                 } else {
                     eventFeed
                 }
-                if session.connectionState != .stopped { HvfRuntimeGuestCommand(ctlInput: $ctlInput, sendCtl: sendCtl) }
+                if session.connectionState != .stopped {
+                    let draft = session.keyboardDraft
+                    HvfRuntimeGuestCommand { command in
+                        session.keyboardDraft === draft && session.sendCtl(command)
+                    }.id(ObjectIdentifier(draft))
+                }
             }
             .padding(6)
         } label: {
@@ -281,12 +285,6 @@ struct HvfEngineView: View {
         #if canImport(AppKit)
         HvfDisplayWindowController.present(session: session, title: session.displayTitle)
         #endif
-    }
-
-    private func sendCtl() {
-        if session.sendCtl(ctlInput) {
-            ctlInput = ""
-        }
     }
 
     private func currentConfig() -> HvfEngineConfig {
