@@ -46,6 +46,9 @@ struct CloneWindowsHVFSheet: View {
                 Text(config.isLinux
                     ? "The duplicate gets its own disk, boot settings and copies of any snapshots. The original VM doesn’t change."
                     : "The duplicate gets its own disk, boot settings, copies of any snapshots and a new TPM. The original VM doesn’t change.")
+                if config.rollbackEnabled == true {
+                    Text("Discard changes at shutdown stays on. The duplicate starts from the original system disk, not the temporary copy.")
+                }
                 if !HvfDataDisks.names(config.dataDisks).isEmpty {
                     Text("The duplicate gets its own copies of data disks in the VM’s folder. Any missing disk stays missing.")
                 }

@@ -165,7 +165,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         case let .apply(choice): return applyClose(choice) && choice.closesWindow
         case let .ask(choices):
             closeQuestionOpen = true
-            let alert = ControlDisplayClose.alert(choices: choices, linux: session.isLinuxGuest)
+            let alert = ControlDisplayClose.alert(choices: choices, linux: session.isLinuxGuest, discardChanges: session.config.rollback)
             alert.beginSheetModal(for: sender) { [weak self] response in
                 MainActor.assumeIsolated {
                     guard let self else { return }
@@ -174,7 +174,9 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
                     guard choices.indices.contains(index) else { return }
                     let choice = choices[index]
                     guard self.applyClose(choice) else { return }
-                    if alert.suppressionButton?.state == .on { ControlDisplayClose.remember(choice) }
+                    if alert.suppressionButton?.state == .on, !(choice == .shutdown && session.config.rollback) {
+                        ControlDisplayClose.remember(choice)
+                    }
                     if choice.closesWindow { sender.close() }
                 }
             }

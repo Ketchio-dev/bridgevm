@@ -74,7 +74,7 @@ struct HvfDataDiskSettings: View {
     }
 
     private func note(editable: Bool) -> String {
-        if !editable { return session.isSuspended ? HvfSuspend.resumeFirst : session.settingsWait(HvfDataDisks.stopFirst) }
+        if !editable { return session.isSuspended ? session.resumeFirstNotice : session.settingsWait(HvfDataDisks.stopFirst) }
         return "Windows shows each data disk as another drive, and Guest Tools formats a new one the next time Windows starts. Disks use Mac storage only as Windows writes to them. Snapshots don’t include data disks."
     }
 }

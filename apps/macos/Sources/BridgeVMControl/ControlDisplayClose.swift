@@ -30,7 +30,9 @@ enum ControlDisplayClosePlan: Equatable {
         let choices = ControlDisplayCloseChoice.allCases.filter {
             ($0 != .pause || canPause) && ($0 != .suspend || session.suspendAvailable) && ($0 != .shutdown || canStop)
         }
-        if let remembered, remembered != .cancel, choices.contains(remembered) { return .apply(remembered) }
+        // A choice made for an ordinary VM must not silently throw away saved files in this one.
+        if let remembered, remembered != .cancel, choices.contains(remembered),
+           !(remembered == .shutdown && session.config.rollback) { return .apply(remembered) }
         return .ask(choices)
     }
 }
@@ -39,18 +41,23 @@ enum ControlDisplayClosePlan: Equatable {
 enum ControlDisplayClose {
     static let preferenceKey = "runningDisplayCloseChoice"
     static var quitting = false
-    static func alert(choices: [ControlDisplayCloseChoice], linux: Bool = false) -> NSAlert {
+    static func alert(choices: [ControlDisplayCloseChoice], linux: Bool = false, discardChanges: Bool = false) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = HvfLinuxGuest.text("What should Windows do when you close this window?", linux: linux)
         if choices.contains(.suspend) {
             alert.informativeText = "Pause keeps the VM in your Mac’s memory. Suspend saves it to disk and frees that memory."
+        }
+        if discardChanges && choices.contains(.shutdown) {
+            if !alert.informativeText.isEmpty { alert.informativeText += "\n\n" }
+            alert.informativeText += HvfRollback.shutdownWarning
         }
         choices.forEach {
             let button = alert.addButton(withTitle: $0.title)
             if $0 == .cancel { button.keyEquivalent = "\u{1b}" }
         }
         alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "Remember my choice"
+        alert.suppressionButton?.title = discardChanges && choices.contains(.shutdown)
+            ? "Remember my choice (except Shut Down)" : "Remember my choice"
         return alert
     }
     static func remembered(defaults: UserDefaults = .standard) -> ControlDisplayCloseChoice? {

@@ -33,7 +33,7 @@ struct HvfWindowsSnapshotCard: View {
 
     var statusText: String {
         if let status = model.status { return status }
-        if session.isSuspended { return HvfSuspend.resumeFirst }
+        if session.isSuspended { return session.resumeFirstNotice }
         if session.liveSnapshotAvailable {
             if config.virtioGpu3d { return HvfLiveSnapshot.failedText("3D graphics") }
             if !config.dataDisks.isEmpty { return HvfLiveSnapshot.failedText("data disks") }
@@ -70,7 +70,7 @@ struct HvfWindowsSnapshotCard: View {
                 if model.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
             }
             .disabled(suspended || (session.hasActiveRuntimeWork && !session.liveSnapshotAvailable) || model.busy)
-            if let discardWarning {
+            if !suspended, let discardWarning {
                 Text(discardWarning)
                     .font(.callout).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)

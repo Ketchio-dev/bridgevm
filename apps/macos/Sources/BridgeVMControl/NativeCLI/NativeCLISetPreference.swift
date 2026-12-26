@@ -72,7 +72,7 @@ struct NativeCLISetPreference: Encodable {
         case ("unsupportedTarget", _): return "Choose an installed VM that uses the BridgeVM engine.\n"
         case ("suspended", .toggle(.autoStart, _)):
             return "The VM is suspended. Change automatic startup in BridgeVM Settings, or hold Option when opening BridgeVM to skip it once.\n"
-        case ("suspended", _): return HvfSuspend.resumeFirst + "\n"
+        case ("suspended", _): return HvfSuspend.resumeFirst + " If Discard changes at shutdown is on, copy important files outside the VM first.\n"
         case ("mediaUnavailable", _): return "Reconnect the VM’s disk and check its boot settings.\n"
         case ("configurationChanged", _): return "Refresh the library in BridgeVM and check the saved settings.\n"
         case ("busy", _): return "Shut down the VM, close Settings and wait for other VM operations to finish.\n"

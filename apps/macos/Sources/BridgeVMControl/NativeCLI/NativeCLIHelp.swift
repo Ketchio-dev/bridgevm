@@ -20,6 +20,7 @@ extension NativeCLI {
       suspend ID           Save the VM to disk. start continues it.
       stop ID              Resume if paused, then ask the VM to shut down. After up to 3 minutes,
                            exit code 3 means it still runs. Another stop can ask again.
+                           With Discard changes at shutdown on, copy files outside the VM first.
           --force          Force shutdown. The command waits up to a minute for confirmation.
                            Unsaved work and updates can be lost.
 

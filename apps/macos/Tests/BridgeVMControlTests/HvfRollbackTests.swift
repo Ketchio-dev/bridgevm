@@ -4,6 +4,21 @@ import XCTest
 
 @MainActor
 final class HvfRollbackTests: XCTestCase {
+    func testCloneFailureDoesNotAssumeTheDriveFormat() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.rollbackEnabled = true
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.handle(.unknown("BVROLLBACK failed: the VM's drive can't clone files"))
+        let message = try XCTUnwrap(session.runtimeFailureText)
+        XCTAssertFalse(message.contains("isn’t APFS"), message)
+        XCTAssertTrue(message.contains("turn off Discard changes at shutdown"), message)
+        XCTAssertEqual(session.startRemedy, .settings)
+    }
+
     func testTheSavedChoiceStartsWindowsOnCopiesAndWaitsForASuspendedWindows() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
@@ -24,7 +39,17 @@ final class HvfRollbackTests: XCTestCase {
         let state = HvfSuspend.stateURL(bundlePath: saved.bundlePath)
         try Data("state".utf8).write(to: state)
         XCTAssertFalse(session.canChange(.machine))
-        XCTAssertTrue(session.applyRollbackToggle(false) == (true, HvfSuspend.resumeFirst))
+        let notice = try XCTUnwrap(HvfVMSettingsSheet(session: session).runningNoticeText)
+        XCTAssertTrue(notice.contains("copy important files outside the VM"), notice)
+        XCTAssertFalse(library.admitLibraryAction(library.latestConfiguration(for: saved), action: .move))
+        XCTAssertTrue(library.moveError?.contains("copy important files outside the VM") == true)
+        XCTAssertEqual(session.addDataDisk(gib: 1), notice)
+        XCTAssertEqual(HvfWindowsSnapshotCard(config: session.config, session: session).statusText, notice)
+        XCTAssertTrue(session.applyRollbackToggle(false) == (true, notice))
+        let warning = HvfSuspend.discardWarning(for: library.latestConfiguration(for: saved))
+        XCTAssertTrue(warning.contains("including saved files"))
+        XCTAssertTrue(warning.contains("any changes"))
+        XCTAssertFalse(HvfSuspend.discardWarning(for: saved).contains("temporary system disk"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: copies.path), "the suspended Windows continues on them")
         try FileManager.default.removeItem(at: state)
 

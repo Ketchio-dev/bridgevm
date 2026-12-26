@@ -56,7 +56,9 @@ vmctl stop dev-vm                           # Save your work first
 
 `start` returns when the VM runs, not when Windows is ready. `stop` resumes a paused VM first,
 then asks it to shut down and waits up to 3 minutes. If the VM is being suspended, let the save
-finish, then use `start` before `stop`.
+finish, then use `start` before `stop`. If `settings` shows `rollbackEnabled: true`,
+copy important files outside the VM before stopping it. Even saved files on the
+system disk are discarded.
 
 Exit code 3 (`stillShuttingDown` in JSON) means the VM is still running. Check `status` or the VM
 window. Let updates finish. If Windows is locked, sign in; if an app blocks shutdown, save your work

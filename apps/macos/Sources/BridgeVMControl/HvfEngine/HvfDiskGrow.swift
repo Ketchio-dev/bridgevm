@@ -242,7 +242,7 @@ extension HvfEngineSession {
     @discardableResult
     func growDisk(_ plan: HvfDiskGrow.Plan, toGiB gib: Int) -> Task<Void, Never>? {
         if storageRegistrationChanged { diskGrowNotice = Self.refreshStorage; return nil }
-        if isSuspended { diskGrowNotice = HvfSuspend.resumeFirst; return nil }
+        if isSuspended { diskGrowNotice = resumeFirstNotice; return nil }
         guard let reservation = reserveRuntimeMutation(kind: .diskGrow, configuration: config) else {
             diskGrowNotice = HvfDiskGrow.stopFirst
             return nil

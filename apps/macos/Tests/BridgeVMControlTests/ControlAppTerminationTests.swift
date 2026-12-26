@@ -11,6 +11,7 @@ final class ControlAppTerminationTests: XCTestCase {
         var terminationName: String?
         var stops = 0, forces = 0
         var isInstallation = false
+        var discardsChangesAtShutdown = false
         init(running: Bool, name: String? = nil) { blocksAppTermination = running; terminationName = name }
         func requestTerminationStop() { stops += 1 }
         func requestTerminationForceStop() { forces += 1 }
@@ -21,16 +22,17 @@ final class ControlAppTerminationTests: XCTestCase {
         var sessions: [FakeSession] = []
         var confirmations: [Int] = [], confirmAnswer = true
         var deadlines: [Bool] = [], deadlineAnswers: [ControlAppTermination.DeadlineChoice] = []
-        var deadlineNames: [[String]] = []
+        var deadlineAlerts: [NSAlert] = []
         var replies: [Bool] = []
         var shown: [[ObjectIdentifier]] = []
         var clock: TimeInterval = 100
         lazy var termination = ControlAppTermination(
             sessions: { [unowned self] in self.sessions },
             presenter: .init(
-                confirmQuit: { [unowned self] count in self.confirmations.append(count); return self.confirmAnswer },
-                decideAtDeadline: { [unowned self] afterForce, names, _ in
-                    self.deadlines.append(afterForce); self.deadlineNames.append(names)
+                confirmQuit: { [unowned self] prompt in self.confirmations.append(prompt.running); return self.confirmAnswer },
+                decideAtDeadline: { [unowned self] afterForce, running, _ in
+                    self.deadlines.append(afterForce)
+                    self.deadlineAlerts.append(ControlAppTermination.Presenter.shutdownDelayAlert(afterForce: afterForce, running: running))
                     return self.deadlineAnswers.removeFirst()
                 },
                 showShuttingDown: { [unowned self] in self.shown.append($0.map(ObjectIdentifier.init)) }),
@@ -120,15 +122,14 @@ final class ControlAppTerminationTests: XCTestCase {
         work.blocksAppTermination = false
         h.deadlineAnswers = [.keepWaiting]
         h.clock += ControlAppTermination.deadline; h.termination.poll()
-        XCTAssertEqual(h.deadlineNames, [["Games"]], "A VM that already stopped isn't named")
+        XCTAssertEqual(h.deadlineAlerts.first?.messageText, "“Games” is still shutting down.")
 
         typealias P = ControlAppTermination.Presenter
-        XCTAssertEqual(P.shutdownDelayAlert(afterForce: false, names: ["Games"]).messageText,
-                       "“Games” is still shutting down.")
-        XCTAssertEqual(P.shutdownDelayAlert(afterForce: false, names: ["Work", "Games", "Dev"]).messageText,
+        let dev = FakeSession(running: true, name: "Dev")
+        XCTAssertEqual(P.shutdownDelayAlert(afterForce: false, running: [work, games, dev]).messageText,
                        "“Work”, “Games” and “Dev” are still shutting down.")
-        XCTAssertEqual(P.shutdownDelayAlert(afterForce: true, names: ["Games"]).messageText, "“Games” is still stopping.")
-        XCTAssertEqual(P.shutdownDelayAlert(afterForce: true, names: ["Work", "Games"]).messageText,
+        XCTAssertEqual(P.shutdownDelayAlert(afterForce: true, running: [games]).messageText, "“Games” is still stopping.")
+        XCTAssertEqual(P.shutdownDelayAlert(afterForce: true, running: [work, games]).messageText,
                        "“Work” and “Games” are still stopping.")
         XCTAssertEqual(P.shutdownDelayAlert(afterForce: false).messageText, "The VM is still shutting down.")
     }
@@ -136,9 +137,47 @@ final class ControlAppTerminationTests: XCTestCase {
     /// Linux VMs quit through the same question.
     func testTheQuitQuestionNamesNoGuestSystem() {
         for running in [1, 3] {
-            let alert = ControlAppTermination.Presenter.quitAlert(running: running)
+            let alert = ControlAppTermination.Presenter.quitAlert(.init(running: running))
             XCTAssertFalse((alert.messageText + alert.informativeText).contains("Windows"))
         }
+    }
+
+    func testUserQuitWarnsOnlyForRunningVMsThatDiscardChanges() {
+        let ordinary = FakeSession(running: true), rollback = FakeSession(running: true)
+        rollback.discardsChangesAtShutdown = true
+        let install = FakeSession(running: true)
+        install.isInstallation = true
+        var sessions = [ordinary, rollback]
+        var questions: [String] = []
+        let termination = ControlAppTermination(sessions: { sessions }, presenter: .init(confirmQuit: { prompt in
+            questions.append(ControlAppTermination.Presenter.quitAlert(prompt).informativeText)
+            return false
+        }, decideAtDeadline: { _, _, _ in .keepWaiting }), reply: { _ in XCTFail() })
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        sessions.append(install)
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        rollback.blocksAppTermination = false
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertEqual(questions.map { $0.contains("including saved files") }, [true, true, false])
+        XCTAssertTrue(questions[1].contains("already being saved"))
+        XCTAssertTrue(questions[1].contains("2 running VMs"))
+        XCTAssertTrue(sessions.allSatisfy { $0.stops == 0 })
+    }
+
+    func testLogoutDeadlinesWarnOnlyWhileTheDiscardingVMStillBlocksQuit() {
+        let h = Harness()
+        let rollback = FakeSession(running: true)
+        rollback.discardsChangesAtShutdown = true
+        h.sessions = [rollback, FakeSession(running: true, name: "Work")]
+        h.deadlineAnswers = [.forceStop, .keepWaiting, .cancelQuit]
+        XCTAssertEqual(h.termination.shouldTerminate(reason: .logoutRestartOrShutdown), .terminateLater)
+        XCTAssertTrue(h.confirmations.isEmpty)
+        h.clock += ControlAppTermination.deadline; h.termination.poll()
+        h.clock += ControlAppTermination.deadline; h.termination.poll()
+        rollback.blocksAppTermination = false
+        h.clock += ControlAppTermination.deadline; h.termination.poll()
+        XCTAssertEqual(h.deadlines, [false, true, true])
+        XCTAssertEqual(h.deadlineAlerts.map { $0.informativeText.contains("including saved files") }, [true, true, false])
     }
 
     func testDeadlineOffersForceStopThenQuitAnyway() {

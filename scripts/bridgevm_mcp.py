@@ -45,6 +45,7 @@ SETTINGS = {  # --allow group: the arguments, with their names in `bridgevm app 
     "hardware-cursor": {"hardwareCursor": ("hardware-cursor", {
         "type": "boolean", "description": "Whether the Mac draws the pointer"})},
 }
+DISCARD_WARNING = "If Discard changes at shutdown is on, copy important files outside the VM before shutdown."
 # The native CLI's next steps. The saved settings show none of these states.
 SAVE_REFUSALS = {
     "busy": "Shut down the VM, close its Settings and wait for other operations on it to finish.",
@@ -52,14 +53,15 @@ SAVE_REFUSALS = {
     "configurationChanged": "Refresh the library in BridgeVM and check the saved settings. Nothing was changed.",
     "mediaUnavailable": "Reconnect the VM’s disk and check its boot settings in BridgeVM.",
     "saveRefused": "The setting wasn't saved. Check disk space and whether the VM is in use.",
-    "suspended": "The VM is suspended. Start it and shut it down before changing this setting.",
+    "suspended": f"The VM is suspended. Start it and shut it down before changing this setting. {DISCARD_WARNING}",
     "pendingSetting": "A change from the last run hasn’t been saved. The user must check this VM’s settings in BridgeVM.",
     "unsupportedTarget": "This VM doesn't support that setting."}
 REASONS = {
     "ownerUnavailable": "The user must check that BridgeVM is open with this library.",
     "modelUnavailable": "BridgeVM is still opening. Try again in a moment.",
     "stillShuttingDown": "The VM is still running. Let updates finish. If the screen is locked, the user must sign in; "
-                         "if an app blocks shutdown, save work and close it. Another stop can request shutdown again.",
+                         f"if an app blocks shutdown, save work before closing it. {DISCARD_WARNING} "
+                         "Another stop can request shutdown again.",
     "ownerBusy": "BridgeVM is busy. Try again in a moment.",
     "busy": "Another operation is using this VM. Try again when it finishes."}
 ABOUT = {"running": "status", "settings": "settings", "readiness": "readiness", "snapshots": "snapshot-list",
@@ -69,7 +71,8 @@ POWER = {
     "pause": "pause and resume keep it in memory.",
     "resume": "",
     "suspend": "suspend saves it to disk; start continues it.",
-    "stop": "stop resumes a paused VM and asks it to shut down. Save work first. It waits up to 3 minutes. Another stop may request shutdown again.",
+    "stop": f"stop resumes a paused VM and asks it to shut down. Save work first. {DISCARD_WARNING} "
+            "It waits up to 3 minutes. Another stop may request shutdown again.",
 }
 GROUPS = ("lifecycle", "stop", "screen", "windows", "press-control", "input", "launch", "exec", "put-file", "get-file",
           "snapshot", *SETTINGS)

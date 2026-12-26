@@ -35,6 +35,18 @@ final class ControlDisplayCloseTests: XCTestCase {
         }
         XCTAssertEqual(plan(running(pausable: false), .pause), .ask([.background, .shutdown, .cancel]))
     }
+    func testRememberedShutdownDoesNotSilentlyDiscardSavedFiles() {
+        let session = running()
+        session.config.rollback = true
+        XCTAssertEqual(plan(session, .shutdown), .ask([.background, .pause, .shutdown, .cancel]))
+        XCTAssertEqual(plan(session, .pause), .apply(.pause))
+        XCTAssertEqual(plan(session, .background), .apply(.background))
+        XCTAssertEqual(plan(session, quitting: true, .shutdown), .close)
+        let alert = ControlDisplayClose.alert(choices: [.background, .suspend, .shutdown, .cancel], discardChanges: true)
+        XCTAssertTrue(alert.informativeText.contains("including saved files"))
+        XCTAssertTrue(alert.informativeText.contains("Suspend"))
+        XCTAssertTrue(alert.suppressionButton?.title.contains("except Shut Down") == true)
+    }
     /// A remembered Shut down the app cannot do (Stop refuses) asks instead of refusing every close.
     func testShutDownIsOfferedOnlyWhenStopCanStopTheVM() {
         XCTAssertEqual(plan(running(startedHere: false), .shutdown), .ask([.background, .pause, .cancel]))

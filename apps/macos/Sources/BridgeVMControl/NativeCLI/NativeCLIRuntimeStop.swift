@@ -69,7 +69,8 @@ extension NativeCLIRuntimeStop {
         }
         if unavailableReason == Self.stillShuttingDown {
             return """
-            \(vmID) is still running. Let updates finish. If the screen is locked, sign in; if an app blocks shutdown, save your work and close it.
+            \(vmID) is still running. Let updates finish. If the screen is locked, sign in; if an app blocks shutdown, save your work before closing it.
+            If Discard changes at shutdown is on, copy important files outside the VM first.
             Run `bridgevm app stop \(vmID)` to wait again. This may request shutdown again.
             `--force` can lose unsaved work and interrupt updates. It waits up to a minute for confirmation.
 

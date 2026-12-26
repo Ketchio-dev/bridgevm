@@ -295,7 +295,7 @@ extension LibraryModel {
         let pending = action == .deletion ? pendingDeletionReferenceRefusal(for: cfg) : nil
         // A copy, or a disk whose dates a move changed, no longer fits the saved state.
         let suspended = action != .deletion && HvfSuspend.isSuspended(bundlePath: cfg.bundlePath)
-            ? HvfLinuxGuest.text(HvfSuspend.resumeFirst, linux: cfg.isLinux) : nil
+            ? HvfSuspend.resumeFirst(discardChanges: cfg.rollbackEnabled == true) : nil
         guard let refusal = libraryActionRefusal(for: cfg) ?? suspended ?? source ?? pending else { return true }
         switch action {
         case .deletion: deletionError = refusal
@@ -565,7 +565,8 @@ extension LibraryModel {
             systemImage: active ? "macwindow" : "play.fill",
             action: run { LibraryDashboardPrimaryAction.perform(config: config, model: $0, library: self) })]
         if let session, HvfVirtualMachineMenuState(session: session).stops {
-            commands.append(.init(id: "stop.\(config.slug)", title: "Shut Down \(config.name)",
+            commands.append(.init(id: "stop.\(config.slug)", title: session.config.rollback
+                ? "Shut Down \(config.name) and Discard Changes" : "Shut Down \(config.name)",
                 subtitle: HvfLinuxGuest.text("Ask Windows to shut down", linux: config.isLinux) + suffix, systemImage: "stop.fill",
                 action: run { LibraryDashboardPrimaryAction.stop(config: config, model: $0, library: self) }))
         }

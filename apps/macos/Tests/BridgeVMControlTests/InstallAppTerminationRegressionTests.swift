@@ -41,21 +41,20 @@ final class InstallAppTerminationRegressionTests: XCTestCase {
         let sessions = configs.map { library.windowsInstallSession(for: $0) }
         for session in sessions { await (try XCTUnwrap(session.start())).value }
         let termination = ControlAppTermination(sessions: { library.appTerminationSessions() },
-            presenter: .init(confirmQuit: { _ in XCTFail(); return false },
-                decideAtDeadline: { _, _, _ in .keepWaiting }, confirmWithInstallations: { running, installs in
-                    XCTAssertEqual(installs, 2)
-                    let alert = ControlAppTermination.Presenter.quitAlert(running: running, installs: installs)
-                    sessions[0].commitStarted = true
-                    sessions[0].stage = .finalizing
-                    XCTAssertFalse(alert.buttons[0].title.contains("Cancel"))
-                    XCTAssertTrue(alert.informativeText.contains("already being saved"))
-                    XCTAssertTrue(alert.informativeText.contains("start over"))
-                    return true
-                }), reply: { _ in })
+            presenter: .init(confirmQuit: { prompt in
+                XCTAssertEqual(prompt.installs, 2)
+                let alert = ControlAppTermination.Presenter.quitAlert(prompt)
+                sessions[0].commitStarted = true
+                sessions[0].stage = .finalizing
+                XCTAssertFalse(alert.buttons[0].title.contains("Cancel"))
+                XCTAssertTrue(alert.informativeText.contains("already being saved"))
+                XCTAssertTrue(alert.informativeText.contains("start over"))
+                return true
+            }, decideAtDeadline: { _, _, _ in .keepWaiting }), reply: { _ in })
         XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateLater)
         XCTAssertFalse(sessions[0].cancelled)
         XCTAssertTrue(sessions[1].cancelled)
-        let mixed = ControlAppTermination.Presenter.quitAlert(running: 1, installs: 2)
+        let mixed = ControlAppTermination.Presenter.quitAlert(.init(running: 1, installs: 2))
         XCTAssertTrue(mixed.informativeText.contains("running VM will also shut down"))
         sessions[0].finish(.done)
         sessions[1].finish(.cancelled)

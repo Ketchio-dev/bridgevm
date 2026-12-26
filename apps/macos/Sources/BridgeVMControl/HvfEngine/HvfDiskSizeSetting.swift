@@ -99,7 +99,7 @@ struct HvfDiskSizeSetting: View {
             return "Enter a whole number from \(range.lowerBound.formatted(.number.locale(locale))) to \(range.upperBound.formatted(.number.locale(locale))) GiB."
         }
         if let notice = session.diskGrowNotice { return notice }
-        if !stopped { return session.isSuspended ? HvfSuspend.resumeFirst : session.settingsWait(HvfDiskGrow.stopFirst) }
+        if !stopped { return session.isSuspended ? session.resumeFirstNotice : session.settingsWait(HvfDiskGrow.stopFirst) }
         if currentBytes != nil, range == nil {
             return "To expand the disk, free up more than 10 GiB on the drive that holds this VM."
         }
