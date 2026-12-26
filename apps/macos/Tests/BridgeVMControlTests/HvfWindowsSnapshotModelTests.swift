@@ -101,7 +101,9 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
                         + "because its drive can'\\''t replace a snapshot in one step. Choose an output path"), .restore,
              "The drive that holds this VM can’t restore a snapshot again, so move the VM to an APFS drive and try again."),
             (try helper("Operation not permitted (os error 1)"), .create,
-             "Try creating a snapshot again."),
+             "BridgeVM couldn’t confirm the save, so check the snapshot list for a new entry under its date."),
+            (CocoaError(.fileWriteNoPermission), .delete,
+             "BridgeVM couldn’t confirm the deletion, so check whether the snapshot is still listed."),
             (try helper(nil), .restore,
              "BridgeVM couldn’t confirm the restore, so check the VM’s files before deciding whether to restore again."),
         ]
