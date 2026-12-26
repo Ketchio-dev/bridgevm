@@ -9,6 +9,7 @@ struct HvfWindowsSnapshotCard: View {
     }
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var listedEntries: [HvfWindowsSnapshotStore.Entry]?
+    @State private var distinctLabels: [String: String] = [:]
     @State private var listUnavailable = false
     @ObservedObject private var model: HvfWindowsSnapshotModel
     @State private var confirmation: HvfWindowsSnapshotModel.Confirmation?
@@ -25,6 +26,15 @@ struct HvfWindowsSnapshotCard: View {
     private struct ListRequest: Equatable {
         let bundle: URL?
         let refreshID: Int
+    }
+
+    // Two UTC timestamps can display the same local second when the clocks go back.
+    nonisolated static func labelsForCollisions(in entries: [HvfWindowsSnapshotStore.Entry]) -> [String: String] {
+        var labels: [String: String] = [:]
+        for group in Dictionary(grouping: entries, by: \.label).values where group.count > 1 {
+            for entry in group { labels[entry.id] = "\(entry.label) · \(entry.id)" }
+        }
+        return labels
     }
 
     var discardWarning: String? {
@@ -89,7 +99,7 @@ struct HvfWindowsSnapshotCard: View {
             }
             if !entries.isEmpty { Divider() }
             ForEach(entries) { entry in
-                let label = entry.label
+                let label = distinctLabels[entry.id] ?? entry.label
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         if let name = entry.name {
@@ -102,6 +112,9 @@ struct HvfWindowsSnapshotCard: View {
                             .font(entry.name == nil ? .body : .caption)
                             .foregroundStyle(entry.name == nil ? .primary : .secondary)
                             .monospacedDigit()
+                        if distinctLabels[entry.id] != nil {
+                            Text(verbatim: entry.id).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(identifier("date", entry, entries))
@@ -109,12 +122,12 @@ struct HvfWindowsSnapshotCard: View {
                     Button("Rename…") { newName = entry.name ?? ""; renaming = entry }
                         .accessibilityLabel("Rename \(label)")
                         .accessibilityIdentifier(identifier("rename", entry, entries))
-                    Button("Restore…") { request(.restore, entry) }
+                    Button("Restore…") { request(.restore, entry, label: label) }
                         .accessibilityLabel("Restore \(label)")
                         .accessibilityIdentifier(identifier("restore", entry, entries))
                         .disabled(suspended || session.hasActiveRuntimeWork)
                     // Deleting frees space while Windows runs (HvfWindowsSnapshotExecution.deleteSnapshot).
-                    Button("Delete…", role: .destructive) { request(.delete, entry) }
+                    Button("Delete…", role: .destructive) { request(.delete, entry, label: label) }
                         .accessibilityLabel("Delete \(label)")
                         .accessibilityIdentifier(identifier("delete", entry, entries))
                 }
@@ -123,11 +136,13 @@ struct HvfWindowsSnapshotCard: View {
         }
         .padding(.vertical, 4)
         .task(id: listRequest) {
-            let entries = await Task.detached(priority: .userInitiated) { [listEntries] in
-                listRequest.bundle.flatMap(listEntries)
+            let (entries, collisions) = await Task.detached(priority: .userInitiated) { [listEntries] in
+                let entries = listRequest.bundle.flatMap(listEntries)
+                return (entries, Self.labelsForCollisions(in: entries ?? []))
             }.value
             if !Task.isCancelled {
                 listedEntries = entries
+                distinctLabels = collisions
                 listUnavailable = entries == nil
                 if entries != nil { model.didLoadList(revision: listRequest.refreshID) }
             }
@@ -159,8 +174,8 @@ struct HvfWindowsSnapshotCard: View {
         "bridgevm.runtime.snapshot.\(action)" + (entry.id == entries.first?.id ? "" : ".\(entry.id)")
     }
 
-    private func request(_ operation: HvfWindowsSnapshotCommand.Operation, _ entry: HvfWindowsSnapshotStore.Entry) {
-        confirmation = model.confirmation(for: operation, snapshotDate: entry.date, label: entry.label, live: entry.live) { [session, config] operation in
+    private func request(_ operation: HvfWindowsSnapshotCommand.Operation, _ entry: HvfWindowsSnapshotStore.Entry, label: String) {
+        confirmation = model.confirmation(for: operation, snapshotDate: entry.date, label: label, live: entry.live) { [session, config] operation in
             try await session.runSnapshot(operation, configuration: config, target: entry.url)
         }
     }

@@ -22,6 +22,18 @@ import XCTest
         }
     }
 
+    func testSavedImportWithBootNoticeExplainsHowToImportAnotherVM() {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let library = fixture.library()
+        var saved = fixture.config("windows-11")
+        saved.installPending = false
+        library.firstRunImport.finish(error: HvfWindowsImportNotice.noESP, publishedConfig: saved, savedWithNotice: true)
+        var body = ""
+        dump(FirstRunImportStatusView(library: library, editAction: {}, newAction: {}).body, to: &body)
+        XCTAssertTrue(body.contains("To import another VM, give it a different name."))
+    }
+
     func testExplicitCancelOffersTheSubmittedDraftWithoutReopeningIt() throws {
         let fixture = HvfWindowsInstallStoreFixture()
         defer { fixture.clean() }
