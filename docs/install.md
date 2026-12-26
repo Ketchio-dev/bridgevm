@@ -148,8 +148,9 @@ position. Choose **New VM…** to use a different installer or edition.
 2. Beside **Windows disk**, click **Choose or Drop File…** and select the
    installed Windows 11 Arm disk. If you have its matching UEFI variables file,
    open **Keep BitLocker and boot settings from the original VM** and select it
-   under **UEFI variables file (optional)**. While **Create** is greyed out, the
-   line beside it says what is still missing.
+   under **UEFI variables file (optional)**. For a BridgeVM export, choose
+   `disk.raw` and the matching `vars.fd` from the same folder. The export does
+   not include TPM state. Have your BitLocker recovery key ready if needed.
 3. To keep the VM on another drive, open **Advanced settings** and choose a
    **Location**. Choose **Create**. Select the saved VM in the library and choose **Start** to
    boot it.
@@ -209,6 +210,10 @@ Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of
   Choose **Create** to copy the disk, then **Start**.
   You need an account on that disk already: a cloud image without a configured
   login has none.
+
+With the VM shut down, choose **Settings › Display › Startup resolution** to
+set the firmware resolution. **Automatic** keeps the firmware’s current setting.
+The Linux desktop chooses its own resolution after startup.
 
 The VM has a display, keyboard, mouse, sound output, NAT networking with port
 forwards, pause, suspend and snapshots. Linux needs its virtio GPU,
