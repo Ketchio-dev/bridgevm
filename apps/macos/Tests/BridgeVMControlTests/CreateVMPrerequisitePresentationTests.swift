@@ -85,14 +85,14 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
             let install = sheet(library, draft)
             XCTAssertEqual(install.draft.name, "Windows 11")
             XCTAssertTrue(install.canCreate)
-            let cleared = try footer(of: sheet(library, NewVMDraft(name: "", isoPath: "Windows.iso")))
+            let cleared = try footer(of: sheet(library, NewVMDraft(enteredName: "", isoPath: "Windows.iso")))
             XCTAssertEqual(cleared.hint, "Enter a name to create this VM.")
             XCTAssertFalse(cleared.canCreate)
 
-            let disk = try footer(of: sheet(library, NewVMDraft(kind: .importDisk, name: "  ", windowsDisk: "Windows.raw")))
+            let disk = try footer(of: sheet(library, NewVMDraft(kind: .importDisk, enteredName: "  ", windowsDisk: "Windows.raw")))
             XCTAssertEqual(disk.hint, "Enter a name to create this VM.")
             XCTAssertFalse(disk.canCreate)
-            let named = try footer(of: sheet(library, NewVMDraft(kind: .importDisk, name: "연구실 Windows 東京", windowsDisk: "Windows.raw")))
+            let named = try footer(of: sheet(library, NewVMDraft(kind: .importDisk, enteredName: "연구실 Windows 東京", windowsDisk: "Windows.raw")))
             XCTAssertNil(named.hint)
             XCTAssertTrue(named.canCreate)
         }
