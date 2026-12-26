@@ -32,10 +32,37 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
 
     func testRenamingASnapshotThatIsGoneSaysSo() throws {
         let bundle = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bundle) }
         let model = HvfWindowsSnapshotModel()
         model.rename(HvfWindowsSnapshotStore.directory(bundle: bundle).appendingPathComponent("20261112-120000.snapshot"), to: "New", bundle: bundle)
         XCTAssertEqual(model.status, "This snapshot no longer exists.")
         XCTAssertTrue(model.failed)
+    }
+
+    func testOnlyFolderFailuresClearWhenTheSnapshotListReturns() async throws {
+        let model = HvfWindowsSnapshotModel()
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let snapshot = HvfWindowsSnapshotStore.directory(bundle: bundle).appendingPathComponent("latest.snapshot")
+        model.rename(snapshot, to: "New", bundle: bundle)
+        XCTAssertTrue(model.status?.contains("Reconnect") == true)
+        model.didLoadList(revision: model.listRevision - 1)
+        XCTAssertTrue(model.failed, "An older read cannot clear the failure")
+        model.didLoadList(revision: model.listRevision)
+        XCTAssertNil(model.status)
+
+        let question = try XCTUnwrap(model.confirmation(for: .delete, snapshotDate: Date()) { _ in
+            throw HvfWindowsSnapshotCommand.failure("folder unavailable", .missingMedia)
+        })
+        await model.confirm(question)?.value
+        XCTAssertTrue(model.status?.contains("Reconnect") == true)
+        model.didLoadList(revision: model.listRevision)
+        XCTAssertFalse(model.failed)
+        XCTAssertNil(model.status)
+
+        await model.create { _ in "The snapshot was saved without its name." }?.value
+        model.didLoadList(revision: model.listRevision)
+        XCTAssertEqual(model.status, "The snapshot was saved without its name.")
     }
 
     func testCreateNeverReplacesAndDeleteNamesItsConfirmedSnapshot() async throws {
