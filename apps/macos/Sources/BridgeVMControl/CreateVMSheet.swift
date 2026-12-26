@@ -37,7 +37,7 @@ struct CreateVMSheet: View {
             guard !Task.isCancelled, draft.installerToRead == path, linux == (draft.kind == .linux) else { return }
             if linux { draft.linuxISO = result } else { draft.iso = result }
         }
-        .onChange(of: [draft.kind.identifier, draft.name, draft.isoPath, draft.driverFolder, draft.driverManifest, draft.diskPath, draft.varsPath, draft.vtpmPath,
+        .onChange(of: [draft.kind.identifier, draft.name, draft.isoPath, draft.installerToRead, draft.driverFolder, draft.driverManifest, draft.diskPath, draft.varsPath, draft.vtpmPath,
                        draft.vtpmPackagePath, draft.vtpmCodePath]) { clearInputError() }
     }
 
@@ -180,7 +180,8 @@ extension CreateVMSheet {
         let e2eUnattendedPath = library.e2eUnattendedPath
         let libraryRoot = library.rootURL
         creation = Task.detached {
-            if let problem = HvfWindowsInstallISOCheck.problem(isoPath: draft.isoPath) {
+            let current = HvfWindowsInstallISOCheck.inspect(isoPath: draft.isoPath)
+            if let problem = await MainActor.run(body: { self.draft.confirmWindowsISO(current) }) {
                 await completeCreation(.refused(problem))
                 return
             }

@@ -220,6 +220,9 @@ class Guest:
             self.lines.extend(lines)
         line = self.lines.popleft()
         if guest_restarted(line.rstrip(b"\r")):
+            if self.sent:
+                raise ControlError("The guest or its agent restarted. The command may have run; it was not repeated. "
+                                   "Check the result in the VM before trying again.")
             raise ControlError("The guest or its agent restarted. Check the VM and take a new screenshot before trying again.")
         return line
 
@@ -658,6 +661,7 @@ def put_file(guest, options):
     if state != "done":
         reason = " ".join(words)
         return report(options, 1, error=(
+            UNCERTAIN["put-file"] if reason.startswith(("stalled", "agent-restarted")) else
             "Update Guest Tools to copy files." if reason.startswith("agent-too-old") else
             "Windows can't use this file name. Choose another name." if reason.startswith("guest-error bad-name") else
             "Windows did not save the file. Check its free space and that the desktop is signed in, then try again."))
