@@ -103,6 +103,8 @@ def capture(source, timeout=5, *, crop=None, include_digest=False, after_digest=
     read_deadline = deadline if waiting else None
     previous = None  # Only a stable, matching sample can suppress another pixel read.
     for width, height, stride, sequence, sequence_bytes in _headers(source, deadline):
+        if not sequence:
+            raise ValueError("No frame published yet.")
         resized = expected_size is not None and (width, height) != expected_size
         if resized or sequence == previous:
             if not _complete(source, stride * height, sequence_bytes):
