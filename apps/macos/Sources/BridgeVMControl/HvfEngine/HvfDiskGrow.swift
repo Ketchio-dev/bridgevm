@@ -245,11 +245,11 @@ extension HvfEngineSession {
         }
         return Task { @MainActor in
             do {
-                guard !storageRegistrationChanged else { throw HvfDiskGrow.error(Self.refreshStorage) }
                 guard validateRuntimeMutation(reservation) else { throw HvfDiskGrow.error(HvfDiskGrow.stopFirst) }
-                try reservation.checkEffect()
                 let grown = try await Task.detached {
-                    try HvfDiskGrow.grow(plan, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB)
+                    guard await !self.storageRegistrationChanged else { throw HvfDiskGrow.error(Self.refreshStorage) }
+                    try reservation.checkEffect()
+                    return try HvfDiskGrow.grow(plan, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB)
                 }.value
                 diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). " + (isLinuxGuest ? HvfDiskGrow.linuxNote : HvfDiskGrow.pendingNote)
             } catch {
