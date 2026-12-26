@@ -12,7 +12,7 @@
 set -euo pipefail
 
 REPO="Ketchio-dev/bridgevm"
-INSTALLER_SHA256="c8428c900ef09516c65fdaee0ce96fb5bfdc54c9f7d49aa92951c51a10e58699"
+INSTALLER_SHA256="de5156eb63030ea233d2c01454fb05dc3ab403872029c81b8ddd114839311f94"
 INSTALLER_URL="https://raw.githubusercontent.com/$REPO/main/scripts/install-bridgevm.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -37,7 +37,7 @@ if [[ -f "$local_installer" ]]; then
   mismatch="$local_installer does not match the installer this install.sh pins. Update the checkout so both files come from the same commit."
 else
   curl -fsSL "$INSTALLER_URL" -o "$work/install-bridgevm.sh" ||
-    fail "could not download the installer"
+    fail "Couldn't download the BridgeVM installer from GitHub. Check your connection and try again."
   mismatch="The downloaded installer didn't match the one this install.sh expects. GitHub can serve an older copy for a few minutes after an update; try again in a few minutes."
 fi
 
@@ -46,4 +46,9 @@ if [[ "$actual" != "$INSTALLER_SHA256" ]]; then
   fail "$mismatch Refusing to run an unverified installer (expected $INSTALLER_SHA256, got $actual)."
 fi
 
-exec bash "$work/install-bridgevm.sh" "$@"
+# exec preserves the installer PID and exit status but skips our EXIT trap.
+# Keep the verified script open while removing its temporary directory.
+exec 7<"$work/install-bridgevm.sh"
+rm -rf "$work"
+trap - EXIT
+exec bash /dev/fd/7 "$@"
