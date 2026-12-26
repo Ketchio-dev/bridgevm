@@ -104,8 +104,8 @@ sys.exit(1)
             ("stop", observed, observed),
             ("stop", gone, gone.replace("check `bridgevm app status`", see)),
             ("stop", "deadlineExceeded", generic),
-            ("stop", "stillShuttingDown", "The VM is still shutting down and still runs; it may be installing updates. "
-             "Use stop again to wait again. If the screen is locked, the user must sign in first; if an app blocks it, close the app."),
+            ("stop", "stillShuttingDown", "The VM is still running. Let updates finish. If the screen is locked, the user must sign in; "
+             "if an app blocks shutdown, save work and close it. Another stop can request shutdown again."),
             ("pause", preparing, preparing),
             ("resume", only, only),
             ("suspend", no_3d, no_3d),

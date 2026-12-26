@@ -53,8 +53,8 @@ SAVE_REFUSALS = {
 REASONS = {
     "ownerUnavailable": "BridgeVM isn't open. Ask the user to open it, then try again.",
     "modelUnavailable": "BridgeVM is still opening. Try again in a moment.",
-    "stillShuttingDown": "The VM is still shutting down and still runs; it may be installing updates. Use stop again to wait again. "
-                         "If the screen is locked, the user must sign in first; if an app blocks it, close the app.",
+    "stillShuttingDown": "The VM is still running. Let updates finish. If the screen is locked, the user must sign in; "
+                         "if an app blocks shutdown, save work and close it. Another stop can request shutdown again.",
     "ownerBusy": "BridgeVM is busy. Try again in a moment.",
     "busy": "Another operation is using this VM. Try again when it finishes."}
 ABOUT = {"running": "status", "settings": "settings", "readiness": "readiness", "snapshots": "snapshot-list",
@@ -64,7 +64,7 @@ POWER = {
     "pause": "pause and resume keep it in memory.",
     "resume": "",
     "suspend": "suspend saves it to disk; start continues it.",
-    "stop": "stop shuts it down: save work first. If it is still shutting down after 3 minutes it keeps running; stop again to wait again.",
+    "stop": "stop resumes a paused VM and asks it to shut down. Save work first. It waits up to 3 minutes. Another stop may request shutdown again.",
 }
 GROUPS = ("lifecycle", "stop", "screen", "windows", "press-control", "input", "launch", "exec", "put-file", "get-file",
           "snapshot", *SETTINGS)
@@ -148,7 +148,7 @@ def tools(allow, vms):
     actions = [action for action in POWER if ("stop" if action == "stop" else "lifecycle") in allow]
     if actions:
         offered["power"] = (), " ".join(filter(None, map(POWER.get, actions))), {"action": {"type": "string", "enum": actions}}, (
-            {"force": {"type": "boolean", "description": "Only with stop, and only if the user agrees: turns the VM off now. "
+            {"force": {"type": "boolean", "description": "Only with stop and explicit user agreement. Force shutdown and wait up to a minute for confirmation. "
                        "Can lose unsaved work and break an update."}} if "stop" in actions else {})
     settings = {field: schema for group in SETTINGS if group in allow for field, (_, schema) in SETTINGS[group].items()}
     if settings:
