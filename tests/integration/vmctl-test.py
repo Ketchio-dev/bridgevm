@@ -411,7 +411,9 @@ class SessionTests(Run):
         self.session["paused"] = True  # A capture can still use the last frame.
         self.on_status = lambda count: None
         self.result("screenshot", self.root / "paused.png")
-        self.assertIn("paused", self.result("screenshot", self.root / "x.png", "--window", "7:9", status=1)["error"])
+        error = self.result("screenshot", self.root / "x.png", "--window", "7:9", status=1)["error"]
+        self.assertIn("paused", error)
+        self.assertIn("already requested Resume", error)
 
     def test_resize_cannot_append_during_a_locked_app_write(self):
         with self.vmm.open("r+b") as app:

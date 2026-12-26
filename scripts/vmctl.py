@@ -98,7 +98,7 @@ def guest_ready(session):
     if session.get("suspending"):
         raise ControlError("The VM is being suspended. Wait for it to stop, then use Start to continue it.")
     if session.get("paused"):
-        raise ControlError("The VM is paused. Resume it before sending anything.")
+        raise ControlError("The VM is paused. If you already requested Resume, wait for status to show it’s running. Otherwise, resume it first.")
     state, started = session.get("connectionState"), session.get("guestServiceStarted")
     # An app can block a shutdown until someone answers it. Older apps only report the connection.
     if state == "stopping":
