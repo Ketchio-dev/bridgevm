@@ -72,7 +72,7 @@ struct HvfDashboardNotices: View {
                 // Already guest-specific. A Mac folder name can itself contain “Windows”.
                 .environment(\.hvfLinuxGuest, false)
             HvfNoticeRow(id: "share.recoveredCopy", symbol: "doc.on.doc",
-                         text: $0.lastRecoveredCopy.map { _ in "The Windows version was saved beside the original file." },
+                         text: $0.lastRecoveredCopy.map { _ in "Both versions were kept. The Windows copy is named:" },
                          help: $0.lastRecoveredCopy)
         }
         HvfObserving(session.portForwardNotice) {
