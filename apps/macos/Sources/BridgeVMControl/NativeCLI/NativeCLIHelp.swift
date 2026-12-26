@@ -18,9 +18,10 @@ extension NativeCLI {
       pause ID             Keep the VM in memory.
       resume ID
       suspend ID           Save the VM to disk. start continues it.
-      stop ID              Shut the VM down and wait, up to 3 minutes. If it is still shutting
-                           down then, it keeps running: exit code 3. Run stop to wait again.
-          --force          Turn the VM off now. Unsaved work and updates can be lost.
+      stop ID              Resume if paused, then ask the VM to shut down. After up to 3 minutes,
+                           exit code 3 means it still runs. Another stop can ask again.
+          --force          Force shutdown. The command waits up to a minute for confirmation.
+                           Unsaved work and updates can be lost.
 
     Change a VM that is shut down.
       set ID NAME=VALUE    Save one setting for the next start. BridgeVM must be open.

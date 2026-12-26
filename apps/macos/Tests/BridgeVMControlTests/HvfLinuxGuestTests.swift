@@ -234,6 +234,13 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: (staged as NSString).deletingLastPathComponent))
         XCTAssertEqual(try dash(text(lines[2][4])), 2, "nothing arrived")
 
+        // With the desktop disabled, xdg-user-dir prints the home folder with a trailing slash.
+        try Data("#!/bin/sh\necho \"$HOME/\"\n".utf8).write(to: tools.appendingPathComponent("xdg-user-dir"))
+        XCTAssertEqual(try dash(text(lines[0][4])), 0)
+        try files.copyItem(atPath: tar, toPath: staged)
+        XCTAssertEqual(try dash(text(lines[2][4])), 10)
+        XCTAssertEqual(try String(contentsOf: home.appendingPathComponent("a $x's 한글.txt"), encoding: .utf8), "new")
+
         // Linux refuses to write as the user: the files go to a folder nobody else can open.
         let shared = root.appendingPathComponent("bridgevm/\(lines[2][2].prefix(8))")
         for (chown, code) in [("exit 0", Int32(11)), ("exit 1", 12)] {

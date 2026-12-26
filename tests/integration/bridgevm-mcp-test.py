@@ -104,8 +104,8 @@ sys.exit(1)
             ("stop", observed, observed),
             ("stop", gone, gone.replace("check `bridgevm app status`", see)),
             ("stop", "deadlineExceeded", generic),
-            ("stop", "stillShuttingDown", "The VM is still shutting down and still runs; it may be installing updates. "
-             "Use stop again to wait again. If the screen is locked, the user must sign in first; if an app blocks it, close the app."),
+            ("stop", "stillShuttingDown", "The VM is still running. Let updates finish. If the screen is locked, the user must sign in; "
+             "if an app blocks shutdown, save work and close it. Another stop can request shutdown again."),
             ("pause", preparing, preparing),
             ("resume", only, only),
             ("suspend", no_3d, no_3d),
@@ -132,7 +132,10 @@ sys.exit(1)
             (dict(networkEnabled=True), "suspended", "Start it and shut it down"),
             (dict(retinaResolution=True), "pendingSetting", "must check this VM’s settings"),
             (dict(startWithBridgeVM=True), "suspended", "change auto-start in BridgeVM"),
-            (dict(networkEnabled=True), "ownerUnavailable", "Ask the user to open it"),
+            (dict(networkEnabled=True), "ownerUnavailable", "open with this library"),
+            (dict(networkEnabled=True), "configurationUnavailable", "bridgevm_list"),
+            (dict(networkEnabled=True), "configurationChanged", "Refresh the library"),
+            (dict(networkEnabled=True), "mediaUnavailable", "Reconnect"),
             (dict(networkEnabled=True), "Private words", "Read bridgevm_status about settings"),
             (dict(cpuCount=5, memoryMiB=4096), "hostResourceLimit", "up to 4 CPUs and these memory sizes in MiB: 2048, 4096"),
         )
@@ -163,6 +166,17 @@ sys.exit(1)
             await self.call(client, "power", action="stop", error=True)
         self.assertEqual(self.fixture.calls, [])
 
+    async def test_an_unavailable_owner_cannot_confirm_that_a_vm_is_stopped(self):
+        reply = self.refusing_app()
+        async with self.client("--vm", self.vm) as client:
+            for saved, guidance in [("present", "open with this library"), ("missing", "bridgevm_list")]:
+                reply.write_text(json.dumps(dict(complete=False, sessions=[], savedConfiguration=dict(state=saved),
+                                                 unavailableReason="ownerUnavailable")))
+                data = await self.call(client, "status", error=True)
+                self.assertIn(guidance, data["error"])
+                self.assertNotIn("state", data)
+                self.assertNotIn("guestReady", data)
+
     async def test_status_gives_one_answer_without_exposing_process_identity(self):
         process, older = dict(token="private", processID=4242), dict(token="private older", processID=4242)
         exited = dict(process=process, reason="uncaughtSignal", status=15, logPath="private")
@@ -183,12 +197,13 @@ sys.exit(1)
         app = self.fixture.bridgevm
         app.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nprint(Path(__file__).with_name('reply').read_text())")
 
-        async def status(sessions):
-            app.with_name("reply").write_text(json.dumps(dict(savedConfiguration=dict(state="present", digest="private"),
+        async def status(sessions, saved="present"):
+            app.with_name("reply").write_text(json.dumps(dict(savedConfiguration=dict(state=saved, digest="private"),
                                                               appInstanceID="private", sessions=sessions)))
             return await self.call(client, "status", vm=self.vm)
 
         async with self.client() as client:
+            self.assertIn("bridgevm_list", (await status([], "missing"))["note"])
             for sessions, expected in cases:
                 with self.subTest(sessions=sessions):
                     self.assertEqual(await status(sessions), expected)

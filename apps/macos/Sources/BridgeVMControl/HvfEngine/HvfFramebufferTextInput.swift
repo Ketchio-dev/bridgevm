@@ -96,7 +96,7 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
             if guestInputAvailable { releaseGuestHeldKey(keyCode) }
         }
         if guestInputAvailable, guestModifierChords,
-           let action = modifierTap.changed(keyCode: event.keyCode, flags: event.modifierFlags) {
+           let action = modifierTap.changed(keyCode: event.keyCode, flags: event.modifierFlags, target: guestInputIdentity) {
             _ = synchronizeTextInputTarget()
             commitTextComposition()
             sendGuestModifierTap(action)

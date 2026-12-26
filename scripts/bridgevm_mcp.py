@@ -47,14 +47,18 @@ SETTINGS = {  # --allow group: the arguments, with their names in `bridgevm app 
 # The native CLI's next steps. The saved settings show none of these states.
 SAVE_REFUSALS = {
     "busy": "Shut down the VM, close its Settings and wait for other operations on it to finish.",
+    "configurationUnavailable": "Check the VM ID with bridgevm_list and the saved settings in BridgeVM.",
+    "configurationChanged": "Refresh the library in BridgeVM and check the saved settings. Nothing was changed.",
+    "mediaUnavailable": "Reconnect the VM’s disk and check its boot settings in BridgeVM.",
+    "ownerUnavailable": "The user must check that BridgeVM is open with this library.",
     "suspended": "The VM is suspended. Start it and shut it down, then try again. The user can change auto-start in BridgeVM.",
     "pendingSetting": "A change from the last run hasn’t been saved. The user must check this VM’s settings in BridgeVM.",
     "unsupportedTarget": "This VM doesn't support that setting."}
 REASONS = {
     "ownerUnavailable": "BridgeVM isn't open. Ask the user to open it, then try again.",
     "modelUnavailable": "BridgeVM is still opening. Try again in a moment.",
-    "stillShuttingDown": "The VM is still shutting down and still runs; it may be installing updates. Use stop again to wait again. "
-                         "If the screen is locked, the user must sign in first; if an app blocks it, close the app.",
+    "stillShuttingDown": "The VM is still running. Let updates finish. If the screen is locked, the user must sign in; "
+                         "if an app blocks shutdown, save work and close it. Another stop can request shutdown again.",
     "ownerBusy": "BridgeVM is busy. Try again in a moment.",
     "busy": "Another operation is using this VM. Try again when it finishes."}
 ABOUT = {"running": "status", "settings": "settings", "readiness": "readiness", "snapshots": "snapshot-list",
@@ -64,7 +68,7 @@ POWER = {
     "pause": "pause and resume keep it in memory.",
     "resume": "",
     "suspend": "suspend saves it to disk; start continues it.",
-    "stop": "stop shuts it down: save work first. If it is still shutting down after 3 minutes it keeps running; stop again to wait again.",
+    "stop": "stop resumes a paused VM and asks it to shut down. Save work first. It waits up to 3 minutes. Another stop may request shutdown again.",
 }
 GROUPS = ("lifecycle", "stop", "screen", "windows", "press-control", "input", "launch", "exec", "put-file", "get-file",
           "snapshot", *SETTINGS)
@@ -148,7 +152,7 @@ def tools(allow, vms):
     actions = [action for action in POWER if ("stop" if action == "stop" else "lifecycle") in allow]
     if actions:
         offered["power"] = (), " ".join(filter(None, map(POWER.get, actions))), {"action": {"type": "string", "enum": actions}}, (
-            {"force": {"type": "boolean", "description": "Only with stop, and only if the user agrees: turns the VM off now. "
+            {"force": {"type": "boolean", "description": "Only with stop and explicit user agreement. Force shutdown and wait up to a minute for confirmation. "
                        "Can lose unsaved work and break an update."}} if "stop" in actions else {})
     settings = {field: schema for group in SETTINGS if group in allow for field, (_, schema) in SETTINGS[group].items()}
     if settings:
@@ -215,10 +219,19 @@ def running(report):
                 session["ownership"] == "owned-exit-observed" or last["process"] == session.get("ownedProcess")):
             return last
 
+    saved = report.get("savedConfiguration", {}).get("state")
+    if report.get("complete") is False:
+        if saved == "missing":
+            return dict(error="No saved VM has this ID. Check bridgevm_list. The running state is unknown.")
+        if report.get("unavailableReason") == "ownerUnavailable":
+            return dict(error="Status unavailable. The user must check that BridgeVM is open with this library.")
+        return {}
     live = [s for s in report["sessions"] if not ended(s) and (
         s.get("pendingStart") or s.get("connectionState") not in (None, "stopped"))]
     if not live:
         data = dict(state="not running", guestReady=False)
+        if saved == "missing":
+            data["note"] = "No saved VM has this ID. Check bridgevm_list."
         last = next(filter(None, map(ended, report["sessions"])), None)
         if last:
             data["lastExit"] = select(last, "reason status")

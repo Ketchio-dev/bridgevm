@@ -44,10 +44,17 @@ vmctl get-file dev-vm 'C:\Users\Public\result.txt' ~/Downloads/result.txt
 vmctl stop dev-vm                           # Save your work first
 ```
 
-`start` returns when the VM runs, not when Windows is ready. `stop` asks Windows to shut down
-and waits up to 3 minutes. If Windows is still busy then, installing updates for example, the VM keeps
-running, the exit code is 3 and `unavailableReason` in JSON is `stillShuttingDown`: run `stop` again to
-wait again. Only `stop --force` turns it off immediately, which can lose unsaved work and updates.
+`start` returns when the VM runs, not when Windows is ready. `stop` resumes a paused VM first,
+then asks it to shut down and waits up to 3 minutes. If the VM is being suspended, let the save
+finish, then use `start` before `stop`.
+
+Exit code 3 (`stillShuttingDown` in JSON) means the VM is still running. Check `status` or the VM
+window. Let updates finish. If Windows is locked, sign in; if an app blocks shutdown, save your work
+and close it. Another `stop` waits again and may ask the guest to shut down again.
+
+`stop dev-vm --force` can lose unsaved work and interrupt updates. With Guest Tools ready, BridgeVM
+gives Windows up to 30 seconds to force apps to close before stopping the VM. The command waits up
+to a minute for confirmation.
 
 `pause` keeps the VM in memory; `resume` unpauses it. `suspend` saves it to disk;
 use `start`, not `resume`, to continue it.
@@ -178,7 +185,7 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 | 0 | Done. For `pause`, `resume`, `suspend` and `install`: BridgeVM accepted it |
 | 1 | Refused, failed or not confirmed. The text, `error` or `unavailableReason` says why |
 | 2 | Wrong arguments |
-| 3 | `stop` is still waiting for shutdown. The VM keeps running; run `stop` again to wait |
+| 3 | `stop` finished waiting, but the VM still runs. Check `status` before another `stop` |
 | 130, 143 | A snapshot was canceled |
 | Other | `exec` passes on the script's own code |
 

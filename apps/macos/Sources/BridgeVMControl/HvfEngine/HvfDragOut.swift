@@ -205,7 +205,7 @@ extension FBLayerView: NSDraggingSource {
     /// The pointer left the display with the left button held: a drag of Windows files goes on as a Mac drag. Over
     /// another window of BridgeVM (an app window beside this one) Windows keeps its drag.
     func dragOutIfOutside(_ event: NSEvent) {
-        guard event.buttonNumber == 0 else { return }
+        guard event.buttonNumber == 0, canDragOut else { return }
         dragOutEvent = event
         guard !dragOutTried, let session, session.guestDragOut,
               !bounds.insetBy(dx: -8, dy: -8).contains(convert(event.locationInWindow, from: nil)),
@@ -215,8 +215,8 @@ extension FBLayerView: NSDraggingSource {
         let press = dragOutPress
         session.askDragOut { [weak self, weak session] offer in
             guard let offer else { return }
-            guard let self, let session, self.window != nil, let event = self.dragOutEvent,
-                  self.dragOutPress == press, self.mouseButtonHeld() else { session?.cancelDragOut(offer); return }
+            guard let self, let session, self.session === session, self.window != nil, let event = self.dragOutEvent,
+                  self.dragOutPress == press, self.canDragOut, self.mouseButtonHeld() else { session?.cancelDragOut(offer); return }
             // Windows already has its release (the agent ended its drag); the Mac drag gets this one's mouse-up.
             self.releaseForDragOut()
             self.draggedOut = offer

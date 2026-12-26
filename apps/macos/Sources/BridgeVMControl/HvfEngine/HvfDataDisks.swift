@@ -51,6 +51,19 @@ enum HvfDataDisks {
         return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_size > 0 && info.st_blocks == 0
     }
 
+    enum Removal { case trash, forget }
+
+    /// A disconnected drive is not evidence that one disk is gone. A link is itself a trashable item.
+    static func removal(at url: URL) -> Removal? {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return .trash }
+        guard errno == ENOENT, lstat(url.deletingLastPathComponent().path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return .forget
+    }
+
+    static let unavailable = "Reconnect the VM’s drive and check its disks folder, then try again."
+
     static func bytes(_ url: URL) -> UInt64? {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? UInt64
     }
@@ -127,16 +140,24 @@ extension HvfEngineSession {
         return message
     }
 
-    /// Takes the disk out of vm.json, then moves its file to the Trash.
-    func removeDataDisk(_ name: String, publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) },
+    /// Recheck the action the user confirmed. Forget never moves a file, even if it comes back.
+    func removeDataDisk(_ name: String, action: HvfDataDisks.Removal = .trash,
+                        publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) },
                         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> String? {
         guard let saved = config.libraryContext?.config else { return nil }
         guard machineSettingsEditable else { return isSuspended ? HvfSuspend.resumeFirst : settingsWait(HvfDataDisks.stopFirst) }
-        let left = HvfDataDisks.names(saved.dataDisks).filter { $0 != name }
-        let message = saveLibraryPreference("Data disks", machine: true, publish: publish) { $0.dataDisks = left.isEmpty ? nil : left }
-        guard !HvfDataDisks.names(config.libraryContext?.config.dataDisks).contains(name) else { return message }
+        let names = HvfDataDisks.names(saved.dataDisks)
+        guard names.contains(name) else { return nil }
         let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
-        guard FileManager.default.fileExists(atPath: url.path) else { return message }
+        guard let current = HvfDataDisks.removal(at: url) else { return HvfDataDisks.unavailable }
+        guard current == action else {
+            return current == .forget
+                ? "BridgeVM can’t find “\(name)”. Reconnect the VM’s drive or restore the file to the VM’s disks folder, then try again."
+                : "“\(name)” is back. BridgeVM kept the disk attached."
+        }
+        let left = names.filter { $0 != name }
+        let message = saveLibraryPreference("Data disks", machine: true, publish: publish) { $0.dataDisks = left.isEmpty ? nil : left }
+        guard action == .trash, !HvfDataDisks.names(config.libraryContext?.config.dataDisks).contains(name) else { return message }
         do { try trash(url) } catch {
             return "Removed the disk from this VM, but couldn’t move its file to the Trash. It’s still at \(url.path)."
         }

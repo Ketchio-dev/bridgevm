@@ -42,9 +42,9 @@ final class NativeCLIStopTests: XCTestCase {
         }
         XCTAssertEqual([stopped, stop(.unconfirmed, "cleanupFailed"), stop(.guestGrace, "stillShuttingDown")].map(\.exitStatus), [0, 1, 3])
         XCTAssertEqual(stop(.guestGrace, "stillShuttingDown").text, """
-        vm is still shutting down. It wasn’t forced off, and an update may be installing.
-        Run `bridgevm app stop vm` to wait again. If the screen is locked, sign in first; if an app blocks the shutdown, close it.
-        `bridgevm app stop vm --force` turns the VM off now and can lose data.
+        vm is still running. Let updates finish. If the screen is locked, sign in; if an app blocks shutdown, save your work and close it.
+        Run `bridgevm app stop vm` to wait again. This may request shutdown again.
+        `--force` can lose unsaved work and interrupt updates. It waits up to a minute for confirmation.
 
         """)
     }

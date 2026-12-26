@@ -11,6 +11,20 @@ final class HvfCompositionCommitTests: XCTestCase {
     /// agent.ctl lines up to the end of negotiation; `deliver` acknowledges everything after them.
     private var negotiated = 0
 
+    func testCommandReleasedAfterWindowsRestartsDoesNotOpenStart() throws {
+        try withOrderedDisplay { view, session, fixture in
+            view.flagsChanged(with: try modifier(0x37, flags: .command))
+            try fixture.appendLog(HvfGuestResetRecord.processRecreation + "\n")
+            session.poll()
+            XCTAssertTrue(view.guestModifierChords)
+            view.flagsChanged(with: try modifier(0x37, flags: []))
+            XCTAssertNil(try fixture.bytes(fixture.input), "the old press belongs to the previous boot")
+            view.flagsChanged(with: try modifier(0x37, flags: .command))
+            view.flagsChanged(with: try modifier(0x37, flags: []))
+            XCTAssertEqual(try fixture.bytes(fixture.input), Data("KEY win\n".utf8))
+        }
+    }
+
     func testCommandChordSendsTheComposedSyllableBeforeTheChord() throws {
         try withOrderedDisplay { view, session, fixture in
             type(view, committed: "감사합니", composing: "다")

@@ -284,6 +284,18 @@ Restarting from inside the guest or suspending the VM keeps the changes. Shared 
 data disks and the TPM aren't rolled back. The VM must be on APFS. The copy uses
 Mac storage only for what the VM changes.
 
+### Move a VM to another folder
+
+Shut down the VM, Control-click it in the library and choose **Move to Another
+Folder…**. Select the folder that should contain the VM. Keep both drives
+connected until the move finishes.
+
+If a move is interrupted, reconnect both drives, press **Command-K** in the
+library and choose **Refresh Library**. If BridgeVM says the VM is still in
+its original folder, you can try the move again. It shows the path of any
+unfinished copy it left behind. If it can’t confirm the move, keep both
+folders and compare them with a backup before deleting anything.
+
 ### Data disks
 
 Shut down Windows, open the VM's **Settings**, enter a size beside **New data
@@ -293,9 +305,13 @@ Guest Tools, set the disk up in Windows' Disk Management.
 
 A VM can have up to eight data disks. Each is a file in the VM's folder that
 uses Mac storage only as Windows writes to it, so duplicating, moving or
-deleting the VM includes them. Restoring a snapshot leaves data disks as they are. **Remove…** moves a disk's file to
-the Trash. If a data disk's file is missing or in use, Windows starts without
-it and BridgeVM says so.
+deleting the VM includes them. Restoring a snapshot leaves data disks as they are.
+
+**Remove…** lets you move the disk file to the Trash. If the file is missing
+or in use, Windows starts without that disk and BridgeVM tells you. To keep a
+missing disk, restore the file under its original name in the VM’s `disks`
+folder. If you no longer need it, choose **Remove…** and then **Forget Missing
+Disk**. This removes the entry from Settings without moving any files.
 
 ### Shared folder and dropped files
 

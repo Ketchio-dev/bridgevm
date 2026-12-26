@@ -77,7 +77,15 @@ final class HvfWindowsInstallProcess: HvfWindowsInstallProcessRunning {
         drain()
         // The last diagnostic need not end in a newline.
         for line in accumulator.append(Data([0x0a])) { output(line) }
+        // Setup can exit between polls. Keep its last diagnostic before the session decides what to show.
+        if let progressLog { readProgress(progressLog, output: output) }
         return succeeded
+    }
+
+    private func readProgress(_ log: URL, output: (String) -> Void) {
+        for line in evidenceTail.readNewLines(from: log) where HvfWindowsInstallSession.isProgressLine(line) {
+            output(line)
+        }
     }
 
     private func startProgressTimer(_ progressLog: URL?, id: UUID, output: @escaping (String) -> Void) {
@@ -86,8 +94,7 @@ final class HvfWindowsInstallProcess: HvfWindowsInstallProcessRunning {
         logTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.activeID == id else { return }
-                for line in self.evidenceTail.readNewLines(from: progressLog)
-                    where HvfWindowsInstallSession.isProgressLine(line) { output(line) }
+                self.readProgress(progressLog, output: output)
             }
         }
     }

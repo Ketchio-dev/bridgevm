@@ -5,7 +5,7 @@ struct HvfDataDiskSettings: View {
     @ObservedObject var session: HvfEngineSession
     @State private var sizeText = "64"
     @State private var message: String?
-    @State private var removing: String?
+    @State private var removing: (name: String, action: HvfDataDisks.Removal)?
 
     private var saved: VMConfig? { session.config.libraryContext?.config }
     private var names: [String] { HvfDataDisks.names(saved?.dataDisks) }
@@ -27,7 +27,11 @@ struct HvfDataDiskSettings: View {
                         Spacer()
                         Text(HvfDataDisks.bytes(HvfDataDisks.url(name, bundlePath: saved.bundlePath)).map(HvfDiskGrow.gibText) ?? "File missing")
                             .foregroundStyle(.secondary)
-                        Button("Remove…") { removing = name }
+                        Button("Remove…") {
+                            let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
+                            if let action = HvfDataDisks.removal(at: url) { removing = (name, action) }
+                            else { message = HvfDataDisks.unavailable }
+                        }
                             .disabled(!editable)
                             .accessibilityLabel("Remove \(Self.title(name).lowercased())")
                             .accessibilityIdentifier("bridgevm.runtime.data-disk.remove.\(name)")
@@ -51,13 +55,19 @@ struct HvfDataDiskSettings: View {
                 Text(note(editable: editable)).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("bridgevm.runtime.data-disk.status")
             }
-            .confirmationDialog(removing.map { "Remove \(Self.title($0).lowercased())?" } ?? "",
+            .confirmationDialog(removing.map { "Remove \(Self.title($0.name).lowercased())?" } ?? "",
                 isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                titleVisibility: .visible, presenting: removing) { name in
-                Button("Move to Trash", role: .destructive) { message = session.removeDataDisk(name) }
+                titleVisibility: .visible, presenting: removing) { disk in
+                Button(disk.action == .forget ? "Forget Missing Disk" : "Move to Trash", role: .destructive) {
+                    message = session.removeDataDisk(disk.name, action: disk.action)
+                }
                 Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text("Windows loses this drive. The disk file, with everything on it, moves to the Trash.")
+            } message: { disk in
+                if disk.action == .forget {
+                    Text("“\(disk.name)” is missing. To keep this disk, cancel and restore the file to the VM’s disks folder. Forgetting it removes it from Settings without moving any files.")
+                } else {
+                    Text("Windows loses this drive. The disk file, with everything on it, moves to the Trash.")
+                }
             }
             .settingAlert("Data disks", $message)
         }
