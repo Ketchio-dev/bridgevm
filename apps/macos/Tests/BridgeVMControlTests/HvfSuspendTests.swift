@@ -40,7 +40,8 @@ final class HvfSuspendTests: XCTestCase {
 
         session.suspendReported("BVSUSPEND failed: the Guest Tools drive is attached; restart Windows first")
         XCTAssertEqual(session.pause, .running)
-        XCTAssertEqual(session.pauseNotice, "Windows can’t be suspended while the Guest Tools drive is attached. Restart Windows, then try again.")
+        XCTAssertTrue(try XCTUnwrap(session.pauseNotice).contains("shut down Windows"))
+        XCTAssertTrue(HvfLiveSnapshot.failedText("the Guest Tools drive is attached").contains("shut down Windows"))
 
         // A request the VM never answers gives the input back; one it is working on waits.
         var now: TimeInterval = 100
