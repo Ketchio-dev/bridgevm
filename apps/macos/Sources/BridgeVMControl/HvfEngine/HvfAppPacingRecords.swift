@@ -7,8 +7,8 @@ import Foundation
 ///
 /// HvfEngineSession begins them as it starts or attaches a runtime (`resetObservedRuntimeState`) and ends
 /// them once as that runtime stops (`markStopped`). A session that recorded anything then replaces
-/// `app-pacing.log` in its evidence directory with the two lines, so the file always holds the last ended
-/// session. Display ticks and input outside a session are not counted. Recording moves fixed-size counters
+/// `app-pacing.log` in its evidence directory with the two lines. Preparation for the next owned run
+/// clears the file. Display ticks and input outside a session are not counted. Recording moves fixed-size counters
 /// on the main thread, logs nothing per frame or event, changes nothing the app shows or sends, and gates
 /// nothing. scripts/live-gates/app_pacing_diagnostics.py summarises the file.
 @MainActor

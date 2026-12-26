@@ -26,6 +26,9 @@ enum HvfRuntimePreparation {
                 try fileManager.removeItem(at: url)
             }
         }
+        // A run without a display or input writes no record at stop. Don't mistake the previous
+        // run's counters for this one's. Optional diagnostics must never remove a directory or block startup.
+        _ = unlink(evidenceDirectory.appendingPathComponent(HvfAppPacingFile.name).path)
         try Data().write(to: evidenceDirectory.appendingPathComponent("input.ctl"))
         try config.launchManifestJSON().write(to: evidenceDirectory.appendingPathComponent("launch-manifest.json"))
 

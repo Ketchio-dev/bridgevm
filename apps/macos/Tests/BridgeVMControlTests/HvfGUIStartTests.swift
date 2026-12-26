@@ -112,8 +112,11 @@ final class HvfGUIStartTests: XCTestCase {
             try Data("BVPAUSE paused\n".utf8)
                 .write(to: evidence.appendingPathComponent("run.log"))
             try Data().write(to: evidence.appendingPathComponent("input.ctl"))
+            let pacing = evidence.appendingPathComponent("app-pacing.log")
+            try Data("existing run".utf8).write(to: pacing)
             let ticket = try f.start(); try await f.wait { !ticket.workerPending }
             XCTAssertEqual(ticket.outcome, .observedAttachment)
+            XCTAssertEqual(try Data(contentsOf: pacing), Data("existing run".utf8))
             f.session.poll()
             XCTAssertNotEqual(f.session.pause, .paused, "a VM the earlier app left paused runs again")
         } catch { await f.clean(); throw error }
