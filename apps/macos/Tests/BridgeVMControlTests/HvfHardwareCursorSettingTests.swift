@@ -42,11 +42,19 @@ final class HvfHardwareCursorSettingTests: XCTestCase {
     }
 
     func testDiscardReappliesOffOncePerTemporaryDisk() throws {
+        try checkOffCommands(temporary: true)
+    }
+
+    func testSnapshotRestoreReappliesOffToTheRestoredWindows() throws {
+        try checkOffCommands(temporary: false)
+    }
+
+    private func checkOffCommands(temporary: Bool) throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
         var saved = fixture.config()
         saved.virtioDisplayDriverInstalled = true
-        saved.rollbackEnabled = true
+        saved.rollbackEnabled = temporary
         saved.clipboardSyncEnabled = false
         saved.printToMac = false
         saved.openGuestFilesOnMac = false
@@ -57,7 +65,10 @@ final class HvfHardwareCursorSettingTests: XCTestCase {
         XCTAssertNil(session.applyHardwareCursorToggle(false).message)
         let control = URL(fileURLWithPath: session.config.ctlFilePath)
         try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: session.agentSeenMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
         for run in 1...2 {
+            // Both native CLI and GUI restore remove the prior disk’s service marker.
+            if run == 2 && !temporary { try FileManager.default.removeItem(at: session.agentSeenMarker) }
             try Data().write(to: control)
             session.resetObservedRuntimeState(clearEvents: true)
             session.beginOwnedInputBoot()
@@ -66,7 +77,7 @@ final class HvfHardwareCursorSettingTests: XCTestCase {
                 session.handle(.ready(host: "WIN", tMs: 1))
                 session.handle(.serviceStart(tMs: 2))
                 let lines = try String(contentsOf: control, encoding: .utf8).split(separator: "\n")
-                let context = "temporary disk \(run), boot \(boot)"
+                let context = "disk \(run), boot \(boot)"
                 XCTAssertEqual(lines.filter { $0 == Install.hardwareCursorOffCommand }.count, 1, context)
                 XCTAssertEqual(lines.filter { $0 == HvfGuestPrint.offCommand }.count, 1, context)
                 XCTAssertEqual(lines.filter { $0 == HvfGuestFiles.removeCommand }.count, 1, context)

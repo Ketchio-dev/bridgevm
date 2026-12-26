@@ -409,10 +409,13 @@ final class HvfEngineSession: ObservableObject {
         if displayDriverRestartNote == Self.closeSettingsNote { displayDriverRestartNote = nil } // Windows is off now
     }
 
-    // The removal commands affected the discarded copy only. Restart and Suspend keep that copy.
     func forgetTemporaryGuestSettings() {
         guestToolsSeenOnDiscardableDisk = false
         guestToolsRepairRemovedMarker = false
+        forgetGuestDisableCommands()
+    }
+
+    private func forgetGuestDisableCommands() {
         hardwareCursorOffSent = false
         guestFilesOffSent = false
         guestLinksOffSent = false
@@ -433,6 +436,9 @@ final class HvfEngineSession: ObservableObject {
         displayDriverUnboundDismissed = false
         displayDriverUnbound = false
         guestToolsDriveAttached = false
+        // Both GUI and standalone CLI restore clear the previous Windows disk’s service marker.
+        // Reapply saved choices on the first SERVICE of the new run, not on each in-guest reboot.
+        if !isLinuxGuest && !guestToolsSeen { forgetGuestDisableCommands() }
         shareRootNotice.reset(missingFolder: config.missingShareFolder())
         portForwardNotice.reset()
         audioNotice.reset()
