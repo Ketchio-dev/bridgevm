@@ -482,8 +482,10 @@ final class HvfAppWindowsController {
                     [weak self] action in self?.act(action, on: id)
                 }
             case let .update(window):
+                if window.minimized { discardPendingMove(window.id) }
                 place(window)
             case let .close(id):
+                discardPendingMove(id)
                 macWindows.removeValue(forKey: id)?.close()
                 iconsAsked.remove(id); iconTries[id] = nil
             }
@@ -516,6 +518,12 @@ final class HvfAppWindowsController {
             iconTries[window.id, default: 0] += 1
             session?.sendCtl(HvfAppWindows.iconVerb + window.id)
         }
+    }
+
+    /// A resize waiting for a key receipt must not overwrite Windows’ restored frame.
+    private func discardPendingMove(_ id: String) {
+        let prefix = "WINBOUNDS \(id) "
+        session?.inputDriver.dropAfterInput { $0.hasPrefix(prefix) }
     }
 
     /// The agent's answer to a WINICON. Without an icon the Dock keeps its own picture, and the next list asks again,
