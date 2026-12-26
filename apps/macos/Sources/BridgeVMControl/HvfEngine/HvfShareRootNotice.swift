@@ -62,9 +62,9 @@ final class HvfShareRootNotice: ObservableObject {
         case "BVAGENT SHARE resumed": if paused != nil { paused = nil }
         default:
             if let copy = Self.recoveredCopy(in: line) {
-                guard !recoveredCopies.contains(copy) else { return }
-                if recoveredCopies.count == 3 { omittedOlderCopies = true }
-                recoveredCopies = [copy] + recoveredCopies.prefix(2)
+                let others = recoveredCopies.filter { $0 != copy }
+                if others.count == 3 { omittedOlderCopies = true }
+                recoveredCopies = [copy] + others.prefix(2)
             } else if stopped == nil, let stop = HvfShareStop(line: line) {
                 stopped = stop
             } else if let pause = HvfSharePaused(line: line) {
