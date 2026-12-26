@@ -19,6 +19,22 @@ final class HvfRollbackTests: XCTestCase {
         XCTAssertEqual(session.startRemedy, .settings)
     }
 
+    func testRollbackFailureInFinalLogBatchStillExplainsWhyTheVMStopped() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.rollbackEnabled = true
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let log = session.config.runLogURL
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("BVROLLBACK failed: can't clone files /private/disk\n".utf8).write(to: log)
+        session.connectionState = .booting
+        session.markStopped()
+        XCTAssertEqual(session.runtimeFailureText, HvfRollback.cloneFailure)
+    }
+
     func testTheSavedChoiceStartsWindowsOnCopiesAndWaitsForASuspendedWindows() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

@@ -380,7 +380,10 @@ final class HvfEngineSession: ObservableObject {
         // A quick refusal can end the run before the first poll. Only consume diagnostics here.
         runLog.drain(from: config.runLogURL) { event in
             diskSyncNotice.consume(event)
-            if case .unknown(let line) = event, line.hasPrefix("BVSUSPEND refused: ") { suspendReported(line) }
+            if case .unknown(let line) = event {
+                if line.hasPrefix("BVSUSPEND refused: ") { suspendReported(line) }
+                if line.hasPrefix("BVROLLBACK failed: ") { startRefusal = HvfRollback.failedText(line) }
+            }
         }
         timer?.invalidate()
         timer = nil
