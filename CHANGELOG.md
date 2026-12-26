@@ -16,6 +16,9 @@ administrator rights.
 - **Install Windows from just the ISO.** Choose your Windows 11 Arm edition
   and click **Create**. BridgeVM downloads and checks the signed drivers the
   first time, then starts installation. Choose **Start** when it finishes.
+- **Choose what to share before the first boot.** Turn off clipboard sharing
+  for Windows or Linux, or the writable Mac folder for Windows. The Windows
+  CLI setup accepts `--no-clipboard` and `--no-shared-folder`.
 - **Bring an existing VM.** Import now accepts Parallels disks. For Windows
   without the VirtIO serial and network drivers, **Install Guest Tools** now
   includes them. Follow the prompts to run **install.cmd** from **BVTOOLS**.
@@ -25,7 +28,9 @@ administrator rights.
   `qemu-guest-agent`. See [Linux setup](docs/install.md#install-or-import-linux-experimental).
 - **Keep your place.** **Suspend** saves open apps to disk and frees the VM's
   memory. **Resume** brings them back. You can name and rename snapshots,
-  take one while the VM runs and return to it after shutdown.
+  take one while the VM runs and return to it after shutdown. To restore a
+  specific snapshot, pass its ID from `snapshot-list` to `snapshot-restore`
+  with `--snapshot`. Without it, the CLI restores the newest snapshot.
 - **Use Windows apps alongside Mac apps.** Press ⌃⌘C to enter or leave
   **App Windows**. The Dock menu opens Windows apps. With the display driver
   installed, **Settings › Display › Second display** adds a second Windows
@@ -50,6 +55,12 @@ administrator rights.
 - In **v0.1.1 and v0.1.2**, typing while BridgeVM was still pasting into
   Windows could lose keystrokes or crash the app. That is fixed, along with
   dropped text when Windows is busy and split Korean letters in pasted text.
+- Leaving a text or Guest Tools command field in **Advanced Controls** no
+  longer sends it. Press Return or choose **Send**.
+- `status` distinguishes Linux sleep from Pause and Suspend. Wake Linux
+  before dropping files or typing. A key or click may only wake it.
+- `snapshot-export` refuses to replace a backup with a different VM ID. Use
+  a new folder to keep an older backup: IDs can match across libraries.
 - Windows setup no longer stalls preparing the installer disk on macOS 27.
   A successful installation removes the temporary disk and ISO copy.
 - Windows setup missing its ISO? Restore a copy of the original where BridgeVM

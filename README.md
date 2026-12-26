@@ -101,10 +101,12 @@ VMs sync files both ways between `C:\bridgevm-share` and
 Click where you want the text to appear in Windows. In the Mac library,
 select the running VM and click **Advanced Controls** (the wrench button). Under
 **Windows keyboard**, enter your draft in **Text to send to Windows**, and click
-**Send**.
+**Send**. Check what appeared in the editor before sending or pasting again.
+If only part arrived, select that part before replacing it.
 
-If Windows can't take the text as typing, BridgeVM pastes it through the
-Windows clipboard instead, which replaces what was on the Windows clipboard.
+BridgeVM may paste through the Windows clipboard, replacing its contents even
+when clipboard sharing is off. In current source builds, switching VMs keeps an
+unsent draft in memory for the same session. Changing the disk or UEFI file clears it.
 
 For long passages, or if typing loses text, use clipboard sharing: copy the
 text on your Mac and press **Ctrl+V** in the Windows editor once the Windows
