@@ -175,7 +175,11 @@ final class HvfEngineSession: ObservableObject {
     var printVerifier: @Sendable (HvfGuestPrint.Job) -> Bool = HvfGuestPrint.verified
     var printPresenter: any HvfPrintPresenter = HvfPDFPrintPresenter()
     let printNotice = HvfGuestPrintNotice()
-    @Published var diskGrowNotice: String? // the guest's report on extending C: after a disk grow (HvfDiskGrow)
+    // A guest report replaces the grow message but still describes the same disk capacity.
+    var diskGrowNoticeBytes: UInt64?
+    @Published var diskGrowNotice: String? {
+        didSet { if diskGrowNotice == nil { diskGrowNoticeBytes = nil } }
+    }
     @Published var diskExtendProblem: String? // that report when it needs the user: blocked, or failed for good
     var diskExtendInFlight = false
     @Published var dataDiskNotice: String? // a new data disk's drive letter, or one Windows started without (HvfDataDisks)
@@ -380,7 +384,10 @@ final class HvfEngineSession: ObservableObject {
         // A quick refusal can end the run before the first poll. Only consume diagnostics here.
         runLog.drain(from: config.runLogURL) { event in
             diskSyncNotice.consume(event)
-            if case .unknown(let line) = event, line.hasPrefix("BVSUSPEND refused: ") { suspendReported(line) }
+            if case .unknown(let line) = event {
+                if line.hasPrefix("BVSUSPEND refused: ") { suspendReported(line) }
+                if line.hasPrefix("BVROLLBACK failed: ") { startRefusal = HvfRollback.failedText(line) }
+            }
         }
         timer?.invalidate()
         timer = nil
@@ -409,10 +416,13 @@ final class HvfEngineSession: ObservableObject {
         if displayDriverRestartNote == Self.closeSettingsNote { displayDriverRestartNote = nil } // Windows is off now
     }
 
-    // The removal commands affected the discarded copy only. Restart and Suspend keep that copy.
     func forgetTemporaryGuestSettings() {
         guestToolsSeenOnDiscardableDisk = false
         guestToolsRepairRemovedMarker = false
+        forgetGuestDisableCommands()
+    }
+
+    private func forgetGuestDisableCommands() {
         hardwareCursorOffSent = false
         guestFilesOffSent = false
         guestLinksOffSent = false
@@ -433,6 +443,9 @@ final class HvfEngineSession: ObservableObject {
         displayDriverUnboundDismissed = false
         displayDriverUnbound = false
         guestToolsDriveAttached = false
+        // Both GUI and standalone CLI restore clear the previous Windows disk’s service marker.
+        // Reapply saved choices on the first SERVICE of the new run, not on each in-guest reboot.
+        if !isLinuxGuest && !guestToolsSeen { forgetGuestDisableCommands() }
         shareRootNotice.reset(missingFolder: config.missingShareFolder())
         portForwardNotice.reset()
         audioNotice.reset()

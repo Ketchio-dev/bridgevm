@@ -5,8 +5,9 @@ All notable changes to BridgeVM are documented in this file.
 ## Unreleased
 
 Changes since **v0.1.2**, the current download. These previews are in source
-builds only. Before updating, back up important files, shut down your VMs and
-quit BridgeVM. When Windows starts, BridgeVM tries to update existing Guest
+builds only. Before updating, resume suspended VMs with the old app. Copy
+important files off temporary system disks, shut down your VMs, quit BridgeVM
+and back up your VMs. When Windows starts, BridgeVM tries to update existing Guest
 Tools. It tells you if the scheduled task is missing or the agent lacks
 administrator rights.
 

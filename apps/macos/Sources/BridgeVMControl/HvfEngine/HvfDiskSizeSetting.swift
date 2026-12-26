@@ -4,12 +4,15 @@ import SwiftUI
 struct HvfDiskSizeSetting: View {
     @ObservedObject var session: HvfEngineSession
     let config: HvfEngineConfig
+    var freeSpace: @Sendable (URL) -> Int64? = HvfImportSpace.available
+    @Environment(\.controlActiveState) private var controlActiveState
+    @State private var refreshID = 0
     @State private var currentBytes: UInt64?
     @State private var range: ClosedRange<Int>?
     @Environment(\.locale) private var locale
     @State private var editedSize: String?
     @State private var busy = false
-    @State private var confirmationSize: Int?
+    @State private var expansion: (from: UInt64, to: Int)?
 
     private var plan: HvfDiskGrow.Plan? { HvfDiskGrow.plan(config: config, repoRoot: session.repoRoot) }
     private var stopped: Bool { session.machineSettingsEditable && !session.hasActiveRuntimeWork }
@@ -69,7 +72,7 @@ struct HvfDiskSizeSetting: View {
                             .fixedSize()
                             .accessibilityValue("\((validSize ?? range.lowerBound).formatted(.number.locale(locale))) GiB")
                         Text("GiB")
-                        Button("Expand Disk…") { confirmationSize = validSize }
+                        Button("Expand Disk…") { refresh(confirm: true) }
                             .disabled(validSize == nil)
                             .accessibilityIdentifier("bridgevm.runtime.disk-grow")
                     }
@@ -79,12 +82,15 @@ struct HvfDiskSizeSetting: View {
                     .accessibilityIdentifier("bridgevm.runtime.disk-grow.status")
             }
             .help(HvfDiskGrow.sparseHelp)
-            .onAppear(perform: refresh)
+            .onAppear { refresh() }
             .onChange(of: stopped) { _, _ in refresh() }
-            .confirmationDialog(confirmationSize.map { "Expand the virtual disk to \($0) GiB?" } ?? "",
-                isPresented: Binding(get: { confirmationSize != nil }, set: { if !$0 { confirmationSize = nil } }),
-                titleVisibility: .visible, presenting: confirmationSize) { size in
-                Button("Expand Disk") { grow(to: size) }
+            .onChange(of: controlActiveState) { _, state in
+                if state == .key { refresh() }
+            }
+            .confirmationDialog(expansion.map { "Expand the virtual disk from \(Self.sizeText($0.from)) to \($0.to) GiB?" } ?? "",
+                isPresented: Binding(get: { expansion != nil }, set: { if !$0 { expansion = nil } }),
+                titleVisibility: .visible, presenting: expansion) { size in
+                Button("Expand Disk") { grow(from: size.from, to: size.to) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 HvfGuestText(HvfDiskGrow.sparseHelp)
@@ -108,25 +114,47 @@ struct HvfDiskSizeSetting: View {
     }
 
     /// Reads the selected disk's size and, for the sizes offered while stopped, the volume's free space.
-    private func refresh() {
+    private func refresh(confirm: Bool = false) {
         guard !busy, let plan else { return }
+        let target = validSize, original = currentBytes, freeSpace = self.freeSpace
+        // A slow read from before an external restore must not replace the newer measurement.
+        refreshID += 1
+        let request = refreshID
+        let reported = session.diskGrowNoticeBytes
         Task {
             let measured = await Task.detached { () -> (UInt64, UInt64)? in
                 guard let current = try? HvfDiskGrow.currentBytes(plan) else { return nil }
-                let available = HvfImportSpace.available(plan.disk.deletingLastPathComponent())
+                let available = freeSpace(plan.disk.deletingLastPathComponent())
                     .map { UInt64(max(0, $0)) } ?? 0
                 return (current, available)
             }.value
-            guard let (current, available) = measured else { return }
+            guard request == refreshID, !busy else { return }
+            guard let (current, available) = measured else {
+                if confirm { session.diskGrowNotice = "Couldn’t read the disk size. Check that the VM’s drive is connected." }
+                return
+            }
+            session.reconcileDiskGrowNotice(measured: current, reported: reported)
+            let previousRange = range
             currentBytes = current
             range = HvfDiskGrow.sizeRange(currentBytes: current, availableBytes: available)
-            if range != nil, validSize == nil { editedSize = nil }
+            if range != previousRange, range != nil, validSize == nil { editedSize = nil }
+            if confirm, stopped, let target {
+                guard current == original, validSize == target else {
+                    session.diskGrowNotice = HvfDiskGrow.reviewSize
+                    return
+                }
+                expansion = (current, target)
+            }
         }
     }
 
-    private func grow(to gib: Int) {
-        guard !busy, let plan, let range, range.contains(gib),
-              let task = session.growDisk(plan, toGiB: gib) else { return }
+    private func grow(from bytes: UInt64, to gib: Int) {
+        guard !busy, let plan else { return }
+        guard currentBytes == bytes, range?.contains(gib) == true else {
+            session.diskGrowNotice = HvfDiskGrow.reviewSize
+            return
+        }
+        guard let task = session.growDisk(plan, from: bytes, toGiB: gib) else { return }
         busy = true
         Task {
             await task.value

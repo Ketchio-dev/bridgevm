@@ -34,8 +34,7 @@ extension HvfEngineSession {
               controller.teardownConfirmed else { return nil }
         switch controller.completion?.failure {
         case "rollbackCleanupFailed": return HvfRollback.cleanupFailure
-        case "mediaAdmissionFailed":
-            return guestText("Windows couldn’t start because another process is still using this VM’s disk. Wait a minute, then start it again.")
+        case "mediaAdmissionFailed": return HvfRuntimeStartOutcome.mediaAdmissionFailed
         case "helperFailed": return guestText("Windows stopped unexpectedly. You can start it again.")
         case "startupFailed": return HvfRuntimeStartOutcome.didNotStart
         default: return nil
@@ -56,6 +55,7 @@ extension HvfEngineSession {
 }
 
 extension HvfRuntimeStartOutcome {
+    static let mediaAdmissionFailed = "The VM didn’t start. Check that its disk and boot settings are in their original locations, writable and not in use by another process."
     /// The VMM's `BVTPM failed: <reason>`: nothing ran, and the TPM's files are as they were.
     static let tpmFailed = "BridgeVM couldn’t open this VM’s TPM, so Windows didn’t start. Nothing in the TPM was changed. Restart your Mac and start Windows again. If that doesn’t help, restore the TPM from its recovery package in Advanced Controls."
     static let didNotStart = "BridgeVM couldn’t start the VM. Start it again. If that doesn’t help, restart your Mac."

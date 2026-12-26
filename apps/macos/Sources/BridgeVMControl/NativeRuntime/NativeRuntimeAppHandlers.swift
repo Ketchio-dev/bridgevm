@@ -73,6 +73,13 @@ final class NativeRuntimeAppHandlers {
         if controller.completion?.failure == "rollbackCleanupFailed" {
             return .init(phase: .failed, target: target, failure: HvfRollback.cleanupFailure)
         }
+        if controller.completion?.failure == "mediaAdmissionFailed" {
+            return .init(phase: .failed, target: target, failure: HvfRuntimeStartOutcome.mediaAdmissionFailed)
+        }
+        // Only the known rollback sentences are safe to return, never arbitrary app diagnostics.
+        if let message = [HvfRollback.cloneFailure, HvfRollback.copyFailure].first(where: { $0 == session.startRefusal }) {
+            return .init(phase: .failed, target: target, failure: message)
+        }
         // The first poll after adoption can already see a resume. Earlier polls belong to the previous run.
         let awaitingResume = ticket.expectsResume && !session.observedResume
         if session.startRefusal != nil || controller.failure != nil || controller.runnerExit != nil

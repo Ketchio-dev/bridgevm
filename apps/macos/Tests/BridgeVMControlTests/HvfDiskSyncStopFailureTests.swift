@@ -40,7 +40,8 @@ final class HvfDiskSyncStopFailureTests: XCTestCase {
     @MainActor
     func testARunThatFailsByItselfSaysSo() async throws {
         for (code, text) in [("helperFailed", "Windows stopped unexpectedly. You can start it again."),
-                             ("mediaAdmissionFailed", "Windows couldn’t start because another process is still using this VM’s disk. Wait a minute, then start it again."),
+                             ("mediaAdmissionFailed", "The VM didn’t start. Check that its disk and boot settings are in their original locations, "
+                                + "writable and not in use by another process."),
                              ("rollbackCleanupFailed", "BridgeVM couldn’t prepare a fresh temporary disk. Check that the VM’s drive is connected and its folder is writable, then start it again."),
                              (nil, nil)] as [(String?, String?)] {
             let f = try HvfOwnedRuntimeControllerTests.Fixture()

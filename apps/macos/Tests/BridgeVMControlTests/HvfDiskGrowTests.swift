@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import XCTest
 @testable import BridgeVMControl
 
@@ -20,6 +21,51 @@ final class HvfDiskGrowTests: XCTestCase {
                        Int(UInt64(Int64.max) / gib), "ftruncate's off_t bounds the size")
         XCTAssertEqual(HvfDiskGrow.gibText(72 * gib), "72 GiB")
         XCTAssertEqual(HvfDiskGrow.gibText(gib * 3 / 2), "1.5 GiB")
+    }
+
+    func testOpenDiskSettingRemeasuresWhenSettingsBecomesKey() async throws {
+        let fixture = try LibraryMoveSelectionAssets()
+        let saved = try fixture.configuration("work", kind: "hvf-engine")
+        let config = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: fixture.libraryRoot))
+        let session = HvfEngineSession(config: config, repoRoot: fixture.repository, processIsRunning: { _ in false })
+        let disk = URL(fileURLWithPath: session.config.targetDiskPath)
+        let file = try FileHandle(forWritingTo: disk)
+        try file.truncate(atOffset: 4 * gib)
+        try file.close()
+        let row = HvfDiskSizeSetting(session: session, config: session.config, freeSpace: { _ in 20 << 30 })
+        let host = NSHostingView(rootView: row.environment(\.controlActiveState, .inactive))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 180),
+                              styleMask: [], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        func waitForTarget(_ target: String) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while ContinuousClock.now < deadline {
+                host.layoutSubtreeIfNeeded()
+                if session.diskGrowNotice == nil,
+                   FirstRunOptionalRecoveryFixture.fields(host).first?.stringValue == target { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTFail("Expected a suggested size of \(target) GiB")
+        }
+        try await waitForTarget("5")
+        // An external restore selects a smaller disk behind the unchanged logical path.
+        let folder = disk.deletingLastPathComponent().appendingPathComponent(".bridgevm-pair-test/current")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("disk.raw"))
+        host.rootView = row.environment(\.controlActiveState, .key)
+        try await waitForTarget("2")
+        let field = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first)
+        FirstRunOptionalRecoveryFixture.edit(field, to: "7")
+        host.rootView = row.environment(\.controlActiveState, .inactive)
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        session.diskGrowNoticeBytes = 1
+        session.diskGrowNotice = "Previous disk"
+        let updated = try FileHandle(forWritingTo: folder.appendingPathComponent("disk.raw"))
+        try updated.truncate(atOffset: 3 * gib)
+        try updated.close()
+        host.rootView = row.environment(\.controlActiveState, .key)
+        try await waitForTarget("7")
     }
 
     func testRestoredDiskSuggestsItsNewMinimumWithoutReplacingAnExplicitTarget() {
@@ -143,7 +189,7 @@ final class HvfDiskGrowTests: XCTestCase {
         defer { fixture.clean() }
         let session = try grownBundleSession(fixture)
         let plan = try XCTUnwrap(HvfDiskGrow.plan(config: session.config, repoRoot: session.repoRoot))
-        await session.growDisk(plan, toGiB: 72)?.value
+        await session.growDisk(plan, from: 512, toGiB: 72)?.value
         var sent = 0
         let extended: HvfDisplayDriverInstall.Runner = { _, _ in
             sent += 1
@@ -271,6 +317,22 @@ final class HvfDiskGrowTests: XCTestCase {
         return fixture.session()
     }
 
+    func testChangedStartingSizeRequiresAnotherConfirmationBeforeExpansion() async throws {
+        let fixture = try HvfOwnedRuntimeFixture(readyForLaunch: false)
+        defer { fixture.clean() }
+        let session = try grownBundleSession(fixture)
+        let plan = try XCTUnwrap(HvfDiskGrow.plan(config: session.config, repoRoot: session.repoRoot))
+        try FileManager.default.removeItem(at: plan.executable)
+        try FileManager.default.copyItem(at: HvfMediaImportTestSupport.helper, to: plan.executable)
+        await session.growDisk(plan, from: 4 * gib, toGiB: 5)?.value
+        XCTAssertEqual(session.diskGrowNotice, HvfDiskGrow.reviewSize)
+        XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 512)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plan.grownFlag.path))
+        await session.growDisk(plan, from: 512, toGiB: 2)?.value
+        XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 2 * gib)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: plan.grownFlag.path))
+    }
+
     func testExpansionSucceededButTheWindowsExtensionMarkerCannotBeSaved() async throws {
         for linux in [false, true] {
             let f = try HvfOwnedRuntimeFixture(readyForLaunch: false)
@@ -282,7 +344,7 @@ final class HvfDiskGrowTests: XCTestCase {
             try FileManager.default.createDirectory(at: plan.grownFlag, withIntermediateDirectories: false)
             let script = "#!/bin/sh\necho grow >> \"$0.calls\"\n/usr/bin/truncate -s \"$4\" \"$2\" || exit 1\necho \"disk_bytes $4\"\n"
             try Data(script.utf8).write(to: plan.executable)
-            await session.growDisk(plan, toGiB: 1)?.value
+            await session.growDisk(plan, from: 512, toGiB: 1)?.value
             XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), gib)
             XCTAssertEqual(try String(contentsOfFile: plan.executable.path + ".calls", encoding: .utf8), "grow\n")
             let notice = session.diskGrowNotice ?? ""
@@ -290,6 +352,10 @@ final class HvfDiskGrowTests: XCTestCase {
             XCTAssertTrue(notice.contains(linux ? "in Linux" : "Disk Management"), notice)
             XCTAssertFalse(notice.contains("will extend"), notice)
             XCTAssertEqual(notice.contains("C:"), !linux)
+            session.reconcileDiskGrowNotice(measured: gib, reported: session.diskGrowNoticeBytes)
+            XCTAssertEqual(session.diskGrowNotice, notice)
+            session.reconcileDiskGrowNotice(measured: gib / 2, reported: session.diskGrowNoticeBytes)
+            XCTAssertNil(session.diskGrowNotice, "The restored disk no longer needs the expansion advice")
         }
     }
 
@@ -301,9 +367,12 @@ final class HvfDiskGrowTests: XCTestCase {
         let session = try grownBundleSession(fixture)
         let plan = try XCTUnwrap(HvfDiskGrow.plan(config: session.config, repoRoot: session.repoRoot))
 
-        await session.growDisk(plan, toGiB: 72)?.value
+        await session.growDisk(plan, from: 512, toGiB: 72)?.value
         let grew = "Expanded the disk to 72 GiB. " + HvfDiskGrow.pendingNote
         XCTAssertEqual(session.diskGrowNotice, grew)
+        XCTAssertEqual(session.diskGrowNoticeBytes, 72 * gib)
+        session.reconcileDiskGrowNotice(measured: 64 * gib, reported: nil)
+        XCTAssertEqual(session.diskGrowNotice, grew, "A refresh started before expansion cannot clear the new result")
         XCTAssertNil(session.mutationReservation, "the reservation ends with the grow")
 
         var reply = "HVF 게스트 명령 응답 시간 초과"
@@ -387,14 +456,14 @@ final class HvfDiskGrowTests: XCTestCase {
         try FileManager.default.createDirectory(at: current, withIntermediateDirectories: true)
         try Data(count: 1024).write(to: current.appendingPathComponent("disk.raw"))
         XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 1024)
-        XCTAssertEqual(try HvfDiskGrow.grow(plan, to: 72 * gib), 72 * gib)
+        XCTAssertEqual(try HvfDiskGrow.grow(plan, from: 1024, to: 72 * gib), 72 * gib)
         XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "0\n", "no failed report yet")
         XCTAssertEqual(try String(contentsOf: URL(fileURLWithPath: helper.path + ".args"), encoding: .utf8),
-                       "grow \(disk.path) \(vars.path) \(72 * gib)\n")
+                       "grow \(disk.path) \(vars.path) \(72 * gib) 1024\n")
 
         try FileManager.default.removeItem(at: marker)
         XCTAssertTrue(FileManager.default.createFile(atPath: helper.path + ".in-use", contents: nil))
-        XCTAssertThrowsError(try HvfDiskGrow.grow(plan, to: 80 * gib)) { error in
+        XCTAssertThrowsError(try HvfDiskGrow.grow(plan, from: 1024, to: 80 * gib)) { error in
             XCTAssertEqual(error.localizedDescription, HvfDiskGrow.stopFirst)
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
@@ -402,7 +471,7 @@ final class HvfDiskGrowTests: XCTestCase {
         // The helper's own text goes to the log; the user gets what to do.
         try FileManager.default.removeItem(atPath: helper.path + ".in-use")
         XCTAssertTrue(FileManager.default.createFile(atPath: helper.path + ".fails", contents: nil))
-        XCTAssertThrowsError(try HvfDiskGrow.grow(plan, to: 80 * gib)) { error in
+        XCTAssertThrowsError(try HvfDiskGrow.grow(plan, from: 1024, to: 80 * gib)) { error in
             XCTAssertEqual(error.localizedDescription, "Couldn’t expand the disk. Make sure the drive that holds "
                 + "this VM is connected and has free space, then try again.")
         }

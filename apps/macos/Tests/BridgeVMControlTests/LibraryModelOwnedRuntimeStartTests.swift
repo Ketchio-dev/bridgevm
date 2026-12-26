@@ -133,6 +133,44 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
         }
     }
 
+    func testColdStartReportsOnlyKnownDiskFailures() async throws {
+        for copy in [false, true] {
+            let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }
+            let runner = try HvfOwnedRuntimeControllerTests.Fixture(); defer { runner.clean() }
+            var config = f.config(); config.rollbackEnabled = copy; f.save(config)
+            let model = f.library()
+            let session = try XCTUnwrap(model.hvfRuntimeSession(for: config))
+            let spawn = runner.spawn(session.config)
+            session.guiStartWorker = { _ in .init(result: .owned(spawn)) }
+            let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { model })
+            let call = NativeRuntimeCall.start(vmID: config.slug, operationID: UUID(), appInstanceID: "app")
+            func observe() throws -> NativeRuntimeStartObservation {
+                let reply = try handlers.answer(call, expires: .infinity) as? NativeRuntimeReply<NativeRuntimeStartObservation>
+                return try XCTUnwrap(reply?.observation)
+            }
+            XCTAssertEqual(try observe().phase, .preparing)
+            for _ in 0..<400 where session.hasPendingRuntimeStart { try await Task.sleep(nanoseconds: 5_000_000) }
+            let controller = try XCTUnwrap(session.ownedController)
+            defer { session.timer?.invalidate(); controller.closeOwnerChannel() }
+            if copy {
+                controller.receive(.ready)
+                controller.receive(.helperStarted(pid: 1235, generation: 0))
+                session.handle(.unknown("BVROLLBACK failed: can't clone files /private/disk"))
+            } else {
+                controller.receive(.complete(failure: "mediaAdmissionFailed"))
+            }
+            let failed = try observe()
+            XCTAssertEqual(failed.phase, .failed)
+            let message = try XCTUnwrap(failed.failure)
+            XCTAssertTrue(message.contains(copy ? "APFS" : "writable and not in use"), message)
+            XCTAssertFalse(message.contains("private"))
+            if copy {
+                session.startRefusal = message + " /private/disk"
+                XCTAssertEqual(try observe().failure, "Couldn’t confirm startup. Check the VM’s status in BridgeVM.")
+            }
+        }
+    }
+
     /// The CLI repeats its start for 30 s. The user can stop the VM, start it from another CLI or
     /// reopen BridgeVM in that time.
     func testARepeatedCLIStartNeverStartsTheVMAgain() async throws {

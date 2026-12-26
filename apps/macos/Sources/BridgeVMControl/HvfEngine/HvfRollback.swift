@@ -14,10 +14,13 @@ enum HvfRollback {
 
     /// `BVROLLBACK failed: <reason>`: nothing ran, because Windows would have kept its changes.
     static func failedText(_ line: String) -> String {
-        line.contains("can't clone files")
-            ? "BridgeVM couldn’t make a temporary copy of the system disk or boot settings. Check that the VM is on an APFS drive with free space, or turn off Discard changes at shutdown in Settings."
-            : "BridgeVM couldn’t prepare the disk copy for discarding changes. Free up space on the drive that holds the VM, or turn off Discard changes at shutdown in Settings, then start Windows again."
+        line.contains("can't clone files") ? cloneFailure : copyFailure
     }
+
+    static let cloneFailure = "The VM couldn’t start because BridgeVM couldn’t copy the system disk or boot settings. "
+        + "Check that the VM is on an APFS drive with free space, or turn off Discard changes at shutdown in Settings."
+    static let copyFailure = "The VM couldn’t start because BridgeVM couldn’t prepare the temporary disk copy. "
+        + "Check write access to the VM’s folder and free space on its drive."
 
     static func discardCopies(bundlePath: String) {
         try? FileManager.default.removeItem(at: directory(bundlePath: bundlePath))
