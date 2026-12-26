@@ -6,9 +6,11 @@ struct NewVMImportFields: View {
 
     /// Dropping a file here need not move focus out of the disk field first.
     private func originalFile(_ key: WritableKeyPath<NewVMDraft, String>) -> Binding<String> {
-        Binding(get: { draft[keyPath: key] }, set: { path in
+        // AppKit can write the displayed value back when focus enters the field.
+        // Don’t show the previous disk’s paths, even before the disk field resigns.
+        Binding(get: { draft.replacingWindowsDisk ? "" : draft[keyPath: key] }, set: { path in
             if let typed = draft.editingWindowsDisk { draft.chooseWindowsDisk(typed) }
-            draft[keyPath: key] = path
+            if !draft[keyPath: key].utf8.elementsEqual(path.utf8) { draft[keyPath: key] = path }
         })
     }
 
