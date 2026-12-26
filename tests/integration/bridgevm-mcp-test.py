@@ -162,6 +162,7 @@ sys.exit(0 if report['complete'] else 1)
             (dict(networkEnabled=True), "configurationUnavailable", "bridgevm_list"),
             (dict(networkEnabled=True), "configurationChanged", "Refresh the library"),
             (dict(networkEnabled=True), "mediaUnavailable", "Reconnect"),
+            (dict(cpuCount=2, memoryMiB=4096), "saveRefused", "Check disk space"),
             (dict(networkEnabled=True), "Private words", "Read bridgevm_status about settings"),
             (dict(cpuCount=5, memoryMiB=4096), "hostResourceLimit", "up to 4 CPUs and these memory sizes in MiB: 2048, 4096"),
         )
@@ -173,6 +174,19 @@ sys.exit(0 if report['complete'] else 1)
                     data = await self.call(client, "change_setting", error=True, **args)
                     self.assertIn(error, data["error"])
                     self.assertNotIn("Private", str(data))
+                    if reason == "suspended" and "networkEnabled" in args:
+                        self.assertNotIn("auto-start", data["error"])
+
+    async def test_lost_setting_reply_suggests_reading_saved_settings_without_replaying(self):
+        reply = self.refusing_app()
+        async with self.client("--vm", self.vm, "--allow", "resolution") as client:
+            for output in ("", '{"complete":'):
+                reply.write_text(output)
+                result = await self.call(client, "change_setting", guestResolution="1440x900", error=True)
+                self.assertIn("may be saved", result["error"])
+                self.assertIn("about settings", result["error"])
+                self.assertNotIn("changed", result)
+        self.assertEqual([call[1] for call in self.fixture.calls], ["set", "set"])
 
     async def test_disabled_groups_are_named_as_the_users_choice(self):
         async with self.client() as client:

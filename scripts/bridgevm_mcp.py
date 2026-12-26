@@ -51,7 +51,8 @@ SAVE_REFUSALS = {
     "configurationChanged": "Refresh the library in BridgeVM and check the saved settings. Nothing was changed.",
     "mediaUnavailable": "Reconnect the VM’s disk and check its boot settings in BridgeVM.",
     "ownerUnavailable": "The user must check that BridgeVM is open with this library.",
-    "suspended": "The VM is suspended. Start it and shut it down, then try again. The user can change auto-start in BridgeVM.",
+    "saveRefused": "The setting wasn't saved. Check disk space and whether the VM is in use.",
+    "suspended": "The VM is suspended. Start it and shut it down before changing this setting.",
     "pendingSetting": "A change from the last run hasn’t been saved. The user must check this VM’s settings in BridgeVM.",
     "unsupportedTarget": "This VM doesn't support that setting."}
 REASONS = {
@@ -356,11 +357,13 @@ async def run(argv, timeout, payload=None):
                 await process.communicate()
 
 
-def refusal(command, reason, report):
+def refusal(command, reason, report, settings):
     if reason == "hostResourceLimit":
         return (f"This Mac allows up to {report.get('maximumCPUCount')} CPUs and these memory sizes in MiB: "
                 + ", ".join(map(str, report.get("memoryChoicesMiB") or [])) + ". A saved value can also be kept.")
     if command == "set":
+        if reason == "suspended" and settings[0].startswith("auto-start="):
+            return "The VM is suspended. The user can change auto-start in BridgeVM Settings."
         return SAVE_REFUSALS.get(reason) or REASONS.get(reason) or (
             "The change isn't confirmed. Read bridgevm_status about settings before trying again.")
     # The app's own sentence. A raw system error can follow on a second line; no sentence has a path.
@@ -391,12 +394,12 @@ async def native(options, command, vm=None, *settings):
     argv = [options.bridgevm, "app", command, *([vm] if vm else []), *settings]
     argv += ["--library", options.library] if options.library else []
     code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800}.get(command, 90))
-    if code and not stdout.strip() and command != "snapshot-create":
+    if code and not stdout.strip() and command not in ("snapshot-create", "set"):
         return failure("BridgeVM couldn't read this VM. Check its id with bridgevm_list.")
     report = json.loads(stdout)
     data = {"ok": code == 0} | summary(command, report, options.vm)
     if code and "error" not in data:
-        data["error"] = refusal(command, report.get("unavailableReason") or "", report)
+        data["error"] = refusal(command, report.get("unavailableReason") or "", report, settings)
     return result(data)
 
 
@@ -558,7 +561,7 @@ async def invoke(options, name, args, frames, changes):
     except OSError:
         return failure("BridgeVM's command line tool can't run. The user must check --bridgevm and --library in this server's arguments.")
     except (ValueError, LookupError):
-        if name == "snapshot_create":
+        if name in ("snapshot_create", "change_setting"):
             return failure(UNSURE[name])
         return failure("BridgeVM gave no usable answer. Read bridgevm_status before trying again.")
 
