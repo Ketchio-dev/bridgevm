@@ -68,7 +68,7 @@ final class LibraryModel: ObservableObject {
         configureLibraryNavigation()
     }
 
-    func reload() { applyScan(VMLibrary.scan(rootURL: libraryRoot, moving: movingSlugs)) }
+    func reload() { applyScan(VMLibrary.scan(rootURL: libraryRoot, moving: movingSlugs, recoverMoves: true)) }
 
     private func applyScan(_ scan: VMLibraryScan) {
         let previous = vms.map(\.slug)
@@ -164,7 +164,7 @@ final class LibraryModel: ObservableObject {
         }
         let copy = VMRelocationJournal.unfinishedCopy(of: destination.path)
         guard FileManager.default.fileExists(atPath: copy.path) else { return nil }
-        return "Delete the unfinished copy “\(copy.lastPathComponent)” in “\(parent.lastPathComponent)” using Finder, or choose another folder."
+        return "“\(parent.lastPathComponent)” contains an unfinished copy. Keep it and choose another folder."
     }
 
     func moveWindowsHVFBundle(_ cfg: VMConfig, to destinationParent: URL,

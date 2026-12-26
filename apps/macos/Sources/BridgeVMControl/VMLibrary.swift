@@ -38,7 +38,7 @@ enum VMLibrary {
 
     /// Enumerate all VMs in the library (sorted by display name).
     /// `moving`: VMs this app is moving right now, whose unfinished-move record is not a problem.
-    static func scan(rootURL: URL = root, moving: Set<String> = []) -> VMLibraryScan {
+    static func scan(rootURL: URL = root, moving: Set<String> = [], recoverMoves: Bool = false) -> VMLibraryScan {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
@@ -118,6 +118,12 @@ enum VMLibrary {
         var out: [VMConfig] = []
         for (slug, candidates) in Dictionary(grouping: decoded, by: { $0.config.slug }) {
             if !moving.contains(slug), candidates.contains(where: { VMRelocationJournal.isPending($0.config, rootURL: rootURL) }) {
+                if recoverMoves, candidates.count == 1, let candidate = candidates.first,
+                   let message = VMRelocationJournal.recoverCopy(candidate.config, rootURL: rootURL) {
+                    issues.append(VMLibraryIssue(candidate.directory, message: message))
+                    out.append(candidate.config)
+                    continue
+                }
                 for candidate in candidates {
                     issues.append(VMLibraryIssue(candidate.directory,
                         message: VMRelocationJournal.recoveryIssue(candidate.config, rootURL: rootURL)))
@@ -205,10 +211,10 @@ extension VMLibrary {
     /// pulled or a power loss just after the move left neither the source nor a whole copy.
     /// The copy has its own name until it is whole: while that name exists, the source was not touched.
     static func relocateItem(at source: URL, to destination: URL, fileManager fm: FileManager,
-                             acrossVolumes: Bool? = nil) throws {
+                             acrossVolumes: Bool? = nil, copyID: UUID = UUID()) throws {
         let across = acrossVolumes ?? isOnAnotherVolume(source, than: destination.deletingLastPathComponent())
         guard across else { return try fm.moveItem(at: source, to: destination) }
-        let copy = VMRelocationJournal.unfinishedCopy(of: destination.path)
+        let copy = VMRelocationJournal.unfinishedCopy(of: destination.path, id: copyID)
         guard cloneOrCopyFile(from: source.path, to: copy.path) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: copy.path])
         }
@@ -356,11 +362,14 @@ extension VMLibrary {
         do {
             try fm.createDirectory(at: destinationParent, withIntermediateDirectories: true)
         } catch { return nil }
-        guard let pending = try? VMRelocationJournal.begin(original: config, moved: moved, rootURL: rootURL) else {
+        guard let fd = VMRelocationJournal.lock(config, rootURL: rootURL) else { return nil }
+        defer { close(fd) }
+        let copyID = UUID()
+        guard let pending = try? VMRelocationJournal.begin(original: config, moved: moved, rootURL: rootURL, copyID: copyID) else {
             return nil
         }
         do {
-            try relocateItem(at: source, to: destination, fileManager: fm)
+            try relocateItem(at: source, to: destination, fileManager: fm, copyID: copyID)
         } catch {
             // Nothing reached the destination (a folder BridgeVM can't write to, or the drive with the VM
             // dropped out during the copy, which removes its partial copy): the bundle is where vm.json

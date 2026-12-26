@@ -7,8 +7,6 @@ enum LibraryInitialScan {
         }
         // BridgeVM 0.1 kept a setup disk of about 8 GB here for every Windows ISO.
         try? FileManager.default.removeItem(at: rootURL.appendingPathComponent("Derived/WindowsInstallSources"))
-        let undone = VMRelocationJournal.undoInterruptedCopies(rootURL: rootURL)
-        let scan = VMLibrary.scan(rootURL: rootURL)
-        return VMLibraryScan(configs: scan.configs, issues: undone + scan.issues)
+        return VMLibrary.scan(rootURL: rootURL, recoverMoves: true)
     }
 }
