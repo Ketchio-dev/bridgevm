@@ -237,6 +237,40 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(controller.status, .loaded, "read during menu tracking, without a manual poll")
     }
 
+    func testDockChoiceWaitingForActivationDoesNotLaunchOnANewBoot() throws {
+        let session = makeSession(marker: true)
+        let display = HvfDisplayWindowState(session: session)
+        XCTAssertTrue(display.startApps.refresh())
+        let question = try XCTUnwrap(sent().last)
+        let row = ["Calculator", "Demo.Calculator!App"].map { Data($0.utf8).base64EncodedString() }.joined(separator: "|")
+        try log(["BVAGENT CMD \(question) exit=0", row, "BVAGENT END \(question)"], session)
+        display.startApps.poll()
+        func choice() throws -> HvfMenuAction {
+            let menu = try XCTUnwrap(HvfDockMenu.make(displays: [display]))
+            return try XCTUnwrap(menu.item(withTitle: "Calculator")?.target as? HvfMenuAction)
+        }
+
+        let active = HvfDockMenu.appIsActive, activate = HvfDockMenu.activateApp
+        defer { HvfDockMenu.appIsActive = active; HvfDockMenu.activateApp = activate }
+        HvfDockMenu.appIsActive = { false }
+        HvfDockMenu.activateApp = {}
+        let old = try choice()
+        old.run()
+        session.handle(.unknown("PSCI SYSTEM_RESET: reboot 1/3"))
+        session.handle(.ready(host: "WIN startapps", tMs: 2))
+        session.handle(.serviceStart(tMs: 3))
+        guard display.startApps.unavailableReason == nil else { return XCTFail("New boot must accept launches") }
+        old.run() // The menu was already open when Windows restarted.
+        let finished = expectation(description: "Dock actions drained")
+        HvfDockMenu.whenActive { finished.fulfill() }
+        wait(for: [finished], timeout: 2)
+        XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") })
+
+        HvfDockMenu.appIsActive = { true }
+        try choice().run()
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }.count, 1)
+    }
+
     func testTheMenuOpensTheAllAppsSheet() {
         let display = HvfDisplayWindowState(session: makeSession())
         display.perform(.allApps)
