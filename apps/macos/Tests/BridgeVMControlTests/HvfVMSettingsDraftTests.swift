@@ -50,6 +50,55 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: fixture.root, id: other.slug), other)
     }
 
+    func testExternalSpellingChangeBlocksStalePortSave() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var saved = f.config("work")
+        saved.name = "한글"
+        saved.displayName = saved.name
+        f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let draft = HvfVMSettingsDraft(session: session)
+        saved.name = saved.name.decomposedStringWithCanonicalMapping
+        saved.displayName = saved.name
+        XCTAssertTrue(VMLibrary.save(saved, rootURL: f.root))
+        draft.forwards = "8080:80"
+        XCTAssertFalse(draft.finish())
+        XCTAssertTrue(draft.forwardsMessage?.contains("Refresh Library") == true)
+        let reopened = try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug)
+        XCTAssertTrue(reopened.name.utf8.elementsEqual(saved.name.utf8))
+        XCTAssertTrue(reopened.displayName.utf8.elementsEqual(saved.displayName.utf8))
+        XCTAssertNil(reopened.portForwards)
+    }
+
+    func testUntouchedSettingsTracksSpellingSavedByAnotherWindowBeforeEditing() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var saved = f.config("work")
+        saved.name = "한글"
+        saved.displayName = saved.name
+        f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let host = NSHostingView(rootView: HvfVMSettingsSheet(session: session))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 680),
+                              styleMask: [], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        typealias UI = FirstRunOptionalRecoveryFixture
+        await UI.settle(host)
+        let other = HvfVMSettingsDraft(session: session)
+        other.name = saved.name.decomposedStringWithCanonicalMapping
+        XCTAssertTrue(other.finish())
+        await UI.settle(host)
+        let field = try XCTUnwrap(UI.fields(host).first { $0.stringValue == saved.name })
+        UI.edit(field, to: "Work")
+        await UI.settle(host)
+        XCTAssertTrue(HvfVMSettingsDraft.saveOpenSheets(), "The other save preceded this edit, so there is no conflict")
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).name, "Work")
+    }
+
     func testKoreanNameSpellingSurvivesAnotherSettingsSaveAfterMove() throws {
         let f = try HvfRuntimeSessionStoreFixture()
         defer { f.clean() }

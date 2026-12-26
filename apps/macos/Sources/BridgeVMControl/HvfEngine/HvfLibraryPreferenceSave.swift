@@ -54,7 +54,10 @@ extension HvfEngineSession {
         guard !diskProcessIsRunning(context) else {
             return "Another process is using this VM’s disk. Shut down the VM and try again."
         }
-        guard VMLibrary.isCurrentRegistration(context.config, rootURL: context.rootURL) else {
+        // VMConfig equality alone would let a stale setting overwrite a spelling-only rename.
+        guard let registered = try? NativeLibraryReader.readConfig(rootURL: context.rootURL, id: context.config.slug),
+              registered == current, registered.name.utf8.elementsEqual(current.name.utf8),
+              registered.displayName.utf8.elementsEqual(current.displayName.utf8) else {
             return "This VM’s settings changed on disk. Press Command-K in the library window and choose Refresh Library, then try again."
         }
         switch VMLibrary.saveOutcome(updated, rootURL: context.rootURL, publish: publish) {
