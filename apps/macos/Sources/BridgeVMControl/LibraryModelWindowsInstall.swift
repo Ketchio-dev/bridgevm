@@ -29,8 +29,7 @@ final class HvfWindowsInstallSessionStore {
                 // Keep the reason available until the user reconnects the drive or restores the request.
                 return HvfWindowsInstallRequest.load(bundlePath: config.bundlePath) == nil ? session : nil
             }
-            guard let original = session.admittedBundle,
-                  original == NativeRuntimeFileIdentity(directoryAt: config.bundlePath),
+            guard session.belongsToBundle(at: config.bundlePath),
                   HvfWindowsInstallRequest.load(bundlePath: config.bundlePath) == entry.request else { return nil }
             return session
         }
@@ -76,12 +75,19 @@ final class HvfWindowsInstallSessionStore {
             if entry.session.needsInstallFiles {
                 return HvfWindowsInstallRequest.load(bundlePath: entry.sourceConfig.bundlePath) == nil
             }
-            return true
+            // Don't carry a finished attempt's error or logs into a reloaded replacement VM.
+            return entry.session.stage == .idle || entry.session.belongsToBundle(at: entry.sourceConfig.bundlePath)
         }
     }
 }
 
 private extension HvfWindowsInstallSession {
+    /// A replacement directory can contain the exact same installer request as the last attempt.
+    func belongsToBundle(at path: String) -> Bool {
+        guard let admittedBundle else { return false }
+        return admittedBundle == NativeRuntimeFileIdentity(directoryAt: path)
+    }
+
     var needsInstallFiles: Bool {
         guard case .failed(let message) = stage else { return false }
         return message.hasPrefix(HvfWindowsInstallPlan.missingBundle) || message == LibraryModel.unreadableInstallRequest

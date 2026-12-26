@@ -53,6 +53,10 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         try FileManager.default.moveItem(at: bundle, to: backup)
         try FileManager.default.copyItem(at: backup, to: bundle)
         noOldStatus() // same request, different VM folder
+        library.reload()
+        let panel = library.windowsInstallSession(for: config)
+        XCTAssertEqual(panel.stage, .idle)
+        XCTAssertTrue(panel.logLines.isEmpty, "The replacement must not show the other VM’s setup log")
     }
 
     func testStatusShowsTheAcceptedImageEvenIfTheRequestChangesWhileRunning() async throws {
