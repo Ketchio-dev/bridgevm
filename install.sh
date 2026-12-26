@@ -12,7 +12,7 @@
 set -euo pipefail
 
 REPO="Ketchio-dev/bridgevm"
-INSTALLER_SHA256="c8428c900ef09516c65fdaee0ce96fb5bfdc54c9f7d49aa92951c51a10e58699"
+INSTALLER_SHA256="de5156eb63030ea233d2c01454fb05dc3ab403872029c81b8ddd114839311f94"
 INSTALLER_URL="https://raw.githubusercontent.com/$REPO/main/scripts/install-bridgevm.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -37,7 +37,7 @@ if [[ -f "$local_installer" ]]; then
   mismatch="$local_installer does not match the installer this install.sh pins. Update the checkout so both files come from the same commit."
 else
   curl -fsSL "$INSTALLER_URL" -o "$work/install-bridgevm.sh" ||
-    fail "could not download the installer"
+    fail "Couldn't download the BridgeVM installer from GitHub. Check your connection and try again."
   mismatch="The downloaded installer didn't match the one this install.sh expects. GitHub can serve an older copy for a few minutes after an update; try again in a few minutes."
 fi
 

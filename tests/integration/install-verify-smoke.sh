@@ -337,6 +337,25 @@ check "unreachable GitHub API refuses" fail \
   online "$OFFLINE" bash scripts/install-bridgevm.sh --dest "$DEST" --dry-run
 said "Couldn't reach GitHub to find the newest release."
 
+check "unavailable pinned release" fail \
+  online "$OFFLINE" bash install.sh --version "$VERSION" --dry-run
+said "Couldn't get the GitHub release for $VERSION."
+check "advertised manifest unavailable" fail \
+  online "$LEGACY" bash install.sh --version "$VERSION" --dry-run
+said "Couldn't download $RELEASE_MANIFEST for $VERSION."
+
+check "bootstrap help" ok bash install.sh --help
+said "--dest <dir>"
+CUSTOM="$WORK/O'Brien 앱 모음"; mkdir "$CUSTOM"
+check "custom destination" ok online "$NET" bash install.sh --version "$VERSION" --dest "$CUSTOM"
+# Parse the copyable command without opening the app.
+python3 - "$WORK/last.out" "$CUSTOM/BridgeVM.app" <<'EOF'
+import shlex, sys
+from pathlib import Path
+command = Path(sys.argv[1]).read_text().splitlines()[-1].removeprefix("First run: ")
+assert shlex.split(command) == ["open", sys.argv[2]], command
+EOF
+
 # Rosetta (an Intel Homebrew bash or Terminal) makes uname -m say x86_64.
 ROSETTA="$WORK/rosetta-bin"; mkdir "$ROSETTA"
 printf '#!/bin/sh\n[ "$1" = -m ] && echo x86_64 && exit 0\nexec /usr/bin/uname "$@"\n' > "$ROSETTA/uname"
