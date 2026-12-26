@@ -16,6 +16,8 @@ administrator rights.
 - **Install Windows from just the ISO.** Choose your Windows 11 Arm edition
   and click **Create**. BridgeVM downloads and checks the signed drivers the
   first time, then starts installation. Choose **Start** when it finishes.
+  The [CLI](docs/cli.md#create-and-install-windows) lists ISO images with
+  `windows-editions`. Use `--edition-index` to select one by number when names repeat.
 - **Choose what to share before the first boot.** Turn off clipboard sharing
   for Windows or Linux, or the writable Mac folder for Windows. The Windows
   CLI setup accepts `--no-clipboard` and `--no-shared-folder`.

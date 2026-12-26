@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String, snapshot: String? = nil), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, windowsEditions(String), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String, snapshot: String? = nil), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -53,6 +53,10 @@ extension NativeCLIOptions.Command {
     static func parse(positionals: [String], force: Bool = false, snapshot: String? = nil) throws -> Self {
         guard !force || positionals.first == "stop" else { throw NativeCLIError.invalid("--force is only for stop.") }
         if positionals == ["list"] { return .list }
+        if positionals.first == "windows-editions" {
+            guard positionals.count == 2 else { throw NativeCLIError.invalid("Expected windows-editions ABSOLUTE_ISO_PATH.") }
+            return .windowsEditions(try NativeCLICreateWindowsParser.isoPath(positionals[1]))
+        }
         guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-create", "snapshot-restore", "snapshot-export"].contains(verb) else {
             throw NativeCLIError.invalid("Unknown command. Run `bridgevm app --help`.")
         }

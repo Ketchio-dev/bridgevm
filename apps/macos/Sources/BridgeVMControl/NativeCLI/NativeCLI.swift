@@ -72,6 +72,11 @@ extension NativeCLI {
         switch options.command {
         case .list: return try inventory(nil)
         case .inspect(let id): return try inventory(id)
+        case .windowsEditions(let path):
+            let editions = try NativeCLICreateWindows.editions(in: path)
+            guard !editions.isEmpty else { throw NativeCLIError.unavailable(NativeCLICreateWindows.unreadableEditions) }
+            let text = editions.map { "\($0.index)\t\(NativeCLITextValue.escaped($0.name))\n" }.joined()
+            return try report(["editions": editions], text, 0)
         case .createWindows(let request): return try executeCreateWindows(request, options)
         case .install(let id): return try install(id, .install)
         case .installStatus(let id): return try install(id, .installStatus)

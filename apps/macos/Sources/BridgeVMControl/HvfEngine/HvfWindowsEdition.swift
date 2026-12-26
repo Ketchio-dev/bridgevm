@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// One Windows edition in an ISO's install image, named as Microsoft names it.
-struct HvfWindowsEdition: Equatable, Hashable, Sendable {
+struct HvfWindowsEdition: Equatable, Hashable, Sendable, Encodable {
     /// The number `dism /apply-image /index` takes.
     let index: Int
     let name: String

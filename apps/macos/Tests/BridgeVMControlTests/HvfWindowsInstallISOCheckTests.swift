@@ -107,7 +107,10 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
 
         for name in ["install.wim", "install.esd"] {
             let iso = try image("two-" + name, bootFile: "efi/boot/bootaa64.efi", windows: "sources/" + name, content)
-            XCTAssertEqual(HvfWindowsInstallISOCheck.inspect(isoPath: iso.path), .init(problem: nil, editions: both))
+            let list = try NativeCLIOptions.parse(arguments: ["windows-editions", iso.path, "--json"])
+            XCTAssertEqual(list.command, .windowsEditions(iso.path))
+            XCTAssertTrue(list.json)
+            XCTAssertEqual(try NativeCLICreateWindows.editions(in: iso.path), both)
         }
         let empty = try image("empty", bootFile: "efi/boot/bootaa64.efi", windows: "sources/other")
         XCTAssertEqual(HvfWindowsInstallISOCheck.problem(isoPath: empty.path), HvfWindowsInstallISOCheck.noWindows)
@@ -185,8 +188,23 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertEqual(try NativeCLICreateWindows.edition("education", in: editions)?.index, 5)
         XCTAssertThrowsError(try NativeCLICreateWindows.edition("윈도우", in: editions)) { error in
             guard case NativeCLIError.invalid(let message) = error else { return XCTFail("\(error)") }
-            XCTAssertTrue(message.contains("Edition menu"))
+            XCTAssertTrue(message.contains("--edition-index (1, 3)"))
         }
+        let arguments = ["create-windows", "Test", "--iso", file.path, "--edition-index", "3"]
+        let options = try NativeCLIOptions.parse(arguments: arguments, defaultLibrary: root)
+        guard case let .createWindows(create) = options.command else { return XCTFail("not a create command") }
+        let choice = try NativeCLICreateWindows.edition(create.edition, index: create.editionIndex, in: editions)
+        XCTAssertEqual(choice, editions[1], "use the image number, not the third entry")
+        XCTAssertThrowsError(try NativeCLICreateWindows.edition(nil, index: 2, in: editions))
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: arguments + ["--edition", "Education"]))
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: Array(arguments.dropLast()) + ["0"]))
+        let library = root.appendingPathComponent("library")
+        let created = try NativeCLICreateWindows.create(create, edition: choice, drivers: .synthetic, libraryRoot: library)
+        let vm = try NativeLibraryReader.readConfig(rootURL: library, id: created.id)
+        let pending = try HvfWindowsInstallRequest.read(bundlePath: vm.bundlePath)
+        XCTAssertEqual(pending.edition, 3)
+        XCTAssertEqual(pending.editionName, "윈도우")
+
         var draft = NewVMDraft(isoPath: file.path)
         draft.iso = .init(editions: editions)
         draft.edition = 3

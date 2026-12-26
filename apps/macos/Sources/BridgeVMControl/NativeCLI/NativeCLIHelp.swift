@@ -36,10 +36,13 @@ extension NativeCLI {
                            Reusing a folder replaces a backup with the same VM ID.
 
     Create and install Windows.
+      windows-editions ABSOLUTE_ISO_PATH
+                           List image numbers and names without creating a VM or downloading drivers.
       create-windows NAME --iso ABSOLUTE_PATH
                            Create a VM and print its ID. The ISO is copied into it, and the
                            Microsoft-signed Windows drivers are downloaded (about 95 MB, once).
           --edition NAME       As the ISO names it, such as "Windows 11 Pro". Default: its first one.
+          --edition-index N    Instead of --edition, use an image number from windows-editions.
           --disk-gib 64|96|128|256|512              Default 64.
           --memory-mib 2048|4096|6144|8192|12288|16384|24576|32768
                                Default 6144, or 4096 on an 8 GiB Mac.
