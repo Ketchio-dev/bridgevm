@@ -24,7 +24,18 @@ final class HvfShareRootNotice: ObservableObject {
     /// and the runtime shares the folder once it appears (`root-state ready`). A guest restart clears it;
     /// the next boot reports a still missing folder as blocked.
     @Published private(set) var missingFolder: String?
-    @Published private(set) var lastRecoveredCopy: String?
+    @Published private var recoveredCopies: [String] = []
+    private var omittedOlderCopies = false
+    var lastRecoveredCopy: String? { recoveredCopies.first }
+
+    var recoveredCopyNotice: (text: String, help: String)? {
+        guard let first = lastRecoveredCopy else { return nil }
+        if recoveredCopies.count == 1 { return ("Both versions were kept. The Windows copy is named:", first) }
+        let title = omittedOlderCopies
+            ? "Both versions were kept. Recent Windows copies (older reports not shown):"
+            : "Both versions were kept. The Windows copies are named:"
+        return (title, recoveredCopies.joined(separator: "\n"))
+    }
 
     func consume(_ event: BvAgentEvent) {
         // A whole file's arrival; a large one logs this line too.
@@ -51,7 +62,9 @@ final class HvfShareRootNotice: ObservableObject {
         case "BVAGENT SHARE resumed": if paused != nil { paused = nil }
         default:
             if let copy = Self.recoveredCopy(in: line) {
-                lastRecoveredCopy = copy
+                let others = recoveredCopies.filter { $0 != copy }
+                if others.count == 3 { omittedOlderCopies = true }
+                recoveredCopies = [copy] + others.prefix(2)
             } else if stopped == nil, let stop = HvfShareStop(line: line) {
                 stopped = stop
             } else if let pause = HvfSharePaused(line: line) {
@@ -130,7 +143,8 @@ final class HvfShareRootNotice: ObservableObject {
         if stopped != nil { stopped = nil }
         if paused != nil { paused = nil }
         if tooLarge != nil { tooLarge = nil }
-        if lastRecoveredCopy != nil { lastRecoveredCopy = nil }
+        omittedOlderCopies = false
+        if !recoveredCopies.isEmpty { recoveredCopies = [] }
         if lowSpace != nil { lowSpace = nil }
         if writeRefused != nil { writeRefused = nil }
         if putFailed != nil { putFailed = nil }

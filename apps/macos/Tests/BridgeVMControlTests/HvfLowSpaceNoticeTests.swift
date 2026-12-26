@@ -51,8 +51,37 @@ final class HvfLowSpaceNoticeTests: XCTestCase {
         }
     }
 
-    /// Paused because the disk filled up, the user frees space as the pause notice asks: the low-space warning
-    /// ("Only 4 GB is left… Windows pauses if it fills up") goes then, not only after Resume.
+    /// A confirmed full drive supersedes its earlier free-space estimate, not a warning for another drive.
+    func testDiskFullPauseReplacesOnlyThatDrivesLowSpaceNotice() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            var now: TimeInterval = 100
+            let free = HvfLowSpaceNotice.threshold - 1
+            session.ownedStartNow = { now }
+            session.freeSpace = { _ in free }
+            session.connectionState = .booting
+            session.poll()
+            let warning = try XCTUnwrap(session.lowSpaceNotice.text)
+            try fixture.appendLog("BVPAUSE paused\n")
+            session.poll()
+            XCTAssertEqual(session.lowSpaceNotice.text, warning, "ordinary Pause")
+            try fixture.appendLog("BVPAUSE resumed\nBVSTORAGE full errno=28 free=0 path=/System/Volumes/Data\n")
+            session.poll()
+            XCTAssertEqual(session.lowSpaceNotice.text, warning, "wait for the pause")
+            try fixture.appendLog("BVPAUSE paused\n")
+            session.poll()
+            XCTAssertEqual(session.pause, .paused)
+            XCTAssertNil(session.lowSpaceNotice.text, "the old estimate is stale now, before the next poll")
+            XCTAssertEqual(session.pauseNotice, HvfEngineSession.diskFullNotice)
+            try fixture.appendLog("BVPAUSE resumed\n")
+            now += 30
+            session.poll()
+            XCTAssertNil(session.lowSpaceNotice.text, "still once per run")
+        }
+    }
+
+    /// The system drive can recover while a full data drive keeps the VM paused.
     func testSpaceFreedDuringADiskFullPauseClearsTheLowSpaceNotice() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
@@ -64,9 +93,11 @@ final class HvfLowSpaceNoticeTests: XCTestCase {
             session.connectionState = .booting
             session.poll()
             XCTAssertNotNil(session.lowSpaceNotice.text)
-            try fixture.appendLog("BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data\nBVPAUSE paused\n")
+            try fixture.appendLog("BVSTORAGE full errno=28 free=0 path=/Volumes/Other\nBVPAUSE paused\n")
             session.poll()
             XCTAssertEqual(session.pause, .paused)
+            XCTAssertEqual(session.pauseNotice, HvfEngineSession.fullDriveNotice("Other"))
+            XCTAssertNotNil(session.lowSpaceNotice.text)
             free = 50_000_000_000
             now += 30
             session.poll()

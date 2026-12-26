@@ -129,6 +129,7 @@ struct HvfWindowsSnapshotCard: View {
             if !Task.isCancelled {
                 listedEntries = entries
                 listUnavailable = entries == nil
+                if entries != nil { model.didLoadList(revision: listRequest.refreshID) }
             }
         }
         .onChange(of: controlActiveState) { _, state in

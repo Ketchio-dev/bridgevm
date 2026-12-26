@@ -19,7 +19,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         }
         var message: String {
             operation == .restore
-                ? "Restoring replaces the system disk and boot settings. Changes to them since the snapshot will be lost. It won’t restore data disks or ISO files."
+                ? "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change."
                     + (live ? " The next start continues Windows as it was then." : "")
                 : "You can’t undo this. The VM and its other snapshots stay as they are."
         }
@@ -27,11 +27,19 @@ final class HvfWindowsSnapshotModel: ObservableObject {
     }
 
     @Published private(set) var busy = false
-    @Published private(set) var status: String?
+    @Published private(set) var status: String? {
+        didSet { waitingForFolder = false }
+    }
+    private var waitingForFolder = false
     @Published private(set) var failed = false
     @Published private(set) var listRevision = 0
 
     func requestListRefresh() { listRevision += 1 }
+
+    /// Only a successful, current read resolves a missing-folder notice, not an operation warning.
+    func didLoadList(revision: Int) {
+        if waitingForFolder, revision == listRevision { clearResult() }
+    }
 
     @discardableResult
     func create(run: @escaping Run) -> Task<Void, Never>? {
@@ -56,10 +64,15 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             try HvfWindowsSnapshotStore.rename(snapshot, to: name, bundle: bundle)
             status = nil; failed = false
         } catch {
-            status = (error as NSError).code == HvfWindowsSnapshotCommand.Failure.snapshotGone.rawValue
-                && (error as NSError).domain == HvfWindowsSnapshotCommand.errorDomain
-                ? "This snapshot no longer exists."
-                : "The snapshot couldn’t be renamed. Check that the drive that holds the VM is connected and has free space."
+            if !FileManager.default.isReadableFile(atPath: bundle.path) {
+                status = "BridgeVM can’t find this VM’s folder. Reconnect its drive before renaming the snapshot."
+                waitingForFolder = true
+            } else if (error as NSError).domain == HvfWindowsSnapshotCommand.errorDomain,
+                      (error as NSError).code == HvfWindowsSnapshotCommand.Failure.snapshotGone.rawValue {
+                status = "This snapshot no longer exists."
+            } else {
+                status = "The snapshot couldn’t be renamed. Check that the drive that holds the VM is connected and has free space."
+            }
             failed = true
         }
         requestListRefresh()
@@ -86,6 +99,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                 status = notice ?? (operation == .create ? "Snapshot created" : operation == .restore ? "Snapshot restored" : "Snapshot deleted")
             } catch {
                 status = Self.message(for: error, operation: operation); failed = true
+                waitingForFolder = (error as NSError).domain == HvfWindowsSnapshotCommand.errorDomain
+                    && (error as NSError).code == HvfWindowsSnapshotCommand.Failure.missingMedia.rawValue
             }
             busy = false
             requestListRefresh()

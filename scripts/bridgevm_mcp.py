@@ -299,6 +299,11 @@ def summary(command, report, allowed):
         data["complete"] = phase == "done"
         if phase == "done":
             data["note"] = "Check bridgevm_status with about: readiness before starting the VM."
+        elif phase == "failed" and (observation.get("failure") or "").partition("\n")[0] == (
+                "BridgeVM can’t find this VM’s folder. Reconnect its drive or put the whole folder back at this location:"):
+            # HvfWindowsInstallPlan.missingBundleMessage includes the Mac path on the next line.
+            data["note"] = ("Reconnect the VM’s drive or put the whole VM folder back in its original location, "
+                            "then choose Check Again in BridgeVM.")
         elif phase in ("failed", "cancelled"):
             data["note"] = "Installation did not finish. The user should check the VM in BridgeVM before starting another installation."
         else:
