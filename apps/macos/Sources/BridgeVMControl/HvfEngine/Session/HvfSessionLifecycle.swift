@@ -71,6 +71,7 @@ extension HvfEngineSession: ControlAppTerminationSession {
     /// Quit for two deadlines behind a shutdown question and a Force Stop that had no target.
     var blocksAppTermination: Bool { (mayHaveOwnedWork && !runnerDiedWithoutCleanup) || hasPendingRuntimeStart }
     var terminationName: String? { displayTitle }
+    var discardsChangesAtShutdown: Bool { config.libraryContext != nil && config.rollback }
 
     /// This app's own run, with no stop under way yet: the Shut Down below, and the Virtual Machine menu's, can begin.
     var terminationStopAvailable: Bool {

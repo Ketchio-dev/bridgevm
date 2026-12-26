@@ -7,6 +7,7 @@ protocol ControlAppTerminationSession: AnyObject {
     /// True until the run's teardown is confirmed, or while a start may still spawn a runner.
     var blocksAppTermination: Bool { get }
     var isInstallation: Bool { get }
+    var discardsChangesAtShutdown: Bool { get }
     var requiresTerminationWait: Bool { get }
     /// The VM the deadline alert names while it is still shutting down; nil keeps the plain sentence.
     var terminationName: String? { get }
@@ -20,6 +21,7 @@ protocol ControlAppTerminationSession: AnyObject {
 
 extension ControlAppTerminationSession {
     var isInstallation: Bool { false }
+    var discardsChangesAtShutdown: Bool { false }
     var requiresTerminationWait: Bool { false }
     var terminationName: String? { nil }
 }
@@ -39,14 +41,19 @@ final class ControlAppTermination {
 
     enum DeadlineChoice: Equatable, Sendable { case forceStop, keepWaiting, cancelQuit, quitAnyway }
 
+    struct QuitPrompt {
+        let running: Int
+        var installs = 0
+        var discardsChanges = false
+    }
+
     struct Presenter {
         /// The one question before any stop: true quits after Windows shuts down.
-        var confirmQuit: @MainActor (_ runningCount: Int) -> Bool
+        var confirmQuit: @MainActor (QuitPrompt) -> Bool
         /// Asked each time Windows has not turned off by the deadline, naming the VMs still running.
         /// `afterForce` offers quitting anyway.
         var decideAtDeadline: @MainActor (_ afterForce: Bool, _ names: [String],
                                           _ stillRunning: @escaping @MainActor () -> Bool) -> DeadlineChoice
-        var confirmWithInstallations: (@MainActor (_ runningCount: Int, _ installCount: Int) -> Bool)? = nil
         var confirmAfterPreparation: @MainActor () -> Bool = { false }
         var revealLibrary: @MainActor () -> Void = {}
         /// Shows each VM Windows is shutting down in, so a Windows app asking to save is seen.
@@ -92,9 +99,9 @@ final class ControlAppTermination {
         case .terminateNow: return .terminateNow
         case .confirmThenStop:
             let installs = running.filter(\.isInstallation).count
-            let confirmed = installs > 0 ? (presenter.confirmWithInstallations?(running.count - installs, installs)
-                ?? presenter.confirmQuit(running.count)) : presenter.confirmQuit(running.count)
-            guard confirmed else { return .terminateCancel }
+            let prompt = QuitPrompt(running: running.count - installs, installs: installs,
+                                    discardsChanges: running.contains(where: \.discardsChangesAtShutdown))
+            guard presenter.confirmQuit(prompt) else { return .terminateCancel }
         case .stopWithoutConfirmation: break
         }
         pending = true; forced = false
@@ -222,7 +229,7 @@ extension LibraryModel {
 
 extension ControlAppTermination.Presenter {
     static let alerts = Self(
-        confirmQuit: { quitAlert(running: $0).runModal() == .alertFirstButtonReturn },
+        confirmQuit: { quitAlert($0).runModal() == .alertFirstButtonReturn },
         decideAtDeadline: { afterForce, names, stillRunning in
             let alert = shutdownDelayAlert(afterForce: afterForce, names: names)
             // Every run may still stop while the question is open: then the quit goes on by itself.
@@ -237,7 +244,6 @@ extension ControlAppTermination.Presenter {
             default: return .keepWaiting
             }
         },
-        confirmWithInstallations: { quitAlert(running: $0, installs: $1).runModal() == .alertFirstButtonReturn },
         confirmAfterPreparation: {
             let alert = NSAlert()
             alert.messageText = "Finish preparing VM files and quit BridgeVM?"
@@ -254,7 +260,8 @@ extension ControlAppTermination.Presenter {
         })
 
     /// The question before any stop.
-    static func quitAlert(running: Int, installs: Int = 0) -> NSAlert {
+    static func quitAlert(_ prompt: ControlAppTermination.QuitPrompt) -> NSAlert {
+        let running = prompt.running, installs = prompt.installs
         let alert = NSAlert()
         if installs > 0 {
             alert.messageText = "Quit BridgeVM during Windows installation?"
@@ -264,7 +271,11 @@ extension ControlAppTermination.Presenter {
             }
         } else {
             alert.messageText = "Shut down \(running == 1 ? "the running VM" : "the \(running) running VMs") and quit BridgeVM?"
-            alert.informativeText = "BridgeVM quits when shutdown is complete. Apps in the VM may ask you to save your work first."
+            alert.informativeText = "BridgeVM quits when shutdown is complete."
+            if !prompt.discardsChanges { alert.informativeText += " Apps in the VM may ask you to save your work first." }
+        }
+        if prompt.discardsChanges {
+            alert.informativeText += "\n\nVMs with “Discard changes at shutdown” enabled will lose all changes to their system disks, including saved files. Copy files you need outside those VMs before quitting."
         }
         alert.addButton(withTitle: installs > 0 ? "Quit BridgeVM" : "Shut Down and Quit")
         alert.addButton(withTitle: installs > 0 ? "Keep Using BridgeVM" : "Cancel").keyEquivalent = "\u{1b}"

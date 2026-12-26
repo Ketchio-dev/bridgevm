@@ -11,6 +11,7 @@ final class ControlAppTerminationTests: XCTestCase {
         var terminationName: String?
         var stops = 0, forces = 0
         var isInstallation = false
+        var discardsChangesAtShutdown = false
         init(running: Bool, name: String? = nil) { blocksAppTermination = running; terminationName = name }
         func requestTerminationStop() { stops += 1 }
         func requestTerminationForceStop() { forces += 1 }
@@ -28,7 +29,7 @@ final class ControlAppTerminationTests: XCTestCase {
         lazy var termination = ControlAppTermination(
             sessions: { [unowned self] in self.sessions },
             presenter: .init(
-                confirmQuit: { [unowned self] count in self.confirmations.append(count); return self.confirmAnswer },
+                confirmQuit: { [unowned self] prompt in self.confirmations.append(prompt.running); return self.confirmAnswer },
                 decideAtDeadline: { [unowned self] afterForce, names, _ in
                     self.deadlines.append(afterForce); self.deadlineNames.append(names)
                     return self.deadlineAnswers.removeFirst()
@@ -136,9 +137,31 @@ final class ControlAppTerminationTests: XCTestCase {
     /// Linux VMs quit through the same question.
     func testTheQuitQuestionNamesNoGuestSystem() {
         for running in [1, 3] {
-            let alert = ControlAppTermination.Presenter.quitAlert(running: running)
+            let alert = ControlAppTermination.Presenter.quitAlert(.init(running: running))
             XCTAssertFalse((alert.messageText + alert.informativeText).contains("Windows"))
         }
+    }
+
+    func testUserQuitWarnsOnlyForRunningVMsThatDiscardChanges() {
+        let ordinary = FakeSession(running: true), rollback = FakeSession(running: true)
+        rollback.discardsChangesAtShutdown = true
+        let install = FakeSession(running: true)
+        install.isInstallation = true
+        var sessions = [ordinary, rollback]
+        var questions: [String] = []
+        let termination = ControlAppTermination(sessions: { sessions }, presenter: .init(confirmQuit: { prompt in
+            questions.append(ControlAppTermination.Presenter.quitAlert(prompt).informativeText)
+            return false
+        }, decideAtDeadline: { _, _, _ in .keepWaiting }), reply: { _ in XCTFail() })
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        sessions.append(install)
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        rollback.blocksAppTermination = false
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertEqual(questions.map { $0.contains("including saved files") }, [true, true, false])
+        XCTAssertTrue(questions[1].contains("already being saved"))
+        XCTAssertTrue(questions[1].contains("2 running VMs"))
+        XCTAssertTrue(sessions.allSatisfy { $0.stops == 0 })
     }
 
     func testDeadlineOffersForceStopThenQuitAnyway() {
