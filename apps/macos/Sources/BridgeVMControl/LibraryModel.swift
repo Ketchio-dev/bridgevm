@@ -553,9 +553,10 @@ extension LibraryModel {
         // Match “Go to” when more than one VM has this name.
         let ambiguous = vms.contains { $0.name == config.name && $0.slug != config.slug }
         let suffix = ambiguous ? " · \(config.slug)" : ""
+        let start = !active && HvfSuspend.isSuspended(bundlePath: config.bundlePath) ? "Resume" : "Start"
         var commands = [PaletteCommand(id: "run.\(config.slug)",
-            title: active ? "Open Display for \(config.name)" : "Start \(config.name)",
-            subtitle: (active ? "Show this VM’s window" : "Start this VM and open its window") + suffix,
+            title: active ? "Open Display for \(config.name)" : "\(start) \(config.name)",
+            subtitle: (active ? "Show this VM’s window" : "\(start) this VM and open its window") + suffix,
             systemImage: active ? "macwindow" : "play.fill",
             action: run { LibraryDashboardPrimaryAction.perform(config: config, model: $0, library: self) })]
         if let session, HvfVirtualMachineMenuState(session: session).stops {

@@ -62,7 +62,7 @@ extension HvfEngineSession {
     /// The display window's spinner text, nil for none: a start being prepared, or Windows starting before
     /// its first frame, which would otherwise leave a plain black window while the firmware runs.
     var startupDisplaySpinnerText: String? {
-        if hasPendingRuntimeStart { return runtimePendingWorkText ?? guestText("Preparing to start Windows…") }
+        if let pending = runtimePendingWorkText { return pending }
         guard connectionState == .booting, !displayShowedFrame, guiStartFailureText == nil else { return nil }
         return guestText(isSuspended ? "Resuming Windows…" : "Starting Windows…")
     }

@@ -3,6 +3,7 @@ import SwiftUI
 
 extension HvfEngineSession {
     var runtimePendingWorkText: String? {
+        if mutationReservation?.kind == .snapshot, snapshotModel.busy { return snapshotModel.status }
         if hasPendingRuntimeMutation { return "VM operation in progress…" }
         if let start = guiStartOperation, start.workerPending {
             return start.invalidationReason == nil ? guestText("Preparing to start Windows…") : "Waiting for startup cleanup…"
