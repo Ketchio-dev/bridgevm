@@ -5,7 +5,11 @@ import Foundation
 enum HvfProtectedTransfers {
     static func clone(name: String, template: VMConfig, libraryRoot: URL) -> VMConfig? {
         HvfMediaLeaseSession.withCopyOwnership(config: template) { afterCopy in
-            VMLibrary.cloneWindowsHVF(name: name, template: template, libraryRoot: libraryRoot, afterCopy: afterCopy)
+            // The lease covers the media, not vm.json. A data disk added during the copy would
+            // otherwise be missing from the duplicate’s settings. Stop before key custody.
+            let current = { VMLibrary.isCurrentRegistration(template, rootURL: libraryRoot) }
+            return VMLibrary.cloneWindowsHVF(name: name, template: template, libraryRoot: libraryRoot,
+                beforeCopy: current, afterCopy: { afterCopy() && current() })
         }
     }
 
