@@ -17,8 +17,7 @@ final class HvfShareTooLargeNoticeTests: XCTestCase {
         XCTAssertEqual(notice.displayed?.text, "Sharing skipped “big/disk.iso” because the per-file limit is 16 GiB. Folder sharing has skipped oversized files 3 times this session.")
     }
 
-    /// Before Guest Tools move files in pieces the limit is 64 MiB, not 16 GiB, and the file syncs
-    /// after the automatic update; a Windows file cannot be dragged from the Mac.
+    /// A lower limit does not promise an automatic Guest Tools update or a later transfer.
     @MainActor
     func testTheNoticeNamesTheLimitThatAppliedAndClearsWhenTheFileSyncs() {
         let notice = HvfShareRootNotice()
@@ -26,11 +25,14 @@ final class HvfShareTooLargeNoticeTests: XCTestCase {
         notice.consume(.unknown("BVAGENT SHARE skip 휴가 영상.mov too-large 200000000 limit=67108864 mac"))
         XCTAssertEqual(notice.displayed?.text, "Sharing skipped “휴가 영상.mov” because the per-file limit is 64 MiB.")
         XCTAssertEqual(notice.displayed?.help,
-                       "Larger files sync after BridgeVM updates Guest Tools in Windows, which it does automatically.")
+                       "To copy a large file from your Mac to Windows, drag it onto the VM window.")
         for event in BvAgentEvent.parse(lines: ["BVAGENT SHARE host->guest 휴가 영상.mov bytes=200000000 t=9000"]) {
             notice.consume(event)
         }
-        XCTAssertNil(notice.tooLarge, "the update raised the limit and the file arrived")
+        XCTAssertNil(notice.tooLarge, "the file arrived")
+        notice.consume(.unknown("BVAGENT SHARE skip archive.zip too-large 200000000 limit=67108864 windows"))
+        XCTAssertEqual(notice.displayed?.help, "To share a larger file from Windows, split or compress it first.")
+        notice.reset()
         notice.consume(.unknown("BVAGENT SHARE skip disk.vhdx too-large 18000000000 limit=17179869184 windows"))
         XCTAssertEqual(notice.displayed?.text, "Sharing skipped “disk.vhdx” because the per-file limit is 16 GiB.")
         XCTAssertEqual(notice.displayed?.help, "To share a larger file from Windows, split or compress it first.")

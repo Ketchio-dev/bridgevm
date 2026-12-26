@@ -79,9 +79,7 @@ extension HvfShareRootNotice {
             let shareLimit = HvfEngineConfig.shareMaxKiB * 1024, limit = tooLarge.limit ?? shareLimit
             let text = "Sharing skipped “\(tooLarge.last)” because the per-file limit is \(HvfShareTooLarge.sizeText(limit))."
             let total = tooLarge.count > 1 ? " Folder sharing has skipped oversized files \(tooLarge.count) times this session." : ""
-            let help = limit < shareLimit
-                ? "Larger files sync after BridgeVM updates Guest Tools in Windows, which it does automatically."
-                : tooLarge.fromWindows ? "To share a larger file from Windows, split or compress it first."
+            let help = tooLarge.fromWindows ? "To share a larger file from Windows, split or compress it first."
                 : "To copy a large file from your Mac to Windows, drag it onto the VM window."
             return (text + total, help)
         }
@@ -159,8 +157,8 @@ struct HvfSharePaused: Equatable {
 }
 
 /// A shared-folder file left out for its size (`BVAGENT SHARE skip <name> too-large <bytes>
-/// limit=<bytes> mac|windows`, share.rs `too_large_line`). The limit is 64 MiB until Guest Tools move
-/// files in pieces; an older runtime's line ends at the size and meant the share's own limit.
+/// limit=<bytes> mac|windows`, share.rs `too_large_line`). An older runtime’s line ends at the size
+/// and meant the share’s own limit.
 struct HvfShareTooLarge: Equatable {
     let count: Int
     let last: String
