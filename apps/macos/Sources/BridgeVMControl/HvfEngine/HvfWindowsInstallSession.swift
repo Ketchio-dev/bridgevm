@@ -204,7 +204,9 @@ extension HvfWindowsInstallSession {
         guard !acknowledgeCancellation(cleanup: true) else { return }
         let build = plan.sourceBuildCommand()
         guard await runProcess(arguments: build.arguments, extraEnvironment: build.environment, progressLog: nil) else {
-            if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
+            if logLines.contains(where: { $0.hasPrefix("FAIL: ISO not found:") }) {
+                failUnlessCancelled(plan.missingISOMessage, replacing: .installer)
+            } else if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
                 failUnlessCancelled(Self.notArm64ISO, replacing: .installer)
             } else if let message = Self.unusableDrivers(logLines) {
                 failUnlessCancelled(message, replacing: .drivers)

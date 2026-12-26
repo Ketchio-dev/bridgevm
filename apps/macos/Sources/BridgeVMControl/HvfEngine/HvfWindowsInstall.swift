@@ -106,9 +106,9 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
 
     // MARK: validation
 
-    private var isoRecoveryHint: String {
+    var missingISOMessage: String {
         let relativePath = WindowsHVFProductPolicy.installerISO
-        return "Create a new VM with the Windows 11 Arm ISO, or "
+        return "\(Self.isoUnreadable) Create a new VM with the Windows 11 Arm ISO, or "
             + (request.isoPath == bundlePath + "/" + relativePath
                 ? "put a copy of the ISO at \(relativePath) in the VM’s folder and choose Try Again. BridgeVM deletes that copy when installation finishes."
                 : "restore this VM’s ISO to its original location and choose Try Again.")
@@ -116,9 +116,7 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
 
     func validationError() -> String? {
         let fm = FileManager.default
-        guard fm.isReadableFile(atPath: request.isoPath) else {
-            return "\(Self.isoUnreadable) \(isoRecoveryHint)"
-        }
+        guard fm.isReadableFile(atPath: request.isoPath) else { return missingISOMessage }
         if let missing = Self.installResourcePaths.first(where: {
             !fm.isReadableFile(atPath: repoRoot.appendingPathComponent($0).path)
         }) {

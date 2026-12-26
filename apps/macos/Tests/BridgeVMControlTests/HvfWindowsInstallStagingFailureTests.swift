@@ -81,6 +81,15 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         XCTAssertFalse(HvfWindowsInstallSession.retryIsUseless(failure))
     }
 
+    func testISOThatDisappearsAfterValidationStillExplainsHowToRestoreIt() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let builder = FailingInstaller(output: "FAIL: ISO not found: \(f.plan.request.isoPath)")
+        let result = try await runFreshAttempt(f.plan, builder, prepare: { _ in })
+        XCTAssertEqual(result.stage, .failed(try XCTUnwrap(f.plan.validationError())))
+        XCTAssertEqual(result.replacement, .installer)
+    }
+
     func testBundleOrMetadataOthersCanWriteIsRefusedWithThePermissionCause() async throws {
         for relative in ["", "metadata"] {
             let f = try Fixture(diskGiB: 1)
