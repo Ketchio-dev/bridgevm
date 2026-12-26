@@ -125,6 +125,8 @@ struct NativeInstallObservation: Codable, Equatable, Sendable {
     let canCancel: Bool
     let logTail: [String]
     let failure: String?
+    var editionIndex: Int? = nil
+    var editionName: String? = nil
 }
 
 /// One saved setting and its requested value.

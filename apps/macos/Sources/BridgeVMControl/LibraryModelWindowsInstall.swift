@@ -19,7 +19,20 @@ final class HvfWindowsInstallSessionStore {
 
     /// The install the CLI reports: the one that runs or ended in this app, or the one that finished this VM.
     func sessionToFollow(slug: String, _ config: VMConfig?) -> HvfWindowsInstallSession? {
-        if let session = entries[slug]?.session, session.stage != .idle { return session }
+        if let entry = entries[slug], entry.session.stage != .idle {
+            // An active attempt remains observable and cancellable even if its registration changes.
+            // Once it ends, don't give its log or retry advice to a different pending installation.
+            let session = entry.session
+            if session.isRunning { return session }
+            guard let config, entry.sourceConfig == config else { return nil }
+            if session.needsInstallFiles {
+                // Keep the reason available until the user reconnects the drive or restores the request.
+                return HvfWindowsInstallRequest.load(bundlePath: config.bundlePath) == nil ? session : nil
+            }
+            guard session.belongsToBundle(at: config.bundlePath),
+                  HvfWindowsInstallRequest.load(bundlePath: config.bundlePath) == entry.request else { return nil }
+            return session
+        }
         // An unchanged vm.json does not prove the bundle at that path is still the same directory.
         guard let session = finished[slug], let config, config.installPending == false,
               session.admittedBundle == NativeRuntimeFileIdentity(directoryAt: config.bundlePath) else { return nil }
@@ -59,11 +72,24 @@ final class HvfWindowsInstallSessionStore {
             if entry.session.isRunning { return true }
             guard pendingSlugs.contains(slug) else { return false }
             // Check Again: an installation refused before validation can start fresh once its files return.
-            if case .failed(let message) = entry.session.stage,
-               message.hasPrefix(HvfWindowsInstallPlan.missingBundle) || message == LibraryModel.unreadableInstallRequest {
+            if entry.session.needsInstallFiles {
                 return HvfWindowsInstallRequest.load(bundlePath: entry.sourceConfig.bundlePath) == nil
             }
-            return true
+            // Don't carry a finished attempt's error or logs into a reloaded replacement VM.
+            return entry.session.stage == .idle || entry.session.belongsToBundle(at: entry.sourceConfig.bundlePath)
         }
+    }
+}
+
+private extension HvfWindowsInstallSession {
+    /// A replacement directory can contain the exact same installer request as the last attempt.
+    func belongsToBundle(at path: String) -> Bool {
+        guard let admittedBundle else { return false }
+        return admittedBundle == NativeRuntimeFileIdentity(directoryAt: path)
+    }
+
+    var needsInstallFiles: Bool {
+        guard case .failed(let message) = stage else { return false }
+        return message.hasPrefix(HvfWindowsInstallPlan.missingBundle) || message == LibraryModel.unreadableInstallRequest
     }
 }

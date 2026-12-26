@@ -714,5 +714,11 @@ private extension NativeInstallObservation {
         self.init(operationID: session.id.uuidString, phase: phase, sessionRunning: session.isRunning,
                   canCancel: session.canCancel, logTail: session.logLines.suffix(64).map { String($0.prefix(1_024)) },
                   failure: failure)
+        let request = session.plan.request
+        if !request.isoPath.isEmpty {
+            editionIndex = request.edition ?? 1
+            // ISO-supplied text shares the bounded reply with the setup log. The index stands on its own.
+            if let name = request.editionName, name.utf8.count <= 1_024 { editionName = name }
+        }
     }
 }
