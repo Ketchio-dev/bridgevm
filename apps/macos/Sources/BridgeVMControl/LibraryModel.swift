@@ -131,7 +131,8 @@ final class LibraryModel: ObservableObject {
         actionScheduler {
             let refusal = HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
                                                  into: libraryRoot, moving: false, available: available)
-            let clone = refusal == nil ? operation(name, cfg, libraryRoot) : nil
+            let clone = refusal == nil && VMLibrary.isCurrentRegistration(cfg, rootURL: libraryRoot)
+                ? operation(name, cfg, libraryRoot) : nil
             await MainActor.run {
                 self.cloningConfigurations[cfg.slug] = nil
                 if let clone {
@@ -140,6 +141,8 @@ final class LibraryModel: ObservableObject {
                     // The copy's half-made bundle is already gone; say what the source is missing, if
                     // that is why, and show a copy whose vm.json was written but not confirmed.
                     self.cloneError = refusal
+                        ?? (VMLibrary.isCurrentRegistration(cfg, rootURL: libraryRoot) ? nil :
+                            "The original VM’s settings changed. Press Command-K and choose Refresh Library, then check the VM before trying again.")
                         ?? Self.missingBundleRefusal(cfg)
                         ?? (cfg.engineKind == .hvfEngine ? HvfWindowsCloneSource.refusal(for: cfg, phase: .copy) : nil)
                         ?? "BridgeVM couldn’t duplicate “\(cfg.name)”. Check that your Mac has enough free space for a copy of its disk, then try again."

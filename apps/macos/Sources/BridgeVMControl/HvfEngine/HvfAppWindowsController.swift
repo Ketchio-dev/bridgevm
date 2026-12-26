@@ -401,7 +401,7 @@ final class HvfAppWindowsController {
             let from = desktop(of: window), middle = CGPoint(x: mac.midX, y: mac.midY)
             let to = pointer(at: middle, from: window.display)?.display ?? .first
             var frame = to == window.display ? from.guestFrame(for: window, macFrame: mac)
-                : (to == .second ? second ?? desktop : desktop).guestFrame(arriving: window, macFrame: mac)
+                : (to == .second ? second ?? desktop : desktop).guestFrame(arriving: window, from: from, macFrame: mac)
             if to == .second, let secondPlace = session.secondDisplay.place { frame = frame.offsetBy(dx: secondPlace.minX, dy: secondPlace.minY) }
             let prefix = "WINBOUNDS \(window.id) "
             session.sendCtlAfterInput(prefix + "\(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height))") {
@@ -482,8 +482,10 @@ final class HvfAppWindowsController {
                     [weak self] action in self?.act(action, on: id)
                 }
             case let .update(window):
+                if window.minimized { discardPendingMove(window.id) }
                 place(window)
             case let .close(id):
+                discardPendingMove(id)
                 macWindows.removeValue(forKey: id)?.close()
                 iconsAsked.remove(id); iconTries[id] = nil
             }
@@ -516,6 +518,12 @@ final class HvfAppWindowsController {
             iconTries[window.id, default: 0] += 1
             session?.sendCtl(HvfAppWindows.iconVerb + window.id)
         }
+    }
+
+    /// A resize waiting for a key receipt must not overwrite Windows’ restored frame.
+    private func discardPendingMove(_ id: String) {
+        let prefix = "WINBOUNDS \(id) "
+        session?.inputDriver.dropAfterInput { $0.hasPrefix(prefix) }
     }
 
     /// The agent's answer to a WINICON. Without an icon the Dock keeps its own picture, and the next list asks again,

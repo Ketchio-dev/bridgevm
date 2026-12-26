@@ -236,8 +236,11 @@ struct HvfAppWindowsDesktop: Equatable {
 
     /// The visible frame of a window the Mac moved here, to `mac`, from another display's desktop: its size in guest
     /// pixels stays, and Windows scales it if this display has another scale.
-    func guestFrame(arriving window: HvfAppWindow, macFrame mac: CGRect) -> CGRect {
-        let at = pixel(at: CGPoint(x: mac.minX, y: mac.maxY)), size = window.guestFrame.size
+    func guestFrame(arriving window: HvfAppWindow, from source: Self, macFrame mac: CGRect) -> CGRect {
+        // The Mac moves the whole crop, but WINBOUNDS positions only its visible part.
+        let crop = source.macFrame(for: source.crop(for: window)), visible = source.macFrame(for: window.guestFrame)
+        let at = pixel(at: CGPoint(x: mac.minX + (visible.minX - crop.minX), y: mac.maxY + (visible.maxY - crop.maxY)))
+        let size = window.guestFrame.size
         return CGRect(x: min(at.x.rounded(), max(0, pixels.width - size.width)),
                       y: min(at.y.rounded(), max(0, pixels.height - size.height)), width: size.width, height: size.height)
     }

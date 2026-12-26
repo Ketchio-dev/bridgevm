@@ -54,7 +54,7 @@ extension HvfEngineSession {
             // A clone is instant and takes no space; a plain copy (another volume) reads every byte.
             append(.unknown("file drop \(id) staged: files=\(summary.files) folders=\(summary.folders) "
                 + "bytes=\(summary.bytes) cloned=\(summary.cloned) copied=\(summary.copied) skipped=\(summary.skipped) unreadable=\(summary.unreadable)"))
-            guard summary.files + summary.folders > 0 else { return fileDrops.nothingToCopy(id, unreadable: summary.unreadable > 0) }
+            guard summary.files + summary.folders > 0 else { return fileDrops.nothingToCopy(id, summary: summary) }
             if isLinuxGuest {
                 guard linuxAgentReady else { return fileDrops.stagingFailed(id, HvfLinuxFileDrop.noAgent) }
                 guard summary.bytes <= HvfLinuxFileDrop.maxBytes else { return fileDrops.stagingFailed(id, HvfLinuxFileDrop.tooLarge) }

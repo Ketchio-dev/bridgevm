@@ -31,8 +31,7 @@ final class HvfFileDropQueue: ObservableObject {
         /// Then drop the items on the window at this point (guest pixels), as a drag from Explorer would.
         let at: HvfGuestPixel?
         let itemName: String?
-        var skipped = 0
-        var unreadable = 0
+        var staged = HvfFileDropStaging.Summary()
         /// Staged while Windows was still starting: sent at the agent's SERVICE start.
         var waiting: HvfFileDropStaging.Summary?
         var sent = false
@@ -80,8 +79,7 @@ final class HvfFileDropQueue: ObservableObject {
         }
         jobs[index].sent = true
         jobs[index].waiting = nil
-        jobs[index].skipped = summary.skipped
-        jobs[index].unreadable = summary.unreadable
+        jobs[index].staged = summary
         jobs[index].files.total = summary.files
         jobs[index].bytes.total = summary.bytes
         show()
@@ -100,10 +98,10 @@ final class HvfFileDropQueue: ObservableObject {
         jobs.compactMap { job in job.waiting.map { (job.id, job.staging, job.open, job.at, $0) } }
     }
 
-    func nothingToCopy(_ id: String, unreadable: Bool = false) {
+    func nothingToCopy(_ id: String, summary: HvfFileDropStaging.Summary) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        finish(index, Notice(text: unreadable
-            ? "Nothing was copied because the Mac isn’t allowed to read these items. Check their permissions in Finder."
+        finish(index, Notice(text: summary.unreadable > 0
+            ? "Nothing was copied." + unreadable(summary)
             : "Nothing to copy. Choose regular files or folders instead of symbolic links or special files.", failed: true))
     }
 
@@ -117,7 +115,7 @@ final class HvfFileDropQueue: ObservableObject {
            let index = jobs.firstIndex(where: { $0.id == ended.id && $0.sent }) {
             let job = jobs[index]
             let done = HvfLinuxFileDrop.result(job.id, exit: ended.exit, amount: amount(job.files.total, job.bytes.total))
-            return finish(index, Notice(text: done.text + left(job), failed: done.failed || job.unreadable > 0))
+            return finish(index, Notice(text: done.text + left(job.staged), failed: done.failed || job.staged.unreadable > 0))
         }
         guard case let .unknown(raw) = event else { return }
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
@@ -183,12 +181,12 @@ final class HvfFileDropQueue: ObservableObject {
                 }
             }
             // Not copied though the user chose them: the notice stays until it is closed.
-            finish(index, Notice(text: done.text + left(job), failed: done.failed || job.unreadable > 0))
+            finish(index, Notice(text: done.text + left(job.staged), failed: done.failed || job.staged.unreadable > 0))
         case "failed":
             let job = jobs[index]
             let reason = fields.count > 4 ? fields[4] : ""
             let partial = job.files.done > 0 ? " Copied \(job.files.done) of \(Self.quantity(job.files.total, "file"))." : ""
-            finish(index, Notice(text: Self.failureText(reason) + partial, failed: true))
+            finish(index, Notice(text: Self.failureText(reason) + partial + left(job.staged), failed: true))
         default:
             break
         }
@@ -198,9 +196,16 @@ final class HvfFileDropQueue: ObservableObject {
         "\(Self.quantity(files, "file")), \(Self.size(bytes))"
     }
 
-    private func left(_ job: Job) -> String {
+    private func left(_ job: HvfFileDropStaging.Summary) -> String {
         (job.skipped > 0 ? " Skipped \(Self.quantity(job.skipped, "unsupported item")) (symbolic links or special files)." : "")
-            + (job.unreadable > 0 ? " Skipped \(Self.quantity(job.unreadable, "item")) the Mac isn’t allowed to read." : "")
+            + unreadable(job)
+    }
+
+    private func unreadable(_ summary: HvfFileDropStaging.Summary) -> String {
+        let count = summary.unreadable
+        guard let first = summary.firstUnreadable else { return "" }
+        let more = count > 1 ? " and \(Self.quantity(count - 1, "other item"))" : ""
+        return " Your Mac couldn’t read “\(first)”\(more). Check the selection in Finder."
     }
 
     /// The VM stopped: nothing is in flight any more, and no notice outlives the run.
