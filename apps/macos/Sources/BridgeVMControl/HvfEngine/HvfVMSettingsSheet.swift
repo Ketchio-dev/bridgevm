@@ -34,13 +34,13 @@ struct HvfVMSettingsSheet: View {
         private var terms: String {
             switch self {
             case .general: "VM name rename start this VM when BridgeVM opens startup"
-            case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio recording"
-            case .display: "startup resolution automatic install display driver GPU"
+            case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio sound recording"
+            case .display: "startup resolution automatic install display driver GPU second monitor"
             case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet"
             case .keyboard: "Command key Windows Mac shortcuts"
             case .disk: "installer ISO virtual disk size expand new data disks add remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
-            case .snapshots: "create snapshot name restore revert delete"
+            case .snapshots: "create snapshot name rename restore revert delete"
             case .allVMs: "keep Mac awake while a VM is running or installing Windows sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             }
         }
