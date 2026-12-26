@@ -148,7 +148,9 @@ enum NativeCLICreateWindowsParser {
                       hostMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) throws -> NativeCLIOptions {
         var name: String?, iso: String?, edition: String?, editionIndex: Int?, library: URL?
         // The Create sheet's recommendation: 6 GiB, or 4 GiB on an 8 GiB Mac.
-        var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB, cpus = 4
+        let maximumCPUs = max(1, hostCPU - 1)
+        var cpus = min(VMResourceLimits.defaultCPU, maximumCPUs)
+        var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB
         var resolution = NativeCLICreateWindowsOptions.resolutions["1440x900"]!
         var json = false, index = 0
         var seen = Set<String>()
@@ -200,7 +202,6 @@ enum NativeCLICreateWindowsParser {
             let choices = NativeCLICreateWindowsOptions.memoryChoices.map(String.init).joined(separator: ", ")
             throw NativeCLIError.invalid("Choose a supported --memory-mib value (\(choices)).")
         }
-        let maximumCPUs = max(1, hostCPU - 1)
         guard (1...maximumCPUs).contains(cpus) else {
             throw NativeCLIError.invalid("--cpus must be between 1 and \(maximumCPUs) on this Mac.")
         }
