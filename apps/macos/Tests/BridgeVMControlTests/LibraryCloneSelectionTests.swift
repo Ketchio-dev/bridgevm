@@ -3,6 +3,24 @@ import XCTest
 
 @MainActor
 final class LibraryCloneSelectionTests: XCTestCase {
+    func testQueuedDuplicateDoesNotCopyAnOldRegistration() async throws {
+        let f = try fixture()
+        defer { f.clean() }
+        f.library.selectedID = f.selected.slug
+        f.admitClone(operation: publishCopy)
+        let data = f.disk.deletingLastPathComponent().appendingPathComponent("data-1.raw")
+        try Data("already attached".utf8).write(to: data)
+        var updated = f.selected
+        updated.dataDisks = ["data-1.raw"]
+        f.assets.save(updated)
+        try await f.finishClone()
+        XCTAssertTrue(f.library.cloneError?.contains("Refresh Library") == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.assets.root.appendingPathComponent("copy").path))
+        XCTAssertEqual(f.library.selectedID, updated.slug)
+        XCTAssertEqual(f.library.latestConfiguration(for: updated), updated)
+        XCTAssertEqual(try Data(contentsOf: data), Data("already attached".utf8))
+    }
+
     func testSuccessfulCloneKeepsAnotherVMSelectedDuringAcceptedWork() async throws {
         let f = try fixture()
         defer { f.clean() }
