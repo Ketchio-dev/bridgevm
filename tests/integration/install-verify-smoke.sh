@@ -119,6 +119,9 @@ for point in backup published; do
   [[ $(stat -f %i "$FRESH/BridgeVM.app") == "$old_inode" ]]
 done
 check "cancel after verification" ok interrupted_install "$FRESH" verified
+if grep -Fq 'Could not restore' "$WORK/last.out"; then
+  fail=$((fail+1)); echo "FAIL: verified install reported a rollback failure" >&2
+fi
 verified_inode=$(stat -f %i "$FRESH/BridgeVM.app")
 [[ $verified_inode != "$old_inode" ]]
 codesign --verify --deep --strict "$FRESH/BridgeVM.app"
