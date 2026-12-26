@@ -54,6 +54,29 @@ final class VMRelocationRecoveryTests: XCTestCase {
         try fixture.assertRegistered(at: fixture.destination)
     }
 
+    private final class InterruptedRollback: FileManager {
+        let fixture: Fixture
+        init(_ fixture: Fixture) { self.fixture = fixture }
+        override func removeItem(at url: URL) throws {
+            guard url.path == fixture.destination.path else { return try super.removeItem(at: url) }
+            // Rollback published the original. Its drive disappears during cleanup of the moved copy.
+            try super.removeItem(at: url.appendingPathComponent("disk"))
+            try super.moveItem(at: fixture.source, to: fixture.root.appendingPathComponent("offline"))
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    func testInterruptedRollbackDoesNotRegisterThePartiallyRemovedCopy() throws {
+        let f = try Fixture()
+        XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: f.parent, rootURL: f.library,
+            fileManager: InterruptedRollback(f), acrossVolumes: true))
+        XCTAssertEqual(try Data(contentsOf: f.root.appendingPathComponent("offline/disk")), Data("unchanged-media".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: f.destination.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.destination.appendingPathComponent("disk").path))
+        XCTAssertTrue(VMRelocationJournal.isPending(f.config, rootURL: f.library))
+        XCTAssertTrue(LibraryInitialScan.perform(rootURL: f.library, migrateLegacy: false).configs.isEmpty)
+    }
+
     func testDescendantDestinationDoesNotCreateDirectoriesInsideSource() throws {
         let fixture = try Fixture()
         let nested = fixture.source.appendingPathComponent("must-not-exist")

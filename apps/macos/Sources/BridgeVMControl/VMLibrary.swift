@@ -192,10 +192,18 @@ extension VMLibrary {
 
 extension VMLibrary {
     static func recoverWindowsHVFMove(original: VMConfig, moved: VMConfig, pending: URL,
-                                     rootURL: URL, fileManager: FileManager) {
+                                     rootURL: URL, fileManager: FileManager, acrossVolumes: Bool?) {
         let source = URL(fileURLWithPath: original.bundlePath, isDirectory: true)
         let destination = URL(fileURLWithPath: moved.bundlePath, isDirectory: true)
-        try? relocateItem(at: destination, to: source, fileManager: fileManager, registration: pending.deletingLastPathComponent())
+        do {
+            try relocateItem(at: destination, to: source, fileManager: fileManager,
+                             acrossVolumes: acrossVolumes, registration: pending.deletingLastPathComponent())
+        } catch MoveFailure.uncertain {
+            // The only visible folder may be the one rollback was partway through removing.
+            return
+        } catch {
+            // A refused rollback can still leave the complete VM at the destination.
+        }
         if let observed = VMRelocationRecovery.configuration(original: original, moved: moved,
                                                              fileManager: fileManager) {
             if save(observed, rootURL: rootURL) {
@@ -433,7 +441,7 @@ extension VMLibrary {
             return moved
         } catch {
             recoverWindowsHVFMove(original: config, moved: moved, pending: pending,
-                                  rootURL: rootURL, fileManager: fm)
+                                  rootURL: rootURL, fileManager: fm, acrossVolumes: acrossVolumes)
             return nil
         }
     }
