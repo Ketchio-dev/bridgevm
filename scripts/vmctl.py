@@ -1220,7 +1220,7 @@ def failed(options, error, **fields):
     if not options.json or isinstance(error, (ControlError, CropError)):
         message = str(error)
     elif isinstance(error, FileExistsError):
-        message = "A file with this name already exists. Choose a new path."
+        message = "A file or folder with this name already exists. Choose a new path."
     elif isinstance(error, OSError):
         message = "Could not access BridgeVM or a required file. Check the VM, paths and permissions."
     else:

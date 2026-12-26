@@ -335,6 +335,22 @@ print(Path(__file__).with_name("reply").read_text())
                 self.assertIs((await self.call(client, "launch_app", app=app))["requested"], True)
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 2)
 
+    async def test_transfer_folder_collisions_are_local_refusals(self):
+        folder = self.fixture.library.parent / "transfer"
+        source = folder / "자료 📝.txt"
+        source.mkdir(parents=True)
+        (source / "keep").write_bytes(b"original")
+        (folder / "link").symlink_to(source)
+        async with self.client("--vm", self.vm, "--files", str(folder), "--allow", "put-file", "get-file") as client:
+            for name, hint in [(source.name, "ZIP"), ("missing", "no such file"), ("link", "no such file")]:
+                reply = await self.call(client, "put_file", name=name, error=True)
+                self.assertIn(hint, reply["error"])
+            reply = await self.call(client, "get_file", guestPath=rf"C:\out\{source.name}", error=True)
+            self.assertIn("file or folder", reply["error"])
+        self.assertEqual(self.fixture.calls, [])
+        self.assertEqual(self.fixture.commands, [])
+        self.assertEqual((source / "keep").read_bytes(), b"original")
+
     async def test_files_move_only_through_the_users_folder_with_one_permission_per_direction(self):
         folder = self.fixture.library.parent / "transfer"
         folder.mkdir()
