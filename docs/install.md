@@ -287,8 +287,8 @@ start the VM again. Restarting inside Windows keeps the drive attached.
 Resume and shut down before changing hardware, creating or restoring snapshots,
 duplicating, moving or expanding the disk, or updating BridgeVM. **Discard
 Suspended State…** loses unsaved work; the next start is like one after a power loss.
-With **Discard changes at shutdown** on, discarding suspended state also loses files
-saved on the temporary system disk. Resume instead to copy files outside the VM.
+With **Discard changes at shutdown** on, you also lose any changes on the temporary
+system disk, including saved files. Resume instead to copy files outside the VM.
 
 ### Discard changes at shutdown
 

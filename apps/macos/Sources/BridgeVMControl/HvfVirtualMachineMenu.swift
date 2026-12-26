@@ -68,6 +68,7 @@ struct HvfVirtualMachineMenuState: Equatable {
     var hasDisc = false
     var restarts = false
     var stops = false
+    var discardChanges = false
     var listsWindows = false
     /// Why Windows Apps lists no app, in one plain sentence; nil when the guest takes STARTAPPS now.
     var windowsAppsUnavailable: String? = HvfGuestStartApps.notRunning
@@ -84,6 +85,7 @@ extension HvfVirtualMachineMenuState {
         self.init()
         guard let session else { return }
         linux = session.isLinuxGuest
+        discardChanges = session.config.rollback
         let running = session.vmmControlAvailable && !session.runtimeStartupWorkerPending
         sendsKeys = running && !session.pause.holdsInput
         paused = session.pause.showsResume
@@ -332,7 +334,7 @@ struct HvfVirtualMachineMenuItems: View {
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
         Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
-        Button("Shut Down") { perform(.stop) }.disabled(!state.stops)
+        Button(state.discardChanges ? "Shut Down and Discard Changes" : "Shut Down") { perform(.stop) }.disabled(!state.stops)
         if !state.linux { windowsItems }
     }
 

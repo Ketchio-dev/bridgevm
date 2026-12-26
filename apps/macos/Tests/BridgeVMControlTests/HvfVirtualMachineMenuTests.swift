@@ -83,6 +83,18 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         session.connectionState = .booting
         var state = HvfVirtualMachineMenuState(session: session)
         XCTAssertTrue(state.sendsKeys && state.pauses && state.restarts && state.stops)
+        session.config.rollback = true
+        if #available(macOS 14.4, *) {
+            let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuItems(
+                state: HvfVirtualMachineMenuState(session: session), startApps: nil, perform: { _ in }))
+            menu.update()
+            XCTAssertNotNil(menu.item(withTitle: "Shut Down and Discard Changes"))
+        }
+        let notice = HvfGuestStopWait.windowsClosingApps.message(linux: false, discardChanges: true)
+        XCTAssertTrue(notice.contains("including saved files"))
+        XCTAssertFalse(notice.contains("Save any open work"))
+        XCTAssertTrue(HvfGuestStopWait.windowsStillRunning.message(linux: true, discardChanges: true).contains("without asking"))
+        session.config.rollback = false
         XCTAssertFalse(state.paused)
         XCTAssertFalse(state.listsWindows, "no agent yet to list windows")
 

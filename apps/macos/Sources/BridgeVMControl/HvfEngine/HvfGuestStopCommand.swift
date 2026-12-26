@@ -22,7 +22,12 @@ enum HvfGuestStopWait: Equatable, Sendable {
     /// After Force Stop.
     case turningOff
 
-    func message(linux: Bool) -> String {
+    func message(linux: Bool, discardChanges: Bool = false) -> String {
+        if discardChanges && self != .turningOff {
+            let status = self == .windowsStillRunning ? "The VM is still running." : "Shutdown requested."
+            let retry = linux && self == .windowsStillRunning ? " Shut Down Again may stop Linux without asking." : ""
+            return status + " " + HvfRollback.shutdownWarning + retry
+        }
         guard linux else { return message }
         switch self {
         case .waitingForGuestAgent, .windowsClosingApps:

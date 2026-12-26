@@ -21,7 +21,7 @@ struct HvfForceStopControl<Content: View>: View {
         VStack(alignment: .leading, spacing: spacing) {
             content
             if let wait = session.stopWait {
-                Text(wait.message(linux: session.isLinuxGuest)).font(.caption).foregroundStyle(.secondary)
+                Text(wait.message(linux: session.isLinuxGuest, discardChanges: session.config.rollback)).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(identifier + ".stop-wait")
             }
@@ -101,7 +101,7 @@ struct HvfStopWaitStrip: View {
         Group {
             if let wait = session.stopWait, !dismissed {
                 HvfNoticeStrip(identifier: "bridgevm.display.stop", title: "shutdown notice",
-                               announcement: wait.message(linux: session.isLinuxGuest), dismiss: { dismissed = true }) {
+                               announcement: wait.message(linux: session.isLinuxGuest, discardChanges: session.config.rollback), dismiss: { dismissed = true }) {
                     HvfForceStopControl(session: session, identifier: "bridgevm.display", spacing: 6) { EmptyView() }
                 }
             }
