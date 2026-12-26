@@ -76,6 +76,22 @@ final class HvfSnapshotListRefreshTests: XCTestCase {
         XCTAssertFalse(card.statusText.contains("Guest Tools drive"))
     }
 
+    func testDiscardWarningStaysAlongsideSnapshotFailures() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertNil(HvfWindowsSnapshotCard(config: session.config, session: session).discardWarning)
+        session.config.rollback = true
+        let card = HvfWindowsSnapshotCard(config: session.config, session: session)
+        let warning = try XCTUnwrap(card.discardWarning)
+        XCTAssertTrue(warning.contains("A snapshot taken afterward won’t include them"))
+        await session.snapshotModel.create { _ in throw HvfWindowsSnapshotCommand.notStopped() }?.value
+        XCTAssertTrue(card.statusText.contains("Shut down"))
+        XCTAssertEqual(card.discardWarning, warning)
+    }
+
     func testReopenedCardRefreshesWhenAnExistingSnapshotOperationFinishes() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
