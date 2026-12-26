@@ -46,10 +46,8 @@ struct NewVMDraft {
     var windowsDisk = ""
     var linuxMedia = "" {
         didSet {
-            if linuxMedia != oldValue {
-                isInstallerISO = VMLibrary.isInstallerISO(linuxMedia)
-                linuxISO = nil
-            }
+            isInstallerISO = VMLibrary.isInstallerISO(linuxMedia)
+            linuxISO = nil
         }
     }
     var diskPath: String {
