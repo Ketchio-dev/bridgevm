@@ -71,7 +71,12 @@ enum HvfDockMenu {
             guard !lines.isEmpty else { continue }
             if displays.count > 1 {
                 if !menu.items.isEmpty { menu.addItem(.separator()) }
-                menu.addItem(withTitle: session.displayTitle, action: nil, keyEquivalent: "").isEnabled = false
+                var title = session.displayTitle
+                if let vm = session.config.libraryContext?.config,
+                   displays.contains(where: { $0 !== display && $0.session.displayTitle == title }) {
+                    title += " (\(vm.slug))"
+                }
+                menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
             }
             for line in lines {
                 let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")

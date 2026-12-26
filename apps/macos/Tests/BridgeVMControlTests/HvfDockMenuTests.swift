@@ -11,6 +11,28 @@ final class HvfDockMenuTests: XCTestCase {
     private let calculator = HvfGuestStartApp(name: "Calculator", appID: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")
     private let notepad = HvfGuestStartApp(name: "Notepad", appID: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")
 
+    func testOnlyMatchingDockHeadersIncludeTheLibraryID() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        @MainActor func display(_ id: String, _ title: String) throws -> HvfDisplayWindowState {
+            var vm = fixture.config(id)
+            vm.name = title
+            vm.displayName = title
+            let config = try XCTUnwrap(HvfEngineConfig.libraryVM(vm, rootURL: fixture.root))
+            let session = HvfEngineSession(config: config, repoRoot: fixture.root) { _ in false }
+            session.beginOwnedInputBoot()
+            session.connectionState = .connected(host: "WIN")
+            return HvfDisplayWindowState(session: session)
+        }
+        let work = try display("work", "Windows"), lab = try display("lab", "Windows")
+        let other = try display("test", "Preview")
+        let menu = try XCTUnwrap(HvfDockMenu.make(displays: [work, lab, other]))
+        let items = menu.items.filter { !$0.isSeparatorItem }
+        XCTAssertEqual(items.filter { !$0.isEnabled }.map(\.title), ["Windows (work)", "Windows (lab)", "Preview"])
+        XCTAssertEqual(items.filter { $0.isEnabled }.map(\.title), Array(repeating: HvfDockMenu.startMenuTitle, count: 3))
+        XCTAssertEqual(work.session.displayTitle, "Windows")
+    }
+
     func testItOffersStartTheAppsAndAppWindowsAsTheVirtualMachineMenuDoes() {
         var state = HvfVirtualMachineMenuState()
         state.sendsKeys = true
