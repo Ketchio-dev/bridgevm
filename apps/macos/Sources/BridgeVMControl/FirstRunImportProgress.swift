@@ -147,10 +147,7 @@ extension LibraryModel {
             }
             let adopted = adopt?(config) ?? add(config)
             error = adopted ? HvfWindowsImportNotice.read(bundlePath: config.bundlePath) : "The VM was saved, but it did not appear in the library. Its files are safe. Choose Open Saved VM."
-            if adopted, error != nil {
-                savedWithNotice = true
-                selectedID = Self.firstRunImportSelectionID
-            }
+            savedWithNotice = adopted && error != nil
             published = error == nil ? nil : config
         case .publishedButUnsynced(let config, let message):
             published = config
@@ -160,6 +157,8 @@ extension LibraryModel {
         case .cancelled:
             error = nil // back to the import fields; a waiting quit may go ahead
         }
+        // The user may have selected another VM during the copy. The retry actions live only here.
+        if error != nil { selectedID = Self.firstRunImportSelectionID }
         firstRunImport.finish(error: error, publishedConfig: published, savedWithNotice: savedWithNotice)
         finishVMPreparation(succeeded: error == nil)
         return error
@@ -185,6 +184,7 @@ extension LibraryModel {
             readback(expected, root)
         }.value
         guard let persisted, add(persisted) else {
+            selectedID = Self.firstRunImportSelectionID
             firstRunImport.recoveryFailed(
                 "The saved VM could not be opened. Check the library folder and choose Open Saved VM again.")
             return firstRunImportError

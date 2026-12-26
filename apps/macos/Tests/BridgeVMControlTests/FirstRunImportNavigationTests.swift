@@ -64,6 +64,38 @@ final class FirstRunImportNavigationTests: XCTestCase {
         XCTAssertNil(library.firstRunImportError)
     }
 
+    func testLeavingImportDuringCopyOrSaveDoesNotHideTheRetryAction() async throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        var other = fixture.config("other"), saved = fixture.config("imported")
+        other.installPending = false
+        saved.installPending = false
+        XCTAssertTrue(VMLibrary.save(other, rootURL: fixture.root))
+        let library = LibraryModel(rootURL: fixture.root, migrateLegacy: false, startsModelsAutomatically: false)
+        for stage in [FirstRunImportStage.copying, .saving] {
+            library.selectedID = importSelection
+            let operation = library.firstRunImport.begin()
+            library.firstRunImport.advance(stage, operation: operation)
+            library.selectedID = other.slug
+            let copying = stage == .copying
+            if !copying { XCTAssertTrue(VMLibrary.save(saved, rootURL: fixture.root)) }
+            _ = library.finishFirstRunImport(copying ? .failed("Copy interrupted") : .committed(saved), adopt: { _ in false })
+            XCTAssertEqual(library.selectedID, importSelection)
+            let view = try XCTUnwrap(values(FirstRunView.self, in: LibraryDetailView(library: library).body).first)
+            let status = try XCTUnwrap(values(FirstRunImportStatusView.self, in: view.body).first)
+            var body = ""
+            dump(status.body, to: &body)
+            XCTAssertTrue(body.contains(copying ? "Change and Try Again…" : "Open Saved VM"))
+        }
+        library.selectedID = other.slug
+        _ = await library.recoverPublishedFirstRunImport { _, _ in nil }
+        XCTAssertEqual(library.selectedID, importSelection, "Keep Open Saved VM reachable after a failed read-back")
+        XCTAssertEqual(library.firstRunImport.publishedConfig, saved)
+        let recovery = await library.recoverPublishedFirstRunImport()
+        XCTAssertNil(recovery)
+        XCTAssertEqual(library.selectedID, saved.slug)
+    }
+
     private func values<T>(_ type: T.Type, in value: Any) -> [T] {
         if let typed = value as? T { return [typed] }
         let mirror = Mirror(reflecting: value)
