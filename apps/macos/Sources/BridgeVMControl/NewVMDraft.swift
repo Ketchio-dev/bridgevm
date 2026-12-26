@@ -25,7 +25,7 @@ struct NewVMDraft {
     }
     /// Keep the pending installation’s image or the user’s own choice across same-path retries.
     var previousEdition: HvfWindowsEdition?
-    private var askedToReview = false
+    private(set) var askedToReview = false
     var iso: HvfWindowsInstallISOCheck.Result? { didSet { askedToReview = false } }
     var edition: Int? {
         get {
