@@ -20,7 +20,7 @@ struct NewVMImportFields: View {
             }
         } else {
             LibraryFileField(title: "Windows disk",
-                detail: "Choose a RAW, QCOW2, VHDX or fixed-size VHD disk with Windows 11 Arm installed. For a Parallels VM, drop its .pvm or .hdd here. BridgeVM makes a RAW copy and keeps the original intact.",
+                detail: "Choose a Windows 11 Arm disk (RAW, QCOW2, VHDX or fixed-size VHD) or drop a Parallels .pvm or .hdd. BridgeVM makes a RAW copy. For a BridgeVM export, choose disk.raw here and vars.fd from the same export under “Keep BitLocker and boot settings”.",
                 accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.diskPath, acceptsParallelsDisk: true)
             Text(HvfWindowsImportNotice.bitLockerHelp)
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

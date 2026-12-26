@@ -3,7 +3,7 @@ import Foundation
 /// A nonblocking import notice kept with the destination, including after publication/read-back.
 enum HvfWindowsImportNotice {
     static let noESP = "This disk has no boot partition, so Windows may not start. If it doesn’t, import the disk that Windows starts from."
-    static let varsHelp = "If you use BitLocker or custom boot entries, include the matching UEFI variables file from your QEMU-based VM."
+    static let varsHelp = "Choose the matching 64 MiB file (vars.fd in a BridgeVM export) to keep boot settings. This file doesn’t transfer the TPM."
     static let bitLockerHelp = "If BitLocker protected this disk with another TPM, have your BitLocker recovery key ready."
 
     private static func url(nextTo vars: URL) -> URL {
