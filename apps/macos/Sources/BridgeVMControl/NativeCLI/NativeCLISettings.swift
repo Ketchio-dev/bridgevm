@@ -9,7 +9,8 @@ struct NativeCLISettings: Encodable {
     let memoryMiB, cpuCount: Int?
     let displayWidth, displayHeight: Int
     let guestResolution, commandKeyMode: String?
-    let installPending, startWithBridgeVM: Bool?
+    let installPending, startWithBridgeVM, secondDisplayEnabled: Bool?
+    let libraryScreenPreviewEnabled: Bool
     let experimental3DAllowed, virtioDisplayDriverInstalled, hardwareCursor, retinaResolution: Bool?
     let microphoneEnabled, networkEnabled, clipboardSyncEnabled: Bool?
     /// A saved pair only; neither folder is checked for availability.
@@ -31,6 +32,8 @@ struct NativeCLISettings: Encodable {
         commandKeyMode = saved.commandKeyMode.flatMap(HvfCommandKeyMode.init(rawValue:))?.rawValue
         installPending = saved.installPending
         startWithBridgeVM = saved.startWithBridgeVM
+        secondDisplayEnabled = saved.secondDisplayEnabled
+        libraryScreenPreviewEnabled = saved.libraryScreenPreview != nil
         experimental3DAllowed = saved.experimental3DAllowed
         virtioDisplayDriverInstalled = saved.virtioDisplayDriverInstalled
         hardwareCursor = saved.hardwareCursor

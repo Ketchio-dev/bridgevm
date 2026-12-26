@@ -35,6 +35,12 @@ final class NativeCLISettingsTests: XCTestCase {
             XCTAssertTrue(settings.text.contains("Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")"))
             XCTAssertEqual(settings.text.contains("Discard changes at shutdown: on"), saved.rollbackEnabled == true)
             XCTAssertEqual(fields["rollbackEnabled"] as? Bool, saved.rollbackEnabled)
+            XCTAssertEqual(fields["secondDisplayEnabled"] as? Bool, saved.secondDisplayEnabled)
+            XCTAssertEqual(fields["libraryScreenPreviewEnabled"] as? Bool, saved.libraryScreenPreview != nil)
+            if let preview = saved.libraryScreenPreview {
+                XCTAssertFalse(String(decoding: json, as: UTF8.self).contains(preview.uuidString))
+                XCTAssertFalse(settings.text.contains(preview.uuidString))
+            }
             return fields
         }
         let value = try read()
@@ -49,6 +55,8 @@ final class NativeCLISettingsTests: XCTestCase {
         for key in ["networkEnabled", "hardwareCursor", "clipboardSyncEnabled", "microphoneEnabled", "openGuestLinksOnMac"] {
             XCTAssertEqual(value[key] as? Bool, false, key)
         }
+        saved.secondDisplayEnabled = true
+        saved.libraryScreenPreview = UUID()
         saved.rollbackEnabled = true
         _ = try read()
         saved.rollbackEnabled = false
