@@ -43,7 +43,8 @@ extension HvfEngineSession {
         current.id = context.config.slug
         var updated = current
         change(&updated)
-        guard updated != current else { return nil }
+        // A rename can change only the Unicode spelling, leaving VMConfig equal.
+        guard updated != current || !updated.name.utf8.elementsEqual(current.name.utf8) else { return nil }
         guard let persisted = onConfigurationPersisted, workAdmission != nil else {
             return "The VM library is unavailable. Return to the library and try again."
         }

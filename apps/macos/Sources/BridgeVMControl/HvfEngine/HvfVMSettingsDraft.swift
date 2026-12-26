@@ -54,8 +54,12 @@ final class HvfVMSettingsDraft: ObservableObject {
         guest = selection?.guestPath ?? session.defaultShareGuestDir
     }
 
+    // Swift String equality treats composed and decomposed spellings as the same edit.
+    private func matchesSavedName(_ value: String) -> Bool { value.utf8.elementsEqual(savedName.utf8) }
+
     func refreshName() {
-        guard let current = session.config.libraryContext?.config.name, current != savedName, name == savedName else { return }
+        guard let current = session.config.libraryContext?.config.name,
+              !matchesSavedName(current), matchesSavedName(name) else { return }
         name = current
         savedName = current
         renameNeedsConfirmation = false
@@ -64,13 +68,13 @@ final class HvfVMSettingsDraft: ObservableObject {
 
     @discardableResult func commitName(confirmConflict: Bool = true) -> Bool {
         refreshName()
-        guard name != savedName else { renameNeedsConfirmation = false; nameMessage = nil; return true }
+        guard !matchesSavedName(name) else { renameNeedsConfirmation = false; nameMessage = nil; return true }
         guard let trimmed = VMLibrary.normalizedDisplayName(name) else {
             nameMessage = "Enter a VM name with 1 to \(VMLibrary.maximumVMNameCharacters) characters and no control characters."
             return false
         }
-        if let current = session.config.libraryContext?.config.name, current != trimmed,
-           current != savedName || (renameNeedsConfirmation && !confirmConflict) {
+        if let current = session.config.libraryContext?.config.name, !current.utf8.elementsEqual(trimmed.utf8),
+           !matchesSavedName(current) || (renameNeedsConfirmation && !confirmConflict) {
             // A second Done can confirm this choice. Quit or a disappearing sheet cannot.
             savedName = current
             renameNeedsConfirmation = true
@@ -81,7 +85,7 @@ final class HvfVMSettingsDraft: ObservableObject {
             saved.name = trimmed
             saved.displayName = trimmed
         }
-        if session.config.libraryContext?.config.name == trimmed {
+        if session.config.libraryContext?.config.name.utf8.elementsEqual(trimmed.utf8) == true {
             name = trimmed
             savedName = trimmed
             renameNeedsConfirmation = false

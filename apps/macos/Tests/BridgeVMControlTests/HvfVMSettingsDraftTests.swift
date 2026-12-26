@@ -50,6 +50,39 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: fixture.root, id: other.slug), other)
     }
 
+    func testKoreanNameSpellingSurvivesAnotherSettingsSaveAfterMove() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var original = f.config("work")
+        let composed = "한글 서울", decomposed = composed.decomposedStringWithCanonicalMapping
+        original.name = composed
+        original.displayName = composed
+        f.save(original)
+        let folder = f.root.appendingPathComponent("moved")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let moved = try XCTUnwrap(VMLibrary.moveWindowsHVFBundle(original, to: folder, rootURL: f.root))
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: moved))
+        let edit = HvfVMSettingsDraft(session: session), other = HvfVMSettingsDraft(session: session)
+        let stale = HvfVMSettingsDraft(session: session)
+        stale.name = "Other"
+        edit.name = decomposed
+        XCTAssertTrue(edit.finish())
+        other.forwards = "8080:80"
+        XCTAssertTrue(other.finish())
+        let reopened = try NativeLibraryReader.readConfig(rootURL: f.root, id: original.slug)
+        XCTAssertEqual(reopened.portForwards, "8080:80")
+        XCTAssertTrue(reopened.name.utf8.elementsEqual(decomposed.utf8))
+        XCTAssertTrue(reopened.displayName.utf8.elementsEqual(decomposed.utf8))
+        XCTAssertTrue(other.name.utf8.elementsEqual(decomposed.utf8))
+        XCTAssertFalse(stale.finish(), "An edited draft must still confirm the other window’s save")
+        edit.name = composed
+        XCTAssertTrue(edit.finish())
+        let final = try NativeLibraryReader.readConfig(rootURL: f.root, id: original.slug)
+        XCTAssertTrue(final.name.utf8.elementsEqual(composed.utf8))
+        XCTAssertEqual(final.bundlePath, moved.bundlePath)
+    }
+
     func testImplicitSavesCannotConfirmAConflictingRename() throws {
         let f = try HvfRuntimeSessionStoreFixture()
         defer { f.clean() }
