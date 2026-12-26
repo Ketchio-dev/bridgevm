@@ -4,6 +4,51 @@ import XCTest
 
 @MainActor
 final class HvfGuestToolsTests: XCTestCase {
+    func testDiscardedToolsStayInstalledOnlyThroughWindowsRestart() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var vm = f.config("imported")
+        vm.rollbackEnabled = true
+        f.save(vm)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: vm))
+        let fm = FileManager.default
+        try fm.createDirectory(at: session.agentSeenMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let image = try XCTUnwrap(HvfGuestTools.image(session.config))
+        try Data([1]).write(to: image)
+        session.connectionState = .booting
+        session.handle(.unknown("BVGUESTTOOLS attached"))
+        XCTAssertTrue(session.guestToolsActionText?.contains("Discard changes at shutdown") == true)
+        session.noteAgentServiceStarted()
+        XCTAssertFalse(fm.fileExists(atPath: session.agentSeenMarker.path))
+        session.handle(.unknown("BVAGENT UPDATE ok from=earlier to=0123456789abcdef t=1"))
+        XCTAssertTrue(session.agentUpdateNotice.text?.contains("temporary disk") == true)
+        session.guestBootChanged()
+        session.handle(.unknown("BVGUESTTOOLS attached"))
+        XCTAssertNil(session.guestToolsMessage, "Restart keeps the temporary installation")
+        var clock = 0.0
+        session.ownedStartNow = { clock }
+        session.refreshAgentSilence()
+        clock += HvfAgentSilenceNotice.readyTimeout
+        session.refreshAgentSilence()
+        XCTAssertEqual(session.agentSilenceNotice.shown, .notConnected)
+        XCTAssertTrue(session.offersGuestToolsInstall)
+        session.prepareGuestTools() // Explicit repair uses the drive already attached.
+        while session.guestToolsPreparing { await Task.yield() }
+        XCTAssertTrue(session.guestToolsActionText?.contains("install.cmd") == true)
+
+        session.resetObservedRuntimeState(clearEvents: true)
+        session.config.rollback = false
+        XCTAssertEqual(HvfGuestTools.attachment(session.config), image.path)
+        session.handle(.unknown("BVGUESTTOOLS attached"))
+        XCTAssertEqual(session.guestToolsActionText, HvfGuestTools.attached)
+        session.noteAgentServiceStarted()
+        XCTAssertNil(HvfGuestTools.attachment(session.config))
+        session.config.rollback = true
+        session.noteAgentServiceStarted()
+        XCTAssertTrue(fm.fileExists(atPath: session.agentSeenMarker.path), "Keep an earlier permanent installation")
+    }
+
     func testConnectionDuringPreparationKeepsTheAgentMarkerForTheNextBoot() async throws {
         for restart in [false, true] {
             try await checkConnection(restart: restart)

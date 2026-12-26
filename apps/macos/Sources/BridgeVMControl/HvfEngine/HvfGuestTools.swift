@@ -51,7 +51,13 @@ extension HvfEngineSession {
     }
 
     var guestToolsActionText: String? {
-        guard guestToolsPreparing else { return guestToolsMessage }
+        if !guestToolsPreparing {
+            if config.rollback, guestToolsMessage == HvfGuestTools.attached || guestToolsMessage == HvfGuestTools.nextStart {
+                return "To keep Guest Tools, copy important files outside the VM before shutdown. With Windows off, turn off Discard changes at shutdown in Settings › Disk, then start Windows. "
+                    + HvfGuestTools.attached
+            }
+            return guestToolsMessage
+        }
         if let percent = guestToolsDownloadPercent, percent < 100 { return "Downloading Windows drivers… \(percent)%" }
         return "Preparing Guest Tools…"
     }

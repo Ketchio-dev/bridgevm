@@ -8,7 +8,7 @@ extension HvfEngineSession {
         shareRootNotice.consume(event)
         diskSyncNotice.consume(event)
         bootFailureNotice.consume(event, linux: isLinuxGuest, installer: config.installerISO != nil)
-        agentUpdateNotice.consume(event)
+        agentUpdateNotice.consume(event, temporary: discardsChangesAtShutdown)
         fileDrops.consume(event)
         clipboardImageNotice.consume(event)
         agentSilenceNotice.consume(event)
@@ -109,7 +109,7 @@ extension HvfEngineSession {
             // The drive stays attached for the whole run, and the helper recreated at every Windows restart says so
             // again: once the agent started here (install.cmd ran), it asks for nothing.
             guestToolsDriveAttached = true
-            if !FileManager.default.fileExists(atPath: agentSeenMarker.path) { guestToolsMessage = HvfGuestTools.attached }
+            if !guestToolsSeen { guestToolsMessage = HvfGuestTools.attached }
         case let .unknown(line) where line.hasPrefix(Self.resetAcknowledgement):
             resetAcknowledged()
         case let .unknown(line) where line.hasPrefix("BVQGA "):
