@@ -438,7 +438,10 @@ final class FBLayerView: HvfFramebufferTextInput {
         guard hasGuestSize else { return pointerCapture.cancel() }
         if let place = appWindowPointer(event) {
             pointerCapture.disarm(button: button)
-            return release(at: place, modifiers: guestModifiers(event), button: button)()
+            dragPlace = nil
+            session?.sendPointerRelease(location: place.pixel, viewSize: place.size, imageSize: place.size,
+                                        display: place.display, modifiers: guestModifiers(event), button: button)
+            return
         }
         let (view, location) = held(event, button: button)
         if let release = view.pointerRelease(at: location, modifiers: guestModifiers(event), button: button) {
@@ -738,12 +741,12 @@ final class FBLayerView: HvfFramebufferTextInput {
         }
     }
 
-    private func release(at place: AppWindowPointer, modifiers: String = "", button: Int) -> () -> Void {
+    private func release(at place: AppWindowPointer, button: Int) -> () -> Void {
         { [weak self, weak session] in
             self?.pointerMoves.reset()
             self?.dragPlace = nil
             session?.sendPointerRelease(location: place.pixel, viewSize: place.size, imageSize: place.size,
-                                        display: place.display, modifiers: modifiers, button: button)
+                                        display: place.display, button: button)
         }
     }
 
