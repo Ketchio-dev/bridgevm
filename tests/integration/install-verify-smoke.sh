@@ -357,13 +357,29 @@ check "bootstrap help" ok bash install.sh --help
 said "--dest <dir>"
 CUSTOM="$WORK/O'Brien 앱 모음"; mkdir "$CUSTOM"
 check "custom destination" ok online "$NET" bash install.sh --version "$VERSION" --dest "$CUSTOM"
-# Parse the copyable command without opening the app.
-python3 - "$WORK/last.out" "$CUSTOM/BridgeVM.app" <<'EOF'
+# Record launch requests without opening an app. A failed launch must not undo an update.
+cp "$WORK/last.out" "$WORK/manual.out"
+cat > "$FAKE_NET/open" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$@" >> "${0%/*}/opened"
+exit "${OPEN_STATUS:-0}"
+EOF
+chmod +x "$FAKE_NET/open"
+touch "$CUSTOM/BridgeVM.app/old-copy"
+OPEN_STATUS=23 check "failed launch after update" fail online "$NET" bash install.sh --dest "$CUSTOM" --launch
+said "BridgeVM is installed, but macOS couldn’t open it."
+python3 - "$WORK" "$CUSTOM/BridgeVM.app" <<'EOF'
 import shlex, sys
 from pathlib import Path
-command = Path(sys.argv[1]).read_text().splitlines()[-1].removeprefix("First run: ")
-assert shlex.split(command) == ["open", sys.argv[2]], command
+work, app = map(Path, sys.argv[1:])
+assert (app / 'Contents/Info.plist').is_file() and not (app / 'old-copy').exists()
+assert (work / 'fake-net/opened').read_text().splitlines() == [str(app)]
+for name, prefix in [('manual.out', 'To open BridgeVM: '), ('last.out', 'To try again: ')]:
+    command = (work / name).read_text().splitlines()[-1].removeprefix(prefix)
+    assert shlex.split(command) == ['open', str(app)], command
 EOF
+check "successful launch request" ok online "$NET" bash install.sh --dest "$CUSTOM" --launch
+said "Asked macOS to open BridgeVM."
 
 # Rosetta (an Intel Homebrew bash or Terminal) makes uname -m say x86_64.
 ROSETTA="$WORK/rosetta-bin"; mkdir "$ROSETTA"

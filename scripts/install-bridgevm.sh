@@ -284,7 +284,15 @@ fi
 exec 9<&-
 echo "Installed $final_app ($VERSION)"
 echo "Your VMs and their data were not touched."
-[[ $LAUNCH -eq 1 ]] && open "$final_app"
 # Close the quoted path around each literal apostrophe (Bash and zsh).
 escaped_quote="'\\''"
-printf "First run: open '%s'\n" "${final_app//\'/$escaped_quote}"
+if [[ $LAUNCH -eq 0 ]]; then
+  printf "To open BridgeVM: open '%s'\n" "${final_app//\'/$escaped_quote}"
+elif open "$final_app"; then
+  echo "Asked macOS to open BridgeVM."
+else
+  status=$?
+  echo "BridgeVM is installed, but macOS couldn’t open it." >&2
+  printf "To try again: open '%s'\n" "${final_app//\'/$escaped_quote}" >&2
+  exit "$status"
+fi

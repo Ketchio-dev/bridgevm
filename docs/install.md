@@ -63,17 +63,16 @@ the DMG, open it, and drag BridgeVM into Applications:
 shasum -a 256 BridgeVM-*.dmg   # compare against SHA256SUMS on the release
 ```
 
-Because a browser download is quarantined and the app is not notarized, the
-**first** launch is blocked with "Apple could not verify...". This is expected.
-On macOS Sequoia and later the only supported unblock is:
+Open the installed copy of BridgeVM, not the one on the DMG. If macOS blocks
+first launch with “Apple could not verify…”, follow these steps:
 
-1. Attempt to open the app once (double-click, let it be blocked, dismiss).
+1. Dismiss the alert.
 2. System Settings → Privacy & Security → scroll to the Security section.
 3. Next to the message about BridgeVM, click **Open Anyway** and confirm.
 
-You need to do this once for each version you download: every new DMG is
-blocked again on its first launch. Right-click → Open no longer bypasses the
-block on current macOS, so the Settings route is the real one.
+macOS may ask again after an update. If the terminal installer reported
+**Installed** but couldn’t open BridgeVM, the app is already in place. Use the
+printed `open` command to try again instead of reinstalling.
 
 ## What you need after installing
 
