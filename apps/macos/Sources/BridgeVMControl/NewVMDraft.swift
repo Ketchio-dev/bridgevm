@@ -127,7 +127,7 @@ struct NewVMDraft {
         return FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: variables,
             vtpmStateDir: tpm, vtpmRecoveryPackagePath: tpm == nil ? nil : vtpmPackagePath,
             vtpmRecoveryCodePath: tpm == nil ? nil : vtpmCodePath, memMiB: memMiB, cpuCount: cpuCount,
-            linux: !windows, diskGiB: diskGiB, storageDir: storageDir, networkEnabled: network)
+            linux: !windows, expectsInstaller: !windows && isInstallerISO, diskGiB: diskGiB, storageDir: storageDir, networkEnabled: network)
     }
 }
 

@@ -49,6 +49,29 @@ final class FirstRunImportOptionalFilesTests: XCTestCase {
         XCTAssertEqual(draft.importInputs?.varsPath, "")
     }
 
+    func testReplacingALinuxDiskWithAnInstallerRequiresReselection() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        var draft = NewVMDraft.new(.linux, file: fixture.disk)
+        draft.name = "imported"
+        draft.linuxVarsPath = fixture.vars.path
+        let disk = try XCTUnwrap(draft.importInputs)
+        let installer = Data(count: 0x8001) + Data("CD001".utf8)
+        try installer.write(to: fixture.disk, options: .atomic)
+        XCTAssertTrue(FirstRunImport.validate(disk)?.description.contains("choose the file again") == true)
+        let result = FirstRunImportWorker.run(disk, libraryRoot: fixture.library, snapshotHelper: HvfMediaImportTestSupport.helper)
+        guard case .failed = result else { return XCTFail("The selected disk was replaced with an installer") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.entry.path))
+        draft.diskPath = fixture.disk.path
+        XCTAssertFalse(draft.ready)
+        XCTAssertEqual(draft.linuxVarsPath, "")
+        draft.linuxISO = .init()
+        let iso = try XCTUnwrap(draft.importInputs)
+        XCTAssertNil(FirstRunImport.validate(iso))
+        try Data([1, 2, 3, 4]).write(to: fixture.disk, options: .atomic)
+        XCTAssertNotNil(FirstRunImport.validate(iso), "The installer is now a disk")
+    }
+
     func testOptionalRowsStartCollapsedAndOpenForAChosenPath() async throws {
         // Name and disk; then UEFI variables and TPM folder; then the two TPM recovery files.
         for (draft, fields) in [(NewVMDraft(kind: .importDisk), ["e.g. Windows 11", "File path"]),

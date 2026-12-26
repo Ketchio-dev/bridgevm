@@ -198,8 +198,10 @@ Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of
   the ISO, shut down the VM and choose **Remove** beside **Installer ISO** in
   **Settings › Disk**. BridgeVM reads the ISO where you keep it, so leave it there
   until Linux is installed.
-- A RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. Choose **Create**
-  to copy the disk, then **Start**.
+- A RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. If the disk needs a saved
+  boot entry, choose its matching 64 MiB **UEFI variables file** before **Create**.
+  For a BridgeVM export, choose `disk.raw` and `vars.fd` from the same folder.
+  Choose **Create** to copy the disk, then **Start**.
   You need an account on that disk already: a cloud image without a configured
   login has none.
 

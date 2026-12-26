@@ -11,7 +11,7 @@ struct NewVMImportFields: View {
                 accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.diskPath)
             if draft.importsLinuxDisk {
                 LibraryFileField(title: "UEFI variables file (optional)",
-                    detail: "To keep the disk’s boot settings, choose its matching 64 MiB file (vars.fd in a BridgeVM export).",
+                    detail: "Some disks need a saved boot entry. Choose the matching 64 MiB file (vars.fd in a BridgeVM export) to keep the disk’s boot settings.",
                     accessibilityIdentifier: "bridgevm.first-run.linux-vars", path: $draft.linuxVarsPath)
             }
             if draft.isInstallerISO, draft.linuxISO?.problem == nil {
