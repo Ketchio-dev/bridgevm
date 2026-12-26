@@ -11,11 +11,11 @@ final class HvfGUIStartOperation {
     private(set) var invalidationReason: String?
 
     // Capture this before the worker can launch. The checkpoint can disappear temporarily during commit.
-    var awaitingResume: Bool
+    let expectsResume: Bool
 
     init(configuration: HvfEngineConfig) {
         self.configuration = configuration
-        awaitingResume = configuration.libraryContext.map { HvfSuspend.isSuspended(bundlePath: $0.config.bundlePath) } ?? false
+        expectsResume = configuration.libraryContext.map { HvfSuspend.isSuspended(bundlePath: $0.config.bundlePath) } ?? false
     }
 
     func invalidate(_ reason: String = "The saved VM changed before startup. Review its settings and start Windows again.") {

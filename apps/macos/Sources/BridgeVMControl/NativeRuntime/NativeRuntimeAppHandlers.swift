@@ -65,16 +65,19 @@ final class NativeRuntimeAppHandlers {
         guard let controller = session.ownedController, controller.identity == identity, session.guiStartOperation === ticket else {
             return .init(phase: .failed, target: target, failure: "This start is no longer current. Check the VM’s status in BridgeVM.")
         }
-        // Ready and the first helper PID outlive the run. A refusal can also arrive before completion.
-        if session.startRefusal != nil || controller.failure != nil || controller.runnerExit != nil || controller.completion != nil {
+        // The first poll after adoption can already see a resume. Earlier polls belong to the previous run.
+        let awaitingResume = ticket.expectsResume && !session.observedResume
+        if session.startRefusal != nil || controller.failure != nil || controller.runnerExit != nil
+            || controller.completion != nil || controller.operation != nil {
             // The window's explanation can include a private media path.
-            let message = ticket.awaitingResume
+            let message = awaitingResume
                 ? "Couldn’t confirm that the VM resumed. Check it in BridgeVM. If media is missing, put the original file back. "
-                    + "Discarding suspended state loses unsaved work."
+                    + "Discarding suspended state loses open work and any temporary system-disk changes."
                 : "Couldn’t confirm startup. Check the VM’s status in BridgeVM."
             return .init(phase: .failed, target: target, failure: message)
         }
-        if !ticket.awaitingResume, controller.ready, let helper = controller.firstHelperPID {
+        if !awaitingResume, controller.ready, controller.activeHelperGeneration == session.helperLogGeneration,
+           let helper = controller.liveHelperPID {
             return .init(phase: .started, target: target, helperPID: helper)
         }
         return .init(phase: .awaitingStartup, target: target)

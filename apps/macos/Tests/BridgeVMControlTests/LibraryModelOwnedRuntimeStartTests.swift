@@ -70,6 +70,7 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
                 return try XCTUnwrap(reply?.observation)
             }
             XCTAssertEqual(try observe().phase, .preparing)
+            if mode == .resumed { session.handle(.unknown("BVSUSPEND resumed ms=10 cpus=2")) } // Previous run, before adoption.
             for _ in 0..<400 where session.hasPendingRuntimeStart { try await Task.sleep(nanoseconds: 5_000_000) }
             let controller = try XCTUnwrap(session.ownedController)
             defer { session.timer?.invalidate(); controller.closeOwnerChannel() }
@@ -91,13 +92,28 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
                 if mode != .cold {
                     try FileManager.default.removeItem(at: state)
                     XCTAssertEqual(try observe().phase, .awaitingStartup) // Rename alone isn't a committed resume.
+                    session.handle(.unknown("BVSUSPEND resumed-pending"))
+                    XCTAssertEqual(try observe().phase, .awaitingStartup)
                     session.handle(.unknown("BVSUSPEND resumed ms=100 cpus=2"))
                     XCTAssertEqual(session.pauseNotice, mode == .linuxResume ? HvfLinuxGuest.clockNotice : nil)
                 }
                 XCTAssertEqual(try observe().phase, .started)
+                if mode == .resumed {
+                    session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+                    XCTAssertEqual(try observe().phase, .awaitingStartup, "Log arrived before reaping")
+                }
                 controller.receive(.helperReaped)
+                XCTAssertEqual(try observe().phase, .awaitingStartup)
                 controller.receive(.helperStarted(pid: 1236, generation: 1))
-                XCTAssertEqual(try observe().phase, .started)
+                if mode != .resumed {
+                    XCTAssertEqual(try observe().phase, .awaitingStartup, "New helper arrived before the log")
+                    session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+                }
+                XCTAssertEqual(try observe().helperPID, 1236)
+                if mode == .cold {
+                    _ = controller.requestStop(target: controller.identity, operationID: UUID())
+                    XCTAssertEqual(try observe().phase, .failed)
+                }
                 controller.receive(.complete(failure: nil))
                 XCTAssertEqual(try observe().phase, .failed)
             }

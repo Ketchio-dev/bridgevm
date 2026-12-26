@@ -96,8 +96,8 @@ extension HvfEngineSession {
                 installerISO: isLinuxGuest ? config.installerISO : nil, linux: isLinuxGuest)
         } else if line.hasPrefix("BVSUSPEND saving") {
             pause = .suspending // also for a request this app didn't send
-        } else if line.hasPrefix("BVSUSPEND resumed") {
-            guiStartOperation?.awaitingResume = false
+        } else if line == "BVSUSPEND resumed" || line.hasPrefix("BVSUSPEND resumed ") {
+            observedResume = true
             // Windows' agent sets its clock; nothing in Linux does until its time sync next corrects it.
             if isLinuxGuest { pauseNotice = HvfLinuxGuest.clockNotice }
         }

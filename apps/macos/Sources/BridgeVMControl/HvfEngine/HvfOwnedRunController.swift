@@ -10,6 +10,7 @@ final class HvfOwnedRunController {
     /// The runner has leased the media.
     private(set) var ready = false
     private(set) var firstHelperPID: Int32?
+    private(set) var liveHelperPID: Int32?
     /// The guest boot whose helper runs now.
     private(set) var liveHelperGeneration: UInt64?
     private(set) var completion: HvfOwnedRunCompletion?
@@ -175,8 +176,11 @@ final class HvfOwnedRunController {
         case .ready: ready = true
         case let .helperStarted(pid, generation):
             liveHelperGeneration = generation
+            liveHelperPID = pid
             if firstHelperPID == nil { firstHelperPID = pid }
-        case .helperReaped: liveHelperGeneration = nil
+        case .helperReaped:
+            liveHelperGeneration = nil
+            liveHelperPID = nil
         case let .complete(failure):
             completion = .init(failure: failure)
             graceDeadline = nil; forceDeadline = nil

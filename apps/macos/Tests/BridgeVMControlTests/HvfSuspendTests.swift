@@ -103,6 +103,16 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertNotNil(library.requestWindowsClone(saved))
     }
 
+    func testResumeRefusalAtTeardownStillExplainsRecovery() throws {
+        let (fixture, _, _, session, _) = try suspendedVM(); defer { fixture.clean() }
+        let log = session.config.runLogURL
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("BVSUSPEND refused: a file is missing: /missing.iso\n".utf8).write(to: log)
+        session.connectionState = .booting
+        session.markStopped()
+        XCTAssertTrue(session.runtimeFailureText?.contains("/missing.iso") == true)
+    }
+
     func testReplacedLinuxInstallerCanExplainADiskChangeOnResume() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }

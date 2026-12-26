@@ -127,6 +127,7 @@ final class HvfEngineSession: ObservableObject {
     var runtimeTransitionInProgress = false
     var timer: Timer?
     private var runLog = HvfSessionRunLog()
+    var observedResume = false
     // The runner's child events and the log can arrive in either order across a restart.
     var helperLogGeneration: UInt64 = 0
     var deviceShape = HvfDeviceShape()
@@ -374,8 +375,11 @@ final class HvfEngineSession: ObservableObject {
         }
         ownedProcessIdentity = nil
         resetObservedInput()
-        // Only disk diagnostics can still affect the UI once the helper has exited.
-        runLog.drain(from: config.runLogURL) { diskSyncNotice.consume($0) }
+        // A quick refusal can end the run before the first poll. Only consume diagnostics here.
+        runLog.drain(from: config.runLogURL) { event in
+            diskSyncNotice.consume(event)
+            if case .unknown(let line) = event, line.hasPrefix("BVSUSPEND refused: ") { suspendReported(line) }
+        }
         timer?.invalidate()
         timer = nil
         process = nil
@@ -409,6 +413,7 @@ final class HvfEngineSession: ObservableObject {
         appPacing.begin()
         resetObservedInput()
         runLog = HvfSessionRunLog()
+        observedResume = false
         helperLogGeneration = 0
         vmmListening = !isSuspended
         deviceShape = HvfDeviceShape()
