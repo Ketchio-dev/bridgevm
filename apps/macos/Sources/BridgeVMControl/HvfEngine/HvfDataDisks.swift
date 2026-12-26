@@ -83,7 +83,7 @@ enum HvfDataDisks {
 
     /// `BVDATADISK off: <path>: <reason>`: Windows runs without that disk.
     static func offNotice(_ line: String) -> String? {
-        guard line.hasPrefix("BVDATADISK off: "), let match = line.firstMatch(of: #/data-([0-9]+)\.raw/#) else { return nil }
+        guard let match = line.firstMatch(of: #/^BVDATADISK off: .*/data-([0-9]+)\.raw: /#) else { return nil }
         return "Windows started without data disk \(match.1) because its file is missing or in use. Shut down Windows, then check the disk in Settings."
     }
 

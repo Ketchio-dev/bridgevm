@@ -134,6 +134,11 @@ final class HvfDataDisksTests: XCTestCase {
         XCTAssertEqual(HvfDataDisks.names(["../../other/disk.raw", "/etc/hosts", "data-1.raw", "data-1.raw", "hvf-target.raw"]), ["data-1.raw"])
     }
 
+    func testMissingDiskNoticeUsesTheFilenameNotTheParentFolder() {
+        let line = "BVDATADISK off: /Backups/data-99.raw: old VM/disks/data-2.raw: No such file or directory (os error 2)"
+        XCTAssertTrue(HvfDataDisks.offNotice(line)?.hasPrefix("Windows started without data disk 2 ") == true)
+    }
+
     /// Only a disk nothing was ever written to is offered to Windows for formatting.
     func testOnlyAnUnwrittenDiskIsFormattedAndItsDriveIsShown() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
