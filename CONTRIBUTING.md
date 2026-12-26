@@ -6,14 +6,14 @@ carefully scoped features are all useful.
 
 ## Find a place to start
 
-- Browse [good first issues](https://github.com/Ketchio-dev/bridgevm/labels/good%20first%20issue).
+- Browse [open issues](https://github.com/Ketchio-dev/bridgevm/issues) or [find the code and tests for an area](#choose-the-right-area).
 - Fix an unclear instruction or broken diagnostic before taking on a device
   model.
 - Add a deterministic regression test for a bug you can reproduce.
 - Improve an error message without widening the accepted security state.
 - Read the [current status](STATUS.md) before proposing a capability claim.
 
-Use the issue forms for bugs and feature proposals. Report security
+Use the [issue forms](https://github.com/Ketchio-dev/bridgevm/issues/new/choose) for bugs and feature proposals. Report security
 vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## Set up a development checkout
@@ -79,8 +79,8 @@ plans, decisions, and historical evidence.
    approval. `PLAN.md`, `GOAL.md`, and `HANDOFF.md` are operator-owned and must
    not be staged.
 5. Add or update a test at the lowest layer that can catch the regression.
-6. Run focused checks while iterating, then `scripts/check-project.sh` before
-   calling the change complete.
+6. Run focused tests before pushing. For build or CI changes, also run
+   `scripts/check-project.sh --repo`.
 7. Open a pull request that says what is now known, not only what was edited.
 
 Keep each pull request reviewable. A refactor, behavior change, and capability
@@ -135,7 +135,7 @@ scripts/run-swift-tests.sh
 scripts/run-app-tests.sh
 ```
 
-Required final deterministic gate:
+Full check for release candidates (opens apps and attaches disk images):
 
 ```sh
 scripts/check-project.sh
@@ -158,13 +158,10 @@ failure. Hosted CI and Security and quality must pass for the exact pushed SHA.
 
 ## Pull request checklist
 
-The pull-request template asks for:
-
-- the user-visible or engineering outcome;
-- the tests and evidence level;
-- security, data, compatibility, and packaging risks;
-- capability/documentation impact;
-- confirmation that private artifacts and operator-owned files are absent.
+Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) to explain
+what changed and why, how you tested it, and any risk to user data, security
+or existing VMs. Update the docs if behavior changes. Check your diff for
+private artifacts and local planning files before you push.
 
 Maintainers may ask for a smaller change, a failing test, or a real-hardware
 receipt when the claim requires it. That is evidence calibration, not a request

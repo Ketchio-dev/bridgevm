@@ -12,12 +12,11 @@ body:
     attributes:
       label: Area
       options:
-        - Windows HVF engine
+        - Windows 11 Arm
+        - ARM64 Linux (experimental, source builds)
         - macOS app and onboarding
-        - Apple VZ engine
-        - QEMU Compatibility Engine
         - Packaging or installer
-        - CLI or daemon
+        - CLI or MCP automation
         - Documentation
         - CI or developer tooling
         - Unsure
@@ -27,8 +26,8 @@ body:
     id: version
     attributes:
       label: Version or commit
-      description: Release tag or full Git commit, if known.
-      placeholder: v1.2.3 or 40-character commit
+      description: Give the release tag for a download or the Git commit for a source build.
+      placeholder: v0.1.2 or the output of git rev-parse HEAD
     validations:
       required: true
   - type: input

@@ -12,12 +12,11 @@ body:
     attributes:
       label: Area
       options:
-        - Windows HVF engine
+        - Windows 11 Arm
+        - ARM64 Linux (experimental, source builds)
         - macOS app and onboarding
-        - Apple VZ engine
-        - QEMU Compatibility Engine
         - Packaging or installer
-        - CLI or automation
+        - CLI or MCP automation
         - Documentation or contribution experience
         - Unsure
     validations:
