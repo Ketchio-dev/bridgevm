@@ -615,6 +615,8 @@ class FileTests(Run):
         self.assertEqual(list(self.received), ["b.txt"])
         for state, message in (("BVAGENT DROP failed {} guest-error bad-name files=0/1\n", "file name"),
                                ("BVAGENT DROP failed {} agent-too-old files=0/1\n", "Update Guest Tools"),
+                               ("BVAGENT DROP failed {} stalled files=0/1 bytes=13/13 t=2\n", "may still arrive"),
+                               ("BVAGENT DROP failed {} agent-restarted files=0/1 bytes=13/13 t=2\n", "may still arrive"),
                                ("", "may still arrive")):
             self.answer = self.put(state)
             self.assertIn(message, self.result("put-file", self.source, status=1)["error"])

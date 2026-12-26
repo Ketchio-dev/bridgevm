@@ -658,6 +658,7 @@ def put_file(guest, options):
     if state != "done":
         reason = " ".join(words)
         return report(options, 1, error=(
+            UNCERTAIN["put-file"] if reason.startswith(("stalled", "agent-restarted")) else
             "Update Guest Tools to copy files." if reason.startswith("agent-too-old") else
             "Windows can't use this file name. Choose another name." if reason.startswith("guest-error bad-name") else
             "Windows did not save the file. Check its free space and that the desktop is signed in, then try again."))
