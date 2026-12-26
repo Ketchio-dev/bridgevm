@@ -50,12 +50,15 @@ struct NewVMDraft {
     var showsOwnDrivers = false
     /// Never pair a Linux disk with the Windows import’s boot settings and TPM.
     var windowsDisk = ""
+    var linuxVarsPath = ""
     var linuxMedia = "" {
         didSet {
             isInstallerISO = VMLibrary.isInstallerISO(linuxMedia)
             linuxISO = nil
+            if linuxMedia != oldValue || isInstallerISO { linuxVarsPath = "" }
         }
     }
+    var importsLinuxDisk: Bool { kind == .linux && !linuxMedia.isEmpty && !isInstallerISO }
     var diskPath: String {
         get { kind == .linux ? linuxMedia : windowsDisk }
         set { if kind == .linux { linuxMedia = newValue } else { windowsDisk = newValue } }
@@ -120,7 +123,8 @@ struct NewVMDraft {
         guard kind != .installWindows else { return nil }
         let windows = kind == .importDisk
         let tpm = windows ? FirstRunImportVTPMValidation.trimmed(vtpmPath) : nil
-        return FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: windows ? varsPath : "",
+        let variables = windows ? varsPath : (importsLinuxDisk ? linuxVarsPath : "")
+        return FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: variables,
             vtpmStateDir: tpm, vtpmRecoveryPackagePath: tpm == nil ? nil : vtpmPackagePath,
             vtpmRecoveryCodePath: tpm == nil ? nil : vtpmCodePath, memMiB: memMiB, cpuCount: cpuCount,
             linux: !windows, diskGiB: diskGiB, storageDir: storageDir, networkEnabled: network)

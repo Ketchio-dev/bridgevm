@@ -38,7 +38,7 @@ struct CreateVMSheet: View {
             if linux { draft.linuxISO = result } else { draft.iso = result }
         }
         .onChange(of: [draft.kind.identifier, draft.name, draft.isoPath, draft.installerToRead, draft.driverFolder, draft.driverManifest, draft.diskPath, draft.varsPath, draft.vtpmPath,
-                       draft.vtpmPackagePath, draft.vtpmCodePath]) { clearInputError() }
+                       draft.vtpmPackagePath, draft.vtpmCodePath, draft.linuxVarsPath]) { clearInputError() }
     }
 
     private var fields: some View {

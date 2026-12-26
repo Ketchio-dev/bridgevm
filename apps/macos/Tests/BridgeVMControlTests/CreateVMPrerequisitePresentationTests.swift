@@ -30,11 +30,16 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         XCTAssertFalse(draft.ready)
         draft.diskPath = "Fedora.raw"
         XCTAssertEqual(draft.importInputs?.varsPath, "")
+        draft.linuxVarsPath = "Fedora.fd"
         draft.kind = .importDisk
         XCTAssertEqual(draft.importInputs?.diskPath, "Windows.raw")
         XCTAssertEqual(draft.importInputs?.varsPath, "Windows.fd")
         draft.kind = .linux
         XCTAssertEqual(draft.importInputs?.diskPath, "Fedora.raw")
+        draft.diskPath = "Fedora.raw"
+        XCTAssertEqual(draft.importInputs?.varsPath, "Fedora.fd", "retry the same disk")
+        draft.diskPath = "Ubuntu.raw"
+        XCTAssertEqual(draft.importInputs?.varsPath, "")
     }
 
     func testEveryChoiceStartsWithoutCreationWarning() throws {
