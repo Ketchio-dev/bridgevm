@@ -22,7 +22,9 @@ enum HvfAgentUpdate {
         guard line.hasPrefix(prefix) else { return nil }
         switch line.dropFirst(prefix.count).prefix(while: { $0 != " " }) {
         case "ok": return "Guest Tools updated successfully."
-        case "failed": return "Guest Tools couldn’t update. The previous version is still in use. Quit and reopen BridgeVM to try again."
+        case "failed" where line.hasPrefix(prefix + "failed reason=no-ready "):
+            return "Guest Tools haven’t answered yet. If they stay disconnected, quit and reopen BridgeVM."
+        case "failed": return "BridgeVM couldn’t confirm the Guest Tools update. Quit and reopen BridgeVM to try again."
         case "rolled-back": return "The new Guest Tools couldn’t start, so BridgeVM restored the previous version. Quit and reopen BridgeVM to try again."
         default: return nil
         }
