@@ -3,6 +3,22 @@ import XCTest
 
 @MainActor
 final class HvfWindowsInstallProcessTests: XCTestCase {
+    func testFailureBeforeTheNextPollStillReportsTheLastSetupProgress() async throws {
+        let fixture = try HvfWindowsInstallStagingFixture()
+        defer { fixture.remove() }
+        let log = fixture.root.appendingPathComponent("run.log")
+        let session = HvfWindowsInstallSession(plan: fixture.plan)
+        session.stage = .installing
+        let succeeded = await session.runProcess(arguments: ["/bin/sh", "-c",
+            #"printf 'noise\nBVSTORAGE full errno=28\n' > "$1"; exit 1"#, "setup", log.path],
+            extraEnvironment: [:], progressLog: log)
+        XCTAssertFalse(succeeded)
+        session.failUnlessCancelled(HvfWindowsInstallSession.setupDidNotFinish)
+        XCTAssertEqual(session.stage, .failed(HvfWindowsInstallSession.diskFullMessage))
+        XCTAssertEqual(session.logLines.last, "BVSTORAGE full errno=28")
+        XCTAssertFalse(session.logLines.contains("noise"))
+    }
+
     func testFailingInstallerDeliversItsCompleteOutputBeforeReturning() async throws {
         let fixture = try HvfWindowsInstallStagingFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
