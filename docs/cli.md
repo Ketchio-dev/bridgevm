@@ -1,35 +1,34 @@
 # Control BridgeVM from the terminal
 
-Two commands do everything:
+Use a [current source build](install.md#build-the-current-source) and its matching
+checkout. The v0.1.2 download has an older CLI; use its own `bridgevm app --help`,
+not these examples. This guide assumes you run commands from the repository root.
 
 - **`bridgevm app`** is in the app. It creates, installs, starts, stops, sets up and snapshots VMs.
 - **`scripts/vmctl.py`**, in a checkout of this repository, passes all of those on and also works
   inside a running VM: windows, controls, keys, mouse, screenshots, scripts and files.
 
-Each has one `--help` with every command and option. For an AI client, use the
+Use `bridgevm app --help`, `vmctl --help` or `vmctl COMMAND --help`. For an AI client, use the
 [MCP server](agent-control.md) instead, which is built on the same commands.
 
 ## Installing the command
 
-Open BridgeVM once. `vmctl.py` needs only Python 3.9 and finds the app in `/Applications`. For
-`bridgevm` as a short command, link it into a folder on your PATH:
+Open the app you built. In the same terminal, put its CLI on your PATH for
+this session. `vmctl.py` needs Python 3.9 or later.
 
 ```sh
-mkdir -p ~/.local/bin
-ln -s /Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm ~/.local/bin/bridgevm
+export PATH="$PWD/target/BridgeVM.app/Contents/Resources/target/release:$PATH"
+bridgevm app --help
+vmctl() { python3 scripts/vmctl.py --bridgevm "$(command -v bridgevm)" "$@"; }
 ```
 
-For a [source build](install.md#build-the-current-source), run
-`target/BridgeVM.app/Contents/Resources/target/release/bridgevm` from the checkout, or give
-`vmctl.py` its absolute path with `--bridgevm`, before the command. `--library` selects another
-library, which must be the one the open app uses. Neither command needs a macOS privacy
-permission or a server in the VM.
+If you installed that build in `/Applications`, use that path instead of
+`$PWD/target`. Use `--library` for another library; the app must open it too.
+Windows automation works through Guest Tools, not Mac screen recording or Accessibility.
 
 ## From start to stop
 
 ```sh
-alias vmctl="python3 $PWD/scripts/vmctl.py"
-
 vmctl list                                  # Find the VM's ID, here dev-vm
 vmctl start dev-vm                          # BridgeVM must be open; no window opens
 vmctl wait-guest dev-vm --timeout 120       # Until Windows takes commands. Safe to repeat
@@ -48,14 +47,16 @@ vmctl stop dev-vm                           # Save your work first
 `start` returns when the VM runs, not when Windows is ready. `stop` asks Windows to shut down
 and waits up to 3 minutes. If Windows is still busy then, installing updates for example, the VM keeps
 running, the exit code is 3 and `unavailableReason` in JSON is `stillShuttingDown`: run `stop` again to
-wait again. Only `stop --force` turns the VM off, which can lose unsaved work and updates. `suspend` saves a running VM
-to disk instead, and `start` continues it.
+wait again. Only `stop --force` turns it off immediately, which can lose unsaved work and updates.
+
+`pause` keeps the VM in memory; `resume` unpauses it. `suspend` saves it to disk;
+use `start`, not `resume`, to continue it.
 
 ## If a result is unclear
 
 **Look before you repeat anything.** A timeout or a lost reply means that the action may have
-happened. No command repeats a click, key, text, press, launch, copy or save by itself. In JSON,
-`requested` is `false` if nothing was sent, `true` if it was, and `null` if that isn't known.
+happened. For `launch-app`, `focus-window`, `press-control` and `set-field`,
+JSON `requested` is `false` if nothing was sent, `true` if it was, and `null` if that isn't known.
 Use `windows` or `screenshot` for the VM, `status` for a start or stop, and `settings` for `set`.
 
 ## Windows and controls
@@ -70,7 +71,7 @@ in pixels of the VM's screen.
 - `complete: false` means controls are missing, because the app was slow, has more than 250 or
   doesn't describe them. Use a screenshot and `pointer` for those.
 - Password fields are marked, never read and never filled in.
-- Windows run as administrator, the lock screen and administrator prompts can't be read.
+- The controls of apps running as administrator, the lock screen and administrator prompts are unavailable.
 
 ## Screenshots, mouse and keyboard
 
@@ -97,11 +98,12 @@ or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance
 Windows it is PowerShell, up to about 2,990 characters, as the user Guest Tools runs as. Copy a longer
 one with `put-file` and run it from there. A timeout doesn't stop the script.
 
-`put-file` copies one file to the desktop and says which name it got; it never replaces a file.
+In Windows, `put-file` copies one file to the desktop and says which name it got; it never replaces a file.
 `get-file` needs the full path in the VM and a new name on the Mac.
 
-**Scripts and their output, window titles and control values stay in the VM's log on this Mac.** Don't send
-passwords or keys. Text, field values and file contents are left out.
+**Don't send passwords or keys.** Scripts, output, window titles and control values can
+appear in the VM's log on the Mac. Even if a command omits the typed text, reading
+back a window can expose it.
 
 ## Linux VMs (experimental)
 
@@ -113,8 +115,9 @@ for windows, controls and apps are for Windows only.
 - Linux doesn't confirm input. Take a screenshot.
 - `exec` runs `/bin/sh` as root, and `get-file` reads as root. On Fedora, SELinux can stop a
   script that works in a terminal.
-- `put-file` copies to the desktop or home folder of the user at the screen, or to
-  `/var/tmp/bridgevm`, which every Linux user can read, if there is none.
+- `put-file` tries the desktop of the user at the screen, then their home folder,
+  then `/var/tmp/bridgevm` (only if it is root-owned and not a link). Other Linux
+  users may be able to read the fallback copy. Check `file.folder` in JSON.
 
 ## Create and install Windows
 
@@ -128,27 +131,32 @@ The first command downloads the Microsoft-signed Windows drivers (about 95 MB, o
 ID. The ISO must be a file, not a link, and is copied into the VM. An ISO with more than one
 edition installs its first, usually Home; `--edition "Windows 11 Pro"` picks another. The
 installation runs in the app and continues if you close the terminal. When it is done, start the
-VM and finish Windows setup in its window.
+VM from the library and finish setup in its window. If you used `vmctl start`, choose
+**Open Display** in the library.
 
 ## Saved settings
 
 `bridgevm app set dev-vm network=off` saves one setting for the next start; `cpus` and
-`memory-mib` go together. Windows must be shut down, not suspended. `settings` shows what is
+`memory-mib` go together. Shut down the VM and close Settings; suspension is not enough. `settings` shows what is
 saved, without the ones that were never set. `--help` lists the names and values. Three have an effect you
 might not expect:
 
-- `resolution` is only for startup. Windows then follows its window. `auto` leaves the choice to the firmware.
+- `resolution` is only for startup. With the display driver installed, Windows then follows its window. `auto` leaves the choice to the firmware.
 - `retina=off`, once it was on, sets Windows to 100% scaling, also over your own choice.
 - `hardware-cursor` needs one more restart of Windows after the next start.
 
 ## Snapshots
 
-`snapshot-create`, `snapshot-restore` and `snapshot-export` need the VM shut down. Restore uses
-the newest snapshot; the app can restore an older one. The TPM isn't included.
+`snapshot-list` shows saved snapshots, newest first. Shut down before using
+`snapshot-create`, `snapshot-restore` or `snapshot-export`. The CLI saves the system disk
+and UEFI settings, not memory, data disks or TPM state. Only the app can [take a live
+snapshot](install.md#snapshots). Restore replaces the current system disk with the newest
+snapshot; use the app to select an older one. After restoring a live snapshot, `start`
+continues the saved session.
 
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
   memory couldn't be copied, the disk is restored and Windows starts as after a power loss.
-- Export writes `disk.raw`, `vars.fd` and `manifest.json` to a new folder outside the VM. On an
+- Export copies the **current** disk and boot settings, not an older snapshot. It writes `disk.raw`, `vars.fd` and `manifest.json` to a new folder outside the VM. On an
   exFAT drive use a new folder each time.
 - A VM on an exFAT drive can restore only once. Move it to an APFS drive to restore again.
 - Ctrl-C leaves the VM and the export as they were, or complete.
@@ -170,6 +178,7 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 | 0 | Done. For `pause`, `resume`, `suspend` and `install`: BridgeVM accepted it |
 | 1 | Refused, failed or not confirmed. The text, `error` or `unavailableReason` says why |
 | 2 | Wrong arguments |
+| 3 | `stop` is still waiting for shutdown. The VM keeps running; run `stop` again to wait |
 | 130, 143 | A snapshot was canceled |
 | Other | `exec` passes on the script's own code |
 

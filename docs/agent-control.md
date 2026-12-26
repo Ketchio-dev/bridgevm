@@ -1,27 +1,28 @@
 # Control a BridgeVM test VM from an AI client
 
 A local **stdio** MCP server gives an AI client typed tools for the VMs in your
-BridgeVM library. It opens no port, needs no macOS privacy permission and never
-captures the Mac screen. It is read-only until you allow more.
+BridgeVM library. It opens no port and captures only the VM, not the Mac screen. It is read-only until you allow more.
 
 ## Set up
 
-You need a current BridgeVM app, a trusted checkout of this repository and
-[`uv`](https://docs.astral.sh/uv/). Open the app. From the checkout, find the VM's ID:
+Use a [current source build](install.md#build-the-current-source), its matching
+checkout and [uv](https://docs.astral.sh/uv/). These tools do not target the
+v0.1.2 download. Open the built app. From the checkout, find the VM's ID:
 
 ```sh
-python3 scripts/vmctl.py list
+cli="$PWD/target/BridgeVM.app/Contents/Resources/target/release/bridgevm"
+python3 scripts/vmctl.py --bridgevm "$cli" list
 ```
 
 Then add the server, with your ID instead of `dev-vm`:
 
 ```sh
 # Claude Code
-claude mcp add bridgevm -- uv run "$PWD/scripts/bridgevm_mcp.py" --vm dev-vm \
+claude mcp add bridgevm -- uv run "$PWD/scripts/bridgevm_mcp.py" --bridgevm "$cli" --vm dev-vm \
   --allow lifecycle stop screen press-control input launch
 
 # Codex
-codex mcp add bridgevm -- uv run "$PWD/scripts/bridgevm_mcp.py" --vm dev-vm \
+codex mcp add bridgevm -- uv run "$PWD/scripts/bridgevm_mcp.py" --bridgevm "$cli" --vm dev-vm \
   --allow lifecycle stop screen press-control input launch
 ```
 
@@ -31,10 +32,9 @@ client, use `uv` (its absolute path) as the command and the rest as arguments, s
 with `run`. Restart the client. The first start downloads the Python packages; if the
 client gives up, run `uv run scripts/bridgevm_mcp.py --help` once.
 
-For a [source build](install.md#build-the-current-source), add `--bridgevm` and the
-absolute path of `target/BridgeVM.app/Contents/Resources/target/release/bridgevm`; give
-`vmctl.py` the same option before `list`. `--library` selects another library. Without
-`--vm`, the read-only tools see every VM in it. With exactly one `--vm`, the client can leave out `vm`.
+If you installed this build in `/Applications`, omit `--bridgevm "$cli"`.
+`--library` selects another library. Without `--vm`, read-only tools see every VM
+in it. With exactly one `--vm`, the client can leave out `vm`.
 
 ## The usual loop
 
@@ -77,29 +77,30 @@ least one `--vm`. Tool descriptions carry the details.
 
 | `--allow` | What it adds |
 | --- | --- |
-| `lifecycle` | Start, pause, resume, suspend |
+| `lifecycle` | Start, pause, resume, suspend. Use `resume` after pause and `start` after suspend |
 | `stop` | Shut down. A VM still shutting down after 3 minutes keeps running, and `stop` waits again. With `force`, turn it off now, which can lose unsaved work and break an update |
 | `screen` | Screenshots of the guest, or a crop of it |
-| `windows` | Window titles, and the names, states and values of a window's controls, never a password |
+| `windows` | Window titles, and the names, states and values of a window's controls, excluding fields identified as passwords |
 | `press-control` | Press a control by name: anything its app's buttons can do. Includes `windows` |
 | `input` | Keys, text, mouse and display size. **It can open a shell**, so treat it like `exec`. With `windows` it also brings windows to the front and fills in a field by name, never a password field; with `screen` it clicks, drags and scrolls on image pixels |
 | `launch` | Open a Start menu app by name |
-| `exec` | Run PowerShell in Windows |
+| `exec` | Run PowerShell as the Guest Tools user in Windows or `/bin/sh` as **root** in Linux |
 | `put-file`, `get-file` | Copy one file to the desktop in the VM, or one back. In Linux, `get-file` reads as root. Both need `--files` and the absolute path of the only Mac folder they may use. Nothing is overwritten |
 | `snapshot` | Save the disk of a shut-down VM. No restore or deletion |
 | `resources`, `resolution`, `network`, `retina`, `hardware-cursor`, `command-key`, `durability`, `auto-start` | Save that one setting while the VM is shut down and the app is open |
 
 `network` can also turn networking back on, and `auto-start` lets later launches of
-BridgeVM start the VM. The Windows user may have access to shared Mac folders. Use a
+BridgeVM start the VM. The VM may have access to shared Mac folders and your clipboard. Use a
 disposable VM and keep your client's confirmations on.
 
 ## Linux VMs
 
-A Linux VM has no Guest Tools. List, status, start, pause, resume, stop, screenshots,
-input and resize use the same tools. `wait_guest`, `exec`, `put_file` and `get_file` need
-the `qemu-guest-agent` package in Linux; everything else says that it needs Guest Tools.
-A file goes to the desktop or home folder of the user at the screen, or to
-`/var/tmp/bridgevm` if there is none; `file.folder` says where.
+Linux has no BridgeVM Guest Tools. Use the power, screen, input and resize tools.
+For `bridgevm_wait_guest`, `bridgevm_exec`, `bridgevm_put_file` and `bridgevm_get_file`,
+install `qemu-guest-agent` in Linux. Window and named control tools are Windows-only.
+File delivery tries the desktop of the user at the screen, then their home folder,
+then `/var/tmp/bridgevm` (root-owned, not a link). Check `file.folder`; other Linux
+users may be able to read a fallback copy.
 Text is typed as keys: only the characters of a US keyboard, with that layout selected
 in Linux. Linux never confirms input, so check the screen. The separate
 [server for standalone Linux runs](../scripts/linux/README.md#control-a-running-desktop-from-scripts-or-an-ai-client)
