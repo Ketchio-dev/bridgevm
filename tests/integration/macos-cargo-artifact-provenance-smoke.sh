@@ -115,6 +115,26 @@ probe_output="$store/output/hvf_gic_boot_probe"
 cmp -s "$probe_output" "$fixture/isolated-probe/release/examples/hvf_gic_boot_probe" || fail 'probe installed stale executable'
 rg -Fxq "$fixture/isolated-probe/release/examples/hvf_gic_boot_probe" "$CODESIGN_LOG" || fail 'built probe was not signed'
 
+# Exercise real load commands and install_name_tool with a checkout path
+# containing spaces. Cargo and signing still use the fixtures above.
+lib="$store/개발 소스/target/native-host/prefix/lib"
+contents="$store/output/테스트 앱.app/Contents"
+probe="$contents/Resources/target/release/examples/hvf_gic_boot_probe"
+mkdir -p "$lib"
+fixture_cc() { /usr/bin/cc -arch arm64 -Wl,-no_adhoc_codesign,-headerpad_max_install_names "$@" -x c -; }
+fixture_cc -dynamiclib -o "$lib/libepoxy.0.dylib" <<< 'void epoxy(void) {}'
+fixture_cc -dynamiclib "$lib/libepoxy.0.dylib" -o "$lib/libvirglrenderer.1.dylib" \
+  <<< 'void epoxy(void); void render(void) { epoxy(); }'
+fixture_cc "$lib/libvirglrenderer.1.dylib" "-Wl,-rpath,$lib" -Wl,-rpath,@loader_path/keep \
+  -o "$store/linked-probe" <<< 'void render(void); int main(void) { render(); }'
+ARM64_FIXTURE="$store/linked-probe" CARGO_TARGET_DIR="$store/linked" \
+  "$probe_script" --release --output "$probe" --bundle-frameworks "$contents/Frameworks" >/dev/null
+links=$(otool -L "$probe" "$contents/Frameworks/libvirglrenderer.1.dylib")
+[[ $links == *'@loader_path/../../../../Frameworks/libvirglrenderer.1.dylib'* &&
+   $links == *'@loader_path/libepoxy.0.dylib'* ]] || fail 'bundled graphics paths were not rewritten'
+loads=$(otool -l "$probe")
+[[ $loads != *"$lib"* && $loads == *'path @loader_path/keep '* ]] || fail 'wrong probe rpath removed'
+
 cli="$(cd "$store/elsewhere" && CARGO_TARGET_DIR="$store/isolated-cli" python3 "$helper" \
   --root "$fixture" --target bridgevm --kind bin -- build --locked --release -p bridgevm-cli)" || fail 'CLI artifact selection failed'
 [[ "$cli" == "$store/isolated-cli/release/bridgevm" ]] || fail 'CLI selected stale executable'
