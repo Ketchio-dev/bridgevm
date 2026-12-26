@@ -158,8 +158,13 @@ final class LibraryModel: ObservableObject {
         if parent.resolvingSymlinksInPath() == source.deletingLastPathComponent().resolvingSymlinksInPath() {
             return "This VM is already in that folder. Choose another one."
         }
-        guard FileManager.default.fileExists(atPath: parent.appendingPathComponent(source.lastPathComponent).path) else { return nil }
-        return "“\(parent.lastPathComponent)” already holds another VM. Choose another folder, or make a new folder for this VM."
+        let destination = parent.appendingPathComponent(source.lastPathComponent)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            return "“\(parent.lastPathComponent)” already holds another VM. Choose another folder, or make a new folder for this VM."
+        }
+        let copy = VMRelocationJournal.unfinishedCopy(of: destination.path)
+        guard FileManager.default.fileExists(atPath: copy.path) else { return nil }
+        return "Delete the unfinished copy “\(copy.lastPathComponent)” in “\(parent.lastPathComponent)” using Finder, or choose another folder."
     }
 
     func moveWindowsHVFBundle(_ cfg: VMConfig, to destinationParent: URL,
