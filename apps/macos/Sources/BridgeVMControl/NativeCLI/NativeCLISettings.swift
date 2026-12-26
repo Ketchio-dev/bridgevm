@@ -54,6 +54,7 @@ struct NativeCLISettings: Encodable {
             ? "  Startup resolution: \(guestResolution ?? "firmware setting")\n"
             : "  Display: \(displayWidth)x\(displayHeight)\n") +
         "  Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")\n" +
+        (rollbackEnabled == true ? "  Discard changes at shutdown: on. Copy important files outside the VM before shutdown.\n" : "") +
         "Use --json for all reported settings.\n"
     }
 }

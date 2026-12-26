@@ -12,7 +12,7 @@ import Foundation
 /// plain RUN verb, which every agent has. The command is idempotent (`already` unless C: can gain
 /// more than 1000 MiB), so a disk whose partition table went back to before an extend, as after
 /// restoring a snapshot taken between the grow and the next boot, is extended again. The flag holds
-/// the consecutive failed reports: `maximumAttempts` of them stop the check until the next grow, and
+/// the permanent disk’s consecutive failed reports: `maximumAttempts` of them stop the check until the next grow, and
 /// the notice then says to extend C: in Disk Management; a `blocked` report leaves `blocked`, and any
 /// other resets it to 0. The session's `diskGrowNotice` is the latest message, so the guest's report
 /// replaces the grow's. A blocked C: and the last failure also show once over the VM display
@@ -271,8 +271,15 @@ extension HvfEngineSession {
     func extendGrownDisk(runner: HvfDisplayDriverInstall.Runner? = nil) -> Task<Void, Never>? {
         HvfDiskGrow.adoptLegacyImportMarker(config: config)
         guard !diskExtendInFlight, let flag = HvfDiskGrow.grownFlag(config: config),
-              FileManager.default.fileExists(atPath: flag.path),
-              HvfDiskGrow.failedAttempts(flag) < HvfDiskGrow.maximumAttempts else { return nil }
+              FileManager.default.fileExists(atPath: flag.path) else { return nil }
+        let temporary = config.rollback
+        guard HvfDiskGrow.failedAttempts(flag) < HvfDiskGrow.maximumAttempts else {
+            // Older versions counted failures on temporary copies too. Keep the limit, not a silent stop.
+            diskGrowNotice = temporary
+                ? "Automatic extension stopped. To keep changes to C:, turn off Discard changes at shutdown before using Disk Management."
+                : "Automatic extension stopped. If C: still needs the added space, extend it in Disk Management."
+            return nil
+        }
         diskExtendInFlight = true
         let run = runner ?? { [weak self] command, timeout in
             guard let self else { return ("", -1) }
@@ -282,6 +289,17 @@ extension HvfEngineSession {
             let reply = await run(HvfDiskGrow.extendCommand, HvfDiskGrow.extendTimeout)
             diskExtendInFlight = false
             guard let outcome = HvfDiskGrow.outcome(reply: reply.output) else { return }
+            // The guest changed a disposable copy. Its report says nothing about the permanent C: drive.
+            if temporary {
+                switch outcome {
+                case .extended, .already:
+                    diskGrowNotice = "C: used the available space on the temporary disk. Changes to that copy are discarded at shutdown."
+                case .failed, .blocked:
+                    diskGrowNotice = "Windows couldn’t extend C: on the temporary disk. To change the permanent disk, turn off Discard changes at shutdown before starting Windows."
+                }
+                diskExtendProblem = nil
+                return
+            }
             var failures = 0
             if case .failed = outcome { failures = HvfDiskGrow.failedAttempts(flag) + 1 }
             // A blocked C: counts as no failure (each start checks again); the flag remembers it was shown.

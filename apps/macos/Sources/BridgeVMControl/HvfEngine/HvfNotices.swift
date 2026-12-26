@@ -62,7 +62,7 @@ struct HvfDashboardNotices: View {
         HvfObserving(session.agentSilenceNotice) {
             let waiting = $0.shown == .awaitingFirstConnection
             HvfNoticeRow(id: "agent-silence.notice", symbol: waiting ? "info.circle" : "exclamationmark.triangle",
-                         text: $0.text, warning: !waiting)
+                         text: !session.serviceStarted && session.guestToolsActionText != nil ? nil : $0.text, warning: !waiting)
         }
         HvfGuestToolsAction(session: session)
         HvfObserving(session.shareRootNotice) {
@@ -121,7 +121,7 @@ struct HvfDisplayNoticeStrips: View {
             HvfStopWaitStrip(session: session)
             HvfObserving(session.agentSilenceNotice) { notice in
                 HvfTextStrip(id: "bridgevm.display.agent-silence", title: "Guest Tools connection notice",
-                             text: notice.windowConnectionWarning, warning: true) { notice.dismissInWindow() }
+                             text: session.showsGuestToolsStrip ? nil : notice.windowConnectionWarning, warning: true) { notice.dismissInWindow() }
             }
             // The driver reports only changes, so a closed notice returns when input stops again.
             HvfTextStrip(id: "bridgevm.display.input-stopped", title: "keyboard and mouse notice",

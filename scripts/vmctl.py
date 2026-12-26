@@ -1153,7 +1153,8 @@ def parser():
         return command
 
     window = dict(metavar="HWND:PID", help="Window from windows")
-    guest_command("wait-guest", "Wait until Guest Tools (Windows) or qemu-guest-agent (Linux) answers")
+    guest_command("wait-guest", "Wait for the Guest Tools command service to start in Windows or for qemu-guest-agent to answer "
+                  "in Linux. This checks BridgeVM’s status, not a live guest reply.")
     command = guest_command("windows", "List the windows, and the controls of the front one or of the one you name")
     command.add_argument("target", nargs="?", **window)
     waiting = command.add_mutually_exclusive_group()

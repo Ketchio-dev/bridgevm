@@ -1,14 +1,18 @@
 import Foundation
 
 extension HvfEngineSession {
-    /// Written at the agent's first SERVICE start; distinguishes missing tools from a broken agent.
+    /// Only an installation on the persistent disk should hide the drive on future starts.
     var agentSeenMarker: URL { URL(fileURLWithPath: config.evidenceDir).appendingPathComponent(VMLibrary.agentSeenMarkerName) }
+
+    var guestToolsSeen: Bool {
+        guestToolsSeenOnDiscardableDisk || FileManager.default.fileExists(atPath: agentSeenMarker.path)
+    }
 
     /// From poll(): the agent notice for this moment (HvfAgentSilenceNotice).
     func refreshAgentSilence() {
         agentSilenceNotice.refresh(now: ownedStartNow(), running: agentSilenceWatched, serviceStarted: serviceStarted,
             firstConnection: { firstConnectionNotice }) {
-            FileManager.default.fileExists(atPath: agentSeenMarker.path)
+            guestToolsSeen
         }
         ownedController?.guestAgentSilence(agentSilenceNotice.agentOverdue, pressPowerButton: pressGuestPowerButton)
     }
@@ -27,6 +31,12 @@ extension HvfEngineSession {
     func noteAgentServiceStarted() {
         guestToolsServiceStarts += 1
         guestToolsMessage = nil
+        if config.rollback {
+            guestToolsSeenOnDiscardableDisk = true
+            // A late connection cancels a pending repair, but never promotes a new temporary install.
+            guard guestToolsRepairRemovedMarker else { return }
+            guestToolsRepairRemovedMarker = false
+        }
         let path = agentSeenMarker.path
         if !FileManager.default.fileExists(atPath: path) { _ = FileManager.default.createFile(atPath: path, contents: nil) }
     }

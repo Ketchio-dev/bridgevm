@@ -150,7 +150,12 @@ final class HvfLinuxGuestTests: XCTestCase {
         let model = LibraryModel(rootURL: library, migrateLegacy: false)
         let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: config))
         XCTAssertNotNil(session.applyInstallerISO(config.diskPath), "not an ISO")
+        XCTAssertFalse(session.config.rollback)
+        XCTAssertNil(session.applyRollbackToggle(true).message)
+        let sheet = HvfVMSettingsSheet(session: session)
+        XCTAssertTrue(sheet.rollbackToggle.caption?.contains("installation") == true)
         XCTAssertNil(session.applyInstallerISO(nil))
+        XCTAssertFalse(sheet.rollbackToggle.caption?.contains("installation") == true)
         XCTAssertNil(session.config.installerISO)
         let saved = try XCTUnwrap(VMLibrary.list(rootURL: library).first)
         XCTAssertNil(saved.isoPath)
@@ -342,6 +347,36 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "POWERBUTTON restart\nPOWERBUTTON restart\n")
         session.guestBootChanged()
         XCTAssertNil(session.restartRequest)
+    }
+
+    func testLinuxRestartAdviceAfterADelayFailedRetryAndShutdown() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        session.config.rollback = true
+        var now: TimeInterval = 10
+        session.ownedStartNow = { now }
+        XCTAssertEqual(session.requestRestart(), .requested(.windowsAsked))
+        now += 210
+        session.poll()
+        let advice = try XCTUnwrap(session.restartStatus(nil))
+        XCTAssertTrue(advice.contains("within 3 minutes"))
+        XCTAssertTrue(advice.contains("discards changes"))
+        session.restartFromMenu(tell: { XCTFail($0 ?? "") }) { alert, answer in
+            XCTAssertTrue(alert.informativeText.contains(advice))
+            XCTAssertTrue(alert.informativeText.contains("unsaved work"))
+            answer(.alertFirstButtonReturn) // Cancel
+        }
+        XCTAssertEqual(session.requestRestart(), .needsResetConfirmation(.windowsHasNotRestarted))
+        let input = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        let away = input.appendingPathExtension("away")
+        try FileManager.default.moveItem(at: input, to: away)
+        let refusal = try XCTUnwrap(session.requestWindowsRestart().message)
+        XCTAssertEqual(session.restartStatus(refusal), refusal)
+        try FileManager.default.moveItem(at: away, to: input)
+        session.requestTerminationStop()
+        XCTAssertNil(session.restartStatus(refusal))
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "POWERBUTTON restart\nPOWERBUTTON\n")
     }
 
     func testALinuxVMSuspendsAndSaysItsClockMayBeBehindAfterwards() throws {

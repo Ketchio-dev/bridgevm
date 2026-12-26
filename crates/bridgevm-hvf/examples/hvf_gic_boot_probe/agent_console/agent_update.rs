@@ -4,7 +4,7 @@
 //! The agent reports an ID over its own files in READY (`agent=<16 hex>`,
 //! bvagent.ps1 `Get-BvAgentId`); the probe computes the same ID over the app's
 //! copy. An agent without the field, or with another ID, gets the app's files,
-//! one attempt per app session (the marker file in the VM bundle; one cut short before the Arm does not count):
+//! one attempt per app session, except before Arm or after discarding a confirmed temporary update:
 //! 1. Prepare: lock `C:\Program Files\BridgeVM\Agent` to SYSTEM and
 //!    Administrators (the display driver's descriptor) and empty `<id>.new`.
 //! 2. PUTBEG/PUTCHUNK/PUTEND every file into `<id>.new`.
@@ -251,6 +251,7 @@ pub(super) struct AgentUpdate {
     pub(super) bundled: BundledAgent,
     pub(super) marker: Option<PathBuf>,
     pub(super) session: String,
+    rollback_dir: Option<PathBuf>,
     pub(super) phase: UpdatePhase,
     /// The last READY's agent ID (None for an older agent).
     pub(super) guest: Option<Option<String>>,
@@ -270,7 +271,11 @@ impl AgentUpdate {
             .map(PathBuf::from);
         let session = std::env::var(UPDATE_SESSION_ENV).unwrap_or_default();
         match BundledAgent::load(Path::new(&dir)) {
-            Ok(bundled) => Some(Self::new(bundled, marker, session)),
+            Ok(bundled) => {
+                let mut update = Self::new(bundled, marker, session);
+                update.rollback_dir = std::env::var_os("BRIDGEVM_ROLLBACK_DIR").map(PathBuf::from);
+                Some(update)
+            }
             Err(reason) => {
                 println!("BVAGENT UPDATE unavailable reason={reason}");
                 None
@@ -283,6 +288,7 @@ impl AgentUpdate {
             bundled,
             marker,
             session,
+            rollback_dir: None,
             phase: UpdatePhase::Idle,
             guest: None,
             from: String::new(),
@@ -309,11 +315,30 @@ impl AgentUpdate {
         self.marker_field("bundled").as_deref() == Some(self.bundled.id.as_str())
     }
 
-    /// This app session already tried to install this agent, and it was not cut short before the Arm.
+    /// A reboot or resume reuses the temporary disk. Only a confirmed update on a
+    /// different copy can be forgotten; an unreadable identity proves nothing.
+    fn temporary_disk(&self) -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let dir = self.rollback_dir.as_ref()?;
+        let disk = std::fs::metadata(dir.join(bridgevm_hvf::snapshot_pair::DISK_NAME)).ok()?;
+        Some(format!("temporary:{}:{}", disk.dev(), disk.ino()))
+    }
+
     pub(super) fn attempted(&self) -> bool {
-        self.marker_is_for_bundled()
-            && !matches!(self.marker_field("state").as_deref(), Some("begin" | "stopped"))
-            && self.marker_field("session").as_deref() == Some(self.session.as_str())
+        if !self.marker_is_for_bundled()
+            || self.marker_field("session").as_deref() != Some(self.session.as_str())
+        {
+            return false;
+        }
+        match self.marker_field("state").as_deref() {
+            Some("begin" | "stopped") => false,
+            Some("ok") => {
+                let detail = self.marker_field("detail").unwrap_or_default();
+                !detail.starts_with("temporary:")
+                    || (self.rollback_dir.is_some() && self.temporary_disk().is_none_or(|disk| disk == detail))
+            }
+            _ => true,
+        }
     }
 
     /// The guest had no agent task, or its agent runs without administrator rights, for this
@@ -768,7 +793,7 @@ impl AgentConsoleHarness {
                         if update.from.is_empty() { "earlier" } else { update.from.as_str() },
                         update.bundled.id
                     );
-                    update.write_marker("ok", "");
+                    update.write_marker("ok", &update.temporary_disk().unwrap_or_default());
                     update.phase = UpdatePhase::Done;
                 } else if code == 0 && reply.starts_with("BVUPDATE rolled-back") {
                     // The guard was already putting the old agent back; its

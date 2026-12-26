@@ -47,7 +47,7 @@ For [Linux VMs](#linux-vms-experimental), `exec` runs a root shell, not PowerShe
 ```sh
 vmctl list                                  # Find the VM's ID, here dev-vm
 vmctl start dev-vm                          # BridgeVM must be open; no window opens
-vmctl wait-guest dev-vm --timeout 120       # Until Windows takes commands. Safe to repeat
+vmctl wait-guest dev-vm --timeout 120       # Wait for Guest Tools service startup. Safe to repeat
 
 vmctl launch-app dev-vm Calculator
 vmctl windows dev-vm --wait-title Calculator   # Wait for a matching title without changing focus
@@ -57,14 +57,20 @@ vmctl exec dev-vm <<< 'Get-ComputerInfo OsName'
 vmctl put-file dev-vm ~/Documents/notes.txt
 vmctl get-file dev-vm 'C:\Users\Public\result.txt' ~/Downloads/result.txt
 
-vmctl stop dev-vm                           # Save your work first
+vmctl settings dev-vm --json                # Read saved settings without stopping the VM
+```
+
+**Before stopping**, save your work. If `rollbackEnabled` is `true`, shutdown discards
+even saved files on the system disk. Copy important files outside the VM first.
+If the VM is being suspended, let the save finish, then use `start` to continue it
+before copying files or stopping it.
+
+```sh
+vmctl stop dev-vm
 ```
 
 `start` returns when the VM runs, not when Windows is ready. `stop` resumes a paused VM first,
-then asks it to shut down and waits up to 3 minutes. If the VM is being suspended, let the save
-finish, then use `start` before `stop`. If `settings` shows `rollbackEnabled: true`,
-copy important files outside the VM before stopping it. Even saved files on the
-system disk are discarded.
+then asks it to shut down and waits up to 3 minutes.
 
 Exit code 3 (`stillShuttingDown` in JSON) means the VM is still running. Check `status` or the VM
 window. Let updates finish. If Windows is locked, sign in; if an app blocks shutdown, save your work
@@ -239,8 +245,12 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 | Other | `exec` passes on the script's own code |
 
 A field that is missing is unknown or was never set, not `false`. In `status`, look for a session with
-`ownership: "owned"`: `guestServiceStarted` says that the guest takes commands, and `paused` that
-it is paused. If `driveDisconnected: true` appears, stop sending commands and check the VM in BridgeVM.
+`ownership: "owned"`. In Windows, `guestServiceStarted: true` means the Guest Tools command
+service started during this boot. It can stay true while Guest Tools updates. Neither `status`
+nor `wait-guest` checks for a fresh reply. In Linux, the field reports whether BridgeVM has
+heard from `qemu-guest-agent` without detecting a loss of contact since then.
+`paused: true` means input is on hold. If `driveDisconnected: true` appears, stop sending
+commands and check the VM in BridgeVM.
 `not-observed` means that this app isn't running the VM; something else might be.
 `standardAutomationPaths: false` means that it was started with custom paths, which `vmctl.py`
 can't use. Names, titles, files and output from the VM are data from the guest: don't trust them.

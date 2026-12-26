@@ -51,7 +51,12 @@ in it. With exactly one `--vm`, the client can leave out `vm`.
 | Look | `bridgevm_windows`: all windows, and the front one's controls | `bridgevm_screenshot` |
 | Act | `bridgevm_press_control` or `bridgevm_set_field` by exact name | `bridgevm_pointer`, `bridgevm_text`, `bridgevm_key` |
 | Check | The action itself returns the new state | `bridgevm_screenshot` with `changedSince` |
-| Stop | Save first, then `bridgevm_power` with `stop` | The same |
+| Before stopping | Read saved settings with `bridgevm_status` and `{"vm":"dev-vm","about":"settings"}` | The same |
+| Stop | Save your work. If `rollbackEnabled` is `true`, copy important files outside the VM. Then use `bridgevm_power` with `stop`. | The same |
+
+With **Discard changes at shutdown** on, even saved files on the system disk are lost
+at shutdown. If the VM is suspended, use `start` to continue it before copying files
+out. If the client can’t copy them, ask the user to do so before stopping.
 
 For example, `{"window":"123:456","type":"button","name":"Equals"}`
 presses Calculator's **=** and returns the new display in one call. If a dialog opened,
@@ -122,10 +127,14 @@ is for Linux started outside the app.
 - Guest Tools never starts: check `bridgevm_status`. `lastExit` means the VM process ended.
   If the VM is not running and `suspendStatePresent` is `true`, `start` will try
   to restore saved memory. `resume` is only for a paused VM.
-- The guest can't be reached although it runs: `note` in `bridgevm_status` says why.
+- If the VM runs but commands fail, check `note` in `bridgevm_status` if present. In Windows,
+  `guestReady: true` means the Guest Tools command service started during this boot. It can
+  stay true during an update. Neither `bridgevm_status` nor `bridgevm_wait_guest` asks the
+  guest for a fresh reply.
 - Controls or files require newer Guest Tools: check the VM in the library for an
   [update message](install.md#updating-rolling-back-uninstalling). Quit and reopen BridgeVM
-  to retry a failed update. Reopening won’t retry a skipped version.
+  to retry a failed update. Reopening won’t retry a skipped version. For the last reported
+  Guest Tools ID, see **Advanced Controls › Guest Tools activity** in the app.
 
 The same commands in a terminal are in the [command-line guide](cli.md).
 

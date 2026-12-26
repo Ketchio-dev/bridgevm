@@ -36,6 +36,8 @@ final class HvfEngineSession: ObservableObject {
     @Published var guestToolsMessage: String?
     @Published var guestToolsPreparing = false
     var guestToolsServiceStarts = 0 // not reset by a Windows restart during preparation
+    var guestToolsSeenOnDiscardableDisk = false // survives Windows restart, not a new run
+    var guestToolsRepairRemovedMarker = false
     @Published var guestToolsDownloadPercent: Int?
     @Published var guestToolsDriveAttached = false // this run's VMM attached the BVTOOLS drive (BVGUESTTOOLS attached)
     var pendingDisplayDriver: HvfDisplayDriverFlag.Pending?
@@ -402,8 +404,19 @@ final class HvfEngineSession: ObservableObject {
         // whether or not the VM's view is open (a guest shutdown, another VM selected).
         HvfDisplayDriverFlag.saveIfStopped(self)
         HvfHostSettingLiveSave.saveIfStopped(self)
+        if config.rollback && !isSuspended { forgetTemporaryGuestSettings() }
         displayDriverRestartRequired = false
         if displayDriverRestartNote == Self.closeSettingsNote { displayDriverRestartNote = nil } // Windows is off now
+    }
+
+    // The removal commands affected the discarded copy only. Restart and Suspend keep that copy.
+    func forgetTemporaryGuestSettings() {
+        guestToolsSeenOnDiscardableDisk = false
+        guestToolsRepairRemovedMarker = false
+        hardwareCursorOffSent = false
+        guestFilesOffSent = false
+        guestLinksOffSent = false
+        printOffSent = false
     }
 
     func resetObservedRuntimeState(clearEvents: Bool) {

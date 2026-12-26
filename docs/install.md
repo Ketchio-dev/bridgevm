@@ -219,9 +219,12 @@ The VM has a display, keyboard, mouse, sound output, NAT networking with port
 forwards, pause, suspend and snapshots. Linux needs its virtio GPU,
 virtio network, NVMe, USB and Intel HDA (`snd-hda-intel`) drivers; some cloud
 images leave the sound driver out. **Shut Down** and **Restart** press the virtual
-power button, so a desktop may ask first; for a restart BridgeVM starts the VM
-again once Linux has shut down. Save your work before choosing **Shut Down Again**:
-if `qemu-guest-agent` is running, it may shut down Linux without asking.
+power button, so a desktop may ask first. For **Restart**, Linux must shut down
+within three minutes of the press to restart automatically. A later shutdown
+can discard even saved files with **Discard changes at shutdown** on. If Linux
+sleeps or ignores the press, wake it and choose Restart inside Linux instead.
+Save your work before choosing **Shut Down Again**: if `qemu-guest-agent` is
+running, it may shut down Linux without asking.
 
 After a suspend, a snapshot of the running VM, a pause or your Mac's sleep, the clock in
 Linux may be behind. With the `qemu-guest-agent` package in Linux, BridgeVM sets it;
@@ -291,8 +294,11 @@ delete snapshots while the VM runs.
 **Virtual Machine** menu saves the session to disk and frees that memory. Choose
 **Resume** to continue. Allow as much free space as the VM has memory. Keep any
 attached images in place. Suspend needs 3D off and the Guest Tools drive detached.
-If **BVTOOLS** is attached, finish installing Guest Tools, shut down Windows and
-start the VM again. Restarting inside Windows keeps the drive attached.
+If **BVTOOLS** is attached, use **Pause** to keep the session open instead. With
+**Discard changes at shutdown** on, copy important files outside the VM before
+shutting down, then turn that setting off and start Windows. Install Guest Tools
+on the permanent disk, shut down Windows and start the VM again to detach the
+drive. Restarting inside Windows keeps the drive attached.
 
 Resume and shut down before changing hardware, creating or restoring snapshots,
 duplicating, moving or expanding the disk, or updating BridgeVM. **Discard
@@ -308,6 +314,10 @@ BridgeVM deletes that copy at shutdown, including saved files and updates.
 Restarting from inside the guest or suspending the VM keeps the changes. Shared folders,
 data disks and the TPM aren't rolled back. The VM must be on APFS. The copy uses
 Mac storage only for what the VM changes. A duplicate keeps this setting.
+
+Leave this setting off for OS installations, Windows updates, Guest Tools and display drivers you
+want to keep. If it’s already on, copy important files outside the VM **before**
+shutting down to turn it off. Turning it off won’t recover discarded changes.
 
 If you’ve set VM windows to **Shut Down** when closed, BridgeVM still asks before
 shutting down a VM that discards changes. Choose **Suspend** to keep your work
@@ -402,6 +412,10 @@ only shown in Finder. Folders have no **Open on Mac**.
 
 ### Display drivers after setup
 
+Turn off **Discard changes at shutdown** before installing or removing a display
+driver. The driver’s **Restart Now** shuts down the VM and starts it again, so
+changes on a temporary system disk would be lost.
+
 The General Preview bundles no Windows driver and accepts no graphics-driver
 package at creation; Windows is created with the standard display and 3D
 acceleration off. Once Windows runs and BridgeVM is connected, open **Settings**
@@ -475,6 +489,11 @@ If you installed outside `/Applications`, pass the same `--dest` folder whenever
 updating or rolling back with the terminal installer. Otherwise it installs in
 `/Applications` and leaves your custom copy in place. `--dest` selects the app
 folder, not the VM library.
+
+VMs with **Start this VM when BridgeVM opens** enabled can start as soon as the new app
+opens. To review the library first, omit `--launch` and hold Option while
+opening BridgeVM. Check the VM locations and reconnect external drives before
+starting them.
 
 - **Update a release**: run the installer again (optionally `--version <tag>` to
   pin). The previous app is preserved until the new one verifies in place. If you

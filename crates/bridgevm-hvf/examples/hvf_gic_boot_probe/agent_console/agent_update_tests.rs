@@ -300,6 +300,7 @@ fn an_older_agent_gets_every_file_then_the_new_one_is_confirmed() {
     assert_eq!(bundle.marker_state().as_deref(), Some("ok"));
     assert!(guest.scripts[2].contains(&format!(r"\{id}\bvagent-update.ps1' -Confirm -Id '{id}'")));
     assert_eq!(guest.verbs.len(), expected.len() + 1);
+    assert!(resident(&bundle, "session-1").agent_update.unwrap().attempted());
 }
 
 /// Windows sees the Mac on battery only once the running agent's READY says
@@ -371,6 +372,46 @@ fn the_bundled_agent_is_left_alone() {
     assert_eq!(phase(&h), UpdatePhase::Done);
     assert!(guest.verbs.is_empty());
     assert_eq!(bundle.marker_state(), None);
+}
+
+#[test]
+fn confirmed_temporary_update_lasts_only_for_that_disk() {
+    let bundle = Bundle::new("temporary");
+    let disk = bundle.0.join(bridgevm_hvf::snapshot_pair::DISK_NAME);
+    std::fs::write(&disk, b"first").unwrap();
+    let boot = || {
+        let mut h = resident(&bundle, "same-app");
+        h.agent_update.as_mut().unwrap().rollback_dir = Some(bundle.0.clone());
+        let t = h.start;
+        h.note_agent_ready(OLD_READY, t);
+        h
+    };
+    let mut h = boot();
+    let mut guest = Guest::default();
+    let now = h.start + SETTLE;
+    run(&mut h, &mut guest, now);
+    let id = bundled_id(&h);
+    h.note_agent_ready(&format!("VM agent={id}"), now);
+    run(&mut h, &mut guest, now);
+    assert_eq!(bundle.marker_state().as_deref(), Some("ok"));
+
+    // Even an old greeting on restart or resume must not replay the update.
+    let mut again = boot();
+    let mut quiet = Guest::default();
+    let now = again.start + SETTLE;
+    run(&mut again, &mut quiet, now);
+    assert!(quiet.verbs.is_empty());
+    std::fs::rename(&disk, bundle.0.join("aside")).unwrap();
+    assert!(boot().agent_update.unwrap().attempted(), "unknown disk");
+    std::fs::write(&disk, b"second").unwrap();
+    assert!(!resident(&bundle, "same-app").agent_update.unwrap().attempted(), "base disk");
+    let mut fresh = boot();
+    let now = fresh.start + SETTLE;
+    run(&mut fresh, &mut quiet, now);
+    assert!(matches!(phase(&fresh), UpdatePhase::Armed { .. }));
+    std::fs::rename(&disk, bundle.0.join("second")).unwrap();
+    std::fs::write(&disk, b"third").unwrap();
+    assert!(boot().agent_update.unwrap().attempted(), "Arm is not confirmation");
 }
 
 #[test]

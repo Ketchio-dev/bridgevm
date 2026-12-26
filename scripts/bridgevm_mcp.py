@@ -104,10 +104,12 @@ CONTROL_OPTIONS = {"id": text(256, minLength=1, description="Its id, if several 
 # name: (groups it needs, description, required arguments, optional arguments)
 TOOLS = {
     "list": ((), "List the VMs you may use: id, name, guestOS, saved CPU and memory.", {}, {}),
-    "status": ((), "Is the VM running, and does its guest answer (guestReady)? Or read something saved: settings (a missing one "
+    "status": ((), "Check VM state and guestReady. In Windows, true means the Guest Tools command service started this boot, "
+               "not that it is responding now. Or read saved settings (a missing one "
                "has its default), readiness (what blocks a start), snapshots, installation (only phase done means installed).", {},
                {"about": {"type": "string", "enum": list(ABOUT)}}),
-    "wait_guest": ((), "Wait until Guest Tools (Windows) or qemu-guest-agent (Linux) answers. Safe to call again.", {}, {}),
+    "wait_guest": ((), "Wait for the Guest Tools command service to start in Windows or for qemu-guest-agent to answer in Linux. "
+                   "This checks BridgeVM’s status, not a live guest reply. Safe to call again.", {}, {}),
     "windows": (("windows",), "See Windows without a screenshot: its windows, front first, and the controls of controlsWindow: the "
                 "front one, or window, with their type, name, value and at [x, y, width, height]. Scroll to see more. Passwords are "
                 "never shown. complete:false: some controls are missing. No useful controls: use bridgevm_screenshot.", {}, {

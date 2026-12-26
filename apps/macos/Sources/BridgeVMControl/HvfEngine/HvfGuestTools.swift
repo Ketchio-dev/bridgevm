@@ -15,7 +15,9 @@ enum HvfGuestTools {
     }
 
     static func attachment(_ config: HvfEngineConfig) -> String? {
+        // Suspend cannot save a VM with BVTOOLS. A queued repair must not add a device on Resume.
         guard let image = image(config), FileManager.default.fileExists(atPath: image.path),
+              let bundle = config.libraryContext?.config.bundlePath, !HvfSuspend.isSuspended(bundlePath: bundle),
               !FileManager.default.fileExists(atPath: config.evidenceDir + "/" + VMLibrary.agentSeenMarkerName) else { return nil }
         return image.path
     }
@@ -47,11 +49,23 @@ extension HvfEngineSession {
     }
 
     var showsGuestToolsStrip: Bool {
-        !serviceStarted && (guestToolsPreparing || agentSilenceNotice.toolsMissing || guestToolsMessage != nil)
+        !serviceStarted && (agentSilenceNotice.toolsMissing || guestToolsActionText != nil)
     }
 
     var guestToolsActionText: String? {
-        guard guestToolsPreparing else { return guestToolsMessage }
+        if !guestToolsPreparing {
+            var instruction = guestToolsMessage
+            if instruction == nil, observedResume, !guestToolsDriveAttached,
+               agentSilenceNotice.toolsMissing || agentSilenceNotice.shown == .notConnected,
+               HvfGuestTools.attachment(config) != nil { instruction = HvfGuestTools.nextStart }
+            guard instruction == HvfGuestTools.attached || instruction == HvfGuestTools.nextStart else { return instruction }
+            let resume = isSuspended ? "Resume Windows first. " : ""
+            if config.rollback {
+                return resume + "To keep Guest Tools, copy important files outside the VM before shutdown. With Windows off, turn off Discard changes at shutdown in Settings › Disk, then start Windows. "
+                    + HvfGuestTools.attached
+            }
+            return resume.isEmpty ? instruction : resume + HvfGuestTools.nextStart
+        }
         if let percent = guestToolsDownloadPercent, percent < 100 { return "Downloading Windows drivers… \(percent)%" }
         return "Preparing Guest Tools…"
     }
@@ -80,7 +94,9 @@ extension HvfEngineSession {
                 guard guestToolsServiceStarts == serviceStarts else { return }
                 // The drive is attached only while no agent was seen here (attachment): a reinstall brings it back,
                 // and the next SERVICE start writes the marker again.
-                try? FileManager.default.removeItem(at: marker)
+                if (try? FileManager.default.removeItem(at: marker)) != nil, config.rollback {
+                    guestToolsRepairRemovedMarker = true
+                }
                 // Stopped: the next start attaches the drive. Running with it already attached: no restart needed.
                 let attaches = connectionState == .stopped || driveInWindows
                 guestToolsMessage = attaches ? HvfGuestTools.attached : HvfGuestTools.nextStart

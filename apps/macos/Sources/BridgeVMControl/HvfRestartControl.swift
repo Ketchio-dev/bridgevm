@@ -22,12 +22,13 @@ struct HvfRestartControl<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             content(session.pauseAvailable) { press() }
-            if let text = session.restartRequest?.kind.message(linux: session.isLinuxGuest) ?? session.restartNotice ?? resultMessage {
+            if let text = session.restartStatus(resultMessage) {
                 Text(text).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(identifier + ".restart-status")
             }
         }
+        .onChange(of: session.restartRequest) { _, _ in resultMessage = nil }
         .onChange(of: session.guestBoot) { _, _ in resultMessage = nil }
         .confirmationDialog(title, isPresented: confirming, titleVisibility: .visible,
                             presenting: session.resetConfirmation) { confirmation in
@@ -39,7 +40,7 @@ struct HvfRestartControl<Content: View>: View {
                 .accessibilityIdentifier(identifier + ".confirm-reset")
             Button("Cancel", role: .cancel) { session.cancelResetConfirmation() }
         } message: { confirmation in
-            Text(Self.message(confirmation.prompt))
+            Text(session.restartConfirmationMessage(confirmation.prompt))
         }
     }
 
@@ -60,11 +61,13 @@ struct HvfRestartControl<Content: View>: View {
         if case .needsResetConfirmation = outcome { asked = true } else { resultMessage = outcome.message }
     }
 
-    static func message(_ prompt: HvfResetPrompt) -> String {
+    static func message(_ prompt: HvfResetPrompt, linux: Bool = false, discardChanges: Bool = false) -> String {
         let reset = "Reset turns the VM off and on again right away. You will lose any unsaved work."
         switch prompt {
         case .agentUnavailable:
             return "Guest Tools isn’t ready to restart Windows. " + reset
+        case .windowsHasNotRestarted where linux:
+            return HvfRestartRequest.windowsAsked.message(linux: true, discardChanges: discardChanges) + " " + reset
         case .windowsHasNotRestarted:
             return "Check the VM display for apps blocking the restart. " + reset
         }
@@ -72,6 +75,15 @@ struct HvfRestartControl<Content: View>: View {
 }
 
 extension HvfEngineSession {
+    func restartStatus(_ result: String?) -> String? {
+        guard stopWait == nil, connectionState != .stopping else { return nil }
+        return result ?? restartRequest?.kind.message(linux: isLinuxGuest, discardChanges: config.rollback) ?? restartNotice
+    }
+
+    func restartConfirmationMessage(_ prompt: HvfResetPrompt) -> String {
+        HvfRestartControl<EmptyView>.message(prompt, linux: isLinuxGuest, discardChanges: config.rollback)
+    }
+
     /// Restart from a menu: the dashboard's Reset confirmation as an alert, which `present` shows.
     func restartFromMenu(tell: @escaping @MainActor (String?) -> Void,
                          present: (NSAlert, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void) {
@@ -82,7 +94,7 @@ extension HvfEngineSession {
         }
         let alert = NSAlert()
         alert.messageText = guestText(HvfRestartControl<EmptyView>.title(prompt))
-        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt)
+        alert.informativeText = restartConfirmationMessage(prompt)
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Reset").hasDestructiveAction = true
         if prompt == .windowsHasNotRestarted { alert.addButton(withTitle: "Request Restart Again") }

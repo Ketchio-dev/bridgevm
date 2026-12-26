@@ -44,7 +44,7 @@ struct HvfGraphics3DSetting: View {
                 .accessibilityIdentifier("bridgevm.runtime.3d-driver.remove")
                 .help(Self.removeHelp)
         }
-        .disabled(working != nil || !HvfDisplayDriverInstall.agentReady(session))
+        .disabled(working != nil || HvfDisplayDriverInstall.unavailableReason(session) != nil)
         Text(Self.installHelp).font(.caption).foregroundStyle(.secondary)
         if let working {
             Text(working).font(.caption).foregroundStyle(.secondary)
@@ -169,12 +169,12 @@ enum HvfGraphics3DDriverRemoval {
 
     /// Only a confirmed removal or absence turns off 3D graphics at the next start.
     @MainActor static func run(_ session: HvfEngineSession, runner: HvfDisplayDriverInstall.Runner? = nil) async -> Outcome {
-        guard !Task.isCancelled, HvfDisplayDriverInstall.agentReady(session) else { return .unconfirmed }
+        guard !Task.isCancelled, HvfDisplayDriverInstall.unavailableReason(session) == nil else { return .unconfirmed }
         let boot = session.guestBoot
         let send = runner ?? { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) }
         let reply = await send(command, 180)
         // A buffered result can arrive after the service disconnects, even on the same boot.
-        guard !Task.isCancelled, session.guestBoot == boot, HvfDisplayDriverInstall.agentReady(session),
+        guard !Task.isCancelled, session.guestBoot == boot, HvfDisplayDriverInstall.unavailableReason(session) == nil,
               reply.code != -1 else { return .unconfirmed }
         let outcome = Self.outcome(output: reply.output)
         if outcome.confirmed { HvfDisplayDriverFlag.record3D(false, session) }
