@@ -20,7 +20,20 @@ final class HvfGuestStartAppsController: ObservableObject {
     private var timer: Timer?
     private var loadedAt: Date?
 
-    init(session: HvfEngineSession) { self.session = session }
+    private var bootChange: AnyCancellable?
+
+    init(session: HvfEngineSession) {
+        self.session = session
+        // A reboot invalidates even a freshly loaded list and any answers still on their way.
+        bootChange = session.$guestBoot.dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            pending = nil
+            launches.removeAll()
+            endReadingIfIdle()
+            apps = []
+            status = .idle
+        }
+    }
 
     deinit { timer?.invalidate() }
 

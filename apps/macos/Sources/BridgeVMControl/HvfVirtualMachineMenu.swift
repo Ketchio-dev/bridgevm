@@ -311,7 +311,9 @@ private struct HvfVirtualMachineSessionMenuItems: View {
     @ObservedObject var session: HvfEngineSession
 
     var body: some View {
+        let boot = session.guestBoot
         HvfVirtualMachineMenuItems(state: HvfVirtualMachineMenuState(session: session), startApps: display.startApps) {
+            if case .startApp = $0, session.guestBoot != boot { return }
             display.perform($0)
         }
     }
