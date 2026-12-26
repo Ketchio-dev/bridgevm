@@ -1194,7 +1194,12 @@ COMMANDS = {"exec": exec_script, "apps": list_apps, "launch-app": launch_app, "w
 def main(argv=None):
     options = parser().parse_args(argv)
     if options.command in NATIVE_COMMANDS:
-        return subprocess.run(native(options, options.command, *options.operands)).returncode
+        try:
+            return subprocess.run(native(options, options.command, *options.operands)).returncode
+        except OSError:
+            print("vmctl: Couldn't run the BridgeVM CLI. Set --bridgevm to the bridgevm executable "
+                  "in your current app's Contents/Resources/target/release folder.", file=sys.stderr)
+            return 1
     guest = None
     # Unwind on a client's cancellation too, so no staged copy of a file is left behind.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))

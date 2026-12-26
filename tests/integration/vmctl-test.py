@@ -313,6 +313,15 @@ class NativeCommandTests(unittest.TestCase):
                 self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", "--library", "/VM library", *args]), 23)
                 run.assert_called_once_with(["bridgevm", "app", "--library", "/VM library", *args])
 
+    def test_missing_native_cli_reports_how_to_select_it_without_printing_paths(self):
+        with tempfile.TemporaryDirectory() as folder, patch("sys.stderr", io.StringIO()) as err, \
+                patch("sys.stdout", io.StringIO()) as out:
+            missing = str(Path(folder) / "bridgevm")
+            self.assertEqual(vmctl.main(["--bridgevm", missing, "status", "work", "--json"]), 1)
+            self.assertIn("--bridgevm", err.getvalue())
+            self.assertNotIn(folder, err.getvalue())
+            self.assertEqual(out.getvalue(), "")
+
     def test_an_empty_library_never_selects_the_default_library(self):
         # e.g. an unset shell variable in --library "$TEST_LIBRARY". The native CLI rejects "".
         with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=2)) as run:
