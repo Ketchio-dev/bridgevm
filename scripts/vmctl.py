@@ -703,8 +703,10 @@ def put_file(guest, options):
     fields = dict(word.partition("=")[::2] for word in words)
     # An app older than this script doesn't say which name Windows used when the first was taken.
     final = base64.b64decode(fields["name"]).decode() if "name" in fields else None
-    where = f"as {final!r}" if final else "(update BridgeVM to see its final name)"
-    return report(options, 0, output=f"Copied to the Windows desktop {where}.",
+    message = (f"Copied to the Windows desktop as {final!r}." if final else
+               "Copied to the Windows desktop. The final name wasn’t reported. "
+               "Check the desktop for a renamed copy; don’t send it again.")
+    return report(options, 0, output=message,
                   file=dict(folder="Desktop", name=final, bytes=int(fields["bytes"])))
 
 

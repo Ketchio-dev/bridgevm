@@ -630,11 +630,16 @@ class FileTests(Run):
     def test_put_reports_the_name_windows_used_and_removes_its_copy(self):
         name = b64("보고서 (2).txt")
         self.answer = self.put(f"BVAGENT DROP done {{}} files=1 bytes=13 ms=2 name={name} t=2\n")
-        self.assertEqual(self.result("put-file", self.source)["file"],
-                         dict(folder="Desktop", name="보고서 (2).txt", bytes=13))
+        named = self.result("put-file", self.source)
+        self.assertEqual(named["file"], dict(folder="Desktop", name="보고서 (2).txt", bytes=13))
+        self.assertEqual(named["output"], "Copied to the Windows desktop as '보고서 (2).txt'.")
         self.assertEqual(self.received, {"보고서.txt": b"private bytes"})
         self.answer = self.put("BVAGENT DROP done {} files=1 bytes=13 ms=2 t=2\n")  # A relay without the name field.
-        self.assertIsNone(self.result("put-file", self.source, "--name", "b.txt")["file"]["name"])
+        before = len(self.sent)
+        unnamed = self.result("put-file", self.source, "--name", "b.txt")
+        self.assertEqual(len(self.sent), before + 1)
+        self.assertEqual(unnamed["file"], dict(folder="Desktop", name=None, bytes=13))
+        self.assertIn("Check the desktop for a renamed copy", unnamed["output"])
         self.assertEqual(list(self.received), ["b.txt"])
         for state, message in (("BVAGENT DROP failed {} guest-error bad-name files=0/1\n", "file name"),
                                ("BVAGENT DROP failed {} agent-too-old files=0/1\n", "Update Guest Tools"),
