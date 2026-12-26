@@ -99,6 +99,7 @@ extension HvfEngineSession {
             // The new helper reads input.ctl from the end it finds just after this line.
             displayResize.deviceRestarted(dueAt: ProcessInfo.processInfo.systemUptime + 1)
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS failed"):
+            guestToolsDriveAttached = false
             guestToolsMessage = HvfGuestTools.failed
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS attached"):
             // The drive stays attached for the whole run, and the helper recreated at every Windows restart says so

@@ -189,9 +189,10 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
         XCTAssertEqual(session.guestToolsMessage, HvfGuestTools.attached)
         XCTAssertTrue(session.offersGuestToolsInstall)
 
-        try run(session, [HvfGuestResetRecord.processRecreation, "BVGUESTTOOLS attached",
-                          "BVGUESTTOOLS failed: missing file"])
+        XCTAssertTrue(session.guestToolsDriveAttached)
+        try run(session, [HvfGuestResetRecord.processRecreation, "BVGUESTTOOLS failed: missing file"])
         XCTAssertEqual(session.guestToolsMessage, HvfGuestTools.failed)
+        XCTAssertFalse(session.guestToolsDriveAttached, "Retry must prepare a new drive, not send the user to a missing BVTOOLS")
         try run(session, ready)
         XCTAssertNil(session.guestToolsMessage)
     }
