@@ -7,7 +7,8 @@ import Foundation
 enum A9ImportEndState {
     static let stage = "bridgevm.first-run.import.stage", error = "bridgevm.first-run.import.error"
     static let commit = "bridgevm.create.commit", recover = "bridgevm.first-run.import.recover"
-    static let identifiers: Set<String> = [stage, error, commit, recover]
+    private static let createError = "bridgevm.create.error"
+    static let identifiers: Set<String> = [stage, error, commit, recover, createError]
 
     static func capture(_ ui: T17UIControlling, request: A9ImportRequest, fileManager: FileManager) -> String {
         describe(try? ui.optionalTexts(identifiers),
@@ -23,7 +24,9 @@ enum A9ImportEndState {
 
     static func describe(_ texts: [String: String]?, registrations: [String]?, expected: String) -> String {
         let screen = texts.map {
-            "stage=\(stageToken($0[stage])),error=\(errorToken($0[error])),commit=\($0[commit] != nil),recover=\($0[recover] != nil)"
+            // A preflight refusal stays on the create sheet. Only recognize its fixed code.
+            let token = $0[createError] == "hvf-import-invalid" ? "validation" : errorToken($0[error])
+            return "stage=\(stageToken($0[stage])),error=\(token),commit=\($0[commit] != nil),recover=\($0[recover] != nil)"
         } ?? "screen=unreadable"
         let lane = registrations.map {
             "lane_registrations=\(min($0.count, 99)),expected_registered=\($0.contains(expected))"
