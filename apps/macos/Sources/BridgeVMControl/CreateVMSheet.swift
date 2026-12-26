@@ -170,7 +170,7 @@ extension CreateVMSheet {
         }
         library.returnToFirstRunInputs() // an earlier import whose result is still on screen
         library.selectedID = LibraryModel.firstRunImportSelectionID
-        Task { await library.importExistingHvfVM(inputs) }
+        Task { [draft] in await library.importExistingHvfVM(inputs, draft: draft) }
         dismiss()
     }
 

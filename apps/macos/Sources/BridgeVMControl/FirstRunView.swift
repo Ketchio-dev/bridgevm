@@ -17,7 +17,7 @@ struct FirstRunView: View {
                     VStack(alignment: .leading, spacing: 24) {
                         Text("Import a VM").font(.system(size: 28, weight: .bold))
                         FirstRunImportStatusView(library: library,
-                            editAction: { presentation?.wrappedValue.sheet = .create },
+                            editAction: { editImport(in: presentation) },
                             newAction: { presentation?.wrappedValue.newVM(.importDisk) })
                             .frame(maxWidth: 620)
                     }
@@ -31,6 +31,11 @@ struct FirstRunView: View {
         }
         .background(LibraryAppearance.canvas)
         .navigationTitle(showsImport ? "Import VM" : "Get Started")
+    }
+
+    func editImport(in presentation: Binding<LibraryWindowPresentation>?) {
+        if let draft = library.firstRunImport.retryDraft { presentation?.wrappedValue.newVMDraft = draft }
+        presentation?.wrappedValue.sheet = .create
     }
 
     func choose(_ kind: NewVMDraft.Kind, file: URL?, in presentation: Binding<LibraryWindowPresentation>?) {
