@@ -127,7 +127,7 @@ extension HvfEngineSession {
     /// Creates a blank disk and saves it in vm.json; returns a message only when something went wrong.
     func addDataDisk(gib: Int, publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         guard let saved = config.libraryContext?.config else { return nil }
-        guard machineSettingsEditable else { return isSuspended ? HvfSuspend.resumeFirst : settingsWait(HvfDataDisks.stopFirst) }
+        guard machineSettingsEditable else { return isSuspended ? resumeFirstNotice : settingsWait(HvfDataDisks.stopFirst) }
         guard HvfDataDisks.sizeRange.contains(gib) else {
             return "Enter a size from \(HvfDataDisks.sizeRange.lowerBound) to \(HvfDataDisks.sizeRange.upperBound) GiB."
         }
@@ -156,7 +156,7 @@ extension HvfEngineSession {
                         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) },
                         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> String? {
         guard let saved = config.libraryContext?.config else { return nil }
-        guard machineSettingsEditable else { return isSuspended ? HvfSuspend.resumeFirst : settingsWait(HvfDataDisks.stopFirst) }
+        guard machineSettingsEditable else { return isSuspended ? resumeFirstNotice : settingsWait(HvfDataDisks.stopFirst) }
         let names = HvfDataDisks.names(saved.dataDisks)
         guard names.contains(name) else { return nil }
         let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)

@@ -20,7 +20,7 @@ struct LibraryDashboardRuntimeControls: View {
                 }
             }
             if runtimeActive && session.config.rollback {
-                Label("Shut Down discards changes to the system disk, including saved files. Copy files you need outside the VM first.",
+                Label(HvfRollback.shutdownWarning,
                       systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }

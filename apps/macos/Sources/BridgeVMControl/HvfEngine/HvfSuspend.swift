@@ -59,6 +59,8 @@ enum HvfSuspend {
 }
 
 extension HvfEngineSession {
+    var resumeFirstNotice: String { HvfSuspend.resumeFirst(discardChanges: config.rollback) }
+
     var isSuspended: Bool {
         libraryBundlePath.map(HvfSuspend.isSuspended(bundlePath:)) ?? false
     }

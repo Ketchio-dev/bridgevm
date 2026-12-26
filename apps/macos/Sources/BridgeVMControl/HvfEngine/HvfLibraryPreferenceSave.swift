@@ -38,7 +38,7 @@ extension HvfEngineSession {
         guard let context = config.libraryContext else { return nil }
         let stopFirst = "Shut down Windows before changing this setting."
         guard libraryPreferencesEditable else { return settingsWait(stopFirst) }
-        if machine, isSuspended { return HvfSuspend.resumeFirst(discardChanges: config.rollback) }
+        if machine, isSuspended { return resumeFirstNotice }
         var current = context.config
         current.id = context.config.slug
         var updated = current

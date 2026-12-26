@@ -43,6 +43,8 @@ final class HvfRollbackTests: XCTestCase {
         XCTAssertTrue(notice.contains("copy important files outside the VM"), notice)
         XCTAssertFalse(library.admitLibraryAction(library.latestConfiguration(for: saved), action: .move))
         XCTAssertTrue(library.moveError?.contains("copy important files outside the VM") == true)
+        XCTAssertEqual(session.addDataDisk(gib: 1), notice)
+        XCTAssertEqual(HvfWindowsSnapshotCard(config: session.config, session: session).statusText, notice)
         XCTAssertTrue(session.applyRollbackToggle(false) == (true, notice))
         XCTAssertTrue(HvfSuspend.discardWarning(for: library.latestConfiguration(for: saved)).contains("including saved files"))
         XCTAssertFalse(HvfSuspend.discardWarning(for: saved).contains("temporary system disk"))

@@ -20,7 +20,7 @@ enum HvfLiveSnapshot {
         if line.contains("data disks") { return "Snapshots don’t include data disks, so shut down Windows before creating one." }
         if line.contains("Guest Tools drive") { return "The Guest Tools drive is attached. Save your work and shut down Windows before creating a snapshot." }
         if line.contains("No space left") { return "Free up space on the drive that holds the VM before creating a snapshot." }
-        if line.contains("can't clone files") { return "The drive that holds this VM isn’t APFS, so shut down Windows before creating a snapshot." }
+        if line.contains("can't clone files") { return "BridgeVM couldn’t copy the disk or boot settings for a live snapshot. Check that the VM is on an APFS drive with free space." }
         return "Windows couldn’t be saved while running. Try again, or shut it down before creating a snapshot."
     }
 

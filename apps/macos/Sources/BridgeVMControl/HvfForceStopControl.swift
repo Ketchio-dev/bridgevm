@@ -52,7 +52,8 @@ struct HvfForceStopControl<Content: View>: View {
             .accessibilityIdentifier(identifier + ".confirm-force-stop")
             Button("Cancel", role: .cancel) { capturedTarget = nil }
         } message: { _ in
-            Text(session.guestText("The VM will stop even if Windows is still closing apps. You may lose unsaved work."))
+            Text(session.config.rollback ? "Force Stop discards changes to the system disk, including saved files."
+                : session.guestText("The VM will stop even if Windows is still closing apps. You may lose unsaved work."))
         }
     }
 }

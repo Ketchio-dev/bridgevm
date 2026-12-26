@@ -5,6 +5,8 @@ import Foundation
 /// read, so a crash or power loss can't leave it half changed. The copies last through a Windows restart and a
 /// suspend.
 enum HvfRollback {
+    static let shutdownWarning = "Shut Down discards changes to the system disk, including saved files. Copy files you need outside the VM first."
+
     static func directory(bundlePath: String) -> URL {
         URL(fileURLWithPath: bundlePath).appendingPathComponent("metadata/rollback", isDirectory: true)
     }

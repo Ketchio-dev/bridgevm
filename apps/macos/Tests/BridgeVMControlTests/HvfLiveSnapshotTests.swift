@@ -46,6 +46,8 @@ final class HvfLiveSnapshotTests: XCTestCase {
             XCTAssertFalse(files.fileExists(atPath: staging.path))
             XCTAssertFalse(session.preparingSnapshot)
         }
+        try await create("BVSAVE failed: the VM's drive can't clone files")
+        XCTAssertTrue(model.status?.contains("Check that the VM is on an APFS drive with free space") == true)
         try await create("BVSAVE failed: a VM with 3D graphics can't be suspended")
         XCTAssertEqual(model.status, "With 3D graphics on, shut down Windows before creating a snapshot.")
 

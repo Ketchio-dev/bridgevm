@@ -287,6 +287,8 @@ start the VM again. Restarting inside Windows keeps the drive attached.
 Resume and shut down before changing hardware, creating or restoring snapshots,
 duplicating, moving or expanding the disk, or updating BridgeVM. **Discard
 Suspended State…** loses unsaved work; the next start is like one after a power loss.
+With **Discard changes at shutdown** on, discarding suspended state also loses files
+saved on the temporary system disk. Resume instead to copy files outside the VM.
 
 ### Discard changes at shutdown
 
@@ -295,13 +297,18 @@ With the VM shut down, turn on **Discard changes at shutdown** in the VM's
 BridgeVM deletes that copy at shutdown, including saved files and updates.
 Restarting from inside the guest or suspending the VM keeps the changes. Shared folders,
 data disks and the TPM aren't rolled back. The VM must be on APFS. The copy uses
-Mac storage only for what the VM changes.
+Mac storage only for what the VM changes. A duplicate keeps this setting.
+
+If you’ve set VM windows to **Shut Down** when closed, BridgeVM still asks before
+shutting down a VM that discards changes. Choose **Suspend** to keep your work
+without leaving the VM running.
 
 ### Move a VM to another folder
 
 Shut down the VM, Control-click it in the library and choose **Move to Another
 Folder…**. Select the folder that should contain the VM. Keep both drives
-connected until the move finishes.
+connected until the move finishes. For a VM that discards changes at shutdown,
+choose an APFS drive.
 
 If a move is interrupted, reconnect both drives, press **Command-K** in the
 library and choose **Refresh Library**. If BridgeVM says the VM is still in

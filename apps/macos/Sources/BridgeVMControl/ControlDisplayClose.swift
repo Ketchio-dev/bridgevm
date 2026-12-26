@@ -49,7 +49,7 @@ enum ControlDisplayClose {
         }
         if discardChanges && choices.contains(.shutdown) {
             if !alert.informativeText.isEmpty { alert.informativeText += "\n\n" }
-            alert.informativeText += "Shut Down discards changes to the system disk, including saved files. Copy files you need outside the VM first."
+            alert.informativeText += HvfRollback.shutdownWarning
         }
         choices.forEach {
             let button = alert.addButton(withTitle: $0.title)
