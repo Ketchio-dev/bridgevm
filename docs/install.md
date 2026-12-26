@@ -129,9 +129,13 @@ listing every file and its SHA-256.
 is already saving the VM. Reopen that VM in the library and choose **Start
 Installation** or **Try Again**. After a full-drive error, free about 20 GB on
 the VM drive and the Mac's own disk first. Copying an ISO from another drive
-also needs its size plus 1 GiB free on the VM drive. If the ISO is missing,
-choose **New VM…** or put a **copy** at `disks/installer.iso` in the VM bundle.
-BridgeVM deletes that copy after installation.
+also needs its size plus 1 GiB free on the VM drive.
+
+If the ISO is missing, put a **copy of the original ISO** at `disks/installer.iso`
+in the VM bundle, then choose **Try Again**. BridgeVM deletes that copy after
+installation. For new VMs with a named edition, setup checks that the edition
+is still at the same position on the ISO. Older VMs may have saved only the
+position. Choose **New VM…** to use a different installer or edition.
 
 ### Import an installed Windows disk
 

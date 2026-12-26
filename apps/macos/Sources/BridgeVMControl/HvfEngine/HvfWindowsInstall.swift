@@ -11,6 +11,8 @@ struct HvfWindowsInstallRequest: Codable, Equatable, Sendable {
     var diskGiB: Int
     /// The image in the ISO to install (HvfWindowsEdition.index); nil is the first.
     var edition: Int?
+    /// Absent in older requests and when installing the default image without a known name.
+    var editionName: String?
 
     static let fileName = "metadata/hvf-install.json"
     static let doneFileName = "metadata/hvf-install-done.json"
@@ -77,6 +79,8 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
                 "WINDOWS_GUEST_PAYLOAD_MANIFEST": files.driverManifest.path,
                 "WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER": catalogVerifierPath ?? "",
                 "WINDOWS_IMAGE_INDEX": String(request.edition ?? 1),
+                "BRIDGEVM_EDITION_TOKEN": request.editionName.map(HvfWindowsEdition.nameToken) ?? "",
+                "BRIDGEVM_EDITION_CHECKER": Bundle.main.executableURL?.path ?? "",
                 "WINDOWS_UNATTEND_PATH": FileManager.default.fileExists(atPath: files.answerFile.path) ? files.answerFile.path : "",
             ],
             arguments: ["/bin/bash", "scripts/build-hvf-windows-scripted-source.sh"]

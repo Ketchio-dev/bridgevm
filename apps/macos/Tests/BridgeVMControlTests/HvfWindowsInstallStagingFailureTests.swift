@@ -81,6 +81,16 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         XCTAssertFalse(HvfWindowsInstallSession.retryIsUseless(failure))
     }
 
+    func testChangedEditionAllowsRetryAfterRestoringTheOriginalISO() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let builder = FailingInstaller(output: "FAIL: windows-edition-mismatch")
+        let result = try await runFreshAttempt(f.plan, builder, prepare: { _ in })
+        XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.editionMismatch))
+        XCTAssertEqual(result.replacement, .installer)
+        XCTAssertFalse(HvfWindowsInstallSession.retryIsUseless(HvfWindowsInstallSession.editionMismatch))
+    }
+
     func testISOThatDisappearsAfterValidationStillExplainsHowToRestoreIt() async throws {
         let f = try Fixture()
         defer { f.remove() }
