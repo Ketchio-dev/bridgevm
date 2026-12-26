@@ -59,6 +59,7 @@ extension HvfVMSettingsSheet {
             caption: session.config.rollback
                 ? "When Windows shuts down, its disk goes back to how it was at the start, including files saved in Windows. Restarting Windows keeps changes."
                     + (session.isLinuxGuest ? "" : " Shared folders and data disks aren’t affected.")
+                    + (session.isLinuxGuest && session.config.installerISO != nil ? " Turn this off before installing Linux or shutdown will discard the installation." : "")
                 : "Windows keeps its changes.",
             enabled: session.canChange(.machine)) { session.applyRollbackToggle($0).message }
     }

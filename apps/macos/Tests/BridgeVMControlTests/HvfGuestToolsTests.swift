@@ -77,8 +77,21 @@ final class HvfGuestToolsTests: XCTestCase {
         try Data("saved".utf8).write(to: state)
         session.markStopped()
         XCTAssertNil(HvfGuestTools.attachment(session.config), "A resumed VM keeps its existing devices")
+        session.guestToolsMessage = HvfGuestTools.attached // preparation finished after suspension
+        XCTAssertTrue(session.guestToolsActionText?.contains("Resume") == true)
         try FileManager.default.removeItem(at: state)
         session.resetObservedRuntimeState(clearEvents: true)
+        session.connectionState = .booting
+        session.suspendReported("BVSUSPEND resumed ms=10 cpus=2")
+        var now = 0.0
+        session.ownedStartNow = { now }
+        session.refreshAgentSilence()
+        now += HvfAgentSilenceNotice.readyTimeout
+        session.refreshAgentSilence()
+        XCTAssertTrue(session.guestToolsActionText?.contains("outside the VM") == true)
+        session.config.rollback = false
+        XCTAssertEqual(session.guestToolsActionText, HvfGuestTools.nextStart)
+        session.config.rollback = true
         session.noteAgentServiceStarted()
         XCTAssertNil(HvfGuestTools.attachment(session.config), "The same guest reconnected after Resume")
     }
