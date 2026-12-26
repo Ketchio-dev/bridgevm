@@ -65,8 +65,9 @@ enum HvfSuspend {
             missing = ([installerISO].compactMap(\.self) + files).first { !FileManager.default.isReadableFile(atPath: $0) }
         }
         let guest = linux ? "Linux" : "Windows"
-        if missing == nil, reason.contains("settings changed") {
-            return "\(guest) couldn’t continue because the VM’s settings changed. " + (resources ?? "")
+        if reason.contains("settings changed"), missing == nil || resources != nil {
+            let media = missing.map { "Put the missing file back: \($0). " } ?? ""
+            return "\(guest) couldn’t continue because the VM’s settings changed. " + (resources ?? "") + media
                 + "Hardware settings are locked while suspended. To start without saved memory, choose Discard Suspended State, then Start. You’ll lose unsaved work."
         }
         let cause = if let missing { "because it was using a file that is missing: \(missing). Put that file back" }

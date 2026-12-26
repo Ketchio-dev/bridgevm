@@ -175,6 +175,7 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         session.append(.unknown("BVAGENT SHARE root-state blocked"))
         XCTAssertEqual(session.sharedFolderNotice?.text, missing)
         XCTAssertTrue(try XCTUnwrap(session.sharedFolderNotice).help.contains("Reconnect"))
+        XCTAssertTrue(try XCTUnwrap(session.sharedFolderNotice).help.contains("/media/Mac"))
         session.append(.unknown("BVAGENT SHARE root-state ready"))
         XCTAssertNil(session.sharedFolderNotice)
     }

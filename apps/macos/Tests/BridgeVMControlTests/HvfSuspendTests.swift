@@ -168,11 +168,13 @@ final class HvfSuspendTests: XCTestCase {
             session.config.linuxGuest = true
             let path = fixture.root.appendingPathComponent("Windows Projects/Fedora.iso").path
             session.config.installerISO = path
+            session.handle(.unknown("BVSUSPEND shape saved: cpus=2 ram=4294967296 battery=false"))
             session.handle(.unknown("BVSUSPEND refused: the VM's settings changed since it was suspended"))
             let message = try XCTUnwrap(session.runtimeFailureText)
             XCTAssertTrue(message.hasPrefix("Linux couldn’t continue"))
-            XCTAssertTrue(message.contains("missing: \(path). Put that file back"))
-            XCTAssertTrue(message.contains("Discard Suspended State to start Linux"))
+            XCTAssertTrue(message.contains("Put the missing file back: \(path)"))
+            XCTAssertTrue(message.contains("Discard Suspended State, then Start"))
+            XCTAssertTrue(message.contains("2 CPUs and 4 GB"))
         }
     }
 
