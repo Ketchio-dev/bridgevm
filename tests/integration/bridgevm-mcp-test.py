@@ -335,6 +335,29 @@ print(Path(__file__).with_name("reply").read_text())
                 self.assertIs((await self.call(client, "launch_app", app=app))["requested"], True)
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 2)
 
+    async def test_unconfirmed_linux_copy_names_fallbacks_without_repeating_delivery(self):
+        f = self.fixture
+        (f.library / f.vm / "linux").touch()
+        folder = f.library.parent / "transfer"
+        folder.mkdir()
+        (folder / "notes.zip").write_bytes(b"notes")
+        respond = f.linux
+        publications = []
+
+        def lose_publish_reply(command, log):
+            if command.startswith("BVQGA exec ") and b"loginctl" in base64.b64decode(command.split()[4]):
+                publications.append(command)
+                return
+            respond(command, log)
+
+        f.linux = lose_publish_reply
+        async with self.client("--vm", self.vm, "--files", str(folder), "--allow", "put-file", "--timeout", "2") as client:
+            reply = await self.call(client, "put_file", name="notes.zip", error=True)
+            for hint in ("may still arrive", "desktop", "home folder", "/var/tmp/bridgevm"):
+                self.assertIn(hint, reply["error"])
+        self.assertEqual(len(publications), 1)
+        self.assertEqual(sum(line.startswith("BVQGA put ") for line in f.commands), 1)
+
     async def test_transfer_folder_collisions_are_local_refusals(self):
         folder = self.fixture.library.parent / "transfer"
         source = folder / "자료 📝.txt"

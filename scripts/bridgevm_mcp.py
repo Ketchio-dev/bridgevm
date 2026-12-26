@@ -140,7 +140,8 @@ TOOLS = {
     "exec": (("exec",), "Run a short script: PowerShell in Windows (about 2,990 characters), /bin/sh as root in Linux. It is logged.",
              {"script": text(60000, minLength=1)}, {}),
     "put_file": (("put-file",), "Copy a file from the user's transfer folder on the Mac to the desktop in the VM. "
-                 "Never overwrites: file says where it is and its final name.", {"name": text(255, pattern=r"^[^./\\][^/\\]*$")}, {}),
+                 "Linux also tries the user’s home folder, then /var/tmp/bridgevm. Never overwrites. "
+                 "Check file.folder and file.name for the final location.", {"name": text(255, pattern=r"^[^./\\][^/\\]*$")}, {}),
     "get_file": (("get-file",), "Copy a file from the VM to the user's transfer folder on the Mac. Never overwrites.",
                  {"guestPath": text(1024, pattern=r"^([A-Za-z]:\\(.*\\)?|/(.*/)?)[^./\\][^/\\]*$", description="Full path")}, {}),
     "snapshot_create": (("snapshot",), "Save the disk of a shut-down VM. Can take minutes.", {}, {}),
