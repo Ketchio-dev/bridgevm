@@ -157,7 +157,9 @@ back a window can expose it.
 for windows, controls and apps are for Windows only.
 
 - `text` types keys: US keyboard characters only, with that layout selected in Linux.
-- Linux doesn't confirm input. Take a screenshot.
+- Linux doesn't confirm input. If `guestAsleep: true`, wake it with `key ID shift`
+  or a click. `wakeAttempted: true` means the input may have woken Linux or reached
+  an already awake guest. Check status and take a new screenshot; don’t repeat it blindly.
 - `exec` runs `/bin/sh` as root, and `get-file` reads as root. On Fedora, SELinux can stop a
   script that works in a terminal.
 - `put-file` tries the desktop of the user at the screen, then their home folder,
@@ -259,7 +261,9 @@ service started during this boot. It can stay true while Guest Tools updates. Ne
 nor `wait-guest` checks for a fresh reply. `lastReportedGuestToolsID`, when present, is the
 ID Windows last reported this boot, not the version bundled with the Mac app.
 In Linux, `guestServiceStarted` reports whether BridgeVM has
-heard from `qemu-guest-agent` without detecting a loss of contact since then.
+heard from `qemu-guest-agent` without detecting a loss of contact since then. It is false
+while Linux is asleep (`guestAsleep: true`). This is different from Pause or Suspend.
+Open the display and press a key or click to wake Linux before typing.
 `paused: true` means input is on hold. If `driveDisconnected: true` appears, stop sending
 commands and check the VM in BridgeVM.
 `not-observed` means that this app isn't running the VM; something else might be.

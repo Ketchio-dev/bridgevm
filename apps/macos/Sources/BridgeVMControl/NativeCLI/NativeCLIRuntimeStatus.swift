@@ -90,6 +90,7 @@ extension NativeRuntimeSessionObservation {
         case _ where exited: state = "Stopped"
         case _ where driveDisconnected == true: state = "The VM’s drive was disconnected. Check the VM in BridgeVM."
         case _ where paused == true && canReportPause: state = suspending == true ? "Suspending" : "Paused"
+        case _ where guestAsleep == true: state = "Linux is asleep. Open the VM display and press a key or click to wake it."
         case "connected"?: state = "Running"
         case "booting"?: state = "Booting Windows"
         case "stopping"?: state = "Shutting down"

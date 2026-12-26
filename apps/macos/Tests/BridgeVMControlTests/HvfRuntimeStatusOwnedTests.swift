@@ -90,6 +90,33 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         f.session.poll()
     }
 
+    func testLinuxSleepTakesPrecedenceOverAnEarlierAgentReplyUntilWake() throws {
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.clean() }
+        f.session.config.linuxGuest = true
+        f.start()
+        f.run.controller.receive(.ready)
+        f.run.controller.receive(.helperStarted(pid: 1235, generation: 0))
+        f.session.handle(.unknown("BVQGA ready"))
+        XCTAssertEqual(try f.status().guestServiceStarted, true)
+        f.session.handle(.unknown("BVSLEEP asleep"))
+        let sleeping = try f.status()
+        XCTAssertEqual(sleeping.guestServiceStarted, false)
+        XCTAssertTrue(sleeping.cliLines.joined().contains("Linux is asleep"))
+        let data = try NativeRuntimeSocket.encode(sleeping)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["guestAsleep"] as? Bool, true)
+        f.session.handle(.unknown("BVPAUSE paused"))
+        XCTAssertEqual(try f.status().cliLines.first, "State: Paused")
+        f.session.handle(.unknown("BVPAUSE resumed ms=10"))
+        XCTAssertEqual(try f.status().guestServiceStarted, false)
+        f.session.handle(.unknown("BVSLEEP awake"))
+        XCTAssertFalse(try f.status().cliLines.joined().contains("asleep"))
+        XCTAssertEqual(try f.status().guestServiceStarted, true)
+        try f.exitChild()
+        f.session.poll()
+    }
+
     func testUnmountedDiskOverridesTheLastGuestHelloUntilExit() throws {
         let f = try HvfRuntimeStatusOwnedFixture()
         defer { f.clean() }

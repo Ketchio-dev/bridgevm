@@ -73,7 +73,12 @@ impl LiveInputController {
                 }
                 _ => return true,
             };
-            note_accepted(command, &mut self.accepted_pointer_moves);
+            // Keep the queue receipt for the app, but distinguish it from delivery to the device.
+            if command.is_pointer_move() {
+                note_accepted(command, &mut self.accepted_pointer_moves);
+            } else {
+                println!("live input accepted: command={command:?} asleep");
+            }
             false
         });
         if pressed {

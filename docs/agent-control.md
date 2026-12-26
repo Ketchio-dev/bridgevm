@@ -111,6 +111,11 @@ disposable VM and keep your client's confirmations on.
 ## Linux VMs
 
 Linux has no BridgeVM Guest Tools. Use the power, screen, input and resize tools.
+If status shows `guestAsleep: true`, ask the user to wake Linux or, with input
+permission, send one Shift tap. A key or click may wake Linux instead of reaching
+an app. If Linux already woke up, the input may take effect. After a wake attempt
+(`wakeAttempted: true`), check status and take a new screenshot before acting.
+
 For `bridgevm_wait_guest`, `bridgevm_exec`, `bridgevm_put_file` and `bridgevm_get_file`,
 install `qemu-guest-agent` in Linux. Window and named control tools are Windows-only.
 File delivery tries the desktop of the user at the screen, then their home folder,

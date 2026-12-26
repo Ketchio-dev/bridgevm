@@ -110,7 +110,7 @@ TOOLS = {
                "has its default), readiness (what blocks a start), snapshots, installation (only phase done means installed).", {},
                {"about": {"type": "string", "enum": list(ABOUT)}}),
     "wait_guest": ((), "Wait for the Guest Tools command service to start in Windows or for qemu-guest-agent to answer in Linux. "
-                   "This checks BridgeVM’s status, not a live guest reply. Safe to call again.", {}, {}),
+                   "This checks BridgeVM’s status, not a live guest reply. Wake sleeping Linux first. Safe to call again.", {}, {}),
     "windows": (("windows",), "See Windows without a screenshot: its windows, front first, and the controls of controlsWindow: the "
                 "front one, or window, with their type, name, value and at [x, y, width, height]. Scroll to see more. Passwords are "
                 "never shown. complete:false: some controls are missing. No useful controls: use bridgevm_screenshot.", {}, {
@@ -135,14 +135,15 @@ TOOLS = {
                          "After a resize or restart, take a new screenshot without changedSince. Do the same before pointer input."}}),
     "pointer": (("input", "screen"), "Click, drag or scroll on the latest screenshot. x and y are pixels of that image, from its top left. "
                 "To aim at a control, subtract the image's cropX and cropY from its at. drag needs toX and toY; scroll needs ticks, "
-                "positive up. Take a new screenshot to see the result.",
+                "positive up. A click may only wake Linux, or reach an app if already awake. Take a new screenshot to see the result.",
                 {"frameId": FRAME, "action": {"type": "string", "enum": [
                     "click", "doubleclick", "rightclick", "middleclick", "move", "drag", "scroll"]}, "x": COORDINATE, "y": COORDINATE},
                 {"toX": COORDINATE, "toY": COORDINATE, "ticks": {"type": "integer", "minimum": -128, "maximum": 127}}),
     "text": (("input",), "Type text into the focused field of the window in front, even a single 7. Not for shortcuts. "
              "In Windows, line breaks may press Enter and submit a form. Check what the app accepted.",
              {"text": text(65536, minLength=1)}, {}),
-    "key": (("input",), "Tap one key or shortcut in the window in front: enter, tab, left, f5, ctrl+shift+left, win+r.",
+    "key": (("input",), "Tap one key or shortcut in the window in front: enter, tab, left, f5, ctrl+shift+left, win+r. "
+            "To wake sleeping Linux, tap shift once, then check status and take a new screenshot.",
             {"key": text(32, pattern=r"^[a-z0-9]+(\+[a-z0-9]+)*$")}, {}),
     "resize": (("input",), "Change the VM's display size now, in pixels.", {"width": SIZE, "height": SIZE}, {}),
     "exec": (("exec",), "Run a short script: PowerShell in Windows (about 2,990 characters), /bin/sh as root in Linux. It is logged.",
@@ -267,6 +268,8 @@ def running(report):
         data["note"] = "Started with custom paths, so these tools can't reach it. The user must use its VM window, or restart it normally."
     elif session.get("configurationMatch") not in (None, "same"):
         data["note"] = "Its settings changed after it started. Shut it down and start it again before using other tools."
+    elif state == "running" and session.get("guestAsleep"):
+        data.update(guestAsleep=True, guestReady=False, note="Linux is asleep. Press a key or click to wake it, then check its status.")
     elif (len(report["sessions"]) == 1 and state == "running" and session["connectionState"] == "connected"
           and session.get("configurationMatch") == "same" and session.get("ownedProcess")):
         # Native status reports this only for Windows. An ID is not evidence of service readiness.
@@ -554,7 +557,7 @@ async def pointer(options, args, frames):
     if action == "scroll":
         place = f"{args['ticks']}@{place}"
     data = await vmctl(options, "pointer", args, f"{action}:{place}", "--on", frame["ref"])
-    if data["ok"] and action not in ("drag", "scroll"):  # Those move what the image showed.
+    if data["ok"] and not data.get("wakeAttempted") and action not in ("drag", "scroll"):
         frames[vm] = frame
     return result(data)
 
@@ -623,7 +626,14 @@ async def invoke(options, name, args, frames, changes):
                         frames.pop(vm, None)
                         changes.pop(vm, None)
                 return result(data)
-        return result(await vmctl(options, command, args, *operands, payload=payload))
+        data = {}
+        try:
+            data = await vmctl(options, command, args, *operands, payload=payload)
+        finally:
+            # Even unconfirmed input may have woken Linux. Keep only the comparison baseline.
+            if name in ("key", "text") and (not data or data.get("wakeAttempted")):
+                frames.pop(vm, None)
+        return result(data)
     except TimeoutError:
         if name in UNSURE:
             return result(dict(ok=False, requested=None, error=UNSURE[name]))
@@ -646,7 +656,7 @@ async def serve(options):
     frame_busy = set()
 
     async def dispatch(name, args):
-        if name not in ("screenshot", "pointer", "resize", "focus_window", "press_control", "set_field"):
+        if name not in ("screenshot", "pointer", "key", "text", "resize", "focus_window", "press_control", "set_field"):
             return await invoke(options, name, args, frames, changes)
         # An overlapping capture could otherwise finish after an uncertain click
         # and make a pre-click image actionable. Don't queue a stale request.

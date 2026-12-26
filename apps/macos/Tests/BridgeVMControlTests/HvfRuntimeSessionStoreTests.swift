@@ -60,12 +60,16 @@ final class HvfRuntimeSessionStoreTests: XCTestCase {
         let original = try runtime(in: library, fixture: fixture).session
         original.connectionState = .connected(host: "fixture")
         original.events = [.unknown("retained event")]
+        original.keyboardDraft.text = "한 줄\nsecond"
         library.selectedID = second.slug
-        XCTAssertFalse(try runtime(in: library, fixture: fixture).session === original)
+        let other = try runtime(in: library, fixture: fixture).session
+        XCTAssertFalse(other === original)
+        XCTAssertTrue(other.keyboardDraft.text.isEmpty)
         library.reload()
         library.selectedID = first.slug
         let restored = try runtime(in: library, fixture: fixture).session
         XCTAssertTrue(restored === original)
+        XCTAssertEqual(restored.keyboardDraft.text, "한 줄\nsecond")
         XCTAssertEqual(restored.events, [.unknown("retained event")])
         XCTAssertEqual(fixture.runtimeConfigs.count, 2)
         XCTAssertEqual(fixture.installCount, 0)
@@ -103,6 +107,7 @@ final class HvfRuntimeSessionStoreTests: XCTestCase {
         fixture.save(config)
         let library = fixture.library()
         let original = try runtime(in: library, fixture: fixture).session
+        original.keyboardDraft.text = "old registration"
         config.bundlePath = fixture.root.appendingPathComponent("replacement").path
         config.cpuCount = 8
         fixture.save(config)
@@ -110,6 +115,7 @@ final class HvfRuntimeSessionStoreTests: XCTestCase {
         XCTAssertEqual(fixture.runtimeConfigs.count, 1, "Replacement is lazy")
         let replacement = try runtime(in: library, fixture: fixture).session
         XCTAssertFalse(replacement === original)
+        XCTAssertTrue(replacement.keyboardDraft.text.isEmpty)
         XCTAssertEqual(replacement.config.smpCpus, 8)
         XCTAssertEqual(replacement.config.uefiVarsPath, config.bundlePath + "/metadata/hvf-vars.fd")
         XCTAssertEqual(replacement.config.libraryContext?.rootURL, fixture.root)

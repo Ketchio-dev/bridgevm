@@ -1,6 +1,11 @@
 import Foundation
 
 extension HvfEngineSession {
+    private var linuxDropRefusal: String? {
+        if guestAsleep { return "Linux is asleep. Wake it before dropping the files again." }
+        return linuxAgentReady ? nil : HvfLinuxFileDrop.noAgent
+    }
+
     /// A Finder drop onto the display: stage the items next to the control file, then hand the
     /// folder to the runtime, which copies it to the guest user's Desktop (file_drop.rs); with
     /// `open` (Finder's Open With, a drop on the Dock icon, HvfOpenFiles) it then opens each item
@@ -17,7 +22,7 @@ extension HvfEngineSession {
             return nil
         }
         let linux = isLinuxGuest
-        if linux, !linuxAgentReady { fileDrops.refuse(HvfLinuxFileDrop.noAgent); return nil }
+        if linux, let linuxDropRefusal { fileDrops.refuse(linuxDropRefusal); return nil }
         fileDrops.linux = linux
         let root = URL(fileURLWithPath: (config.ctlFilePath as NSString).deletingLastPathComponent)
             .appendingPathComponent("drops", isDirectory: true)
@@ -56,7 +61,7 @@ extension HvfEngineSession {
                 + "bytes=\(summary.bytes) cloned=\(summary.cloned) copied=\(summary.copied) skipped=\(summary.skipped) unreadable=\(summary.unreadable)"))
             guard summary.files + summary.folders > 0 else { return fileDrops.nothingToCopy(id, summary: summary) }
             if isLinuxGuest {
-                guard linuxAgentReady else { return fileDrops.stagingFailed(id, HvfLinuxFileDrop.noAgent) }
+                if let linuxDropRefusal { return fileDrops.stagingFailed(id, linuxDropRefusal) }
                 guard summary.bytes <= HvfLinuxFileDrop.maxBytes else { return fileDrops.stagingFailed(id, HvfLinuxFileDrop.tooLarge) }
                 return fileDrops.staged(id, summary, sent: sendLinuxDrop(id, tar: staging.appendingPathComponent("files.tar")))
             }
