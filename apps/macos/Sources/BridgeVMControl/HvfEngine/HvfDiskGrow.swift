@@ -191,14 +191,18 @@ enum HvfDiskGrow {
         return UInt64(try (restored ?? plan.disk).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
     }
 
-    /// Grows the selected disk to `bytes`, then sets the flag that makes every agent start extend
-    /// C:, with no failed report yet.
-    static func grow(_ plan: Plan, to bytes: UInt64) throws -> UInt64 {
+    /// The helper has already grown the disk when the Windows-only extension marker is written.
+    static func grow(_ plan: Plan, to bytes: UInt64, linux: Bool = false) throws -> UInt64 {
         let completion = try HvfHelperProcess.run(
             plan.executable, ["grow", plan.disk.path, plan.vars.path, String(bytes)])
         guard completion.succeeded else { throw failure(completion, action: "expand the disk") }
         let grown = try diskBytes(completion.text)
-        try Data("0\n".utf8).write(to: plan.grownFlag, options: [.atomic])
+        if !linux {
+            do { try Data("0\n".utf8).write(to: plan.grownFlag, options: [.atomic]) }
+            catch {
+                throw Self.error("Expanded the disk to \(gibText(grown)). Open Disk Management in Windows to extend the C: drive manually.")
+            }
+        }
         return grown
     }
 
@@ -249,7 +253,8 @@ extension HvfEngineSession {
                 let grown = try await Task.detached {
                     guard await !self.storageRegistrationChanged else { throw HvfDiskGrow.error(Self.refreshStorage) }
                     try reservation.checkEffect()
-                    return try HvfDiskGrow.grow(plan, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB)
+                    return try HvfDiskGrow.grow(plan, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB,
+                                                linux: reservation.configuration.linuxGuest)
                 }.value
                 diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). " + (isLinuxGuest ? HvfDiskGrow.linuxNote : HvfDiskGrow.pendingNote)
             } catch {
