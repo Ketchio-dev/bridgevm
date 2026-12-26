@@ -26,6 +26,24 @@ final class HvfWindowsSnapshotCommandTests: XCTestCase {
             config: fixture.config, repoRoot: fixture.repo, operation: .restore, target: snapshot))
     }
 
+    func testRestoreAfterDisconnectingTheDriveNamesTheMissingFiles() throws {
+        let fixture = try makeFixture()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: fixture.root) }
+        let snapshot = fixture.bundle.appendingPathComponent("metadata/snapshots/latest.snapshot")
+        try fm.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        let offline = fixture.root.appendingPathComponent("offline")
+        try fm.moveItem(at: fixture.bundle, to: offline)
+        XCTAssertThrowsError(try HvfWindowsSnapshotCommand.plan(config: fixture.config, repoRoot: fixture.repo,
+            operation: .restore, target: snapshot)) { error in
+            XCTAssertTrue(HvfWindowsSnapshotModel.message(for: error, operation: .restore).contains("Reconnect"),
+                          HvfWindowsSnapshotModel.message(for: error, operation: .restore))
+        }
+        try fm.moveItem(at: offline, to: fixture.bundle)
+        XCTAssertEqual(try HvfWindowsSnapshotCommand.plan(config: fixture.config, repoRoot: fixture.repo,
+            operation: .restore, target: snapshot).snapshot.path, snapshot.path)
+    }
+
     func testPlanRejectsMediaOutsideBundleAndSymlinkedHelper() throws {
         var fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }

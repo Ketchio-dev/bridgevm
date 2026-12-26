@@ -18,6 +18,7 @@ enum HvfWindowsSnapshotCommand {
         case suspended
         /// A snapshot of the running Windows failed; the description is the sentence to show.
         case live
+        case missingMedia
     }
 
     static func notStopped() -> NSError {
@@ -62,6 +63,10 @@ enum HvfWindowsSnapshotCommand {
         let vars = URL(fileURLWithPath: config.uefiVarsPath).standardizedFileURL
         let expectedDisk = bundle.appendingPathComponent("disks/hvf-target.raw")
         let expectedVars = bundle.appendingPathComponent("metadata/hvf-vars.fd")
+        if disk.path == expectedDisk.path, vars.path == expectedVars.path,
+           config.vtpmKeyID != nil, !fileManager.fileExists(atPath: bundle.path) {
+            throw failure("the VM’s folder is unavailable", .missingMedia)
+        }
         guard disk.path == expectedDisk.path, vars.path == expectedVars.path,
               canonical(disk), canonical(vars), regularFile(disk), regularFile(vars) else {
             throw failure("snapshot media is outside the managed Windows HVF bundle", .notLibraryVM)
