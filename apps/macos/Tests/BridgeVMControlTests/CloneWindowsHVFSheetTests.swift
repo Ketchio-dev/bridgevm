@@ -5,6 +5,19 @@ import XCTest
 
 @MainActor
 final class CloneWindowsHVFSheetTests: XCTestCase {
+    func testSuspendedDuplicateWarnsBeforeDiscardingWork() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var vm = fixture.config()
+        vm.rollbackEnabled = true
+        fixture.save(vm)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        try Data([1]).write(to: HvfSuspend.stateURL(bundlePath: vm.bundlePath))
+        XCTAssertNil(library.requestWindowsClone(vm))
+        XCTAssertTrue(library.cloneError?.contains("copy important files outside the VM") == true)
+        XCTAssertTrue(HvfSuspend.isSuspended(bundlePath: vm.bundlePath))
+    }
+
     func testOnlyMatchingNamesShowTheOriginalVMID() throws {
         let fixture = try VMCloneDestinationFixture()
         let library = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)
