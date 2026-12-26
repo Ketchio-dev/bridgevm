@@ -199,9 +199,10 @@ Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of
 
 - An installer ISO for ARM64 (aarch64) Linux. BridgeVM creates an empty disk of
   the size you choose. Click **Create**, then **Start** in the library to run
-  the installer. Once Linux is installed, the VM boots from its disk even
-  with the ISO attached. To detach
-  the ISO, shut down the VM and choose **Remove** beside **Installer ISO** in
+  the installer. Leave **Discard changes at shutdown** off during installation
+  or shutting down to remove the ISO will also discard Linux. Once installed,
+  Linux boots from its disk even with the ISO attached. To detach the ISO,
+  shut down the VM and choose **Remove** beside **Installer ISO** in
   **Settings › Disk**. BridgeVM reads the ISO where you keep it, so leave it there
   until Linux is installed.
 - A RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. If the disk needs a saved
