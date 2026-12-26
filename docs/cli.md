@@ -131,8 +131,11 @@ A screenshot is the last picture the VM published, without the mouse pointer.
 
 `text` types characters into the focused field, even a single `7`. Line breaks can
 press Enter and submit a form. In Windows, `confirmedCodepoints` counts input
-acknowledged by the guest, not characters read back from the app. Check the field
-before typing again. `key` is for `enter`, `ctrl+c`
+acknowledged by the guest, not characters read back from the app. If input stops,
+more text may have arrived than the count shows. Check the field before typing
+again, even after Undo: one Ctrl+Z may remove only the last character.
+
+`key` is for `enter`, `ctrl+c`
 or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance, and
 `key VM down:w` holds a key until `key VM up:w`; not every game accepts it.
 

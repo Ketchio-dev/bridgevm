@@ -358,6 +358,19 @@ sys.exit(0 if report['complete'] else 1)
                     self.assertEqual([call[3:-3] for call in self.fixture.calls[before:]], [flags])
         self.assertEqual(self.fixture.commands, [])
 
+    async def test_before_service_start_recommends_the_available_wait_tool(self):
+        (self.fixture.library / self.vm / "state").write_text(json.dumps(dict(token="fixture-run", agent=False)))
+        async with self.client("--vm", self.vm, "--allow", "exec") as client:
+            result = await self.call(client, "exec", script="Get-Date", error=True)
+            self.assertEqual(self.fixture.commands, [])
+            self.assertIn("bridgevm_wait_guest", result["error"])
+            self.assertIn("Nothing was sent", result["error"])
+            (self.fixture.library / self.vm / "linux").touch()
+            result = await self.call(client, "exec", script="date", error=True)
+            self.assertIn("bridgevm_wait_guest", result["error"])
+            self.assertIn("qemu-guest-agent", result["error"])
+            self.assertEqual(self.fixture.commands, [])
+
     async def test_keyboard_guidance_distinguishes_digits_shortcuts_and_holds(self):
         async with self.client("--vm", self.vm, "--allow", "input") as client:
             self.assertIn("bridgevm_text", (await self.call(client, "key", key="7", error=True))["error"])

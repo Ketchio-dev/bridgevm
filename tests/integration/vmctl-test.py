@@ -714,6 +714,18 @@ class ControlTests(Run):
             self.assertIn(message, result["error"])
             self.assertNotIn("controls", result)
 
+    def test_service_loss_reading_the_result_does_not_suggest_another_press(self):
+        def pressed(command):
+            self.session["guestServiceStarted"] = False
+            return 0, "SENT invoke\nDONE"
+
+        self.answer = pressed
+        result = self.result("press-control", "7:9", "button", "OK")
+        self.assertTrue(result["requested"] and result["confirmed"])
+        self.assertIn("Check the result", result["stateError"])
+        self.assertNotIn("again", result["stateError"])
+        self.assertEqual(len(self.sent), 1)
+
     def test_a_posted_click_is_requested_but_not_confirmed(self):
         for ending, confirmed in (("DONE", True), ("POSTED", False)):
             self.answer = lambda command: (0, "SENT click\n" + ending)
@@ -844,9 +856,10 @@ class InputTests(Run):
             verb, request, *rest = command.split()
             if len(self.sent) == fail_at:
                 return None
+            units = len(base64.b64decode(rest[0]).decode().encode("utf-16-le")) // 2
             if rest[1:] == ["S"]:
-                return 0, f"BVTEXT_UNSUPPORTED {request}" if unsupported else f"BVTEXT_DISPATCHED {request} 1"
-            return 0, f"BVINPUT_INSERTED {request} 2"
+                return 0, f"BVTEXT_UNSUPPORTED {request}" if unsupported else f"BVTEXT_DISPATCHED {request} {units}"
+            return 0, f"BVINPUT_INSERTED {request} {2 * units}"
         return answer
 
     def pieces(self):
@@ -878,6 +891,23 @@ class InputTests(Run):
         self.assertEqual(self.result("text", "--stdin", stdin=long.encode())["confirmedCodepoints"], len(long))
         self.assertEqual(self.pieces()[1:], ["한" * 999, "\r" + "b" * 998, "b" * 502])
         self.assertNotIn("INPUTCAPS", self.ctl.read_text())  # It would let go of keys a script holds.
+
+    def test_short_text_receipts_do_not_confirm_or_continue_a_request(self):
+        for direct in (True, False):
+            def answer(command):
+                _, request, *rest = command.split()
+                if rest[1:] == ["S"]:
+                    return 0, f"BVTEXT_DISPATCHED {request} 1" if direct else f"BVTEXT_UNSUPPORTED {request}"
+                return 0, f"BVINPUT_INSERTED {request} 2"
+
+            with self.subTest(direct=direct):
+                self.ctl.write_text("")
+                self.sent.clear()
+                self.answer = answer
+                result = self.result("text", "🙂" * 16385, status=1)
+                self.assertEqual(result["confirmedCodepoints"], 0)
+                self.assertIn("not replayed", result["error"])
+                self.assertEqual(len(self.sent), 1 if direct else 2)
 
     def test_uncertain_text_reports_the_confirmed_prefix_and_is_not_replayed(self):
         first = "🙂" * 16384  # One 64 KiB chunk, 32768 UTF-16 units.

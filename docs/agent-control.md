@@ -78,7 +78,8 @@ Try: **“Open Calculator, multiply 7 by 6 by pressing its buttons, and tell me 
 - Never send passwords or keys. Commands, names and replies can stay in the VM's logs.
 - Text goes through `bridgevm_text`, even a single `7`. `bridgevm_key` is for `enter` or `ctrl+a`.
   A line break can submit a form. Check the field after typing: a Windows receipt
-  confirms input, not the contents of the field.
+  confirms input, not the contents of the field. One Undo may remove only the
+  last character. Read the field again before replacing any partial input.
 - One guest command runs at a time. Status can be read meanwhile.
 - Stopping can take 225 seconds and a snapshot 30 minutes. Raise the client's own
   tool timeout for them (`tool_timeout_sec` in Codex), and the server's `--timeout`

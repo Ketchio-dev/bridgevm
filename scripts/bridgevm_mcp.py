@@ -475,6 +475,8 @@ async def vmctl(options, command, args, *operands, payload=None):
                            "--timeout", str(options.timeout), command, "--json", args["vm"], *operands],
                           options.timeout + 15, payload)
     data = json.loads(stdout)
+    if "error" in data:
+        data["error"] = data["error"].replace("Use wait-guest first.", "Call bridgevm_wait_guest first.")
     if len(data.get("output", "")) > 32768:
         data["output"] = data["output"][:32768]
         data["truncated"] = True

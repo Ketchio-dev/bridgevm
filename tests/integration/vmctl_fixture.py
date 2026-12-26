@@ -106,8 +106,11 @@ def reply(command):
             return command, "SENT invoke\n| DONE" if rest[5] == name else "ERR missing"
         return command, (f"button 1 20 10 60 40 {name} bnVtN0J1dHRvbg== -\n| edit 1 20 60 200 24 - - password\n"
                          f"| document 0 20 90 200 24 - - +{name}\n| END complete")
-    if verb == "TEXTINPUT" and rest[1:] == ["S"]:
-        return f"{verb} {request}", f"BVTEXT_UNSUPPORTED {request}"  # The text goes as keys.
+    if verb == "TEXTINPUT":
+        if rest[1:] == ["S"]:
+            return f"{verb} {request}", f"BVTEXT_UNSUPPORTED {request}"  # The text goes as keys.
+        events = len(base64.b64decode(rest[0]).decode().encode("utf-16-le"))
+        return f"{verb} {request}", f"BVINPUT_INSERTED {request} {events}"
     return f"{verb} {request}", f"BVINPUT_INSERTED {request} 2"
 
 
