@@ -56,7 +56,7 @@ def native(root, args):
     state = folder / vm / "state"
     run = json.loads(state.read_text())
     pid = int((root / "pid").read_text())
-    app = "fixture-app"
+    app = run.get("appInstanceID", "fixture-app")
     target = dict(appInstanceID=app, processID=pid, runToken=run.get("token"))
     if command == "status":
         sessions = []

@@ -371,6 +371,18 @@ print(Path(__file__).with_name("reply").read_text())
             await self.call(client, "screenshot", changedSince=fresh["frameId"])
             self.assertEqual(self.fixture.commands, [])
 
+    async def test_app_relaunch_invalidates_a_frame_without_claiming_the_vm_restarted(self):
+        async with self.client("--vm", self.vm, "--allow", "screen") as client:
+            frame = await self.call(client, "screenshot")
+            state = self.fixture.library / self.vm / "state"
+            state.write_text(json.dumps(dict(json.loads(state.read_text()), appInstanceID="new-app")))
+            stale = await self.call(client, "screenshot", changedSince=frame["frameId"], error=True)
+            self.assertIn("BridgeVM", stale["error"])
+            self.assertIn("new screenshot", stale["error"])
+            self.assertEqual((await self.call(client, "status"))["state"], "running")
+            await self.call(client, "screenshot")
+            self.assertEqual(self.fixture.commands, [])
+
     async def test_changed_image_does_not_grant_or_preserve_pixel_input(self):
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
             first = await self.call(client, "screenshot", vm=self.vm)

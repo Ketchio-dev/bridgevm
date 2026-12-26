@@ -35,7 +35,7 @@ NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", 
                    "start", "pause", "resume", "suspend", "stop", "set", "install", "install-cancel",
                    "snapshot-create", "snapshot-restore", "snapshot-export", "create-windows")
 OPERATION_ERRORS = (ControlError, OSError, ValueError, LookupError)
-RUN_CHANGED = "The VM was stopped or started again since then. Check its status and take a new screenshot first."
+RUN_CHANGED = "BridgeVM or the VM may have started again. Check the VM’s status and take a new screenshot first."
 # The guest may still act on these after an error, so none is ever repeated.
 UNCERTAIN = {
     "launch-app": "Could not confirm the launch request. Check Windows before retrying.",
