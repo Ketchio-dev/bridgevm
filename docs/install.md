@@ -208,7 +208,8 @@ forwards, pause, suspend and snapshots. Linux needs its virtio GPU,
 virtio network, NVMe, USB and Intel HDA (`snd-hda-intel`) drivers; some cloud
 images leave the sound driver out. **Shut Down** and **Restart** press the virtual
 power button, so a desktop may ask first; for a restart BridgeVM starts the VM
-again once Linux has shut down.
+again once Linux has shut down. Save your work before choosing **Shut Down Again**:
+if `qemu-guest-agent` is running, it may shut down Linux without asking.
 
 After a suspend, a snapshot of the running VM, a pause or your Mac's sleep, the clock in
 Linux may be behind. With the `qemu-guest-agent` package in Linux, BridgeVM sets it;

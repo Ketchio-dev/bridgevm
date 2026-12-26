@@ -171,8 +171,27 @@ final class HvfLinuxGuestTests: XCTestCase {
         let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
         XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY down:ctrl+l\nKEY up:ctrl+l\nKEY lang1\nKEY lang2\nPOWERBUTTON\n")
         XCTAssertEqual(session.stopWait?.message(linux: true),
-            "BridgeVM presses the power button in Linux. While Linux is starting, that can take half a minute. "
-            + "Answer any prompt in the VM window, or use Force Stop to stop the VM now.")
+            "BridgeVM first presses the power button in Linux. During startup this can take half a minute. "
+            + "Answer any prompt in the VM window. A retry may ask the guest agent to shut down Linux directly.")
+    }
+
+    func testLinuxWarnsBeforeShutDownAgainCanUseTheAgent() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        session.handle(.unknown("BVQGA ready"))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
+        let initial = session.stopWait?.message(linux: true)
+        f.clock.value += HvfOwnedRunController.guestGrace + 1
+        f.controller.tick()
+        session.refreshForceStopTarget()
+        let warning = try XCTUnwrap(session.stopWait?.message(linux: true))
+        XCTAssertTrue(warning.contains("Save your work before choosing Shut Down Again"))
+        XCTAssertTrue(warning.contains("without asking"))
+        XCTAssertTrue(session.askWindowsToShutDownAgain())
+        XCTAssertEqual(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8), "BVQGA shutdown\n")
+        XCTAssertEqual(session.stopWait?.message(linux: true), initial)
+        XCTAssertTrue(try XCTUnwrap(initial).contains("A retry may ask the guest agent"))
     }
 
     /// The lines the VMM gets, with its file copy done here and the script run by dash with stand-ins for Linux's tools.
