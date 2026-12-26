@@ -23,8 +23,13 @@ vmctl() { python3 scripts/vmctl.py --bridgevm "$(command -v bridgevm)" "$@"; }
 ```
 
 If you installed that build in `/Applications`, use that path instead of
-`$PWD/target`. Use `--library` for another library; the app must open it too.
-Windows automation works through Guest Tools, not Mac screen recording or Accessibility.
+`$PWD/target`. Windows automation works through Guest Tools, not Mac screen
+recording or Accessibility.
+
+`bridgevm app list --library "/absolute/path/to/library"` reads another VM library.
+`--library` doesn’t switch the library open in BridgeVM. The app opens the default
+library, so use that library for `status`, `start` and guest automation. If you
+moved a VM to another folder in the app, keep using its ID from `bridgevm app list`.
 
 ## From start to stop
 
@@ -128,14 +133,19 @@ for windows, controls and apps are for Windows only.
 
 ## Create and install Windows
 
+The source build downloads drivers automatically. **On v0.1.2, add `--fetch-drivers`
+to `create-windows`** or the resulting VM can’t install Windows. The `--edition`
+option below is for source builds only.
+
 ```sh
 bridgevm app create-windows "Dev VM" --iso "/absolute/path/Windows 11 ARM.iso"
 bridgevm app install dev-vm
 bridgevm app install-status dev-vm
 ```
 
-The first command downloads the Microsoft-signed Windows drivers (about 95 MB, once) and prints the
-ID. The ISO must be a file, not a link, and is copied into the VM. An ISO with more than one
+The first command prints the VM ID. The Microsoft-signed Windows drivers are about 95 MB
+and only need to be downloaded once. The ISO must be a file, not a link, and is
+copied into the VM. An ISO with more than one
 edition installs its first, usually Home; `--edition "Windows 11 Pro"` picks another. The
 installation runs in the app and continues if you close the terminal. When it is done, start the
 VM from the library and finish setup in its window. If you used `vmctl start`, choose
