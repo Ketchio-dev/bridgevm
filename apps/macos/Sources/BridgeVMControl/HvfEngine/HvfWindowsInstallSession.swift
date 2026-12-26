@@ -34,6 +34,8 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
             + ". Create a new VM and let BridgeVM download the drivers."
     }
 
+    nonisolated static let editionMismatch =
+        "BridgeVM couldn’t confirm the selected Windows edition. Restore the original ISO and choose Try Again, or create a new VM to choose another edition."
     nonisolated static let notArm64ISO =
         "This ISO isn’t Windows 11 for Arm. Create a new VM with the Windows 11 Arm ISO from Microsoft."
     /// The screen shows a sentence, not the log's path (WindowsFileFailureFeedback): Try Again deletes
@@ -206,6 +208,8 @@ extension HvfWindowsInstallSession {
         guard await runProcess(arguments: build.arguments, extraEnvironment: build.environment, progressLog: nil) else {
             if logLines.contains(where: { $0.hasPrefix("FAIL: ISO not found:") }) {
                 failUnlessCancelled(plan.missingISOMessage, replacing: .installer)
+            } else if logLines.contains("FAIL: windows-edition-mismatch") {
+                failUnlessCancelled(Self.editionMismatch, replacing: .installer)
             } else if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
                 failUnlessCancelled(Self.notArm64ISO, replacing: .installer)
             } else if let message = Self.unusableDrivers(logLines) {

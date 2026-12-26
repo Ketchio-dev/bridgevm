@@ -191,7 +191,8 @@ extension CreateVMSheet {
                     : .init(payloadDirectory: draft.driverFolder, manifestPath: draft.driverManifest)
                 try Task.checkCancellation() // checking and unpacking the drivers does not stop for Cancel
                 outcome = VMLibrary.createWindowsHVFInstall(
-                    name: name, isoPath: draft.isoPath, edition: draft.edition, diskGiB: draft.diskGiB,
+                    name: name, isoPath: draft.isoPath, edition: current.editions.first { $0.index == draft.edition },
+                    diskGiB: draft.diskGiB,
                     drivers: drivers,
                     e2eUnattendedPath: e2eUnattendedPath,
                     storageDir: draft.storageDir, width: 1440, height: 900,

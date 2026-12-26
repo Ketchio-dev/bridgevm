@@ -25,16 +25,16 @@ extension NativeCLI {
 
 enum NativeCLICreateWindows {
     /// --edition takes the name as the ISO has it, in any letter case; without it, the first one is installed.
-    static func edition(_ name: String?, in editions: [HvfWindowsEdition]) throws -> Int? {
+    static func edition(_ name: String?, in editions: [HvfWindowsEdition]) throws -> HvfWindowsEdition? {
         guard let name else { return nil }
         guard let edition = editions.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
             throw NativeCLIError.invalid(editions.isEmpty ? "BridgeVM can’t read the editions in this ISO. Leave out --edition to install the first one."
                 : "This ISO has no edition “\(name)”. It has: " + editions.map(\.name).joined(separator: ", ") + ".")
         }
-        return edition.index
+        return edition
     }
 
-    static func create(_ request: NativeCLICreateWindowsOptions, edition: Int? = nil, drivers: HvfWindowsDriverPayloadFetch.Prepared,
+    static func create(_ request: NativeCLICreateWindowsOptions, edition: HvfWindowsEdition? = nil, drivers: HvfWindowsDriverPayloadFetch.Prepared,
                        libraryRoot: URL) throws -> NativeCLICreateWindowsOutput {
         let saved = try requireCreated(VMLibrary.createWindowsHVFInstall(name: request.name, isoPath: request.isoPath, edition: edition,
             diskGiB: request.diskGiB, drivers: drivers, width: request.resolution.width, height: request.resolution.height,

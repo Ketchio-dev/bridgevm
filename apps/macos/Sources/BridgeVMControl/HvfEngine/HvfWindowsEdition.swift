@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One Windows edition in an ISO's install image, named as Microsoft names it.
@@ -5,6 +6,19 @@ struct HvfWindowsEdition: Equatable, Hashable, Sendable {
     /// The number `dism /apply-image /index` takes.
     let index: Int
     let name: String
+
+    /// Only a fixed-size comparison value crosses the builder environment, never ISO-supplied text.
+    static func nameToken(_ name: String) -> String {
+        Data(SHA256.hash(data: Data(name.precomposedStringWithCanonicalMapping.utf8))).base64EncodedString()
+    }
+
+    /// The builder has already mounted the ISO. Check the exact image and index it will give DISM.
+    static func matches(_ arguments: [String]) -> Bool {
+        guard arguments.count == 4, let index = Int(arguments[2]), index > 0,
+              VMLibrary.isReadableRegularFile(arguments[1]),
+              let edition = read(URL(fileURLWithPath: arguments[1])).first(where: { $0.index == index }) else { return false }
+        return nameToken(edition.name) == arguments[3]
+    }
 
     /// The editions in an install.wim or install.esd, from its XML block. The header has the block's size
     /// in 7 bytes at 72 and its offset in 8 bytes at 80 (Microsoft's "Windows Imaging File Format" document).
