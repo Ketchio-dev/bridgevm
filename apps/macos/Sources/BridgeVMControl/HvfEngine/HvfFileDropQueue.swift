@@ -186,7 +186,7 @@ final class HvfFileDropQueue: ObservableObject {
             let job = jobs[index]
             let reason = fields.count > 4 ? fields[4] : ""
             let partial = job.files.done > 0 ? " Copied \(job.files.done) of \(Self.quantity(job.files.total, "file"))." : ""
-            finish(index, Notice(text: Self.failureText(reason) + partial, failed: true))
+            finish(index, Notice(text: Self.failureText(reason) + partial + left(job.staged), failed: true))
         default:
             break
         }

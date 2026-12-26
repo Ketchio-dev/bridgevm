@@ -60,6 +60,13 @@ final class HvfFileDropQueueTests: XCTestCase {
         queue.consume(.unknown("BVAGENT DROP done \(job.id) files=1 bytes=0"))
         XCTAssertEqual(queue.notice, .init(text: "Copied to the Windows desktop (1 file, 0 B). Your Mac couldn’t read “locked.txt” and 1 other item. Check the selection in Finder.",
                                            failed: true))
+        let partial = queue.begin(in: root)
+        var selection = summary(files: 2, bytes: 8)
+        selection.couldNotRead("gone.txt")
+        queue.staged(partial.id, selection, sent: true)
+        queue.consume(.unknown("BVAGENT DROP failed \(partial.id) guest-error files=1/2 bytes=4/8"))
+        XCTAssertTrue(queue.notice?.text.contains("Copied 1 of 2 files. Your Mac couldn’t read “gone.txt”") == true)
+
         let none = queue.begin(in: root)
         queue.nothingToCopy(none.id, summary: staged)
         XCTAssertEqual(queue.notice?.text, "Nothing was copied. Your Mac couldn’t read “locked.txt” and 1 other item. Check the selection in Finder.")
