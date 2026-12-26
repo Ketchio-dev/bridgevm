@@ -114,7 +114,10 @@ before sending a scroll. They can still change before Windows handles it.
 A screenshot is the last picture the VM published, without the mouse pointer.
 `--window` crops the screen, so anything on top of the window is in it too.
 
-`text` types characters into the focused field, even a single `7`. `key` is for `enter`, `ctrl+c`
+`text` types characters into the focused field, even a single `7`. Line breaks can
+press Enter and submit a form. In Windows, `confirmedCodepoints` counts input
+acknowledged by the guest, not characters read back from the app. Check the field
+before typing again. `key` is for `enter`, `ctrl+c`
 or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance, and
 `key VM down:w` holds a key until `key VM up:w`; not every game accepts it.
 

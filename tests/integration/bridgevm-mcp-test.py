@@ -330,6 +330,9 @@ sys.exit(0 if report['complete'] else 1)
             await self.call(client, "key", vm=self.vm, key="Shift+Ctrl+7")
             typed = await self.call(client, "text", vm=self.vm, text="7")
             self.assertEqual(typed["confirmedCodepoints"], 1)
+            self.assertIn("not what the app accepted", typed["note"])
+            tool = next(t for t in (await client.list_tools()).tools if t.name == "bridgevm_text")
+            self.assertIn("press Enter", tool.description)
             self.assertEqual([c.split()[0] for c in self.fixture.commands], ["KEYINPUT", "TEXTINPUT", "TEXTINPUT"])
             self.assertEqual([base64.b64decode(c.split()[2]) for c in self.fixture.commands], [b"ctrl+shift+7", b"7", b"7"])
 
@@ -646,7 +649,9 @@ sys.exit(0 if report['complete'] else 1)
             self.assertEqual((await self.call(client, "list"))["vms"][0]["guestOS"], "linux")
             frame = await self.call(client, "screenshot", vm=self.vm)
             await self.call(client, "pointer", vm=self.vm, frameId=frame["frameId"], action="click", x=1, y=0)
-            await self.call(client, "text", vm=self.vm, text="ls\n")
+            typed = await self.call(client, "text", vm=self.vm, text="ls\n")
+            self.assertNotIn("note", typed)
+            self.assertIn("Linux doesn't confirm input", typed["output"])
             self.assertIn("Guest Tools", (await self.call(client, "windows", vm=self.vm, error=True))["error"])
         self.assertEqual(self.fixture.live, ["POINTER click:24576x16384", "KEY text-hex:6c73", "KEY enter"])
 
@@ -1003,6 +1008,8 @@ if 'stop' in sys.argv:
             with patch.object(vmctl_fixture, "reply", lose_second):
                 result = await self.call(client, "text", vm=self.vm, text="🙂" * 1000 + "한", error=True)
             self.assertEqual(result["confirmedCodepoints"], 1000)
+            self.assertNotIn("note", result)
+            self.assertIn("not replayed", result["error"])
             self.assertEqual(len(self.fixture.commands), 3)  # refused, taken as keys, unconfirmed rest; no replay
 
     async def test_scoped_runtime_and_guest_round_trip(self):
