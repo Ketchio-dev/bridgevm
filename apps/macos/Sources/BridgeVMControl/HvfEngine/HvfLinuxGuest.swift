@@ -55,8 +55,8 @@ enum HvfLinuxGuest {
 extension HvfLinuxGuest {
     /// Where the VMM has Linux mount the folder (virtio_fs).
     static let sharedFolderPath = "/media/Mac"
-    static let sharedFolderText = "Linux finds the folder at \(sharedFolderPath) from its next start. "
-        + "It can read and copy the files, but not change them."
+    static let sharedFolderText = "Linux mounts the folder read-only at \(sharedFolderPath) on the next start. "
+        + "Automatic mounting requires systemd 254 or later and virtiofs support."
 }
 
 extension VMConfig {

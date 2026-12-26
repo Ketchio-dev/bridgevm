@@ -40,7 +40,8 @@ final class HvfLinuxGuestTests: XCTestCase {
 
         let sharing = HvfSharedFolderSettings(session: session, enabled: .constant(true),
                                              hostDir: .constant(root.path), guestDir: .constant(draft.guest))
-        XCTAssertEqual(sharing.caption, HvfLinuxGuest.sharedFolderText)
+        XCTAssertTrue(sharing.caption.contains("read-only at /media/Mac"))
+        XCTAssertTrue(sharing.caption.contains("systemd 254 or later and virtiofs"))
         // A snapshot taken without sharing is restored: it continues only once sharing is off again.
         try Data().write(to: HvfSuspend.stateURL(bundlePath: saved.bundlePath))
         XCTAssertTrue(session.isSuspended)
