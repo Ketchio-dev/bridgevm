@@ -572,7 +572,7 @@ struct HvfDisplayDriverInstallButton: View {
                         .accessibilityIdentifier("bridgevm.runtime.display-driver.remove-3d")
                         .help(HvfGraphics3DSetting.removeHelp)
                     if let removal {
-                        Text(removal.message).font(.caption).foregroundColor(removal == .failed ? .orange : .green)
+                        Text(removal.message).font(.caption).foregroundColor(removal.confirmed ? .green : .orange)
                     }
                 }
             }

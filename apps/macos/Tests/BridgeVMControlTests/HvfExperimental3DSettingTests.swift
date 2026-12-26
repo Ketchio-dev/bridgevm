@@ -275,6 +275,40 @@ final class HvfGraphics3DDriverTests: XCTestCase {
         XCTAssertEqual(failed.message, "Couldn’t install the 3D driver. Check that Windows can reach the internet, then choose Install 3D Driver again.")
     }
 
+    @MainActor
+    func testOnlyConfirmedRemovalChangesTheNextStart() async throws {
+        for transition in ["disconnect", "cancel", "restart", "timeout", "confirmed", "absent"] {
+            let fixture = try HvfRuntimeSessionStoreFixture()
+            defer { fixture.clean() }
+            var saved = fixture.config("removal-\(transition)")
+            saved.experimental3DAllowed = true
+            fixture.save(saved)
+            let library = fixture.library(probe: HvfClipboardSyncProbe())
+            let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+            session.connectionState = .connected(host: "guest")
+            session.serviceStarted = true
+            let result = await Task { @MainActor in
+                await HvfGraphics3DDriverRemoval.run(session) { _, _ in
+                    switch transition {
+                    case "disconnect": session.serviceStarted = false
+                    case "cancel": withUnsafeCurrentTask { $0?.cancel() }
+                    case "restart": session.guestBootChanged(); session.serviceStarted = true
+                    default: break
+                    }
+                    if transition == "timeout" { return ("Timed out waiting for the Windows command.", -1) }
+                    if transition == "absent" { return ("BVDRIVER result=absent", 0) }
+                    return ("BVDRIVER result=removed detail=oem7.inf", 0)
+                }
+            }.value
+            let confirmed = transition == "confirmed" || transition == "absent"
+            let expected: HvfGraphics3DDriverRemoval.Outcome = transition == "absent" ? .absent : confirmed ? .removed : .unconfirmed
+            XCTAssertEqual(result, expected, transition)
+            XCTAssertEqual(result.confirmed, confirmed, transition)
+            session.markStopped()
+            XCTAssertEqual(library.latestConfiguration(for: saved).experimental3DAllowed, !confirmed, transition)
+        }
+    }
+
     func testRemovalOutcomes() {
         typealias Removal = HvfGraphics3DDriverRemoval
         XCTAssertEqual(Removal.outcome(output: "BVDRIVER result=removed detail=oem7.inf; viogpudo pnputil exit 0\r\n"), .removed)
