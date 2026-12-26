@@ -9,6 +9,7 @@ final class HvfLowSpaceNotice: ObservableObject {
     static let threshold: Int64 = 5_000_000_000
     static let interval: TimeInterval = 30
     @Published private(set) var text: String?
+    private var warnedDrive: String?
     private var shown = false
     private var checkedAt: TimeInterval?
 
@@ -26,8 +27,14 @@ final class HvfLowSpaceNotice: ObservableObject {
             return // paused: left as it is until Windows runs again
         } else if !shown || text != nil { // dismissed, or space came back: not again this run
             shown = true
-            text = Self.text(free: free, drive: HvfVMDrive.name(of: disk))
+            warnedDrive = HvfVMDrive.name(of: disk)
+            text = Self.text(free: free, drive: warnedDrive)
         }
+    }
+
+    /// A data disk can fill a different drive than the one we warned about.
+    func pausedForFullDrive(_ drive: String?) {
+        if text != nil, drive == warnedDrive { dismiss() }
     }
 
     func dismiss() { text = nil }

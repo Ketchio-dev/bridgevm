@@ -158,6 +158,7 @@ extension HvfEngineSession {
             diskFullPath = nil
             pause = .paused
             pauseNotice = drive.map(Self.fullDriveNotice) ?? Self.diskFullNotice
+            lowSpaceNotice.pausedForFullDrive(drive)
         case "paused":
             if case .resuming = pause { return } // a RESUME already went after it
             pause = .paused
