@@ -54,6 +54,10 @@ in it. With exactly one `--vm`, the client can leave out `vm`.
 | Before stopping | Read saved settings with `bridgevm_status` and `{"vm":"dev-vm","about":"settings"}` | The same |
 | Stop | Save your work. If `rollbackEnabled` is `true`, copy important files outside the VM. Then use `bridgevm_power` with `stop`. | The same |
 
+The settings response reports `secondDisplayEnabled` and `libraryScreenPreviewEnabled`
+as saved choices. It never includes a [library preview](install.md#library-previews)
+or its filename. These choices can only be changed in the app.
+
 With **Discard changes at shutdown** on, even saved files on the system disk are lost
 at shutdown. If the VM is suspended, use `start` to continue it before copying files
 out. If the client can’t copy them, ask the user to do so before stopping.

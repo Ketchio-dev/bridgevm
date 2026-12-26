@@ -60,7 +60,8 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ready, dict(ok=True, launchReady=True, suspendStatePresent=False, launchBlockers=[]))
             saved = await self.call(client, "status", vm=self.vm, about="settings")
             self.assertEqual(saved, dict(ok=True, displayWidth=1280, displayHeight=800, networkEnabled=False,
-                                         hardwareCursor=True, sharedFolderConfigured=True))
+                                         hardwareCursor=True, sharedFolderConfigured=True,
+                                         secondDisplayEnabled=True, libraryScreenPreviewEnabled=False))
             snapshots = await self.call(client, "status", vm=self.vm, about="snapshots")
             self.assertEqual(snapshots["snapshots"], [{"id": "20261212-120000.snapshot", "live": False, "date": "2026-12-12T12:00:00Z"}])
         refused = await asyncio.to_thread(subprocess.run, [sys.executable, SERVER, "--allow", "input"],

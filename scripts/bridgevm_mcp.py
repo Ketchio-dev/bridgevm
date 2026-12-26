@@ -291,7 +291,8 @@ def summary(command, report, allowed):
     if command == "settings":
         return select(report, "displayWidth displayHeight cpuCount memoryMiB installPending "
                       "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
-                      "retinaResolution microphoneEnabled clipboardSyncEnabled sharedFolderConfigured durableDiskWritesEnabled rollbackEnabled "
+                      "retinaResolution secondDisplayEnabled libraryScreenPreviewEnabled microphoneEnabled "
+                      "clipboardSyncEnabled sharedFolderConfigured durableDiskWritesEnabled rollbackEnabled "
                       "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")
     if command == "snapshot-list":
         if report.get("complete") is False:
