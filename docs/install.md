@@ -320,7 +320,8 @@ Resume and shut down before changing hardware, creating or restoring snapshots,
 duplicating, moving or expanding the disk, or updating BridgeVM. **Discard
 Suspended State…** loses unsaved work; the next start is like one after a power loss.
 With **Discard changes at shutdown** on, you also lose any changes on the temporary
-system disk, including saved files. Resume instead to copy files outside the VM.
+system disk, including saved files. If you can resume, copy important files
+outside the VM first.
 
 ### Discard changes at shutdown
 
@@ -511,8 +512,9 @@ opens. To review the library first, omit `--launch` and hold Option while
 opening BridgeVM. Check the VM locations and reconnect external drives before
 starting them.
 
-- **Update a release**: run the installer again (optionally `--version <tag>` to
-  pin). The previous app is preserved until the new one verifies in place. If you
+- **Update a release**: run the installer again. To choose a published General
+  Preview, use `--version <tag>`. The installer doesn’t accept GitHub prereleases.
+  The previous app is preserved until the new one verifies in place. If you
   installed from the DMG, verify the new DMG and replace the app in the same
   folder. If macOS blocks the first launch again, repeat **Open Anyway** as above.
 - **Try a [source build](#build-the-current-source) after v0.1.2**: open
@@ -538,9 +540,10 @@ starting them.
   settings. Run the installer with `--version <older-tag>`, or if you
   updated with `--keep-backup`, remove the new app and rename the
   `BridgeVM.app.backup-*` bundle back. Older builds may ignore newer settings.
-  **Don’t start a VM that relies on Discard changes at shutdown in v0.1.2.**
-  It can write to the original disk. Omit `--launch` and hold Option when
-  opening the older app to prevent automatic starts.
+  **Don’t start a suspended VM or one that relies on Discard changes at
+  shutdown in v0.1.2.** It can boot from the permanent disk without resuming
+  your work or discarding writes. Omit `--launch` and hold Option when opening
+  the older app to prevent automatic starts.
 - **Uninstall**: delete the copy of `BridgeVM.app` you want to remove
   (by default `/Applications/BridgeVM.app`). That removes the app only.
   Your VMs live under `~/Library/Application Support/BridgeVM/vms` (or
