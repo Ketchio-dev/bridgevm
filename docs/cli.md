@@ -219,15 +219,16 @@ listed, the command won’t restore another snapshot instead. If an older build 
 `--snapshot`, don’t remove it: that restores the newest snapshot. Use a matching app
 and CLI whose `bridgevm app --help` lists `--snapshot`.
 
-After restoring a live snapshot, `start`
-continues the saved session.
+Check the hardware settings before restoring a live snapshot. The next `start`
+tries to resume the saved session. It can’t resume with added data disks attached.
 
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
   memory couldn't be copied, the disk is restored and the VM starts as after a power loss.
 - Export copies the **current** disk and boot settings, not an older snapshot. It writes
-  `disk.raw`, `vars.fd` and `manifest.json` to a folder outside the VM. Reusing a BridgeVM
-  export folder can replace **another VM’s backup**. Choose a new folder to keep both.
-  On an exFAT drive use a new folder each time.
+  `disk.raw`, `vars.fd` and `manifest.json` to a folder outside the VM. Choose a new
+  folder to keep an earlier backup. Export refuses a backup with a different VM ID,
+  but **replaces a backup with the same ID**, even from another library. On an exFAT
+  drive use a new folder each time.
 - A VM on an exFAT drive can restore only once. Move it to an APFS drive to restore again.
 - Ctrl-C leaves the VM and the export as they were, or complete.
 

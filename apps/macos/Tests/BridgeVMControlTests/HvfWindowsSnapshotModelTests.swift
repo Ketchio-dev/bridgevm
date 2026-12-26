@@ -15,7 +15,7 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
 
         let asked = try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: made, run: run))
         XCTAssertEqual(asked.title, "Restore “\(HvfWindowsSnapshotModel.dateText(made))”?")
-        XCTAssertEqual(asked.message, "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change.")
+        XCTAssertEqual(asked.message(hasDataDisks: true), "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change.")
         XCTAssertEqual(asked.action, "Restore")
         XCTAssertEqual(ran, [], "asking runs nothing")
         await Task.yield()
@@ -28,6 +28,20 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
         XCTAssertEqual(model.listRevision, 1)
         XCTAssertEqual(model.status, "Snapshot restored")
         XCTAssertFalse(model.failed)
+    }
+
+    func testLiveRestoreWarnsBeforeReplacingTheDiskWithDataDisksAttached() throws {
+        let model = HvfWindowsSnapshotModel()
+        let asked = try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: Date(), live: true) { _ in
+            XCTFail("Asking must not restore the disk")
+            return nil
+        })
+        let warning = asked.message(hasDataDisks: true)
+        XCTAssertTrue(warning.contains("including any expansion"))
+        XCTAssertTrue(warning.contains("can’t resume with the added data disks"))
+        XCTAssertTrue(warning.contains("Discard Suspended State"))
+        XCTAssertTrue(warning.contains("power loss"))
+        XCTAssertFalse(asked.message(hasDataDisks: false).contains("Discard Suspended State"))
     }
 
     func testRenamingASnapshotThatIsGoneSaysSo() throws {
@@ -73,7 +87,7 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
         XCTAssertEqual(ran, [.create])
         let asked = try XCTUnwrap(model.confirmation(for: .delete, snapshotDate: made, label: "설치 완료", run: run))
         XCTAssertEqual(asked.title, "Delete “설치 완료”?")
-        XCTAssertEqual(asked.message, "You can’t undo this. The VM and its other snapshots stay as they are.")
+        XCTAssertEqual(asked.message(hasDataDisks: true), "You can’t undo this. The VM and its other snapshots stay as they are.")
         XCTAssertEqual(ran, [.create])
         await model.confirm(asked)?.value
         XCTAssertEqual(ran, [.create, .delete])

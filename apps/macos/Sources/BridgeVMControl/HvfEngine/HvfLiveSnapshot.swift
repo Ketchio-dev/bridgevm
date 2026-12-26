@@ -44,13 +44,17 @@ enum HvfLiveSnapshot {
         return HvfWindowsSnapshotCommand.nameCreated(created)
     }
 
-    /// After the snapshot's disk is back: what the next start continues. Its state file comes last and whole.
-    static func restoreMemory(snapshot: URL, bundle: URL) -> String? {
+    static let dataDiskWarning = "Windows can’t resume with the added data disks attached. To start without saved memory, choose Discard Suspended State, then Start. This loses unsaved work, like a power loss."
+
+    /// Once the disk has been restored, publish its saved memory last and whole.
+    static func restoreMemory(snapshot: URL, bundle: URL, rollback: Bool, hasDataDisks: Bool) -> String? {
         let files = FileManager.default, state = stateFile(snapshot)
         guard files.fileExists(atPath: state.path) else { return nil }
         let destination = HvfSuspend.stateURL(bundlePath: bundle.path)
         // A killed rollback session's copies are not the disk this memory belongs to.
-        HvfRollback.discardCopies(bundlePath: bundle.path)
+        if rollback, !HvfRollback.discardCopies(bundlePath: bundle.path) {
+            return "The disk was restored without saved memory. BridgeVM couldn’t clear the old temporary disk. Check for locked files or missing write access before starting."
+        }
         // The name the VMM clears away at a start (saved_vm.rs staged_path).
         let staged = destination.deletingPathExtension().appendingPathExtension("saving")
         do {
@@ -62,7 +66,7 @@ enum HvfLiveSnapshot {
             try? files.removeItem(at: staged)
             try files.copyItem(at: state, to: staged)
             try files.moveItem(at: staged, to: destination)
-            return nil
+            return hasDataDisks ? "The disk was restored. " + dataDiskWarning : nil
         } catch {
             try? files.removeItem(at: staged)
             return memoryLost

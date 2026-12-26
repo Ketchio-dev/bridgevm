@@ -28,12 +28,33 @@ pub fn create_snapshot(
     create_using(disk, vars, dest, vm_id, copy_and_sync)
 }
 
+/// A user-selected backup folder can be reused for that VM ID, not for another one.
+pub fn export_snapshot(
+    disk: &Path,
+    vars: &Path,
+    dest: &Path,
+    vm_id: &str,
+) -> Result<SnapshotManifest, SnapshotError> {
+    capture(disk, vars, dest, vm_id, Some(vm_id), copy_and_sync)
+}
+
 /// `copy` stages one file; tests stop it partway.
 fn create_using(
     disk: &Path,
     vars: &Path,
     dest: &Path,
     vm_id: &str,
+    copy: impl FnMut(&Path, &Path) -> io::Result<u64>,
+) -> Result<SnapshotManifest, SnapshotError> {
+    capture(disk, vars, dest, vm_id, None, copy)
+}
+
+fn capture(
+    disk: &Path,
+    vars: &Path,
+    dest: &Path,
+    vm_id: &str,
+    replacing: Option<&str>,
     copy: impl FnMut(&Path, &Path) -> io::Result<u64>,
 ) -> Result<SnapshotManifest, SnapshotError> {
     // Refused before anything is written, also while a runtime owns the media.
@@ -47,7 +68,7 @@ fn create_using(
     fs::create_dir_all(parent)?;
     let parent = fs::canonicalize(parent)?;
     let dest = parent.join(name);
-    admit_destination(&dest)?;
+    admit_destination(&dest, replacing)?;
 
     // The media in both directories is owned while they change: another VM may be reading an
     // older export, and another create of this destination stops here.
@@ -66,7 +87,7 @@ fn create_using(
     }
     let result = fill([&disk, &vars], &staging, vm_id, copy).and_then(|manifest| {
         // Again: the copy can take minutes, and what is there now is deleted.
-        admit_destination(&dest)?;
+        admit_destination(&dest, replacing)?;
         publish(&staging, &dest)?;
         Ok(manifest)
     });
@@ -108,7 +129,7 @@ fn own_members(lease: &mut MediaLease, directory: &Path) -> io::Result<()> {
 
 /// The user chooses where an export goes, and what is there is deleted: only an earlier snapshot
 /// or an empty folder is replaced. A snapshot whose bytes went bad is, too.
-fn admit_destination(destination: &Path) -> io::Result<()> {
+fn admit_destination(destination: &Path, replacing: Option<&str>) -> io::Result<()> {
     let refuse = |why: String| {
         let path = destination.display();
         let text = format!("snapshot destination {path} {why}. The destination was left intact. Choose a new output path or move it aside.");
@@ -131,8 +152,11 @@ fn admit_destination(destination: &Path) -> io::Result<()> {
     if names != [DISK_NAME, MANIFEST_NAME, VARS_NAME] {
         return Err(refuse("is not a BridgeVM snapshot".into()));
     }
-    read_manifest(&destination.join(MANIFEST_NAME))
+    let previous = read_manifest(&destination.join(MANIFEST_NAME))
         .map_err(|error| refuse(format!("has an unusable manifest ({error})")))?;
+    if replacing.is_some_and(|id| previous.vm_id != id) {
+        return Err(refuse("holds a backup with a different VM ID".into()));
+    }
     Ok(())
 }
 

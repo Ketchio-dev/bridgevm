@@ -150,7 +150,7 @@ struct HvfWindowsSnapshotCard: View {
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.confirm")
             Button("Cancel", role: .cancel) {}
         } message: { confirmation in
-            Text(session.guestText(confirmation.message))
+            Text(session.guestText(confirmation.message(hasDataDisks: !config.dataDisks.isEmpty)))
         }
     }
 

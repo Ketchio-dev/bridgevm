@@ -153,6 +153,29 @@ final class NativeCLISnapshotTests: XCTestCase {
         XCTAssertTrue(restored.text.contains("does not prove a guest boot"))
     }
 
+    func testAddedDataDiskWarnsOnlyWhenRestoringMemory() throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let entry = f.library.appendingPathComponent(f.id).appendingPathComponent("vm.json")
+        var config = try JSONDecoder().decode(VMConfig.self, from: Data(contentsOf: entry))
+        config.dataDisks = ["data-1.raw"]
+        try JSONEncoder().encode(config).write(to: entry)
+        let disk = f.disk.deletingLastPathComponent().appendingPathComponent("data-1.raw")
+        try Data([9]).write(to: disk)
+        func run(_ operation: HvfWindowsSnapshotCommand.Operation) -> NativeCLISnapshotResult {
+            NativeCLISnapshot.run(rootURL: f.library, id: f.id, operation: operation, repoRoot: f.repo)
+        }
+        XCTAssertTrue(run(.create).complete)
+        let cold = run(.restore)
+        XCTAssertTrue(cold.complete)
+        XCTAssertNil(cold.warning)
+        try Data([1]).write(to: HvfLiveSnapshot.stateFile(f.snapshot))
+        let live = run(.restore)
+        XCTAssertTrue(live.complete)
+        XCTAssertTrue(live.warning?.contains("data disks attached") == true)
+        XCTAssertEqual(try Data(contentsOf: disk), Data([9]))
+    }
+
     func testRestoreReportsWhenTheDiskWasRestoredButMemoryWasNot() throws {
         try checkRestoreWarning(bootMode: "windows-hvf", expected: HvfLiveSnapshot.memoryLost)
     }

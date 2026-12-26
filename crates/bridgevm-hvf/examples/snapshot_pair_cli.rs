@@ -3,7 +3,7 @@
 
 use bridgevm_hvf::media_lease_session::{self, pending_delete};
 use bridgevm_hvf::snapshot_pair::{
-    create_snapshot, restore_snapshot, stop_copies_on_signals, verify_snapshot,
+    create_snapshot, export_snapshot, restore_snapshot, stop_copies_on_signals, verify_snapshot,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -20,7 +20,7 @@ fn main() -> ExitCode {
     // Cancel then removes a partial copy; `lease` keeps dying of SIGTERM, which releases it.
     if matches!(
         command.as_str(),
-        "create" | "restore" | "import-disk" | "convert-to-raw"
+        "create" | "export" | "restore" | "import-disk" | "convert-to-raw"
     ) {
         stop_copies_on_signals();
     }
@@ -48,6 +48,12 @@ fn main() -> ExitCode {
         }
         // Older live-gate scripts still append a byte quota; it no longer limits anything.
         ("create", 5 | 6) => create_snapshot(
+            Path::new(&args[1]),
+            Path::new(&args[2]),
+            Path::new(&args[3]),
+            &args[4],
+        ),
+        ("export", 5) => export_snapshot(
             Path::new(&args[1]),
             Path::new(&args[2]),
             Path::new(&args[3]),

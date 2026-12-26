@@ -29,7 +29,7 @@ pub(crate) mod files;
 pub mod managed;
 pub mod selected;
 
-pub use create::{create_snapshot, import_disk};
+pub use create::{create_snapshot, export_snapshot, import_disk};
 pub use files::{clone_file, stop_copies_on_signals};
 
 /// Manifest format version. A restore refuses anything it does not know.

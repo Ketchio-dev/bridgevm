@@ -33,7 +33,7 @@ extension NativeCLI {
                            Use an ID from snapshot-list, not the snapshot name.
       snapshot-export ID FOLDER
                            Copy the current disk and boot settings to a new folder.
-                           Reusing an export folder can replace another VM’s backup.
+                           Reusing a folder replaces a backup with the same VM ID.
 
     Create and install Windows.
       create-windows NAME --iso ABSOLUTE_PATH
