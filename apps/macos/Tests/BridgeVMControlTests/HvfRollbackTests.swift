@@ -4,6 +4,21 @@ import XCTest
 
 @MainActor
 final class HvfRollbackTests: XCTestCase {
+    func testCloneFailureDoesNotAssumeTheDriveFormat() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.rollbackEnabled = true
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.handle(.unknown("BVROLLBACK failed: the VM's drive can't clone files"))
+        let message = try XCTUnwrap(session.runtimeFailureText)
+        XCTAssertFalse(message.contains("isn’t APFS"), message)
+        XCTAssertTrue(message.contains("turn off Discard changes at shutdown"), message)
+        XCTAssertEqual(session.startRemedy, .settings)
+    }
+
     func testTheSavedChoiceStartsWindowsOnCopiesAndWaitsForASuspendedWindows() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
