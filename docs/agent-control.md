@@ -17,6 +17,7 @@ python3 scripts/vmctl.py --bridgevm "$cli" list
 
 If the app’s help doesn’t list `suspend`, check that `$cli` points to the app
 built from this checkout. The older CLI can list VMs but lacks newer commands.
+Help identifies the CLI, not [which copy of BridgeVM is running](cli.md#installing-the-command).
 
 Then add the server, with your ID instead of `dev-vm`:
 

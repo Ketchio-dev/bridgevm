@@ -15,8 +15,13 @@ Use `bridgevm app --help`, `vmctl --help` or `vmctl COMMAND --help`. For an AI c
 
 ## Installing the command
 
-Open the app you built. In the terminal, use its CLI by full path so a missing
-build won’t run a different installed version. `vmctl.py` needs Python 3.9 or later.
+Open the app you built. Choosing a CLI doesn’t switch the running app. If you
+have several copies, Control-click BridgeVM in the Dock and choose **Options ›
+Show in Finder**. [Switch builds](install.md#updating-rolling-back-uninstalling)
+before continuing if a different copy is open.
+
+Use the full path below so a missing build won’t run another installed CLI.
+`vmctl.py` needs Python 3.9 or later.
 
 ```sh
 cli="$PWD/target/BridgeVM.app/Contents/Resources/target/release/bridgevm"
@@ -73,7 +78,10 @@ to a minute for confirmation.
 `pause` keeps the VM in memory; `resume` unpauses it. `suspend` saves it to disk;
 use `start`, not `resume`, to continue it. When `status` reports **Suspended**
 (`suspendStatePresent: true` in JSON), BridgeVM found saved memory. It checks
-whether it can restore that memory when you start the VM.
+whether it can restore that memory when you start the VM. If the VM can’t
+continue, check its window for the reason. Reconnect any missing drive or put
+the original disk or ISO back before trying again. [Discarding saved state](install.md#suspend)
+can lose work.
 
 ## If a result is unclear
 

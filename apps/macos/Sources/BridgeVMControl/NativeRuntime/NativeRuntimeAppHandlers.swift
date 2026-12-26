@@ -62,15 +62,23 @@ final class NativeRuntimeAppHandlers {
             return .init(phase: .failed, failure: outcome.failureText.map(session.guestText) ?? "The VM is already running.")
         }
         let target = NativeRuntimeProcessObservation(identity)
-        let stopped = "The VM stopped before BridgeVM could confirm startup. Try starting it again."
-        guard let controller = session.ownedController, controller.identity == identity else {
-            return .init(phase: .failed, target: target, failure: stopped)
+        guard let controller = session.ownedController, controller.identity == identity, session.guiStartOperation === ticket else {
+            return .init(phase: .failed, target: target, failure: "This start is no longer current. Check the VM’s status in BridgeVM.")
         }
-        if controller.ready, let helper = controller.firstHelperPID {
+        // The first poll after adoption can already see a resume. Earlier polls belong to the previous run.
+        let awaitingResume = ticket.expectsResume && !session.observedResume
+        if session.startRefusal != nil || controller.failure != nil || controller.runnerExit != nil
+            || controller.completion != nil || controller.operation != nil {
+            // The window's explanation can include a private media path.
+            let message = awaitingResume
+                ? "Couldn’t confirm that the VM resumed. Check it in BridgeVM. If media is missing, put the original file back. "
+                    + "Discarding suspended state loses open work and any temporary system-disk changes."
+                : "Couldn’t confirm startup. Check the VM’s status in BridgeVM."
+            return .init(phase: .failed, target: target, failure: message)
+        }
+        if !awaitingResume, controller.ready, controller.activeHelperGeneration == session.helperLogGeneration,
+           let helper = controller.liveHelperPID {
             return .init(phase: .started, target: target, helperPID: helper)
-        }
-        if controller.failure != nil || controller.runnerExit != nil || controller.completion != nil {
-            return .init(phase: .failed, target: target, failure: session.guiStartFailureText ?? stopped)
         }
         return .init(phase: .awaitingStartup, target: target)
     }
