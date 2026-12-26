@@ -11,10 +11,10 @@ BridgeVM runs Windows alongside macOS using its own
 source also runs ARM64 Linux, as an experiment.
 
 **Current access: [General Preview v0.1.2](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2) · Engineering Preview · 3D-off.**
-The terminal installer and DMG both install v0.1.2, which uses an English
-interface. After opening BridgeVM, choose your Windows 11 Arm installer ISO or
-import an installed disk; the [setup guide](docs/install.md#what-you-need-after-installing)
-walks through both. The app is ad-hoc signed and has no Apple notarization.
+The terminal installer and DMG install the same ad-hoc-signed, unnotarized Mac
+app. You'll need Apple silicon, macOS 15 or later, and your own Windows 11 Arm
+ISO or installed disk. [First steps for v0.1.2](docs/install.md#what-you-need-after-installing)
+include the separate driver download and a known ISO setup problem on macOS 27.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.sh | bash
@@ -43,18 +43,16 @@ The download, v0.1.2, runs Windows 11 Arm:
 | Mac integration | Clipboard text in both directions, a shared folder, networking and audio output. Not yet release-verified: clipboard images and files, dropping files on the VM window, **Print to Mac**, **Open Windows links on Mac**, port forwards and an opt-in microphone. |
 | VM lifecycle | Start, shut down, restart and **Force Stop**, persistent storage, TPM/Secure Boot workflows and [powered-off snapshots](docs/windows-arm/snapshot-scope-v1.md). Not yet release-verified: **Pause**, **Duplicate…**, **Expand Disk…** and **Move to Another Folder…**. |
 
-Known defects: motion in the display window is not yet smooth (with the stock
-display driver Windows redraws at most 64 times a second, and a browser animation
-reached the window at about 37 frames per second on one Mac). Windows audio
-stuttered audibly, and no listening check has confirmed the stutter is gone.
+Motion in the display window isn't always smooth. Windows audio has stuttered;
+we haven't confirmed by listening that the problem is gone. See [known limits](STATUS.md#known-limitations).
 
-The rest of this page and the guides describe the current source, which you can
-[build yourself](docs/install.md#build-the-current-source). It adds the following,
-none of it release-verified:
+The [current source](docs/install.md#build-the-current-source) adds these features.
+They are not in v0.1.2 or release-verified.
 
 | New in the current source | What it does |
 | --- | --- |
-| [Linux VMs](docs/install.md#install-or-import-linux-experimental) (experimental) | Install ARM64 Linux from its ISO or import a disk. Display, sound, networking, suspend and snapshots work without anything from BridgeVM in Linux; dropping files on the window needs `qemu-guest-agent` in Linux. Clipboard and shared folders don't work yet. |
+| Windows setup | Choose the edition on a multi-edition ISO. **Create** downloads and checks drivers and starts installation. For an imported disk, **Install Guest Tools** now includes serial and network drivers. |
+| [Linux VMs](docs/install.md#install-or-import-linux-experimental) (experimental) | Install ARM64 Linux or import a UEFI disk. Share text with `spice-vdagent`, read a Mac folder at `/media/Mac` on recent systemd desktops, and drop files into Linux with `qemu-guest-agent`. |
 | [App Windows](docs/install.md#app-windows) (experimental) | Each Windows app window as its own Mac window, without the Windows desktop. |
 | [Second display](docs/install.md#second-display) (experimental) | A second Windows monitor in a window of its own. Off by default. Not with 3D graphics. |
 | [Capture Mouse](docs/install.md#capture-mouse) (experimental) | For Windows games that turn with the mouse. Not yet tried in a game. |
@@ -69,69 +67,31 @@ for each feature.
 
 ## Try BridgeVM
 
-**Host:** Apple silicon and macOS 15+ (the engine uses the macOS 15
-Hypervisor.framework GIC). The declared host matrix is M4/M5;
-M1–M3 are not yet covered. A VM installed from an ISO gets a 64 GiB disk and
-6 GiB of memory by default (4 GiB on an 8 GiB Mac). The
-[installation guide](docs/install.md) has the terminal installer, the DMG and
-its Open Anyway step for each downloaded version. Source builds require Xcode/Swift, Rust 1.85+
-and pinned native dependencies; follow the complete
-[build and packaging guide](docs/install.md#build-the-current-source), because `cargo build` and `swift build` alone do not prepare a
-Windows-installation app.
+The declared host matrix covers M4 and M5; M1–M3 are not covered. For the
+[download](docs/install.md#what-you-need-after-installing), choose **Install
+Windows** → **Choose ISO…** → **Download Drivers** → **Create** → **Start
+Installation**. For an installed disk, choose **Import an existing disk** instead.
 
-On first launch, or with **New VM** later, choose one of three setup paths, or
-drop an installer ISO or a disk from Finder on its card or file field. In
-v0.1.2 there are two, **Install Windows** and **Import an existing disk**.
+In a **source build**, choose a card in the empty library or open **New VM**:
 
-| Starting point | What you provide |
-| --- | --- |
-| **Install Windows** | Choose your licensed Windows 11 Arm ISO ([download from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64); an x64 ISO is refused). Choose **Create**: BridgeVM fetches and verifies the signed Red Hat storage, serial and network drivers (about 95 MB, once) and starts the installation. Leave the Mac awake until installation finishes. When it does, choose **Start** and finish Windows setup in the VM window. |
-| **Import a Disk** | Choose your installed Windows 11 Arm disk, select **Create**, then choose **Start** in the library. Import accepts RAW, QCOW2, Hyper-V VHDX, fixed-size VHD and Parallels `.hdd` disks, and you can drop a file or a Parallels `.pvm` on the disk field. After the first start, choose **Install Guest Tools**, shut down Windows and start it again, then run **install.cmd** from the **BVTOOLS** drive in Windows. It installs the signed VirtIO drivers and enables networking, clipboard sharing and shared folders. |
-| **Linux (Experimental)** | Choose an ARM64 Linux installer ISO, or a RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. [What works in Linux](docs/install.md#install-or-import-linux-experimental). |
+- **Install Windows**: select a licensed [Windows 11 Arm ISO](https://www.microsoft.com/en-us/software-download/windows11arm64),
+  not x64. Choose your edition, then **Create**. Keep the Mac awake. When setup
+  finishes, choose **Start** and sign in. Guest Tools install at first sign-in.
+- **Import a Disk**: select an [installed Windows disk](docs/install.md#import-an-installed-windows-disk),
+  choose **Create**, then **Start**. Have the recovery key ready if the disk uses
+  BitLocker. If offered **Install Guest Tools**, follow the prompts, then run
+  **install.cmd** on the **BVTOOLS** drive in Windows.
+- **Linux (Experimental)**: choose an ARM64 installer ISO or installed disk, then
+  **Create** and **Start**. [Linux setup and limitations](docs/install.md#install-or-import-linux-experimental).
 
-Switching between the choices keeps your selections. To undo an optional UEFI
-variables selection, clear its path: BridgeVM then uses default boot settings.
+**Advanced settings** lets you choose a location, memory, CPUs and, for an ISO,
+disk size. New disks default to 64 GiB. Memory defaults to 6 GiB, or 4 GiB on
+an 8 GiB Mac.
 
-If **Install Windows** reports that the ISO isn’t for Arm or the setup drivers
-are unusable, choose **New VM…**. BridgeVM keeps the original VM and preselects
-its ISO only when the drivers need replacing.
-
-If BitLocker protected an imported disk with another TPM, have your BitLocker
-recovery key ready before the first start. Every new VM shares the Mac folder
-`~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows. To share another folder, shut down Windows and
-change it in the VM's **Settings** under **Sharing**. Files you drop on the VM
-window are copied into Windows: on a folder window they move into that folder,
-on an app it opens them, and anywhere else they stay on the Windows desktop.
-
-In **Settings**, press **⌘F** and type a setting such as **RAM**, **clipboard**
-or **port forwarding**. The form scrolls to the first matching section. Choose
-another match above the form, or clear the search to see the usual shortcuts.
-
-With Windows shut down, **Settings › Hardware** shows this Mac’s memory and CPU count.
-Choose **Use Defaults** to reset just the VM’s memory and CPUs to the values for a
-new VM on this Mac. The change applies at the next start.
-
-To rename a saved Windows VM, shut down Windows, open **Settings**, edit
-**VM name** under **General**, and click **Done**. The VM keeps its disk,
-snapshots and TPM identity.
-
-You can choose **Finish Then Quit** during a disk import, while **New VM**
-prepares the files for a Windows installation, or during a
-powered-off snapshot operation. You can cancel
-the quit from the progress view or VM settings. If Windows takes longer to shut
-down, press Return to keep waiting or choose **Cancel Quit** to check the VM.
-
-The [installation guide](docs/install.md) covers both paths, required bundle
-resources and first-open trust. After you sign in to Windows, install the
-signed guest display driver from the VM's settings. Then choose **Restart Now**
-when BridgeVM offers it, or shut down the VM and start it again; restarting
-Windows inside the VM is not enough. The display then follows the window size.
-After Windows shuts down, choose **Open Library** in
-its display window to return to that VM and start it again.
-
-Release and source builds are ad-hoc signed. Developer ID signing and Apple
-notarization remain unfinished. Standard preview packaging includes no Windows
-test driver and requires no TESTSIGNING setup.
+Once Windows connects, [install the display driver](docs/install.md#display-drivers-after-setup)
+and choose **Restart Now** to make the desktop follow the VM window. New Windows
+VMs sync files both ways between `C:\bridgevm-share` and
+`~/BridgeVM Shared Folders/<VM name>`. [Windows can change or delete these Mac files](docs/install.md#shared-folder-and-dropped-files).
 
 ## Send text to Windows
 
@@ -153,18 +113,9 @@ shared folder.
 
 ## Engineering Preview
 
-Current work focuses on reliable Retina/window transitions, input and clipboard
-ordering, audio/display continuity, and lifecycle recovery. Experimental
-[selectable virtual refresh rates](https://github.com/Ketchio-dev/bridgevm/pull/660)
-are being developed with a separate Windows driver. They are not a supported
-General Preview feature; a virtual Hz setting does not establish rendered FPS
-or a physical display's refresh rate. GPU/3D acceleration remains a
-[Graphics Lab research path](docs/distribution-channels.md): only development
-builds that bundle the 3D stack offer it, for Windows and for Vulkan apps in Linux.
-Their 3D status shows what BridgeVM offers Windows, not whether a Windows app
-rendered a frame on the GPU.
-That experimental path still has
-[known title, tab and menu glyph defects](docs/windows-arm/evidence/windows-glyph-text-integer-attributes-20260814.md).
+General Preview excludes 3D acceleration. Only [development builds](docs/install.md#build-the-current-source)
+with the optional 3D stack offer it. The Windows 3D indicator reports what the VM
+offers, not what an app rendered. [Some text can be missing](docs/windows-arm/evidence/windows-glyph-text-integer-attributes-20260814.md).
 
 The dated registry snapshot below is the detailed validation record. Later code
 changes need their own checks and hardware evidence.
@@ -242,11 +193,10 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) for toolchains and focused checks,
 | Packaging and release verification | [`apps/macos/scripts/package-hvf-control-app.sh`](apps/macos/scripts/package-hvf-control-app.sh), [`release.yml`](.github/workflows/release.yml) |
 | Deterministic checks and live tests | [`scripts/`](scripts/), [`tests/integration/`](tests/integration/) |
 
-Use focused tests while making a change. The fast project check covers
-formatting, contracts and documentation; release candidates run the full check:
+Use focused tests while making a change. The repository check covers documentation, scripts and claims. Release candidates run the full check:
 
 ```sh
-scripts/check-project.sh --fast
+scripts/check-project.sh --repo
 scripts/check-project.sh
 ```
 

@@ -1,21 +1,14 @@
 # Installing BridgeVM
 
-BridgeVM targets Windows 11 Arm on Apple silicon. The declared host matrix is
-M4/M5; M1, M2 and M3 remain uncovered, and this is not a promise for every Mac.
-See [current status](../STATUS.md#known-limitations) for the evidence boundary.
-The General Preview is distributed without an Apple Developer ID and is not
-notarized. That changes how macOS establishes trust on first open; it does not
-authorize Windows test drivers. General Preview installs and imports Windows in 3D-off mode.
+The [General Preview download](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2)
+installs **v0.1.2**, for Windows 11 Arm. It requires Apple silicon and macOS
+15 or later. The declared host matrix covers M4 and M5, not M1–M3. See
+[known limits](../STATUS.md#known-limitations).
 
-> [!NOTE]
-> Version numbers restarted at `v0.1.0` on 2026-11-23. `v0.1.0` is built from
-> the same source as the withdrawn `v1.1.1`; to replace an installed 1.1.1 app,
-> run the installer again. VMs and settings are unaffected.
-
-Install the General Preview with the [terminal installer](#terminal-installer)
-or the [DMG](#dmg-from-the-releases-page), then continue with
-[What you need after installing](#what-you-need-after-installing). Building the
-current source is described [at the end of this guide](#build-the-current-source).
+Install with the [terminal installer](#terminal-installer) or the [DMG](#dmg-from-the-releases-page),
+then [set up Windows](#what-you-need-after-installing). For Linux and other
+unreleased features, [build the current source](#build-the-current-source).
+Neither build is notarized. General Preview runs with 3D off.
 
 ## Terminal installer
 
@@ -25,29 +18,13 @@ curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.s
 
 This command installs the newest General Preview (currently `v0.1.2`). It uses
 only tools that come with macOS, so it works on a Mac without the Xcode Command
-Line Tools. Quit BridgeVM and shut down its VMs first: the installer refuses to
+Line Tools. Shut down your VMs and quit BridgeVM first: the installer refuses to
 replace an app that is running.
 
-The bootstrap fetches the full installer at a pinned SHA-256 and refuses to run
-anything else. The installer then fails closed at every step:
-
-1. selects the newest non-draft, non-prerelease release carrying
-   `BridgeVM-release.json`;
-2. verifies that the release contract identifies a 3D-off General Preview with
-   no Windows kernel driver, no TESTSIGNING requirement, and no product driver
-   injection;
-3. downloads the tarball and `SHA256SUMS`, then verifies both the contract and
-   tarball before opening the archive;
-4. audits the archive before extraction — absolute paths, `..` entries,
-   anything outside a single `BridgeVM.app`, and symlinks escaping the bundle
-   are all refused;
-5. verifies `codesign --verify --deep --strict`, the bundle identifier, the
-   declared executable, and that the binary is Apple Silicon native;
-6. stages the verified app next to the destination, moves your existing app to
-   a backup, renames the new app into place, and re-verifies it there;
-7. on any failure after your old app was moved, the old app is restored
-   automatically. On success the backup is removed unless you pass
-   `--keep-backup`.
+The bootstrap verifies the installer against a pinned SHA-256. The installer
+checks the General Preview release description, archive checksums and paths,
+app identity and ad-hoc signature before replacing the app. It verifies the
+new app in place and restores the previous copy if that fails.
 
 Install and update replace only the app bundle. Your VMs (disks, UEFI
 variables and vTPM state, by default under
@@ -72,17 +49,9 @@ fix the permission or install to a writable `--dest`.
 
 ### What verification does and does not guarantee
 
-The checksum is published in the same GitHub release as the tarball, so the
-trust root is HTTPS to `github.com` plus that release. Verification proves the
-bytes you received are the bytes the release carries and that the bundle seal is
-intact. It does **not** prove who built the artifact: the app is ad-hoc signed,
-not Developer ID signed or notarized. If you need a stronger provenance chain,
-build from source and compare hashes.
-
-A tarball fetched by `curl` carries no quarantine attribute, so the app opens
-without the Gatekeeper dialog. That is a UX property, not a security property —
-the integrity guarantees come from the checks above, not from skipping
-quarantine.
+These checks verify that the app matches the GitHub release, not who built it.
+The terminal download normally has no quarantine attribute; a browser download
+usually does. Neither has a Developer ID signature.
 
 ## DMG from the Releases page
 
@@ -108,49 +77,61 @@ block on current macOS, so the Settings route is the real one.
 
 ## What you need after installing
 
-These steps describe the current source. In `v0.1.2` the first screen has two
-choices, **Install Windows** and **Import an existing disk**, and Linux, App
-Windows, Capture Mouse, Suspend, snapshots of a running VM, data disks, disc
-images, discarding changes, Parallels import, dragging files out of Windows and
-**Open Windows files on Mac** are missing.
+Bring a licensed [Windows 11 Arm64 ISO from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64)
+(not x64), or a disk with Windows 11 Arm already installed. If you use BitLocker,
+have your recovery key ready. A UEFI variables file alone doesn't transfer a TPM.
+
+**Downloaded v0.1.2:**
+
+- **Install Windows** → **Choose ISO…** → **Download Drivers** → **Create**.
+  Then choose **Start Installation** in the library. When it finishes, choose
+  **Start** and complete setup in Windows. There is no edition picker.
+- **Import an existing disk** → choose a RAW, QCOW2, fixed-size VHD or VHDX disk
+  → **Import** → **Start**. The disk needs VirtIO Serial for Guest Tools and
+  NetKVM for networking. The v0.1.2 Guest Tools drive does not supply these drivers.
+- If offered **Install Guest Tools**, shut down and start the VM again, then run
+  **install.cmd** from the **BVTOOLS** drive. [Install the display driver](#display-drivers-after-setup)
+  separately to make the desktop follow the window.
+- On macOS 27, v0.1.2 can fail while preparing the installer disk. Import an
+  installed disk instead or use a [source build](#build-the-current-source),
+  which includes the fix.
+
+**The following walkthrough is for current source builds.** Linux, App Windows,
+a second display, Capture Mouse, Suspend, live snapshots, data disks, disc images,
+discarding changes, Parallels import, dragging files out and **Open Windows files
+on Mac** are not in v0.1.2.
 
 ### Install Windows from an ISO
 
-1. Choose **Install Windows**, then drop your Windows 11 Arm ISO on **Windows 11
-   Arm ISO** or click **Choose or Drop File…**. If you do not have one yet,
-   **Download from Microsoft** opens Microsoft’s Windows 11 Arm64 download page.
-2. Keep the name “Windows 11” in **Name (required)** or type another.
-3. Choose **Create**. BridgeVM downloads the Windows drivers the first time, copies the
-   ISO into the new VM and starts the installation. The VM’s view shows the elapsed time
-   and the steps **Check files**, **Prepare media**, **Install Windows** and **Save VM**.
-4. Leave the Mac awake until installation finishes. **Keep Mac awake while
-   a VM is running or installing** (on by default, in any VM’s **Settings**
-   under **All VMs**) prevents idle sleep during installation.
-5. When installation finishes, choose **Start**. Finish Windows
-   setup and sign in in the VM window. BridgeVM then connects to Windows.
+1. Choose **Install Windows**. Drop the ISO on the card or use **Choose or Drop File…**.
+   If **Edition** appears, choose the edition you have a license for. Otherwise
+   BridgeVM installs the first image.
+2. Name the VM. Under **Advanced settings**, adjust its location, memory, CPUs,
+   disk size and networking. The default disk is 64 GiB. Memory defaults to 6 GiB,
+   or 4 GiB on an 8 GiB Mac.
+3. Choose **Create**. BridgeVM downloads the drivers, copies the ISO and starts
+   installation. Keep the Mac awake and its lid open. The **Keep Mac awake**
+   setting under **Settings › All VMs** prevents idle sleep by default, not
+   sleep you request yourself.
+4. When installation finishes, choose **Start**. Complete setup in the VM
+   window. Guest Tools install when you first sign in. Once connected,
+   [install the display driver](#display-drivers-after-setup) to resize the desktop.
 
-- A Windows 11 Arm64 ISO from Microsoft’s
-  [Windows 11 Arm64 download page](https://www.microsoft.com/en-us/software-download/windows11arm64).
-  An x64 ISO is refused. The app does not fetch Windows media; it asks you to
-  choose the ISO file.
-- Signed ARM64 storage, serial and network drivers. BridgeVM downloads the pinned Red Hat
-  virtio-win 0.1-299 archive (about 95 MB, Microsoft-signed) from the official
-  fedorapeople.org source, refuses it unless its length and SHA-256 match the pins, and
-  keeps it under `~/Library/Application Support/BridgeVM/driver-payloads`. To use your own
-  instead, open **Use drivers you already have** and choose a folder with exactly the
-  storage, serial and network roles, plus an external manifest derived from
-  [`windows-guest-payload-v1.example.tsv`](../scripts/win-assets/windows-guest-payload-v1.example.tsv)
-  that lists every file and exact SHA-256.
+**No connection?** The first setup needs internet access on your Mac to download
+Red Hat's Microsoft-signed virtio-win drivers (about 95 MB). BridgeVM checks the
+archive size and SHA-256 and caches it under
+`~/Library/Application Support/BridgeVM/driver-payloads`. Retry when connected,
+or open **Use drivers you already have**. Choose a folder with signed ARM64
+storage, serial and network drivers and a separate [manifest](../scripts/win-assets/windows-guest-payload-v1.example.tsv)
+listing every file and its SHA-256.
 
-  BridgeVM itself does not redistribute these drivers. The app copies them into the VM bundle.
-- Free disk space for the VM. Its disk is 64 GiB by default, the smallest size
-  offered. Memory is 6 GiB by default (4 GiB on an 8 GiB Mac).
-
-BridgeVM copies the selected ISO into the VM bundle until installation finishes. When the ISO is
-on another drive, that copy needs the ISO’s size plus 1 GiB free on the VM’s
-drive. If the installer reports a missing ISO, choose **New VM…** there, or put the ISO back as
-`disks/installer.iso` in the VM’s bundle and click **Try Again**. Put a copy there, not your
-only ISO: BridgeVM deletes `disks/installer.iso` when installation finishes.
+**Interrupted setup?** Quitting during installation cancels it unless BridgeVM
+is already saving the VM. Reopen that VM in the library and choose **Start
+Installation** or **Try Again**. After a full-drive error, free about 20 GB on
+the VM drive and the Mac's own disk first. Copying an ISO from another drive
+also needs its size plus 1 GiB free on the VM drive. If the ISO is missing,
+choose **New VM…** or put a **copy** at `disks/installer.iso` in the VM bundle.
+BridgeVM deletes that copy after installation.
 
 ### Import an installed Windows disk
 
@@ -172,12 +153,6 @@ only ISO: BridgeVM deletes `disks/installer.iso` when installation finishes.
 Until then Windows has no network, unless it already has the Red Hat NetKVM
 driver. The first time, **Install Guest Tools** downloads the drivers to your Mac
 (about 95 MB), as creating a new VM does.
-
-If BitLocker protected this disk with another TPM, have your BitLocker recovery
-key ready before the first start.
-
-See the [Windows desktop after an installed-disk import](media/windows-hvf-import-20261126.webp)
-from a development build running with 3D off.
 
 Import accepts RAW, QCOW2, Hyper-V VHDX, fixed-size Hyper-V VHD and Parallels
 `.hdd` disks. BridgeVM
@@ -213,12 +188,14 @@ installation from Parallels has been started in BridgeVM yet.
 Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of:
 
 - An installer ISO for ARM64 (aarch64) Linux. BridgeVM creates an empty disk of
-  the size you choose and starts the installer. The VM starts from its disk as
-  soon as Linux is installed there, even with the ISO still attached. To detach
+  the size you choose. Click **Create**, then **Start** in the library to run
+  the installer. Once Linux is installed, the VM boots from its disk even
+  with the ISO attached. To detach
   the ISO, shut down the VM and choose **Remove** beside **Installer ISO** in
-  its **Settings**. BridgeVM reads the ISO where you keep it, so leave it there
+  **Settings › Disk**. BridgeVM reads the ISO where you keep it, so leave it there
   until Linux is installed.
-- A RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. BridgeVM copies it.
+- A RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. Choose **Create**
+  to copy the disk, then **Start**.
   You need an account on that disk already: a cloud image without a configured
   login has none.
 
@@ -246,9 +223,6 @@ screen. If Linux doesn't allow that (its SELinux rules may not), they go to a ne
 folder in `/var/tmp/bridgevm` that only this user can open, or only root if nobody is
 signed in. The notice names the folder. Nothing in Linux is replaced.
 
-**Use microphone** in the VM's settings, off by default, lets Linux record from your
-Mac's default input from the next start.
-
 Copied text goes both ways between your Mac and a Linux desktop that has
 `spice-vdagent`, which Fedora Workstation and Ubuntu Desktop install by default. Turn
 off **Share clipboard** in the VM's settings to stop it. Images and files are not copied.
@@ -259,8 +233,11 @@ and Ubuntu, has it at `/media/Mac`. Linux can read and copy the files there but 
 change them, and links in the folder that lead out of it don't reach your Mac. A file
 that is open in Linux stays readable there if you move or delete it on the Mac. If the
 folder is on an external drive, shut the VM down before you eject the drive.
+With **Share a folder** on, some Linux kernels (including Fedora 45’s) can’t put
+the VM to sleep. Use [**Suspend** in BridgeVM](#suspend) instead.
 
-Linux has no Guest Tools, so there is no disc image, and there is no TPM. Text is typed as US keyboard keys, so keep the US layout in Linux.
+Linux VMs have no BridgeVM Guest Tools, virtual TPM or **Insert Disc Image…**
+command. For automated text input, select the US keyboard layout in Linux.
 
 ### Disc images
 
@@ -274,62 +251,55 @@ drive is empty after Windows shuts down.
 
 ### Snapshots
 
-In the VM's **Settings** under **Snapshots**, enter a name if you want one and
-click **Create Snapshot**. With Windows shut down, it saves the Windows disk and
-boot settings. While Windows runs, it also saves the open apps: Windows stops
-for a few seconds, then runs on while BridgeVM finishes the snapshot, and
-restoring it later continues Windows from that moment. Such a snapshot can take
-as much extra space as the VM's memory and holds whatever was in it.
+In **Settings › Snapshots**, give the snapshot an optional name and choose
+**Create Snapshot**. With the VM shut down, this saves the system disk and UEFI
+boot settings. While the VM runs, it also saves memory and open apps. The VM
+pauses during the save, then continues while BridgeVM finishes the snapshot.
+Live snapshots need APFS, 3D off, no data disks and no Guest Tools drive attached. Allow
+up to the VM's memory size in extra space. The saved memory can contain private data.
 
-To restore a snapshot, shut down Windows first. One taken while Windows ran
-needs the VM's CPU, memory and devices as they were then, and the BridgeVM
-version that made it may be needed too; otherwise choose **Discard Suspended
-State…** to start Windows from its disk as after a power loss. With 3D graphics
-or data disks, or on a drive that isn't APFS, shut down Windows before creating
-a snapshot.
+Shut down the VM to **Restore…**. This replaces the system disk, losing changes
+since the snapshot. It doesn't restore shared files or data disks. After restoring
+a live snapshot, choose **Resume**. If the hardware settings changed, change them
+back. You may need the BridgeVM version that made the snapshot. You can rename or
+delete snapshots while the VM runs.
 
 ### Suspend
 
-**Suspend**, in the VM's menu in the library or the **Virtual Machine** menu,
-saves Windows with its open apps to a file in the VM's folder and frees the
-VM's memory. The next start continues it. The file can be as large as the VM's
-memory and holds whatever Windows had in memory, so it is readable only by your
-Mac account; it is removed when Windows continues.
+**Pause** keeps the VM in Mac memory. **Suspend** in the VM's library menu or
+**Virtual Machine** menu saves the session to disk and frees that memory. Choose
+**Resume** to continue. Allow as much free space as the VM has memory. Keep any
+attached images in place. Suspend needs 3D off and the Guest Tools drive detached.
 
-While Windows is suspended, don't change the VM's CPU, memory or devices:
-BridgeVM refuses to continue it until you change them back. Snapshots,
-duplicating, moving and expanding the disk wait until Windows has continued and
-shut down. To give up the suspended session, choose **Discard Suspended
-State…** in the VM's menu; Windows then starts as after a power loss. Suspend
-isn't available with 3D graphics, or while the Guest Tools drive is attached.
+Resume and shut down before changing hardware, creating or restoring snapshots,
+duplicating, moving or expanding the disk, or updating BridgeVM. **Discard
+Suspended State…** loses unsaved work; the next start is like one after a power loss.
 
 ### Discard changes at shutdown
 
-With Windows shut down, turn on **Discard changes at shutdown** in the VM's
-**Settings** under **Disk**. Windows then runs on a copy of its disk, which
-BridgeVM deletes when Windows shuts down, so the next start is like the last one
-before you turned it on. That includes files saved in Windows and Windows
-updates. Restarting or suspending Windows keeps the changes. Shared folders,
-data disks and the TPM aren't rolled back. The VM must be on an APFS drive, and
-the copy uses Mac storage only for what Windows changes.
+With the VM shut down, turn on **Discard changes at shutdown** in the VM's
+**Settings** under **Disk**. The VM runs on a copy of its system disk.
+BridgeVM deletes that copy at shutdown, including saved files and updates.
+Restarting from inside the guest or suspending the VM keeps the changes. Shared folders,
+data disks and the TPM aren't rolled back. The VM must be on APFS. The copy uses
+Mac storage only for what the VM changes.
 
 ### Data disks
 
 Shut down Windows, open the VM's **Settings**, enter a size beside **New data
-disk** under **Hardware** and click **Add Disk**. The next time Windows starts,
+disk** under **Disk** and click **Add Disk**. The next time Windows starts,
 Guest Tools formats the new disk and BridgeVM shows its drive letter. Without
 Guest Tools, set the disk up in Windows' Disk Management.
 
 A VM can have up to eight data disks. Each is a file in the VM's folder that
 uses Mac storage only as Windows writes to it, so duplicating, moving or
-deleting the VM includes them. Snapshots contain only the Windows disk:
-restoring one leaves data disks as they are. **Remove…** moves a disk's file to
+deleting the VM includes them. Restoring a snapshot leaves data disks as they are. **Remove…** moves a disk's file to
 the Trash. If a data disk's file is missing or in use, Windows starts without
 it and BridgeVM says so.
 
 ### Shared folder and dropped files
 
-Every new VM, installed or imported, shares the Mac folder
+Every new Windows installation or Windows disk import shares the Mac folder
 `~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows. VMs
 created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
@@ -347,6 +317,17 @@ desktop out of the VM window, hold them outside it for a moment until their
 icons appear, and drop them in Finder or on an app that accepts files from Mail
 or Photos. The originals stay in Windows. The first drag can take a second or
 two longer. One drag carries up to 16 GB and 4,096 files and folders.
+
+### Clipboard, printing and sound
+
+In **Settings › Sharing**, **Share clipboard** and **Print to Mac** are on by
+default for Windows. Turning clipboard sharing back on can send your Mac’s current
+clipboard to Windows. Printing to **Mac (BridgeVM)** in Windows opens the Mac
+print dialog. Turn **Print to Mac** off to remove that printer.
+
+For Windows or Linux, adjust playback volume inside the VM. To record from your
+Mac's default input, shut down the VM, enable **Use microphone** in **Settings ›
+Hardware** and allow access in macOS. The VM starts even if permission is denied.
 
 ### Open Windows links on Mac
 
@@ -389,7 +370,8 @@ scaling, which uses more CPU.
 This is experimental: it was tried on one Mac with a non-Retina display, at 100%
 and 125% Windows scaling. While Windows runs with Guest Tools connected, choose
 **Virtual Machine › Enter App Windows** (⌃⌘C) to show each open Windows app window
-as its own Mac window, without the Windows desktop.
+as its own Mac window, without the Windows desktop. Press ⌃⌘C again or choose
+**Open Display** in the library to return to the desktop.
 
 - Move and resize the windows by Windows' own title bars and borders, or with
   **Window › Center**, **Fill** or **Move & Resize**. ⌘M minimizes a window, and
@@ -411,8 +393,7 @@ This is experimental, and not yet tried in a game. For games that turn with the
 mouse, choose **View › Capture Mouse** (⌃⌘M) in the VM window. The Mac pointer is
 hidden and Windows gets the mouse's movement. ⌃⌘M, or another window in front,
 gives it back. Keys are held by their place on the keyboard, so W, A, S and D work
-with any Mac input source. It needs current Guest Tools and isn't available for
-Linux.
+with any Mac input source. It needs current Guest Tools. Leave App Windows first. Linux doesn’t support it.
 
 ### Second display
 
@@ -433,24 +414,25 @@ setting is on.
 
 ## Updating, rolling back, uninstalling
 
-- **Update**: quit BridgeVM and shut down its VMs, then run the installer again
+- **Update**: back up important VMs. Shut them down, quit BridgeVM, then run the installer again
   (optionally `--version <tag>` to pin). The previous app is preserved until the
   new one verifies in place. If you installed from the DMG, download the new
   version's DMG, verify it and drag BridgeVM into Applications again; its first
   launch is blocked again, so repeat **Open Anyway** as described above.
-- **Roll back**: run the installer with `--version <older-tag>`, or if you
+- **Roll back the app only**: this does not roll back VM files, Guest Tools or
+  settings. Run the installer with `--version <older-tag>`, or if you
   updated with `--keep-backup`, remove the new app and rename the
   `BridgeVM.app.backup-*` bundle back.
 - **Uninstall**: delete `/Applications/BridgeVM.app`. That removes the app
   only. Your VMs live under `~/Library/Application Support/BridgeVM/vms` (or
   the storage folder you chose); delete them only if you also want to destroy
-  their disks and vTPM state. New VMs use
+  their disks and vTPM state. New Windows VMs use
   `~/BridgeVM Shared Folders/<VM name>` by default. VMs created by v0.1.0
   keep their saved path, normally `~/BridgeVM 공유/<VM name>`. Uninstalling
   preserves those folders and their files. vTPM keys stay in the Keychain
   (`com.bridgevm.vtpm-state-key.v1`).
 
-## Known limits of the unsigned distribution
+## Known limits of ad-hoc signing
 
 - `spctl -a` reports the app rejected; that is what "not notarized" looks like
   and is expected. The ad-hoc codesign seal is still verified intact by the
