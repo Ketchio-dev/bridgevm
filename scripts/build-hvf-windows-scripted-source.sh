@@ -66,6 +66,10 @@ log "ISO mounted at $ISO_MNT"
 find "$ISO_MNT/" -maxdepth 3 -ipath '*/efi/boot/bootaa64.efi' -print -quit | grep -q . \
   || { echo "FAIL: not-arm64-iso: the ISO has no efi/boot/bootaa64.efi, so it is not Windows for Arm" >&2; exit 1; }
 IMAGE="install.wim"; [[ -f "$ISO_MNT/sources/$IMAGE" ]] || IMAGE="install.esd"  # dism applies both
+if [[ -n "${BRIDGEVM_EDITION_TOKEN:-}" ]]; then
+  "${BRIDGEVM_EDITION_CHECKER:-}" --check-windows-edition "$ISO_MNT/sources/$IMAGE" "$IMAGE_INDEX" "$BRIDGEVM_EDITION_TOKEN" \
+    || { echo "FAIL: windows-edition-mismatch" >&2; exit 1; }
+fi
 log "creating destination raw $OUT"
 rm -f "$OUT"
 # An MBR with two partitions: FAT16 with what starts Windows PE, and exFAT with install.wim or install.esd, which is too big for FAT.

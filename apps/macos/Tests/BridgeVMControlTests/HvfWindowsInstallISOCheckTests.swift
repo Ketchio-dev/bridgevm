@@ -113,13 +113,14 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertEqual(HvfWindowsInstallISOCheck.problem(isoPath: empty.path), HvfWindowsInstallISOCheck.noWindows)
 
         XCTAssertNil(try NativeCLICreateWindows.edition(nil, in: both))
-        XCTAssertEqual(try NativeCLICreateWindows.edition("windows 11 pro", in: both), 3)
+        XCTAssertEqual(try NativeCLICreateWindows.edition("windows 11 pro", in: both), both[1])
         XCTAssertThrowsError(try NativeCLICreateWindows.edition("Pro", in: both)) {
             XCTAssertTrue($0.localizedDescription.contains("Windows 11 Home, Windows 11 Pro"))
         }
         let plan = HvfWindowsInstallPlan(repoRoot: root, bundlePath: root.path, slug: "vm",
                                          request: .init(isoPath: "/w.iso", diskGiB: 64, edition: 3))
         XCTAssertEqual(plan.sourceBuildCommand().environment["WINDOWS_IMAGE_INDEX"], "3")
+        XCTAssertEqual(plan.sourceBuildCommand().environment["BRIDGEVM_EDITION_TOKEN"], "", "Legacy index-only request")
     }
 
     func testCreateDoesNotReuseAnEditionIndexAfterTheISOChanges() throws {
@@ -141,6 +142,32 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(draft.confirmWindowsISO(current)).contains("Home"))
         XCTAssertEqual(draft.iso?.editions, [.init(index: 3, name: "Home")])
         XCTAssertNil(draft.confirmWindowsISO(current), "Allow a deliberate retry")
+    }
+
+    func testRestoredInstallerMustStillHaveTheSelectedEditionAtItsOriginalIndex() throws {
+        let file = root.appendingPathComponent("install.esd")
+        let original = wim(#"<WIM><IMAGE INDEX="3"><NAME>Pro</NAME></IMAGE></WIM>"#)
+        try original.write(to: file)
+        let edition = try XCTUnwrap(NativeCLICreateWindows.edition("pro", in: HvfWindowsEdition.read(file)))
+        let library = root.appendingPathComponent("library")
+        let saved = try NativeCLICreateWindows.requireCreated(VMLibrary.createWindowsHVFInstall(
+            name: "Restore", isoPath: file.path, edition: edition, diskGiB: 64, drivers: .synthetic, libraryRoot: library))
+        let request = try HvfWindowsInstallRequest.read(bundlePath: saved.bundlePath)
+        XCTAssertEqual(request.editionName, "Pro")
+        let plan = HvfWindowsInstallPlan(repoRoot: root, bundlePath: saved.bundlePath, slug: saved.slug, request: request)
+        let env = plan.sourceBuildCommand().environment
+        XCTAssertEqual(env["BRIDGEVM_EDITION_CHECKER"], Bundle.main.executableURL?.path)
+        let args = ["--check-windows-edition", file.path, try XCTUnwrap(env["WINDOWS_IMAGE_INDEX"]),
+                    try XCTUnwrap(env["BRIDGEVM_EDITION_TOKEN"])]
+        XCTAssertTrue(HvfWindowsEdition.matches(args))
+        try wim(#"<WIM><IMAGE INDEX="1"><NAME>Pro</NAME></IMAGE><IMAGE INDEX="3"><NAME>Home</NAME></IMAGE></WIM>"#).write(to: file)
+        XCTAssertFalse(HvfWindowsEdition.matches(args), "Never silently switch to Home or remap Pro to index 1")
+        try Data().write(to: file)
+        XCTAssertFalse(HvfWindowsEdition.matches(args))
+        try FileManager.default.removeItem(at: file)
+        XCTAssertFalse(HvfWindowsEdition.matches(args))
+        try original.write(to: file)
+        XCTAssertTrue(HvfWindowsEdition.matches(args))
     }
 
     private func image(_ name: String, bootFile: String, windows: String = "sources/install.wim",

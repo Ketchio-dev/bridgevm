@@ -29,7 +29,7 @@ enum CreateFailure {
 
 extension VMLibrary {
     /// Create a Windows VM that still has to be installed. The ISO, the drivers and the answer file go into its bundle.
-    static func createWindowsHVFInstall(name: String, isoPath: String, edition: Int? = nil, diskGiB: Int,
+    static func createWindowsHVFInstall(name: String, isoPath: String, edition: HvfWindowsEdition? = nil, diskGiB: Int,
                                         drivers: HvfWindowsDriverPayloadFetch.Prepared,
                                         e2eUnattendedPath: String? = nil,
                                         storageDir: URL? = nil,
@@ -79,7 +79,7 @@ extension VMLibrary {
         } else {
             WindowsHVFUnattendPolicy.stageHostRegion(at: files.answerFile, repoRoot: repoRoot)
         }
-        guard HvfWindowsInstallRequest(isoPath: iso, diskGiB: diskGiB, edition: edition).save(bundlePath: b) else { return nil }
+        guard HvfWindowsInstallRequest(isoPath: iso, diskGiB: diskGiB, edition: edition?.index, editionName: edition?.name).save(bundlePath: b) else { return nil }
         var cfg = VMConfig(id: slug, name: name, displayName: name, backendKind: "hvf-engine",
                            bootMode: "windows-hvf", bundlePath: b, runnerPath: "",
                            launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "",
