@@ -63,6 +63,21 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         }
     }
 
+    func testChoosingTheSamePathAgainReadsTheReplacementInstaller() throws {
+        let arm = try image("arm", bootFile: "efi/boot/bootaa64.efi")
+        let file = root.appendingPathComponent("Windows.iso")
+        var draft = NewVMDraft.new(.installWindows, file: file)
+        draft.iso = HvfWindowsInstallISOCheck.inspect(isoPath: file.path)
+        XCTAssertEqual(draft.hint, CreateFailure.isoUnreadable)
+
+        try FileManager.default.moveItem(at: arm, to: file)
+        draft.isoPath = file.path
+        XCTAssertEqual(draft.installerToRead, file.path)
+        XCTAssertFalse(draft.ready)
+        if let path = draft.installerToRead { draft.iso = HvfWindowsInstallISOCheck.inspect(isoPath: path) }
+        XCTAssertTrue(draft.ready, draft.hint ?? "")
+    }
+
     func testAnImageTheUserAlreadyOpenedStaysOpen() throws {
         let arm = try image("arm", bootFile: "efi/boot/bootaa64.efi")
         let mount = root.appendingPathComponent("open", isDirectory: true)

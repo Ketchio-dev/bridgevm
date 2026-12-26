@@ -14,7 +14,8 @@ struct NewVMDraft {
         }
     }
     var name = "Windows 11"
-    var isoPath = "" { didSet { if isoPath != oldValue { iso = nil } } }
+    /// Choosing the same path again can mean a reconnected drive or a replacement download.
+    var isoPath = "" { didSet { iso = nil } }
     /// What the chosen ISO holds, once CreateVMSheet has read it.
     var iso: HvfWindowsInstallISOCheck.Result? { didSet { edition = iso?.editions.first?.index } }
     var edition: Int?
