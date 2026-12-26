@@ -68,7 +68,11 @@ struct T17FileChooserAX: T17FileChooserDriving {
         let roles: Set<String> = [kAXTextFieldRole]
 
         init(button: String) {
-            identifier = button.hasSuffix(".choose") ? String(button.dropLast(".choose".count)) + ".path" : button
+            if button == T17RuntimeIntegrationSetup.hostShareChooser {
+                identifier = "bridgevm.runtime.share.host"
+            } else {
+                identifier = button.hasSuffix(".choose") ? String(button.dropLast(".choose".count)) + ".path" : button
+            }
         }
     }
 
