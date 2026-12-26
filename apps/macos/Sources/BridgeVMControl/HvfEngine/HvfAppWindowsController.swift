@@ -401,7 +401,7 @@ final class HvfAppWindowsController {
             let from = desktop(of: window), middle = CGPoint(x: mac.midX, y: mac.midY)
             let to = pointer(at: middle, from: window.display)?.display ?? .first
             var frame = to == window.display ? from.guestFrame(for: window, macFrame: mac)
-                : (to == .second ? second ?? desktop : desktop).guestFrame(arriving: window, macFrame: mac)
+                : (to == .second ? second ?? desktop : desktop).guestFrame(arriving: window, from: from, macFrame: mac)
             if to == .second, let secondPlace = session.secondDisplay.place { frame = frame.offsetBy(dx: secondPlace.minX, dy: secondPlace.minY) }
             let prefix = "WINBOUNDS \(window.id) "
             session.sendCtlAfterInput(prefix + "\(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height))") {

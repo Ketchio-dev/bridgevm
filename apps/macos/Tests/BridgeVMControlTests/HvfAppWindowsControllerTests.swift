@@ -1009,6 +1009,36 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(rig.lists.count, lists, "a move alone asks for no list")
     }
 
+    func testMovingABorderedWindowToTheOtherDisplayKeepsItsMacFrame() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        rig.session.config.virtioGpu2d = true
+        rig.session.config.secondDisplay = true
+        rig.session.guestSecondDisplay = true
+        rig.controller.secondDesktop = {
+            .init(visibleFrame: CGRect(x: -1440, y: 0, width: 1440, height: 875), backingScale: 1, retina: nil)
+        }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 50, 400, 300, "Editor"), ("43", 1540, 0, 300, 400, "Notes")], foreground: "42",
+                       tokens: ["42": "outer=93,50,414,307 d2=1440,0,1440,875"])
+        let editor = try XCTUnwrap(rig.factory.window("42"))
+        let requested = editor.frame.offsetBy(dx: -1440, dy: 0)
+        editor.act(.moved(requested))
+        XCTAssertEqual(rig.agent.last, "WINBOUNDS 42 1540 50 400 300")
+        try rig.log("BVAGENT WINCHANGED move=42,1540,50,400,300 outer=42,1533,50,414,307\n")
+        XCTAssertEqual(editor.window.display, .second)
+        XCTAssertEqual(editor.frame, requested)
+        XCTAssertEqual(editor.activations, 1)
+
+        // Switch the first display to Retina and move back: seven points now span fourteen pixels.
+        rig.session.config.retinaResolution = true
+        rig.session.displayResizeSettingChanged()
+        try rig.answer([("42", 2980, 50, 400, 300, "Editor")], foreground: "42",
+                       tokens: ["42": "outer=2973,50,414,307 d2=2880,0,1440,875"])
+        editor.act(.moved(editor.frame.offsetBy(dx: 1440, dy: 0)))
+        XCTAssertEqual(rig.agent.last, "WINBOUNDS 42 200 100 400 300")
+    }
+
     func testADeferredResizeDoesNotFollowAWindowThroughMinimizeOrClose() throws {
         for closed in [false, true] {
             let rig = try Rig(); defer { rig.clean() }
