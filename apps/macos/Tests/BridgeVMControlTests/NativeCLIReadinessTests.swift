@@ -136,7 +136,10 @@ final class NativeCLIReadinessTests: XCTestCase {
         XCTAssertFalse(result.launchReady)
         XCTAssertFalse(result.engineChecksPerformed)
         XCTAssertEqual(result.launchBlockers.map(\.code), ["installation-pending"])
-        XCTAssertTrue(NativeCLI.render(result).contains("checks were not evaluated"))
+        let text = NativeCLI.render(result)
+        XCTAssertTrue(text.contains("checks were not evaluated"))
+        XCTAssertTrue(text.contains("follow the setup instructions"))
+        XCTAssertTrue(text.contains("If BridgeVM says setup drivers are missing, choose New VM"))
         XCTAssertEqual(try contents(root), before)
     }
 
