@@ -47,6 +47,16 @@ final class NativeCLICreateWindowsParserTests: XCTestCase {
         XCTAssertTrue(request.shareFolder)
     }
 
+    func testDefaultCPUsFitTheHostWithoutRelaxingAnExplicitRequest() throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let args = ["create-windows", "VM", "--iso", fixture.iso.path]
+        let parsed = try NativeCLICreateWindowsParser.parse(arguments: args, defaultLibrary: fixture.root, hostCPU: 3)
+        guard case let .createWindows(request) = parsed.command else { return XCTFail("wrong command") }
+        XCTAssertEqual(request.cpuCount, 2)
+        XCTAssertThrowsError(try NativeCLICreateWindowsParser.parse(arguments: args + ["--cpus", "4"],
+            defaultLibrary: fixture.root, hostCPU: 3))
+    }
+
     func testRejectsDuplicateUnsafeMissingAndHostInvalidInputs() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

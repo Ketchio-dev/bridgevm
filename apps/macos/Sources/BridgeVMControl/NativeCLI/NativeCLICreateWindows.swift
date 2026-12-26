@@ -5,9 +5,8 @@ extension NativeCLI {
     static func executeCreateWindows(_ request: NativeCLICreateWindowsOptions, _ cli: NativeCLIOptions) throws -> Int32 {
         // Before the driver download and the copy, not at install time.
         // Wrong or unreadable media is invalid input (exit 2): nothing was created.
-        let iso = HvfWindowsInstallISOCheck.inspect(isoPath: request.isoPath)
-        if let problem = iso.problem { throw NativeCLIError.invalid(problem) }
-        let edition = try NativeCLICreateWindows.edition(request.edition, in: iso.editions)
+        let editions = try NativeCLICreateWindows.editions(in: request.isoPath)
+        let edition = try NativeCLICreateWindows.edition(request.edition, index: request.editionIndex, in: editions)
         let drivers: HvfWindowsDriverPayloadFetch.Prepared
         do {
             drivers = try HvfWindowsDriverPayloadFetch.prepare { percent in
@@ -24,16 +23,36 @@ extension NativeCLI {
 }
 
 enum NativeCLICreateWindows {
-    /// --edition takes the name as the ISO has it, in any letter case; without it, the first one is installed.
-    static func edition(_ name: String?, in editions: [HvfWindowsEdition]) throws -> HvfWindowsEdition? {
+    static let unreadableEditions = "BridgeVM can’t read the editions in this ISO. To install the first image, omit --edition and --edition-index."
+
+    static func editions(in path: String) throws -> [HvfWindowsEdition] {
+        let iso = HvfWindowsInstallISOCheck.inspect(isoPath: path)
+        if let problem = iso.problem { throw NativeCLIError.invalid(problem) }
+        return iso.editions
+    }
+
+    /// Use the WIM image number, not its position in the list. Keep the name too so Setup
+    /// still checks the selected image when the ISO is mounted again.
+    static func edition(_ name: String?, index: Int? = nil, in editions: [HvfWindowsEdition]) throws -> HvfWindowsEdition? {
+        guard name != nil || index != nil else { return nil }
+        guard !editions.isEmpty else { throw NativeCLIError.invalid(unreadableEditions) }
+        if let index {
+            let matches = editions.filter { $0.index == index }
+            guard matches.count == 1, let image = matches.first else {
+                throw NativeCLIError.invalid("This ISO has no unique image \(index). Check the numbers with windows-editions.")
+            }
+            return image
+        }
         guard let name else { return nil }
         let matches = editions.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        let label = NativeCLITextValue.escaped(name)
         guard matches.count < 2 else {
-            throw NativeCLIError.invalid("More than one image is named “\(name)”. Choose the image number in BridgeVM’s Edition menu.")
+            let choices = matches.map { String($0.index) }.joined(separator: ", ")
+            throw NativeCLIError.invalid("More than one image is named “\(label)”. Use --edition-index (\(choices)) or choose an image in BridgeVM’s Edition menu.")
         }
         guard let edition = matches.first else {
-            throw NativeCLIError.invalid(editions.isEmpty ? "BridgeVM can’t read the editions in this ISO. Leave out --edition to install the first one."
-                : "This ISO has no edition “\(name)”. It has: " + editions.map(\.name).joined(separator: ", ") + ".")
+            let choices = editions.map { NativeCLITextValue.escaped($0.name) }.joined(separator: ", ")
+            throw NativeCLIError.invalid("This ISO has no edition “\(label)”. It has: \(choices).")
         }
         return edition
     }
@@ -98,6 +117,7 @@ struct NativeCLICreateWindowsOptions: Equatable {
     let resolution: Resolution
     let networkEnabled: Bool
     var edition: String?
+    var editionIndex: Int?
     var shareClipboard = true
     var shareFolder = true
 
@@ -126,9 +146,11 @@ enum NativeCLICreateWindowsParser {
     static func parse(arguments: [String], defaultLibrary: URL,
                       hostCPU: Int = ProcessInfo.processInfo.activeProcessorCount,
                       hostMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) throws -> NativeCLIOptions {
-        var name: String?, iso: String?, edition: String?, library: URL?
+        var name: String?, iso: String?, edition: String?, editionIndex: Int?, library: URL?
         // The Create sheet's recommendation: 6 GiB, or 4 GiB on an 8 GiB Mac.
-        var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB, cpus = 4
+        let maximumCPUs = max(1, hostCPU - 1)
+        var cpus = min(VMResourceLimits.defaultCPU, maximumCPUs)
+        var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB
         var resolution = NativeCLICreateWindowsOptions.resolutions["1440x900"]!
         var json = false, index = 0
         var seen = Set<String>()
@@ -138,6 +160,7 @@ enum NativeCLICreateWindowsParser {
             case "create-windows" where !seen.contains("command"): try once("command", seen: &seen)
             case "--iso": iso = try value(argument, arguments, index: &index, seen: &seen)
             case "--edition": edition = try value(argument, arguments, index: &index, seen: &seen)
+            case "--edition-index": editionIndex = try integer(argument, arguments, index: &index, seen: &seen)
             case "--disk-gib": disk = try integer(argument, arguments, index: &index, seen: &seen)
             case "--memory-mib": memory = try integer(argument, arguments, index: &index, seen: &seen)
             case "--cpus": cpus = try integer(argument, arguments, index: &index, seen: &seen)
@@ -166,11 +189,10 @@ enum NativeCLICreateWindowsParser {
         guard let name, VMLibrary.normalizedVMName(name) == name else {
             throw NativeCLIError.invalid("Enter a short VM name without surrounding whitespace or control characters.")
         }
-        guard let iso, absolute(iso) else {
-            throw NativeCLIError.invalid("--iso requires an absolute path to the Windows installer ISO without '..'.")
-        }
-        guard readableRegularFileWithoutSymlink(iso) else {
-            throw NativeCLIError.invalid("--iso must point directly to a readable Windows installer ISO file.")
+        let path = try isoPath(iso)
+        if let editionIndex {
+            guard editionIndex > 0 else { throw NativeCLIError.invalid("--edition-index needs a positive image number from windows-editions.") }
+            guard edition == nil else { throw NativeCLIError.invalid("Use either --edition or --edition-index, not both.") }
         }
         guard NativeCLICreateWindowsOptions.diskChoices.contains(disk) else {
             let choices = NativeCLICreateWindowsOptions.diskChoices.map(String.init).joined(separator: ", ")
@@ -180,13 +202,12 @@ enum NativeCLICreateWindowsParser {
             let choices = NativeCLICreateWindowsOptions.memoryChoices.map(String.init).joined(separator: ", ")
             throw NativeCLIError.invalid("Choose a supported --memory-mib value (\(choices)).")
         }
-        let maximumCPUs = max(1, hostCPU - 1)
         guard (1...maximumCPUs).contains(cpus) else {
             throw NativeCLIError.invalid("--cpus must be between 1 and \(maximumCPUs) on this Mac.")
         }
-        let request = NativeCLICreateWindowsOptions(name: name, isoPath: iso, diskGiB: disk,
+        let request = NativeCLICreateWindowsOptions(name: name, isoPath: path, diskGiB: disk,
             memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: !seen.contains("--no-network"),
-            edition: edition, shareClipboard: !seen.contains("--no-clipboard"), shareFolder: !seen.contains("--no-shared-folder"))
+            edition: edition, editionIndex: editionIndex, shareClipboard: !seen.contains("--no-clipboard"), shareFolder: !seen.contains("--no-shared-folder"))
         return .init(command: .createWindows(request), libraryRoot: library ?? defaultLibrary,
                      json: json, showHelp: false)
     }
@@ -215,9 +236,15 @@ enum NativeCLICreateWindowsParser {
         path.hasPrefix("/") && !(path as NSString).pathComponents.contains("..")
     }
 
-    private static func readableRegularFileWithoutSymlink(_ path: String) -> Bool {
+    static func isoPath(_ iso: String?) throws -> String {
+        guard let iso, absolute(iso) else {
+            throw NativeCLIError.invalid("Provide an absolute path to the Windows installer ISO without '..'.")
+        }
         var metadata = stat()
-        return lstat(path, &metadata) == 0 && metadata.st_mode & S_IFMT == S_IFREG
-            && FileManager.default.isReadableFile(atPath: path)
+        guard lstat(iso, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              FileManager.default.isReadableFile(atPath: iso) else {
+            throw NativeCLIError.invalid("Choose a readable Windows installer ISO file, not a link.")
+        }
+        return iso
     }
 }
