@@ -31,6 +31,7 @@ enum HvfDiskGrow {
     static let sparseHelp = "Additional space uses Mac storage as Windows writes to it. You can’t shrink the disk here. Restoring an older snapshot returns the disk to its size at that snapshot."
     static let pendingNote = "BridgeVM will extend the C: drive the next time Windows starts. If needed, open Disk Management in Windows and extend the C: volume."
     static let linuxNote = "Extend the partition and its file system in Linux to use the added space."
+    static let reviewSize = "Disk size or available space changed. Review the size before expanding the disk."
     static let stopFirst = "Shut down Windows before resizing the disk."
 
     /// Whole GiB sizes at least 1 GiB above the current one (the extend acts only on more than
@@ -199,9 +200,12 @@ enum HvfDiskGrow {
     }
 
     /// The helper has already grown the disk when the Windows-only extension marker is written.
-    static func grow(_ plan: Plan, to bytes: UInt64, linux: Bool = false) throws -> UInt64 {
+    static func grow(_ plan: Plan, from expected: UInt64, to bytes: UInt64, linux: Bool = false) throws -> UInt64 {
         let completion = try HvfHelperProcess.run(
-            plan.executable, ["grow", plan.disk.path, plan.vars.path, String(bytes)])
+            plan.executable, ["grow", plan.disk.path, plan.vars.path, String(bytes), String(expected)])
+        if completion.reason == .exit, completion.status == 4 {
+            throw error(reviewSize)
+        }
         guard completion.succeeded else { throw failure(completion, action: "expand the disk") }
         let grown = try diskBytes(completion.text)
         if !linux {
@@ -252,7 +256,7 @@ extension HvfEngineSession {
     /// Grows the stopped VM's disk under a runtime-mutation reservation. The outcome becomes
     /// `diskGrowNotice`, which the guest's extend report replaces once it arrives.
     @discardableResult
-    func growDisk(_ plan: HvfDiskGrow.Plan, toGiB gib: Int) -> Task<Void, Never>? {
+    func growDisk(_ plan: HvfDiskGrow.Plan, from expected: UInt64, toGiB gib: Int) -> Task<Void, Never>? {
         diskGrowNoticeBytes = nil
         if storageRegistrationChanged { diskGrowNotice = Self.refreshStorage; return nil }
         if isSuspended { diskGrowNotice = resumeFirstNotice; return nil }
@@ -266,7 +270,7 @@ extension HvfEngineSession {
                 let grown = try await Task.detached {
                     guard await !self.storageRegistrationChanged else { throw HvfDiskGrow.error(Self.refreshStorage) }
                     try reservation.checkEffect()
-                    return try HvfDiskGrow.grow(plan, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB,
+                    return try HvfDiskGrow.grow(plan, from: expected, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB,
                                                 linux: reservation.configuration.linuxGuest)
                 }.value
                 diskGrowNoticeBytes = grown

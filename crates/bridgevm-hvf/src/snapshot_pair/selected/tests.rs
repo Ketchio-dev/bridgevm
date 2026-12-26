@@ -215,9 +215,20 @@ fn after_a_restore_the_selected_generation_grows_and_the_snapshot_keeps_its_size
     assert_eq!(nsze, 4 * DISK / 512);
     drop(controller);
 
-    // Restoring the older snapshot brings back its own size.
+    // Settings was about to grow 4 → 5 when another process restored 1.
     restore_snapshot(&snapshot, &disk, &vars).unwrap();
+    let mut args = [
+        disk.display().to_string(),
+        vars.display().to_string(),
+        (5 * DISK).to_string(),
+        (4 * DISK).to_string(),
+    ];
+    assert_eq!(grow_command(&args), ExitCode::from(4));
     assert_eq!(selected_size(&disk, &vars).unwrap().disk_bytes, DISK);
+    args[3] = DISK.to_string();
+    assert_eq!(grow_command(&args), ExitCode::SUCCESS);
+    assert_eq!(selected_size(&disk, &vars).unwrap().disk_bytes, 5 * DISK);
+    assert_eq!(verify_snapshot(&snapshot).unwrap(), taken);
 }
 
 #[test]
