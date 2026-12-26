@@ -35,7 +35,12 @@ struct NativeCLIRuntimeStatus: Encodable {
     var text: String {
         var lines = ["VM status: \(vmID)"]
         if let unavailableReason {
-            lines.append(NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: "checking"))
+            if savedConfiguration.state == .missing {
+                lines.append(NativeLibraryConfigLoader.unknownID(vmID))
+            }
+            lines.append(unavailableReason == "ownerUnavailable"
+                ? "Status unavailable. Check that BridgeVM is open with this library."
+                : NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: "checking"))
         }
         if complete {
             if savedConfiguration.state == .missing { lines.append("No saved VM has this ID.") }
@@ -55,9 +60,11 @@ struct NativeCLIRuntimeStatus: Encodable {
 extension NativeRuntimeSessionObservation {
     /// The same state words as the app's VM dashboard.
     var cliLines: [String] {
+        let exited = ownership == .ownedExitObserved || (ownership == .owned && ownedProcess != nil && lastOwnedExit?.process == ownedProcess)
         let state: String
         switch connectionState {
         case _ where pendingStart == true: state = "Preparing to start"
+        case _ where exited: state = "Stopped"
         case _ where paused == true && canReportPause: state = suspending == true ? "Suspending" : "Paused"
         case "connected"?: state = "Running"
         case "booting"?: state = "Booting Windows"
@@ -72,7 +79,7 @@ extension NativeRuntimeSessionObservation {
         }
         var lines = ["State: \(state)"]
         if ownership == .attachedObservation { lines.append("  Started by another app or tool. Stop it there.") }
-        if configurationMatch == .different {
+        if !exited, configurationMatch == .different {
             lines.append("  Its saved settings changed after it started. Restart the VM to use them.")
         }
         switch graphicsMode {

@@ -47,6 +47,10 @@ SETTINGS = {  # --allow group: the arguments, with their names in `bridgevm app 
 # The native CLI's next steps. The saved settings show none of these states.
 SAVE_REFUSALS = {
     "busy": "Shut down the VM, close its Settings and wait for other operations on it to finish.",
+    "configurationUnavailable": "Check the VM ID with bridgevm_list and the saved settings in BridgeVM.",
+    "configurationChanged": "Refresh the library in BridgeVM and check the saved settings. Nothing was changed.",
+    "mediaUnavailable": "Reconnect the VM’s disk and check its boot settings in BridgeVM.",
+    "ownerUnavailable": "The user must check that BridgeVM is open with this library.",
     "suspended": "The VM is suspended. Start it and shut it down, then try again. The user can change auto-start in BridgeVM.",
     "pendingSetting": "A change from the last run hasn’t been saved. The user must check this VM’s settings in BridgeVM.",
     "unsupportedTarget": "This VM doesn't support that setting."}
@@ -215,10 +219,19 @@ def running(report):
                 session["ownership"] == "owned-exit-observed" or last["process"] == session.get("ownedProcess")):
             return last
 
+    saved = report.get("savedConfiguration", {}).get("state")
+    if report.get("complete") is False:
+        if saved == "missing":
+            return dict(error="No saved VM has this ID. Check bridgevm_list. The running state is unknown.")
+        if report.get("unavailableReason") == "ownerUnavailable":
+            return dict(error="Status unavailable. The user must check that BridgeVM is open with this library.")
+        return {}
     live = [s for s in report["sessions"] if not ended(s) and (
         s.get("pendingStart") or s.get("connectionState") not in (None, "stopped"))]
     if not live:
         data = dict(state="not running", guestReady=False)
+        if saved == "missing":
+            data["note"] = "No saved VM has this ID. Check bridgevm_list."
         last = next(filter(None, map(ended, report["sessions"])), None)
         if last:
             data["lastExit"] = select(last, "reason status")
