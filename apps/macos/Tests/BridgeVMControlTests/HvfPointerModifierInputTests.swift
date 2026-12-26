@@ -52,6 +52,52 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    func testRightButtonHeldAcrossPauseIsReleasedOnlyOnce() throws {
+        let store = try HvfRuntimeSessionStoreFixture(); defer { store.clean() }
+        enum Return { case mouseUp, focusLoss, failedSuspend }
+        for path in [Return.mouseUp, .focusLoss, .failedSuspend] {
+            try withOrderedDisplay(pointer: []) { view, session, fixture in
+                session.config.virtioGpu2d = true
+                view.rightMouseDown(with: PointerEvent(button: 1))
+                XCTAssertEqual(try deliver(fixture, session), ["rightpress:16384x16384"])
+                negotiated = try fixture.commands().count
+                if path == .failedSuspend {
+                    session.config.libraryContext = .init(config: store.config(), rootURL: store.root)
+                    XCTAssertEqual(session.requestSuspend(), .requested)
+                    session.suspendReported("BVSUSPEND failed: busy")
+                } else {
+                    XCTAssertEqual(session.requestPause(), .requested)
+                    session.pauseReported("BVPAUSE paused")
+                    XCTAssertEqual(session.requestResume(), .requested)
+                    session.pauseReported("BVPAUSE resumed")
+                }
+                XCTAssertEqual(try deliver(fixture, session), ["rightrelease:16384x16384"])
+                negotiated = try fixture.commands().count
+                if path == .focusLoss { view.windowResignedKey() }
+                view.rightMouseUp(with: PointerEvent(button: 1))
+                view.rightMouseDown(with: PointerEvent(button: 1))
+                view.rightMouseUp(with: PointerEvent(button: 1))
+                XCTAssertEqual(try deliver(fixture, session), ["rightpress:16384x16384", "rightrelease:16384x16384"], "\(path)")
+                let control = path == .failedSuspend ? "SUSPEND\n" : "PAUSE\nRESUME\n"
+                XCTAssertEqual(try fixture.bytes(fixture.input), Data(control.utf8))
+            }
+        }
+    }
+
+    func testPauseDoesNotForgetAHardwareButtonRelease() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture(); defer { fixture.remove() }
+        try withDisplay(fixture) { view, session in
+            try fixture.connect(session)
+            session.beginOwnedInputBoot()
+            view.mouseDown(with: PointerEvent())
+            XCTAssertEqual(session.requestPause(), .requested)
+            view.windowResignedKey()
+            view.mouseUp(with: PointerEvent())
+            let lines = try XCTUnwrap(try fixture.bytes(fixture.input))
+            XCTAssertEqual(String(decoding: lines, as: UTF8.self), "POINTER press:16384x16384\nPAUSE\nPOINTER release:16384x16384\n")
+        }
+    }
+
     /// A left release must never inject WM_RBUTTONUP: Windows opens a context menu even without a right down.
     func testButtonReleasesStaySeparateDuringAChord() throws {
         try withOrderedDisplay(pointer: ["MIDDLE"]) { view, session, fixture in
