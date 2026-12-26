@@ -50,6 +50,37 @@ final class HvfDataDisksTests: XCTestCase {
         XCTAssertEqual(diskArguments(session.config), [])
     }
 
+    func testMissingDiskIsNotSilentlyRemovedOrReplaced() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.dataDisks = ["data-1.raw"]
+        fixture.save(saved)
+        let disk = HvfDataDisks.url("data-1.raw", bundlePath: saved.bundlePath)
+        XCTAssertNil(HvfDataDisks.removal(at: disk), "The whole disks folder is unavailable")
+        try FileManager.default.createDirectory(at: disk.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        try Data([42]).write(to: disk)
+        let trash = try XCTUnwrap(HvfDataDisks.removal(at: disk))
+        try FileManager.default.removeItem(at: disk)
+        let message = session.removeDataDisk("data-1.raw", action: trash, trash: { _ in XCTFail("nothing to trash") })
+        XCTAssertTrue(message?.contains("restore the file") == true)
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: fixture.root, id: saved.slug), saved)
+        XCTAssertNil(session.addDataDisk(gib: 1))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: disk.path))
+        XCTAssertEqual(library.latestConfiguration(for: saved).dataDisks, ["data-1.raw", "data-2.raw"])
+
+        let forget = try XCTUnwrap(HvfDataDisks.removal(at: disk))
+        try Data([42]).write(to: disk)
+        XCTAssertNotNil(session.removeDataDisk("data-1.raw", action: forget, trash: { _ in XCTFail("disk came back") }))
+        XCTAssertEqual(try Data(contentsOf: disk), Data([42]))
+        XCTAssertEqual(library.latestConfiguration(for: saved).dataDisks, ["data-1.raw", "data-2.raw"])
+        try FileManager.default.removeItem(at: disk)
+        XCTAssertNil(session.removeDataDisk("data-1.raw", action: .forget, trash: { _ in XCTFail("nothing to trash") }))
+        XCTAssertEqual(library.latestConfiguration(for: saved).dataDisks, ["data-2.raw"])
+    }
+
     func testAHandEditedNameOutsideTheVMsFolderIsLeftOut() {
         XCTAssertEqual(HvfDataDisks.names(["../../other/disk.raw", "/etc/hosts", "data-1.raw", "data-1.raw", "hvf-target.raw"]), ["data-1.raw"])
     }
