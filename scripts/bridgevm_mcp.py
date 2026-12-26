@@ -110,7 +110,7 @@ TOOLS = {
                "has its default), readiness (what blocks a start), snapshots, installation (only phase done means installed).", {},
                {"about": {"type": "string", "enum": list(ABOUT)}}),
     "wait_guest": ((), "Wait for the Guest Tools command service to start in Windows or for qemu-guest-agent to answer in Linux. "
-                   "This checks BridgeVM’s status, not a live guest reply. Safe to call again.", {}, {}),
+                   "This checks BridgeVM’s status, not a live guest reply. Wake sleeping Linux first. Safe to call again.", {}, {}),
     "windows": (("windows",), "See Windows without a screenshot: its windows, front first, and the controls of controlsWindow: the "
                 "front one, or window, with their type, name, value and at [x, y, width, height]. Scroll to see more. Passwords are "
                 "never shown. complete:false: some controls are missing. No useful controls: use bridgevm_screenshot.", {}, {
@@ -135,14 +135,15 @@ TOOLS = {
                          "After a resize or restart, take a new screenshot without changedSince. Do the same before pointer input."}}),
     "pointer": (("input", "screen"), "Click, drag or scroll on the latest screenshot. x and y are pixels of that image, from its top left. "
                 "To aim at a control, subtract the image's cropX and cropY from its at. drag needs toX and toY; scroll needs ticks, "
-                "positive up. Take a new screenshot to see the result.",
+                "positive up. A click may only wake Linux, or reach an app if already awake. Take a new screenshot to see the result.",
                 {"frameId": FRAME, "action": {"type": "string", "enum": [
                     "click", "doubleclick", "rightclick", "middleclick", "move", "drag", "scroll"]}, "x": COORDINATE, "y": COORDINATE},
                 {"toX": COORDINATE, "toY": COORDINATE, "ticks": {"type": "integer", "minimum": -128, "maximum": 127}}),
     "text": (("input",), "Type text into the focused field of the window in front, even a single 7. Not for shortcuts. "
              "In Windows, line breaks may press Enter and submit a form. Check what the app accepted.",
              {"text": text(65536, minLength=1)}, {}),
-    "key": (("input",), "Tap one key or shortcut in the window in front: enter, tab, left, f5, ctrl+shift+left, win+r.",
+    "key": (("input",), "Tap one key or shortcut in the window in front: enter, tab, left, f5, ctrl+shift+left, win+r. "
+            "To wake sleeping Linux, tap shift once, then check status and take a new screenshot.",
             {"key": text(32, pattern=r"^[a-z0-9]+(\+[a-z0-9]+)*$")}, {}),
     "resize": (("input",), "Change the VM's display size now, in pixels.", {"width": SIZE, "height": SIZE}, {}),
     "exec": (("exec",), "Run a short script: PowerShell in Windows (about 2,990 characters), /bin/sh as root in Linux. It is logged.",

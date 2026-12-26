@@ -1191,7 +1191,7 @@ def parser():
 
     window = dict(metavar="HWND:PID", help="Window from windows")
     guest_command("wait-guest", "Wait for the Guest Tools command service to start in Windows or for qemu-guest-agent to answer "
-                  "in Linux. This checks BridgeVM’s status, not a live guest reply.")
+                  "in Linux. This checks BridgeVM’s status, not a live guest reply. Wake sleeping Linux first.")
     command = guest_command("windows", "List the windows, and the controls of the front one or of the one you name")
     command.add_argument("target", nargs="?", **window)
     waiting = command.add_mutually_exclusive_group()
@@ -1214,7 +1214,8 @@ def parser():
         source = command.add_mutually_exclusive_group(required=True)
         source.add_argument("value", nargs="?", help=meaning)
         source.add_argument("--stdin", action="store_true", help="Read the text as UTF-8 from standard input")
-    guest_command("key", "Tap a key or shortcut: enter, f5, ctrl+shift+left, win+r").add_argument(
+    guest_command("key", "Tap a key or shortcut: enter, f5, ctrl+shift+left, win+r. To wake sleeping Linux, tap shift once, "
+                  "then check status and take a new screenshot.").add_argument(
         "value", help="Lowercase, modifiers in the order win, ctrl, alt, shift. down:ctrl holds a key until up:ctrl")
     command = guest_command("screenshot", "Save the VM's screen, or part of it, as a new PNG and print its ref")
     command.add_argument("output", type=Path, help="New PNG file (never overwritten)")
@@ -1222,7 +1223,8 @@ def parser():
     region.add_argument("--window", metavar="HWND:PID", help="Only this window, which must be in front")
     region.add_argument("--crop", metavar="X,Y,WIDTH,HEIGHT", help="Only this part, in pixels of the VM's screen")
     region.add_argument("--after-change", metavar="REF", help="Wait until the area of that screenshot looks different")
-    command = guest_command("pointer", "Click, drag or scroll")
+    command = guest_command("pointer", "Click, drag or scroll. A click may only wake Linux, or reach an app if already awake. "
+                           "Prefer one Shift tap to wake it.")
     command.add_argument("value", help="click, doubleclick, rightclick, middleclick or move:XxY, drag:XxY,XxY, scroll:TICKS@XxY (positive is up)")
     command.add_argument("--on", metavar="REF", help="Count X and Y in pixels of the screenshot with this ref, and refuse if the VM "
                          "restarted or its window moved. Without it they go from 0 to 32767 across the screen")

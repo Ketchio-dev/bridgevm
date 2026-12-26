@@ -10,6 +10,46 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
         return view.subviews.lazy.compactMap { self.editableField(in: $0) }.first
     }
 
+    func testLeavingTheFieldDoesNotResendAnUnconfirmedDraft() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            let draft = session.keyboardDraft
+            draft.text = "café"
+            try autoreleasepool {
+                let host = NSHostingView(rootView: HvfRuntimeKeyboardInput(session: session))
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 324, height: 140),
+                                      styleMask: [], backing: .buffered, defer: true)
+                window.contentView = host
+                defer { window.contentView = nil }
+                host.layoutSubtreeIfNeeded()
+                let field = try XCTUnwrap(editableField(in: host))
+                XCTAssertTrue(window.makeFirstResponder(field))
+                let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+                editor.insertNewline(nil) // Return, without posting an event.
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                let attempt = try XCTUnwrap(draft.unconfirmed)
+                let sent = try fixture.commands()
+                XCTAssertEqual(sent.filter { $0.hasPrefix("TEXTINPUT ") }.count, 1)
+                let later = Date().addingTimeInterval(40)
+                session.inputDriver.now = { later }
+                session.poll()
+                XCTAssertTrue(session.inputStopped)
+                XCTAssertNil(session.submittedKeyboardDraft)
+                XCTAssertTrue(window.makeFirstResponder(field))
+                XCTAssertNotNil(field.currentEditor())
+                XCTAssertTrue(window.makeFirstResponder(nil))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                XCTAssertEqual(draft.unconfirmed, attempt)
+                XCTAssertEqual(draft.text, "café")
+                XCTAssertEqual(try fixture.commands(), sent)
+                XCTAssertNil(try fixture.bytes(fixture.input))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
     func testReselectedEditorReceivesOnlyItsOwnConfirmation() throws {
         let a = try HvfRuntimeKeyboardDraftFixture(), b = try HvfRuntimeKeyboardDraftFixture()
         defer { a.remove(); b.remove() }
