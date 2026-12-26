@@ -220,6 +220,9 @@ class Guest:
             self.lines.extend(lines)
         line = self.lines.popleft()
         if guest_restarted(line.rstrip(b"\r")):
+            if self.sent:
+                raise ControlError("The guest or its agent restarted. The command may have run; it was not repeated. "
+                                   "Check the result in the VM before trying again.")
             raise ControlError("The guest or its agent restarted. Check the VM and take a new screenshot before trying again.")
         return line
 
