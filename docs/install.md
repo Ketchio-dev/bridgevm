@@ -130,7 +130,12 @@ Installation** or **Try Again**. After a full-drive error, free about 20 GB on
 the VM drive and the Mac's own disk first. Copying an ISO from another drive
 also needs its size plus 1 GiB free on the VM drive.
 
-If the ISO is missing, put a **copy of the original ISO** at `disks/installer.iso`
+If the entire VM folder is missing, reconnect its drive or put the folder back
+at the location shown, then choose **Check Again**. If BridgeVM says the setup
+drivers are missing or unusable, choose **New VM…** on that VM’s setup screen
+to reuse the ISO. Keep the old VM until the new one has copied the ISO.
+
+If only the ISO is missing, put a **copy of the original ISO** at `disks/installer.iso`
 in the VM bundle, then choose **Try Again**. BridgeVM deletes that copy after
 installation. For new VMs with a named edition, setup checks that the edition
 is still at the same position on the ISO. Older VMs may have saved only the
@@ -342,8 +347,11 @@ created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
 down Windows and change it in the VM's **Settings** under **Sharing**. A file you
 delete from it in Windows moves to the Mac's Trash; on a drive without a Trash,
-such as some network drives, it is deleted. Files you
-drop on the VM window are copied into Windows: on a folder window they move into
+such as some network drives, it is deleted. If both sides changed the same file
+while disconnected, look for the Windows copy named in BridgeVM’s notice. It
+may not have reached the Mac yet.
+
+Files you drop on the VM window are copied into Windows: on a folder window they move into
 that folder, apps that accept drops can open them, and anywhere else they stay
 on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the
 items to a window, BridgeVM tells you. Drag the copies from the Windows desktop
