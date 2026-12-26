@@ -161,11 +161,14 @@ final class HvfDragOutTests: XCTestCase {
             var drags = 0
             view.beginMacDrag = { _, _ in drags += 1 }
             view.mouseButtonHeld = { true }
-            for again in [false, true] {
+            enum Press { case held, replaced, lostFocus }
+            for press in [Press.held, .replaced, .lostFocus] {
                 view.mouseDown(with: try event(.leftMouseDown, x: 50))
                 view.dragOutIfOutside(try event(.leftMouseDragged, x: 300))
                 let asked = try XCTUnwrap(session.dragOutAsked)
-                if again {
+                if press == .lostFocus {
+                    view.windowResignedKey() // releases the guest button before the physical mouse-up
+                } else if press == .replaced {
                     view.mouseUp(with: try event(.leftMouseUp, x: 300))
                     view.mouseDown(with: try event(.leftMouseDown, x: 50))
                 }
@@ -173,7 +176,7 @@ final class HvfDragOutTests: XCTestCase {
                 try "f 0/a.txt\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
                 session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=1")
                 XCTAssertEqual(drags, 1)
-                XCTAssertEqual(FileManager.default.fileExists(atPath: asked.folder.path), !again)
+                XCTAssertEqual(FileManager.default.fileExists(atPath: asked.folder.path), press == .held)
                 view.mouseUp(with: try event(.leftMouseUp, x: 50))
             }
         }

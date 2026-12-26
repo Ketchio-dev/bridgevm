@@ -113,6 +113,8 @@ final class FBLayerView: HvfFramebufferTextInput {
     var mouseButtonHeld: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
     /// HvfMouseCapture.hold; tests replace it so they never touch the Mac's pointer.
     var holdMacPointer: (CGPoint?) -> Void = { HvfMouseCapture.hold(at: $0) }
+    /// Losing focus releases the guest button even if the Mac button is still down.
+    var canDragOut: Bool { pointerCapture.isArmed(button: 0) }
     func releaseForDragOut() { pointerCapture.cancel() }
     /// The window at a point of the screen; tests set it.
     var windowNumberAt: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
