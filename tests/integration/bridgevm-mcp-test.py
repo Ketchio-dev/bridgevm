@@ -125,6 +125,22 @@ sys.exit(1)
                     self.assertNotIn(str(self.fixture.library), json.dumps(data))
         self.assertEqual(len(self.fixture.calls), len(cases))
 
+    async def test_pause_family_lost_replies_are_uncertain_and_not_replayed(self):
+        reply = self.refusing_app()
+        async with self.client("--vm", self.vm, "--allow", "lifecycle") as client:
+            for action, output in [("suspend", json.dumps(dict(operation="suspend", unavailableReason="transportFailure"))),
+                                   ("pause", ""), ("resume", '{"requested":')]:
+                reply.write_text(output)
+                data = await self.call(client, "power", action=action, error=True)
+                self.assertIsNone(data["requested"])
+                self.assertIn("may still", data["error"])
+                self.assertIn("bridgevm_status", data["error"])
+            reply.write_text(json.dumps(dict(requested=False, unavailableReason="The VM is already running.")))
+            refused = await self.call(client, "power", action="resume", error=True)
+            self.assertIs(refused["requested"], False)
+            self.assertEqual(refused["error"], "The VM is already running.")
+        self.assertEqual([call[1] for call in self.fixture.calls], ["suspend", "pause", "resume", "resume"])
+
     async def test_installation_status_reports_progress_not_just_a_successful_query(self):
         app = self.fixture.bridgevm
         app.write_text(f"#!{sys.executable}\n" + r'''

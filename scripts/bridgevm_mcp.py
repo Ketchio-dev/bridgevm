@@ -396,10 +396,20 @@ def refusal(command, reason, report, settings):
 async def native(options, command, vm=None, *settings):
     argv = [options.bridgevm, "app", command, *([vm] if vm else []), *settings]
     argv += ["--library", options.library] if options.library else []
-    code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800}.get(command, 90))
-    if code and not stdout.strip() and command not in ("snapshot-create", "set"):
-        return failure("BridgeVM couldn't read this VM. Check its id with bridgevm_list.")
-    report = json.loads(stdout)
+    pause_action = command in ("pause", "resume", "suspend")
+    try:
+        code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800}.get(command, 90))
+        if code and not stdout.strip() and not pause_action and command not in ("snapshot-create", "set"):
+            return failure("BridgeVM couldn't read this VM. Check its id with bridgevm_list.")
+        report = json.loads(stdout)
+    except (TimeoutError, ValueError):
+        if not pause_action:
+            raise
+        code, report = 1, {}
+    # NativeCLIRuntimePause omits requested after losing the owner's reply. False is a refusal.
+    if pause_action and report.get("requested") is None:
+        message = f"The {command} request wasn't confirmed and may still take effect. Check bridgevm_status before repeating it."
+        return result(dict(ok=False, requested=None, error=message))
     data = {"ok": code == 0} | summary(command, report, options.vm)
     if code and "error" not in data:
         data["error"] = refusal(command, report.get("unavailableReason") or "", report, settings)
