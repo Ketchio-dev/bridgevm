@@ -10,6 +10,12 @@ final class T17FileChooserTests: XCTestCase {
                                   now: { clock }, pause: { clock += 0.1 })
     }
 
+    func testShareChooserReadsTheMacFolderField() {
+        let result = T17FileChooserAX.Result(button: T17RuntimeIntegrationSetup.hostShareChooser)
+        XCTAssertEqual(result.identifier, "bridgevm.runtime.share.host")
+        XCTAssertEqual(result.roles, ["AXTextField"])
+    }
+
     func testDelayedPanelMustReachEveryStageAndExactPath() throws {
         let driver = Driver()
         driver.panelDelay = 3

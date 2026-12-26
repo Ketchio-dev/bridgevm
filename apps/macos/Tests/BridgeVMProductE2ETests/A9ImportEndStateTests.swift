@@ -43,6 +43,19 @@ final class A9ImportEndStateTests: XCTestCase {
         XCTAssertEqual(A9ImportEndState.errorToken(nil), "none")
     }
 
+    func testCreateSheetImportRefusalReportsOnlyValidation() throws {
+        // optionalTexts looks up the base identifier and returns the code, not the label.
+        let identifier = "bridgevm.create.error.hvf-import-invalid"
+        let base = T17CodedIdentifier.base(identifier)
+        let ui = FailedImportScreenUI(texts: [base: try XCTUnwrap(T17CodedIdentifier.code(identifier))])
+        let texts = try ui.optionalTexts(A9ImportEndState.identifiers)
+        XCTAssertEqual(A9ImportEndState.describe(texts, registrations: [], expected: "vm"),
+            "import_state=v1,stage=none,error=validation,commit=false,recover=false,lane_registrations=0,expected_registered=false")
+        let other = A9ImportEndState.describe([base: "/private/fixture"], registrations: [], expected: "vm")
+        XCTAssertTrue(other.contains("error=none,"))
+        XCTAssertFalse(other.contains("fixture"))
+    }
+
     func testDescriptionCountsLaneRegistrations() {
         let texts = [A9ImportEndState.error: keyExists, A9ImportEndState.commit: "가져오기"]
         XCTAssertEqual(A9ImportEndState.describe(texts, registrations: ["windows-11"], expected: "bridgevm-a9-import-lane-1-aaaaaaaaaaaa"),
