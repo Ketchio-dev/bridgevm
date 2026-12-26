@@ -63,7 +63,7 @@ struct HvfGraphics3DSetting: View {
         let session = session, driver = HvfDisplayDriverInstall.Driver.viogpu3d
         working = "Windows is downloading and installing the 3D driver (\(driver.size)). You can keep using the VM."
         result = nil
-        HvfDisplayDriverInstall.start(driver, runner: { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) },
+        HvfDisplayDriverInstall.start(driver, session: session, runner: { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) },
                                       hardwareCursor: false, clock: { session.guestNow() },
                                       onInstalled: { _ in HvfDisplayDriverFlag.record3D(true, session) }) { outcome in
             working = nil

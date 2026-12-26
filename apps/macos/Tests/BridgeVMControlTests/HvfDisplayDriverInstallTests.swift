@@ -374,6 +374,19 @@ final class HvfDisplayDriverInstallSessionTests: XCTestCase {
         XCTAssertEqual(outcome, .init(status: .installed, detail: "Red Hat VirtIO GPU DOD controller status=OK"))
     }
 
+    func testCancelledWaitDoesNotLaunchOrAcceptAnotherReply() async {
+        var sent = 0
+        let outcome = await Task { @MainActor in
+            await Install.install(runner: { _, _ in
+                sent += 1
+                withUnsafeCurrentTask { $0?.cancel() }
+                return (sent == 1 ? "BVDRIVER ready" : "BVDRIVER result=staged", 0)
+            })
+        }.value
+        XCTAssertEqual(sent, 1)
+        XCTAssertFalse(outcome.takesEffect)
+    }
+
     func testInstallStopsWaitingAtItsBound() async {
         var polls = 0
         let outcome = await Install.install(runner: { command, _ in
@@ -504,6 +517,40 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
             XCTAssertNil(library.operationError, status)
             XCTAssertNil(session.displayDriverFlagMessage, status)
             XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug], status)
+        }
+    }
+
+    func testReplyFromBeforeRestartOrShutdownCannotEnableTheNextBoot() async throws {
+        for (driver, stopped) in [(HvfDisplayDriverInstall.Driver.viogpudo, false), (.viogpudo, true), (.viogpu3d, false), (.viogpu3d, true)] {
+            let fixture = try HvfRuntimeSessionStoreFixture()
+            defer { fixture.clean() }
+            let saved = fixture.config("driver-stale-\(driver.service)-\(stopped)"); fixture.save(saved)
+            let library = fixture.library(probe: HvfClipboardSyncProbe())
+            let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+            session.connectionState = .connected(host: "guest")
+            session.serviceStarted = true
+            var calls = 0
+            let outcome = await withCheckedContinuation { (done: CheckedContinuation<HvfDisplayDriverInstall.Outcome, Never>) in
+                HvfDisplayDriverInstall.start(driver, session: session, runner: { _, _ in
+                    calls += 1
+                    if calls == 1 { return ("BVDRIVER ready", 0) }
+                    if stopped { session.markStopped() } else {
+                        session.guestBootChanged()
+                        session.serviceStarted = true
+                    }
+                    return ("BVDRIVER result=installed detail=status=OK", 0)
+                }, onInstalled: { _ in
+                    if driver == .viogpudo { HvfDisplayDriverFlag.record(session) }
+                    else { HvfDisplayDriverFlag.record3D(true, session) }
+                }) { done.resume(returning: $0) }
+            }
+            XCTAssertFalse(outcome.takesEffect, driver.name)
+            XCTAssertTrue(outcome.message.contains("couldn’t confirm"))
+            XCTAssertEqual(calls, 2, "No cursor command on another boot")
+            XCTAssertFalse(session.displayDriverRestartRequired)
+            session.markStopped()
+            XCTAssertNil(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled)
+            XCTAssertNil(library.latestConfiguration(for: saved).experimental3DAllowed)
         }
     }
 

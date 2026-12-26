@@ -43,6 +43,7 @@ enum HvfDisplayDriverInstall {
         let status: Status
         let detail: String
         var driver = Driver.viogpudo
+        var interrupted = false
 
         /// `installed` binds now; `staged` sits in the driver store and binds on the next boot
         /// that has the 1AF4:1050 device. `kept` is in the driver store too, but Windows keeps the
@@ -58,6 +59,7 @@ enum HvfDisplayDriverInstall {
         /// inside Windows cannot attach the display device (HvfDisplayDriverNotice.swift), so every
         /// message sends the user to a shutdown and a new start, as the notice's Restart Now does.
         var message: String {
+            if interrupted { return detail }
             switch status {
             case .installed:
                 var text = "Installed the \(driver.name)."
@@ -137,32 +139,45 @@ enum HvfDisplayDriverInstall {
     /// `clock` is the session's guestNow(), so a pause does not use up the budget.
     @MainActor static func install(_ driver: Driver = .viogpudo, runner: Runner, pollInterval: TimeInterval = pollInterval,
                                    timeout: TimeInterval = installTimeout,
-                                   clock: @MainActor () -> Date = Date.init) async -> Outcome {
+                                   clock: @MainActor () -> Date = Date.init,
+                                   current: @MainActor () -> Bool = { true }) async -> Outcome {
         let deadline = clock().addingTimeInterval(timeout)
+        guard !Task.isCancelled, current() else { return driver.interrupted }
         var reply = await runner(driver.prepareCommand, timeout)
+        guard !Task.isCancelled, current() else { return driver.interrupted }
         if progress(output: reply.output, code: reply.code, driver: driver) == .running {
             reply = await runner(driver.launchCommand, deadline.timeIntervalSince(clock()))
         }
         while true {
+            guard !Task.isCancelled, current() else { return driver.interrupted }
             if case let .finished(outcome) = progress(output: reply.output, code: reply.code, driver: driver) { return outcome }
             guard deadline.timeIntervalSince(clock()) > pollInterval else { return driver.stillRunning() }
             try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
+            guard !Task.isCancelled, current() else { return driver.interrupted }
             reply = await runner(driver.pollCommand, deadline.timeIntervalSince(clock()))
         }
     }
 
     /// Runs the install and reports the outcome; `onInstalled` sees only the outcomes that take
     /// effect (installed or staged).
-    @MainActor static func start(_ driver: Driver = .viogpudo, runner: @escaping Runner, hardwareCursor: Bool = true,
+    @MainActor static func start(_ driver: Driver = .viogpudo, session: HvfEngineSession? = nil,
+                                 runner: @escaping Runner, hardwareCursor: Bool = true,
                                  pollInterval: TimeInterval = pollInterval,
                                  clock: @escaping @MainActor () -> Date = Date.init,
                                  onInstalled: @escaping @MainActor (Outcome) -> Void,
                                  completion: @escaping @MainActor (Outcome) -> Void) {
+        // Capture before dispatch: a fast Windows reset can reconnect between two commands.
+        let boot = session?.guestBoot
+        @MainActor func current() -> Bool {
+            guard let session else { return true }
+            return session.guestBoot == boot && agentReady(session)
+        }
         Task { @MainActor in
-            let outcome = await install(driver, runner: runner, pollInterval: pollInterval, clock: clock)
+            let outcome = await install(driver, runner: runner, pollInterval: pollInterval, clock: clock, current: current)
             // A viogpudo update rewrites the INF's HWCursor=0 (HvfDisplayDriverHardwareCursor.swift),
             // which is what the VM's setting turned off wants.
             if outcome.status == .installed && hardwareCursor && driver == .viogpudo { _ = await runner(hardwareCursorCommand, 60) }
+            guard !Task.isCancelled, current() else { return completion(driver.interrupted) }
             if outcome.takesEffect { onInstalled(outcome) }
             completion(outcome)
         }
@@ -179,6 +194,7 @@ enum HvfDisplayDriverInstall {
         case let .failure(error): return (error.message, -1)
         }
         guard agentReady(session) else { return (HvfAgentServiceGate.serviceNotStartedMessage, -1) }
+        let boot = session.guestBoot
         let log = session.config.runLogURL
         let offset = TailOffsetReader.size(of: log) ?? 0
         let reader = HvfCommandReplyReader(command: normalized, offset: offset)
@@ -188,6 +204,7 @@ enum HvfDisplayDriverInstall {
         }
         let deadline = session.guestNow().addingTimeInterval(timeout)
         while session.guestNow() < deadline {
+            guard !Task.isCancelled, session.guestBoot == boot else { return ("BridgeVM stopped waiting for Windows.", -1) }
             if let reply = reader.readReply(from: log) { return reply }
             guard agentReady(session) else { return ("Windows disconnected while the command was running.", -1) }
             try? await Task.sleep(nanoseconds: 250_000_000)
@@ -214,6 +231,11 @@ extension HvfDisplayDriverInstall.Driver {
                 "neptune_umd_ec.dll", "neptune_umd_x86.dll", "vulkan_virtio.dll", "vulkan_virtio_arm64.dll",
                 "vulkan_virtio_ec.dll", "virtio_icd.json", "vgpusrv.exe", "viogpuap.exe"],
         service: "VioGpu3D", folder: "display-driver-3d", archiveName: "viogpu3d.zip")
+
+    var interrupted: HvfDisplayDriverInstall.Outcome {
+        .init(status: .failed, detail: "BridgeVM couldn’t confirm the installation. When Windows reconnects, choose \(action) again.",
+              driver: self, interrupted: true)
+    }
 
     func stillRunning() -> HvfDisplayDriverInstall.Outcome {
         .init(status: .failed, detail: "The installation hasn’t finished after 15 minutes. It may still be running in Windows. Choose \(action) again to keep waiting.", driver: self)
@@ -556,7 +578,7 @@ struct HvfDisplayDriverInstallButton: View {
         outcome = nil
         removal = nil
         let session = session
-        HvfDisplayDriverInstall.start(runner: { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) },
+        HvfDisplayDriverInstall.start(session: session, runner: { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) },
                                       hardwareCursor: session.guestHardwareCursorWanted,
                                       clock: { session.guestNow() }, onInstalled: onInstalled) { result in
             installing = false
