@@ -93,14 +93,11 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
     func testTheEditionsAreReadFromTheImageAndTheChosenOneReachesTheSetupScript() throws {
         let xml = "<WIM><IMAGE INDEX=\"1\"><NAME>Windows 11 Home</NAME></IMAGE>"
             + "<IMAGE INDEX=\"3\"><NAME>Pro</NAME><DISPLAYNAME>Windows 11 Pro</DISPLAYNAME></IMAGE></WIM>"
-        let block = Data([0xff, 0xfe]) + xml.data(using: .utf16LittleEndian)!
-        var wim = Data("MSWIM\0\0\0".utf8) + Data(count: 200)
-        withUnsafeBytes(of: UInt64(block.count).littleEndian) { wim.replaceSubrange(72..<80, with: $0) }
-        withUnsafeBytes(of: UInt64(208).littleEndian) { wim.replaceSubrange(80..<88, with: $0) }
+        let content = wim(xml)
         let both = [HvfWindowsEdition(index: 1, name: "Windows 11 Home"), .init(index: 3, name: "Windows 11 Pro")]
 
         for name in ["install.wim", "install.esd"] {
-            let iso = try image("two-" + name, bootFile: "efi/boot/bootaa64.efi", windows: "sources/" + name, wim + block)
+            let iso = try image("two-" + name, bootFile: "efi/boot/bootaa64.efi", windows: "sources/" + name, content)
             XCTAssertEqual(HvfWindowsInstallISOCheck.inspect(isoPath: iso.path), .init(problem: nil, editions: both))
         }
         let empty = try image("empty", bootFile: "efi/boot/bootaa64.efi", windows: "sources/other")
@@ -116,6 +113,27 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertEqual(plan.sourceBuildCommand().environment["WINDOWS_IMAGE_INDEX"], "3")
     }
 
+    func testCreateDoesNotReuseAnEditionIndexAfterTheISOChanges() throws {
+        let file = try image("Windows", bootFile: "efi/boot/bootaa64.efi", windows: "sources/install.wim",
+                             wim("<WIM><IMAGE INDEX=\"1\"><NAME>Home</NAME></IMAGE><IMAGE INDEX=\"3\"><NAME>Pro</NAME></IMAGE></WIM>"))
+        var draft = NewVMDraft.new(.installWindows, file: file)
+        draft.iso = HvfWindowsInstallISOCheck.inspect(isoPath: file.path)
+        draft.edition = 3
+        XCTAssertNil(draft.confirmWindowsISO(try XCTUnwrap(draft.iso)))
+        XCTAssertEqual(draft.edition, 3)
+        XCTAssertEqual(draft.iso?.editions.last?.name, "Pro")
+        XCTAssertTrue(draft.ready)
+
+        let replacement = try image("Replacement", bootFile: "efi/boot/bootaa64.efi", windows: "sources/install.wim",
+                                    wim("<WIM><IMAGE INDEX=\"3\"><NAME>Home</NAME></IMAGE></WIM>"))
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: replacement, to: file)
+        let current = HvfWindowsInstallISOCheck.inspect(isoPath: file.path)
+        XCTAssertTrue(try XCTUnwrap(draft.confirmWindowsISO(current)).contains("Home"))
+        XCTAssertEqual(draft.iso?.editions, [.init(index: 3, name: "Home")])
+        XCTAssertNil(draft.confirmWindowsISO(current), "Allow a deliberate retry")
+    }
+
     private func image(_ name: String, bootFile: String, windows: String = "sources/install.wim",
                        _ content: Data = Data("wim".utf8)) throws -> URL {
         let image = root.appendingPathComponent(name, isDirectory: true).appendingPathComponent(windows)
@@ -128,6 +146,14 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         _ = try hdiutil(["makehybrid", "-quiet", "-iso", "-joliet", "-udf", "-o", iso.path,
                          root.appendingPathComponent(name).path])
         return iso
+    }
+
+    private func wim(_ xml: String) -> Data {
+        let block = Data([0xff, 0xfe]) + xml.data(using: .utf16LittleEndian)!
+        var wim = Data("MSWIM\0\0\0".utf8) + Data(count: 200)
+        withUnsafeBytes(of: UInt64(block.count).littleEndian) { wim.replaceSubrange(72..<80, with: $0) }
+        withUnsafeBytes(of: UInt64(208).littleEndian) { wim.replaceSubrange(80..<88, with: $0) }
+        return wim + block
     }
 
     private func hdiutil(_ arguments: [String]) throws -> String {
