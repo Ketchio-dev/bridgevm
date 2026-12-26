@@ -84,7 +84,7 @@ struct FirstRunImportStatusView: View {
                         .accessibilityIdentifier("bridgevm.first-run.import.cancel")
                 }
             }
-            if library.firstRunImport.publishedConfig != nil, !library.firstRunImport.savedWithNotice {
+            if library.firstRunImport.publishedConfig != nil {
                 Text("Open the saved VM to use its existing files. To import another VM, give it a different name.")
                     .font(.caption).foregroundStyle(.secondary)
             }

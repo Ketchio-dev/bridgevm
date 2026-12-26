@@ -40,6 +40,12 @@ struct HvfNoticeRow: View {
 }
 
 extension HvfEngineSession {
+    var dashboardWakeNotice: String? {
+        guard isLinuxGuest, guestAsleep, vmmControlAvailable,
+              LibraryDashboardRuntimeState(session: self, observedRunning: false) == .running else { return nil }
+        return "Linux is asleep. Choose Open Display, then press a key or click to wake it."
+    }
+
     var sharedFolderNotice: (text: String, help: String)? {
         guard isLinuxGuest, let path = config.shareHostDir,
               shareRootNotice.missingFolder != nil || shareRootNotice.isBlocked else { return shareRootNotice.displayed }
@@ -55,6 +61,7 @@ struct HvfDashboardNotices: View {
 
     var body: some View {
         HvfDiskNoticeStrips(session: session)
+        HvfNoticeRow(id: "asleep.notice", symbol: "moon.zzz", text: session.dashboardWakeNotice)
         HvfObserving(session.sleepPrevention) { power in
             HvfNoticeRow(id: "memory.notice", symbol: "memorychip", text: power.sharedMemoryNotice(for: session.sleepPreventionID))
         }

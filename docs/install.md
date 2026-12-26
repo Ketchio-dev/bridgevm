@@ -516,10 +516,13 @@ starting them.
   If the **BridgeVM Guest Agent** scheduled task is missing or the agent runs
   without administrator rights, BridgeVM skips the bundled Guest Tools version
   and won’t retry that version even after you reopen the app.
+  If Guest Tools no longer connects after sign-in, select the VM in the library.
+  Choose **Install Guest Tools** if offered and follow the instructions for **BVTOOLS**.
 - **Report an update problem**: note the Mac app version in **About BridgeVM**. In a
   source build, open the Windows VM’s **Advanced Controls › Guest Tools activity**.
   Include the **Last reported Guest Tools ID** if shown, not the full log. The ID
-  tells you what Windows reported, not whether the update succeeded.
+  tells you what Windows reported, not whether the update succeeded. A missing
+  ID alone doesn’t mean you need to reinstall Guest Tools.
 - **Roll back the app only**: this does not roll back VM files, Guest Tools or
   settings. Run the installer with `--version <older-tag>`, or if you
   updated with `--keep-backup`, remove the new app and rename the

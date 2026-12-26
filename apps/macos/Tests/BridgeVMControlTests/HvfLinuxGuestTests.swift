@@ -453,12 +453,19 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(shown())
         session.handle(.unknown("BVSLEEP asleep"))
         XCTAssertTrue(shown())
+        XCTAssertTrue(try XCTUnwrap(session.dashboardWakeNotice).contains("Open Display"))
+        session.handle(.unknown("BVPAUSE paused"))
+        XCTAssertNil(session.dashboardWakeNotice)
+        session.handle(.unknown("BVPAUSE resumed ms=10"))
+        XCTAssertNotNil(session.dashboardWakeNotice, "Resume does not wake Linux")
         XCTAssertTrue(session.sendKey("enter"), "the key that wakes it")
         session.handle(.unknown("BVSLEEP awake"))
         XCTAssertFalse(shown())
+        XCTAssertNil(session.dashboardWakeNotice)
         session.handle(.unknown("BVSLEEP asleep"))
         session.guestBootChanged()
         XCTAssertFalse(shown())
+        XCTAssertNil(session.dashboardWakeNotice)
     }
 
     /// Nothing else sends it: Windows' size goes again when its agent starts.
