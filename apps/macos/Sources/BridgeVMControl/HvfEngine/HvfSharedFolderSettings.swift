@@ -13,6 +13,12 @@ struct HvfSharedFolderSettings: View {
     private enum Field { case host, guest }
 
     private var linux: Bool { session.isLinuxGuest }
+    var caption: String {
+        guard linux else { return "Files sync both ways. Windows can delete or replace files in the shared folder on your Mac." }
+        guard session.isSuspended else { return HvfLinuxGuest.sharedFolderText }
+        return "To resume Linux, match the saved session’s sharing setting (on or off). If it was on, we recommend choosing the same folder."
+    }
+
     /// Also while suspended: Linux continues only with sharing as it was, which a restored snapshot can
     /// need turned on or off again.
     var isDisabled: Bool { !session.canChange(.saved) }
@@ -27,8 +33,7 @@ struct HvfSharedFolderSettings: View {
                 Toggle("Share a folder", isOn: Binding(get: { enabled }, set: setEnabled))
                     .accessibilityIdentifier("bridgevm.runtime.share.enabled")
                     .help(session.persistsLibraryPreferences ? "The folder you choose while the VM is stopped is saved for future starts." : "")
-                Text(linux ? HvfLinuxGuest.sharedFolderText
-                    : "Files sync both ways. Windows can delete or replace files in the shared folder on your Mac.")
+                Text(caption)
                     .font(.caption).foregroundStyle(.secondary)
             }
             if enabled {
