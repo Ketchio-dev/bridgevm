@@ -669,6 +669,10 @@ def act_on_control(guest, options, verb, done, *more, **how):
         verb, window_target(options.target).replace(":", " "), options.type,
         *(b64(text) or "-" for text in (options.name, options.id or "", *more))]), action=True, **how)
     state = {} if options.no_state else screen_state(guest)
+    if state.get("stateError") in (NO_CONTROLS, CONTROL_ERRORS["timeout"]):
+        # The usual advice to click or try again is only for a standalone read.
+        state["stateError"] = ("Couldn’t read the controls. Check the result in Windows or take a screenshot. "
+                               "Don’t repeat the action.")
     if lines[-1] not in ("DONE", "POSTED"):
         return report(options, 1, error=UNCERTAIN[options.command], requested=None, **state)
     confirmed = lines[-1] == "DONE"

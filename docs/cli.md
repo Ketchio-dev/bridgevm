@@ -107,7 +107,9 @@ With `--wait-title`, an existing window counts. If the only matches are minimize
 and list the windows again to read its controls.
 
 - `confirmed: false` after a press is normal for ordinary buttons: Windows doesn't report what
-  the app did. The new state shows it.
+  the app did. Look at the returned windows and controls.
+- `stateError` after a press or field change means the follow-up read failed.
+  Check the result with `windows` or `screenshot`. Don’t repeat the action.
 - `complete: false` means controls are missing, because the app was slow, has more than 250 or
   doesn't describe them. Use a screenshot and `pointer` for those.
 - Password fields are marked, never read and never filled in.
