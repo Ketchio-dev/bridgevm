@@ -4,298 +4,77 @@ All notable changes to BridgeVM are documented in this file.
 
 ## Unreleased
 
-### Added
+Changes since **v0.1.2**, the current download. These are preview features in
+source builds, not a published release. Before updating, shut down your VMs,
+quit BridgeVM and back up important files. Let Guest Tools update when you
+next sign in to Windows.
 
-- **Install Guest Tools** also installs the signed VirtIO serial and network drivers, so
-  Windows from another VM app gets its network, clipboard sharing and shared folders without
-  finding drivers first. BridgeVM downloads them once (about 95 MB). Not yet release-verified.
-- `vmctl.py` and the MCP server can copy a file to the desktop in Windows or Linux
-  (`put-file`) and copy one back (`get-file`). In MCP each direction is a
-  separate `--allow` group, limited to one Mac folder you name with `--files`.
-  They can also wait for a window to appear or close. Not yet release-verified.
-- `vmctl.py windows` and its MCP tool list all kinds of controls with their values,
-  not just buttons, and no longer need a separately built helper in Windows.
-  `press-control` presses one of them by name and `set-field` fills one in; both can
-  return the resulting windows and controls in the same call. Needs the Guest Tools of this
-  version. Not yet release-verified.
-- Files and folders dropped on a Linux VM's window are copied into Linux when it runs
-  `qemu-guest-agent`. Not yet release-verified.
-- The MCP server has 19 tools instead of 44, with shorter descriptions, one usual loop
-  and errors that say the next step. Tool names, arguments, results and some `--allow`
-  groups changed: see `docs/agent-control.md` and run the setup command again.
-- The command line is smaller, with [one guide](docs/cli.md). `bridgevm app set ID NAME=VALUE`
-  saves any setting. `vmctl.py windows` always lists the controls too, and a screenshot's
-  `ref` replaces five options of `screenshot` and `pointer`. `bridgevm app doctor` and
-  `vmctl.py frame-size`, `input-capabilities` and `caret` are gone.
-- `vmctl.py` and the MCP server work with Linux VMs in the library: screenshots, keys,
-  text, mouse and resize. What needs Guest Tools says so. Not yet release-verified.
-- **Second display** (experimental, off by default), in the VM's Settings under
-  **Display**, gives Windows
-  another monitor in a window of its own, which can go on another Mac screen.
-  Each window sets its own display's size, and windows can be dragged from one to
-  the other. Needs the VirtIO display driver and the Guest Tools of this version;
-  App Windows then uses two Mac displays. 3D graphics aren't available with it. Not yet release-verified.
-- **Open Windows files on Mac**, off by default in the VM's settings, adds
-  **Open on Mac** to the menu Windows shows for a file (under **Show more
-  options** in Windows 11). Documents, pictures, sound and video open in the
-  Mac's default app; anything else is shown in Finder. A file outside the shared
-  folder opens as a copy in Downloads. Needs the Guest Tools of this version.
-  Not yet release-verified.
-- Files dragged out of a Windows window go to the Mac: hold them outside the VM
-  window until their icons appear, then drop them in Finder. The originals stay
-  in Windows. Needs the Guest Tools of this version. Not yet release-verified.
-- **Discard changes at shutdown**, in the VM's Settings under **Disk**, runs
-  Windows on a copy of its disk and deletes the copy when Windows shuts down.
-  Restarting or suspending Windows keeps the changes; data disks, shared folders
-  and the TPM aren't rolled back. Needs an APFS drive. Not yet release-verified.
-- **Create Snapshot** also works while Windows runs. Windows stops for a few
-  seconds, and restoring the snapshot continues it from that moment with its
-  apps open. Not available with 3D graphics or data disks, or on a drive that
-  isn't APFS; restoring still needs Windows shut down. Not yet release-verified.
-- A suspended Windows saved by another BridgeVM version is refused with a
-  message instead of a failed start.
-- **Insert Disc Image…**, in the VM's menu in the library and the **Virtual
-  Machine** menu, puts an ISO in a disc drive while Windows runs, and **Eject
-  Disc Image** takes it out. Guest Tools mounts it as a DVD drive; without them,
-  open `disc.iso` on the BVDISC drive. Windows can't write to it, and the drive
-  is empty again after Windows shuts down. Not yet release-verified.
-- **Suspend** saves a running Windows to the Mac's disk and ends the VM
-  process; the next start continues Windows where it was, with its apps open.
-  It is in the VM's menu, the **Virtual Machine** menu, the question a closing
-  VM window asks, and `bridgevm app suspend`. While Windows is suspended its
-  disk is left alone: snapshots, duplicating, moving and expanding the disk
-  wait, and a start after its settings changed is refused until you change them
-  back or choose **Discard Suspended State…**. Not available with 3D graphics
-  or while the Guest Tools drive is attached. Not yet release-verified.
-- A VM can have up to eight data disks, which Windows shows as extra drives:
-  while Windows is shut down, choose a size under **Settings › Hardware** and
-  click **Add Disk**. Guest Tools formats the new disk the next time Windows
-  starts. Duplicating, moving or deleting the VM takes its data disks along;
-  snapshots don't include them. A data disk whose file is missing or in use is
-  left out and Windows starts without it. Not yet release-verified.
-- Import accepts Parallels disks: drop a `.pvm` or the `.hdd` inside it on the
-  disk field, or choose an `.hds` file inside the `.hdd`. Split disks work, and a
-  VM with snapshots imports its current state; the original stays unchanged.
-  Checked against disks made by Parallels Desktop; no Windows installation from
-  Parallels has been started in BridgeVM yet
-  ([#1495](https://github.com/Ketchio-dev/bridgevm/issues/1495)).
-- Files dropped from Finder on the VM window or on an app window land where
-  you drop them, as a drag between Windows windows would: on a File Explorer
-  folder window they move into that folder, and on an app such as Notepad it
-  opens them. Anywhere else, or when the window takes nothing, they stay on
-  the Windows desktop as before. Not yet release-verified.
-- **App Windows** (experimental): while Windows runs with Guest Tools
-  connected, **Virtual Machine › Enter App Windows** shows each open Windows
-  app window as its own Mac window instead of the whole Windows desktop.
-  Windows draws each window's title bar and borders, so you move, resize,
-  minimize and close windows there; the Mac windows follow, in Windows' order.
-  ⌘\` and the **Window** menu switch between them, dialogs and menus open
-  above their windows, Start, Search and Quick Settings open above the others,
-  and Windows notifications show in the corner. Whatever window Windows has in
-  front gets a Mac window too, such as the Windows Update restart prompt or
-  Edge's first-run page, and while Windows shows a UAC prompt or the
-  Ctrl+Alt+Delete screen, the whole Windows screen shows above the app
-  windows; a UAC request waiting in the hidden taskbar opens from the
-  **Window** menu. While it is on, the Windows taskbar is hidden and set to
-  auto-hide so maximized windows reach the Dock; leaving App Windows, or the
-  next start of Guest Tools, sets it back. When Windows restarts, the VM
-  window shows it starting and App Windows comes back once Guest Tools runs
-  again. Each VM keeps the choice: its next start returns to App Windows the
-  same way, until you choose Leave App Windows. While the VM is paused, each
-  app window is dimmed with Resume over it, as the VM window is. Files dropped
-  on an app window go to Windows as in the VM window, and the copy's notice
-  shows in that app window. App Windows follows a change of
-  the Mac screen (Dock, resolution, display). Notices the VM window shows,
-  such as low disk space or Guest Tools not responding, show in a small panel
-  at the bottom of the screen while App Windows is on. The BridgeVM Dock icon
-  opens the Windows Start menu, and its menu lists Windows Start Menu, the
-  Windows apps and Leave App Windows. Control-Command-C (⌃⌘C) enters and
-  leaves App Windows. With no Windows app open, as after Windows restarts, the
-  panel at the bottom of the screen says how to open Start or show the Windows
-  desktop. An app window moved on the Mac, by Window › Center, Move & Resize
-  or a window manager, moves in Windows too. Not yet release-verified.
-- A mouse's back and forward buttons now reach Windows: Explorer and other
-  apps go back and forward with them, as on a Windows PC. This needs
-  Guest Tools from this build; with older Guest Tools the buttons do nothing
-  in Windows, as before.
-- In App Windows, **Virtual Machine › Show Windows Taskbar**, also in the
-  Dock menu, shows the Windows taskbar at the bottom of the Mac screen, with
-  its tray icons and their menus, and gives maximized windows the space above
-  it; **Hide Windows Taskbar** hides it again. Each VM keeps the choice. Not
-  yet release-verified.
+### What's new
 
-### Fixed
+- **Install Windows from just the ISO.** Choose your Windows 11 Arm edition
+  and click **Create**. BridgeVM downloads and checks the signed drivers the
+  first time, then starts installation. Choose **Start** when it finishes.
+- **Bring an existing VM.** Import now accepts Parallels disks. For Windows
+  without the VirtIO serial and network drivers, **Install Guest Tools** now
+  includes them. Follow the prompts to run **install.cmd** from **BVTOOLS**.
+- **Run ARM64 Linux (experimental).** Install from an ISO or import a UEFI
+  disk. Share a Mac folder read-only at `/media/Mac` on recent systemd desktops.
+  Copy text both ways with `spice-vdagent` and drop files into Linux with
+  `qemu-guest-agent`. See [Linux setup](docs/install.md#install-or-import-linux-experimental).
+- **Keep your place.** **Suspend** saves open apps to disk and frees the VM's
+  memory. **Resume** brings them back. You can name and rename snapshots,
+  take one while the VM runs and return to it after shutdown.
+- **Use Windows apps alongside Mac apps.** Press ⌃⌘C to enter or leave
+  **App Windows**. The Dock menu opens Windows apps. With the display driver
+  installed, **Settings › Display › Second display** adds a second Windows
+  monitor in its own window. Both features are experimental.
+- **Capture Mouse** (experimental, ⌃⌘M) sends relative mouse movement to
+  Windows. It hasn't been tested in a game.
+- **Move files between desktops.** Drop a file on a Windows app or folder,
+  or drag it out to Finder. Turn on **Open Windows files on Mac** to open
+  shared files in place and other files as copies in Downloads.
+- **Manage storage.** Insert an ISO while Windows runs, add up to eight
+  data disks or run on a temporary disk copy with **Discard changes at
+  shutdown**. That setting discards even saved files and system updates, but
+  not changes to shared folders, data disks or the TPM.
+- **Automate a test VM.** The [CLI](docs/cli.md) and [MCP server](docs/agent-control.md)
+  can control Windows apps by name, copy files and work with Linux VMs.
+  Commands, tool names and permissions have changed. Use the matching scripts
+  and update your client configuration. A normal `stop` leaves a VM running
+  if shutdown takes too long. Wait again rather than interrupt an update.
 
-- Moving, duplicating or importing a VM to an exFAT drive no longer says the drive lacks free
-  space when it has enough. Not yet release-verified.
-- If BridgeVM quits or crashes while it copies a VM to another drive, the VM is back in the library
-  at the next start, in its original folder, and the unfinished copy is removed. The VM was
-  missing from the library before. Not yet release-verified.
-- Moving a VM to a FAT32 drive says that its disk is too large for that drive. Not yet release-verified.
-- A VM that is being moved stays in the library when an import or duplicate finishes meanwhile.
-  It was listed as an unfinished move whose files may be missing. Not yet release-verified.
-- Shared folders no longer lose files in these cases:
-  - With **Discard changes at shutdown** on, a file that changed several times came back
-    on the Mac in its old version at the next start.
-  - Renaming the shared folder in Windows and then making a new one with that name, or saving a
-    file over 8 MB on the Mac just then, deleted the other files on the Mac. The new
-    folder now gets the Mac's files. Needs the Guest Tools of this version.
-  - A file changed on both sides while Windows was off kept only the Mac's version. The
-    Windows version now stays next to it as "<name> (Windows copy)".
-  - A file deleted in Windows now goes to the Mac's Trash instead of being deleted for good.
-    Drives without a Trash, such as some network drives, still delete it, and apps' temporary files
-    ("~$…" and ".tmp") don't go there either.
-- Installing Windows from an ISO works on macOS 27. Every installation stopped at "couldn't
-  prepare the setup files from the Windows ISO", because macOS took too long to mount
-  the setup disk. v0.1.2 has the same defect.
-- Creating a Windows VM needs only the ISO: **Create** downloads the drivers and starts the
-  installation. `bridgevm app create-windows` always gets the drivers; `--fetch-drivers`
-  is no longer needed.
-- A finished Windows installation no longer leaves about 15 GB behind: the copy of the ISO in
-  the VM and a hidden setup disk in the library folder. Setup disks of earlier versions are removed.
-- Korean text copied on the Mac from a Finder name or a PDF no longer pastes
-  in Windows as separate letters (ㅎㅏㄴ).
-- One folder that Windows can't open, or that a program deletes while the
-  shared folder is being read (an npm install, a build), no longer pauses the
-  whole shared folder. The rest keeps syncing, and the Mac's files in that
-  folder are left alone. The fix arrives with the Guest Tools update BridgeVM
-  installs when Windows starts.
-- When the Mac can't read or write the disk image, Windows now gets a disk
-  error instead of being told its request was invalid.
-- A slow disk write or TRIM no longer holds back later reads from the same
-  virtual CPU, and Windows' disk health queries no longer stop the VM until
-  running disk work ends.
-- UDP packets larger than about 1,470 bytes sent by the VM now leave the Mac.
-  They were dropped, which could keep a VPN that signs in with a certificate
-  from connecting.
-- Linux VMs can use the Mac's microphone: **Use microphone** in the VM's settings, off
-  by default, as in Windows VMs. Not yet release-verified.
-- A Mac microphone that fails to open, for example while AirPods are still
-  connecting, is tried again every two seconds while Windows records. Windows
-  recorded silence for the rest of the call before. Not yet release-verified.
-- Linux can go to sleep and wake up with its keyboard and mouse working. A key
-  press or a click in the VM window wakes it, and the window says so while it
-  sleeps. Shut Down and Restart wake it first. Not yet release-verified.
-- Linux can use the installer ISO's drive; its driver refused the drive before.
-  Not yet release-verified.
-- Reading an inserted disc image from a slow drive no longer holds up Windows
-  and its sound.
-- After a restart, a Windows program that reused a network port the previous
-  session had open to the same server could time out. It now connects.
-- Saving the UEFI variables writes much less, and removes the 64 MB file an
-  interrupted save left in the VM.
-- A Windows edit or deletion could overwrite a Mac edit of the same size
-  and timestamp in the shared folder. For files up to 8 MiB with a known
-  synced hash, BridgeVM now checks the Mac contents first and keeps a
-  conflicting Windows edit in a separate copy.
-- A partial scroll no longer carries over when the window loses focus or a
-  modifier changes. A normal scroll could otherwise trigger Ctrl+wheel zoom.
-- With two VMs in App Windows, a window Windows brings forward in one VM now
-  moves the Virtual Machine menu and Control-Command-C to that VM, as a click
-  on the window does.
-- In App Windows, the Mac now keeps the window Windows brings forward below a
-  notification or an always-on-top window (Task Manager), as Windows does;
-  its shadow fell over them, and a click there went to its Mac window.
-- In App Windows, VoiceOver gave each app window the size of the whole
-  Windows desktop; it now says the size of the window it shows.
-- In App Windows, ⌘M and Window › Minimize did nothing to an app window, and
-  File › Close was greyed out. They now minimize or close the window in
-  Windows too.
-- In App Windows, Window › Minimize All (Option-Command-M) also minimized
-  the Windows taskbar shown on the Mac into the Dock. It now minimizes the
-  app windows only.
-- Open Display in the library while a VM was in App Windows showed its VM
-  window but brought App Windows back the next time the window opened, and
-  while App Windows waited for Guest Tools (after a Windows restart) it hid
-  the window again once Guest Tools ran. For a running VM without an open
-  window, such as one started from the command line, it entered App Windows
-  instead of showing the VM window. Open Display now leaves App Windows for
-  that VM, as Leave App Windows does.
-- In App Windows, moving a Windows window filled the VM's Guest Tools
-  activity with every step of the move, pushing Guest Tools' own messages
-  out, and made the app redraw the VM's views at each step.
-- In App Windows, while the Windows taskbar or a notification showed, a
-  window Windows brought forward took the keys but could stay hidden behind
-  the library or another VM's windows. It now comes to the front, with the
-  taskbar or notification still above it.
-- In App Windows, a Windows window kept off the taskbar, such as a tray app's
-  settings window, no longer disappears from the Mac when another window is
-  brought forward. The fix arrives with the Guest Tools update BridgeVM
-  installs when Windows starts.
-- In App Windows, one Windows window titled with only an invisible character
-  (a byte-order mark, U+FEFF) ended App Windows: BridgeVM said it couldn't get
-  the window list. Such a window now shows like any other. The fix arrives
-  with the Guest Tools update BridgeVM installs when Windows starts.
-- In App Windows, restoring a minimized app window from the Window menu or
-  its Dock tile no longer logs a refused focus request in the Guest Tools
-  activity; the restore brings the window forward in Windows.
-- Text typed faster than Windows took it, such as by a text expander, or typed
-  while Windows was busy, dropped keys once 64 were waiting. Typed text now
-  waits as one piece behind the text Windows is taking.
-- In App Windows, the clipboard history and emoji panel (Win+V, Win+.) and the
-  snap layouts over a window's maximize button showed only inside the app
-  windows they overlapped. They now show whole, as windows of their own. The
-  fix arrives with the Guest Tools update BridgeVM installs when Windows
-  starts.
-- In App Windows, the Windows taskbar came back inside the app windows over
-  the bottom of the screen after Windows Explorer restarted (a crash, an
-  installer). It is now hidden again within a moment. The fix arrives with
-  the Guest Tools update BridgeVM installs when Windows starts.
-- Typing into Windows paused for about 20 seconds, and keys typed meanwhile
-  could be lost, when another Windows window opened or closed while you typed.
-  Guest Tools now types the text the older way when Windows does not take it
-  within a second. The fix arrives with the Guest Tools update BridgeVM
-  installs when Windows starts.
-- In App Windows, Virtual Machine › Settings…, Show Open Windows and Windows
-  Apps › All Apps… showed nothing: they opened on the hidden VM window, and
-  Settings left that way kept Windows from starting. They now open in a window
-  of their own.
-- In App Windows, a window dragged in Windows moved its Mac window about 16
-  times a second, so the Mac window trailed it in steps. It now follows nearly
-  every move Windows makes (about 36 of 38 a second, measured). The fix
-  arrives with the Guest Tools update BridgeVM installs when Windows starts.
-- In App Windows, a Windows Terminal window brought a small square under the
-  Mac menu bar, at the left of the screen, and a "PseudoConsoleWindow" item in
-  the Window menu. They no longer appear. The fix arrives with the Guest Tools
-  update BridgeVM installs when Windows starts.
-- In App Windows, Window › Move & Resize and Fill moved an app window but
-  kept its size. A window Windows lets you resize now takes the new size in
-  Windows too; a dialog of fixed size or a maximized window still only moves,
-  and a window Windows will not make that small keeps the size Windows gives
-  it. The fix arrives with the Guest Tools update BridgeVM installs when
-  Windows starts.
-- After a VM pause, or long playback on an output whose clock runs slightly
-  fast, sound could keep clicking until it stopped and started again. Playback
-  now rebuilds its 40 ms reserve once it runs dry.
-- On a busy Mac, BridgeVM could fetch Windows' sound too late, which can cause
-  gaps or a short repeated sound. The thread that fetches it now runs with
-  realtime scheduling.
-- If the Mac's sound output stops asking for sound during playback, BridgeVM now
-  reopens it after 2 to 3 seconds instead of staying silent.
+### What's fixed
 
-### Removed
+- In **v0.1.1 and v0.1.2**, typing while BridgeVM was still pasting into
+  Windows could lose keystrokes or crash the app. That is fixed, along with
+  dropped text when Windows is busy and split Korean letters in pasted text.
+- Windows setup no longer stalls preparing the installer disk on macOS 27.
+  A successful installation removes the temporary disk and ISO copy.
+- When a shared file changes on both sides while Windows is off, BridgeVM
+  keeps a Windows copy beside the Mac file instead of losing it. Renaming
+  or recreating the folder in Windows no longer deletes unrelated Mac files.
+  Windows deletions normally go to the Mac Trash. Drives without a Trash and
+  some temporary files are exceptions.
+- An interrupted move to another drive no longer leaves the VM missing from
+  the library. Moves, imports and duplicates also handle free space on exFAT
+  drives correctly.
+- Fixed dropped large UDP packets that could prevent VPN connections. Sound
+  output can recover after playback stalls, and BridgeVM retries a microphone
+  that wasn't ready when recording started.
 
-- `bridgevm hvf`, two developer reports for the experimental 3D graphics.
+### Known limits
 
-## [0.1.3] - 2026-12-07
-
-A General Preview fix release built from main at `70d424f3b`. It fixes
-keystrokes that were lost, or BridgeVM quitting unexpectedly, when typing while
-BridgeVM was still pasting text into Windows; 0.1.1 and 0.1.2 have this bug.
-The product state and the release contract are unchanged: an Engineering
-Preview with 3D off, ad-hoc signed and not notarized. Installing it over 0.1.2
-replaces the app only; VMs and settings are unaffected.
-
-### Fixed
-
-- Keys typed on the VM display while BridgeVM was still pasting text into
-  Windows through the clipboard were lost, or BridgeVM quit unexpectedly. Text
-  goes through the clipboard when it is not plain ASCII (Korean, for example)
-  on the input path BridgeVM uses at the Windows sign-in, lock and UAC screens,
-  for multi-line text, and with older Guest Tools. The compiler that builds the
-  release (Xcode 16.4) freed the waiting keys before BridgeVM replayed them;
-  BridgeVM's code now avoids that, and CI runs the app's tests built the way
-  the release is.
+- General Preview remains an Engineering Preview with 3D off. The app is
+  ad-hoc signed, not notarized. Display motion may be uneven and audio may stutter.
+- [Live snapshots](docs/install.md#snapshots) need APFS and no data disks.
+  Restoring always requires shutdown. Snapshots don't include data disks or
+  shared Mac files. Suspend and live snapshots need 3D off and the Guest Tools
+  drive detached. Resume before switching BridgeVM versions.
+- Some Linux kernels, including Fedora 45's, cannot sleep with folder sharing
+  on. Use BridgeVM's **Suspend** instead. Linux clipboard sharing is text only.
+- Parallels disk import has been checked with real disks, but booting a Windows
+  installation from Parallels is not verified. Keep your original VM and any
+  BitLocker recovery key.
 
 ## [0.1.2] - 2026-12-07
 
