@@ -178,6 +178,8 @@ extension CreateVMSheet {
         guard canCreate, let name = VMLibrary.normalizedVMName(draft.name) else { return }
         creationFailureCode = ""
         error = ""
+        // If Return just cleared the previous disk’s files, show the change before importing.
+        if draft.kind == .importDisk, let typed = draft.editingWindowsDisk, draft.chooseWindowsDisk(typed) { return }
         if let inputs = draft.importInputs { startImport(inputs) } else { prepareInstallation(name) }
     }
 

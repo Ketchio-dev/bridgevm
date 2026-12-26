@@ -43,6 +43,27 @@ final class FirstRunOptionalRecoveryTests: XCTestCase {
         }
     }
 
+    func testRecoveryFilesFollowOnlyTheirOriginalTPMFolder() async throws {
+        try await UI.run { fixture, _, host in
+            let paths = try await self.selectRecoveryDrafts(fixture, host: host)
+            let folder = try XCTUnwrap(UI.fields(host).dropFirst(3).first)
+            UI.edit(folder, to: "")
+            await UI.settle(host)
+            UI.edit(folder, to: fixture.root.appendingPathComponent("second-state").path)
+            await UI.settle(host)
+            XCTAssertEqual(UI.fields(host).dropFirst(4).map(\.stringValue), ["", ""])
+            UI.edit(folder, to: paths.state.path + " ")
+            await UI.settle(host)
+            XCTAssertEqual(UI.fields(host).dropFirst(4).map(\.stringValue), [paths.package.path, paths.code.path])
+            UI.edit(try XCTUnwrap(UI.fields(host).dropFirst().first), to: "B.raw")
+            await UI.settle(host)
+            XCTAssertEqual(UI.fields(host).count, 4, "Choose B’s TPM folder before accepting recovery files")
+            UI.edit(folder, to: fixture.root.appendingPathComponent("second-state").path)
+            await UI.settle(host)
+            XCTAssertEqual(UI.fields(host).dropFirst(4).map(\.stringValue), ["", ""])
+        }
+    }
+
     func testStateRequiresBothRecoveryPathsBeforeReturnCanSubmit() async throws {
         try await UI.run { fixture, library, host in
             let state = fixture.root.appendingPathComponent("state")

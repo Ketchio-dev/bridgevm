@@ -4,6 +4,14 @@ import SwiftUI
 struct NewVMImportFields: View {
     @Binding var draft: NewVMDraft
 
+    /// Dropping a file here need not move focus out of the disk field first.
+    private func originalFile(_ key: WritableKeyPath<NewVMDraft, String>) -> Binding<String> {
+        Binding(get: { draft[keyPath: key] }, set: { path in
+            if let typed = draft.editingWindowsDisk { draft.chooseWindowsDisk(typed) }
+            draft[keyPath: key] = path
+        })
+    }
+
     var body: some View {
         if draft.kind == .linux {
             LibraryFileField(title: "Linux installer ISO or disk",
@@ -21,7 +29,12 @@ struct NewVMImportFields: View {
         } else {
             LibraryFileField(title: "Windows disk",
                 detail: "Choose a Windows 11 Arm disk (RAW, QCOW2, VHDX or fixed-size VHD) or drop a Parallels .pvm or .hdd. BridgeVM makes a RAW copy. For a BridgeVM export, choose disk.raw here and vars.fd from the same export under “Keep BitLocker and boot settings”.",
-                accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.diskPath, acceptsParallelsDisk: true)
+                accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.selectedWindowsDisk, acceptsParallelsDisk: true,
+                typing: $draft.typedWindowsDisk)
+            if draft.originalFilesCleared {
+                Text("The disk path changed. Choose the matching boot or TPM files again if you need them.")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             Text(HvfWindowsImportNotice.bitLockerHelp)
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             // SwiftUI leaves collapsed rows out of the accessibility tree; automation opens the
@@ -29,15 +42,15 @@ struct NewVMImportFields: View {
             DisclosureGroup(isExpanded: $draft.showsOriginalVMFiles) {
                 VStack(alignment: .leading, spacing: 16) {
                     LibraryFileField(title: "UEFI variables file (optional)",
-                        detail: HvfWindowsImportNotice.varsHelp, accessibilityIdentifier: "bridgevm.first-run.vars", path: $draft.varsPath)
+                        detail: HvfWindowsImportNotice.varsHelp, accessibilityIdentifier: "bridgevm.first-run.vars", path: originalFile(\.varsPath))
                     LibraryFileField(title: "TPM data folder (optional)",
                         detail: "To keep the original BridgeVM TPM, choose its data folder, then its recovery package and code file; otherwise, have your BitLocker recovery key ready.",
-                        accessibilityIdentifier: "bridgevm.first-run.vtpm", path: $draft.vtpmPath, chooseDirectory: true)
-                    if FirstRunImportVTPMValidation.trimmed(draft.vtpmPath) != nil {
+                        accessibilityIdentifier: "bridgevm.first-run.vtpm", path: originalFile(\.vtpmPath), chooseDirectory: true)
+                    if !draft.replacingWindowsDisk, FirstRunImportVTPMValidation.trimmed(draft.vtpmPath) != nil {
                         LibraryFileField(title: "TPM recovery package (required)", detail: "Choose the recovery package you exported from BridgeVM.",
-                            accessibilityIdentifier: "bridgevm.first-run.vtpm-package", path: $draft.vtpmPackagePath)
+                            accessibilityIdentifier: "bridgevm.first-run.vtpm-package", path: originalFile(\.vtpmPackagePath))
                         LibraryFileField(title: "TPM recovery code file (required)", detail: "Choose the private code file created with the package.",
-                            accessibilityIdentifier: "bridgevm.first-run.vtpm-code", path: $draft.vtpmCodePath)
+                            accessibilityIdentifier: "bridgevm.first-run.vtpm-code", path: originalFile(\.vtpmCodePath))
                     }
                 }
                 .padding(.top, 10)
