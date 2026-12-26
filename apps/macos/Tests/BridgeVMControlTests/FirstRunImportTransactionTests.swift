@@ -110,6 +110,24 @@ final class FirstRunImportTransactionTests: XCTestCase {
         try fixture.assertSources()
     }
 
+    func testFileLimitUsesTheRawLengthAndDoesNotGuessAboutContainersOrRestoredDisks() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        let limit = Int(UInt32.max)
+        let handle = try FileHandle(forWritingTo: fixture.disk)
+        try handle.truncate(atOffset: UInt64(limit) + 1)
+        try handle.close()
+        XCTAssertTrue(HvfImportSpace.exceedsFileLimit(fixture.disk, limit: limit))
+        XCTAssertFalse(HvfImportSpace.exceedsFileLimit(fixture.disk, limit: limit + 1))
+        XCTAssertTrue(WindowsFileFailureFeedback.importRemedy(for: HvfImportSpace.FileTooLarge())?.contains("APFS") == true)
+        let pair = fixture.root.appendingPathComponent(".bridgevm-pair-v2-fixture")
+        try FileManager.default.createDirectory(at: pair, withIntermediateDirectories: false)
+        XCTAssertFalse(HvfImportSpace.exceedsFileLimit(fixture.disk, limit: limit))
+        try FileManager.default.removeItem(at: pair)
+        try HvfQCOW2TestImage.make().0.write(to: fixture.disk)
+        XCTAssertFalse(HvfImportSpace.exceedsFileLimit(fixture.disk, limit: 512))
+    }
+
     /// A RAW disk whose copy failed, such as its drive unplugged mid-copy.
     func testAFailedRawCopySaysWhatToCheck() throws {
         let fixture = try FirstRunImportTransactionFixture()

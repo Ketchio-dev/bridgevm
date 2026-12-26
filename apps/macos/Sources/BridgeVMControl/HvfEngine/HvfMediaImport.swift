@@ -15,8 +15,11 @@ enum HvfMediaImport {
         let disk = parallels?.path ?? disk
         let sources = parallels.map { HvfParallelsDisk.files(in: $0).map(\.path) } ?? [disk]
         if sources.contains(where: HvfMediaSourceHolder.othersHaveOpen) { throw HvfMediaSourceHolder.InUse() }
-        if HvfImportSpace.tooLittle(disk: URL(fileURLWithPath: disk), into: toDisk.deletingLastPathComponent(),
-                                    available: available) {
+        let directory = toDisk.deletingLastPathComponent()
+        let source = URL(fileURLWithPath: disk).resolvingSymlinksInPath()
+        let limit = try? directory.resourceValues(forKeys: [.volumeMaximumFileSizeKey]).volumeMaximumFileSize
+        if HvfImportSpace.exceedsFileLimit(source, limit: limit) { throw HvfImportSpace.FileTooLarge() }
+        if HvfImportSpace.tooLittle(disk: source, into: directory, available: available) {
             throw CocoaError(.fileWriteOutOfSpace)
         }
         let workspace = try fileManager.url(
@@ -98,6 +101,19 @@ enum HvfImportSpace {
         guard let values, let free = values.volumeAvailableCapacity.map(Int64.init) else { return nil }
         // The important-usage figure adds what macOS can purge, but is 0 on some drives with room.
         return max(free, values.volumeAvailableCapacityForImportantUsage ?? 0)
+    }
+
+    struct FileTooLarge: Error {}
+
+    /// Compare the logical RAW length, not allocated blocks or a compressed container’s size.
+    /// After a restore only the native selector knows which generation will be copied.
+    static func exceedsFileLimit(_ disk: URL, limit: Int?) -> Bool {
+        guard let limit, limit > 0,
+              let size = try? disk.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit,
+              HvfImportedDiskFormat.detect(path: disk.path) == nil,
+              let siblings = try? FileManager.default.contentsOfDirectory(atPath: disk.deletingLastPathComponent().path)
+        else { return false }
+        return !siblings.contains { $0.hasPrefix(".bridgevm-pair-") }
     }
 
     static func tooLittle(disk: URL, into directory: URL, available: (URL) -> Int64?) -> Bool {
