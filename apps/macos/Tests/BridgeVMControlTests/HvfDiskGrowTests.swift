@@ -226,6 +226,28 @@ final class HvfDiskGrowTests: XCTestCase {
         return fixture.session()
     }
 
+    func testExpansionSucceededButTheWindowsExtensionMarkerCannotBeSaved() async throws {
+        for linux in [false, true] {
+            let f = try HvfOwnedRuntimeFixture(readyForLaunch: false)
+            defer { f.clean() }
+            let session = try grownBundleSession(f)
+            session.config.linuxGuest = linux
+            let plan = try XCTUnwrap(HvfDiskGrow.plan(config: session.config, repoRoot: session.repoRoot))
+            // Simulate the helper completing a sparse expansion but an unavailable flag path.
+            try FileManager.default.createDirectory(at: plan.grownFlag, withIntermediateDirectories: false)
+            let script = "#!/bin/sh\necho grow >> \"$0.calls\"\n/usr/bin/truncate -s \"$4\" \"$2\" || exit 1\necho \"disk_bytes $4\"\n"
+            try Data(script.utf8).write(to: plan.executable)
+            await session.growDisk(plan, toGiB: 1)?.value
+            XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), gib)
+            XCTAssertEqual(try String(contentsOfFile: plan.executable.path + ".calls", encoding: .utf8), "grow\n")
+            let notice = session.diskGrowNotice ?? ""
+            XCTAssertTrue(notice.contains("Expanded the disk to 1 GiB"), notice)
+            XCTAssertTrue(notice.contains(linux ? "in Linux" : "Disk Management"), notice)
+            XCTAssertFalse(notice.contains("will extend"), notice)
+            XCTAssertEqual(notice.contains("C:"), !linux)
+        }
+    }
+
     /// The grow's message stays until the guest reports; each report then replaces it, a retried
     /// failure first and the extended result after it.
     func testTheGuestReportReplacesTheGrowMessage() async throws {

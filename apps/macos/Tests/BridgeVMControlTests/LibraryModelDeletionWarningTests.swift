@@ -28,6 +28,29 @@ final class LibraryModelDeletionWarningTests: XCTestCase {
     }
 
     @MainActor
+    func testQueuedDeletionDoesNotRemoveAChangedVM() async throws {
+        let f = try HvfPendingDeletionFixture()
+        let installed = try f.installedManaged()
+        let jobs = LibraryDeletionWarningJobs(), store = VTPMDeletionTestKeyStore()
+        let library = LibraryModel(rootURL: f.library, migrateLegacy: false,
+            actionScheduler: { jobs.pending.append($0) },
+            deletionOperation: { config, root, isRunning in
+                LibraryDeletionKeyArchive.perform(config, rootURL: root, isRunning: isRunning,
+                                                  keyStore: store, delete: f.scriptedDelete)
+            }, startsModelsAutomatically: false)
+        library.confirmDeletion(try XCTUnwrap(library.requestDeletion(installed)))
+        var changed = installed
+        changed.dataDisks = ["data-1.raw"]
+        try f.file("disks/data-1.raw")
+        try f.save(changed)
+        let job = try XCTUnwrap(jobs.pending.first)
+        await job()
+        XCTAssertTrue(library.deletionError?.contains("changed") == true)
+        XCTAssertEqual(library.vms.first, changed)
+        XCTAssertEqual(try Data(contentsOf: f.bundle.appendingPathComponent("disks/data-1.raw")), Data("residue".utf8))
+    }
+
+    @MainActor
     func testUnarchivedKeyIsAWarningOnACompletedDeletion() async throws {
         let f = try HvfPendingDeletionFixture()
         let installed = try f.installedManaged()
