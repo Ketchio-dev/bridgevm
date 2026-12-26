@@ -61,8 +61,8 @@ extension NativeCLI {
             let result = NativeCLIInstall.run(rootURL: root, id: id, operation: operation)
             return try report(result, result.text, result.complete ? 0 : 1)
         }
-        func snapshot(_ id: String, _ operation: HvfWindowsSnapshotCommand.Operation) throws -> Int32 {
-            let result = NativeCLISnapshot.run(rootURL: root, id: id, operation: operation)
+        func snapshot(_ id: String, _ operation: HvfWindowsSnapshotCommand.Operation, snapshotID: String? = nil) throws -> Int32 {
+            let result = NativeCLISnapshot.run(rootURL: root, id: id, operation: operation, snapshotID: snapshotID)
             return try report(result, result.text, result.exitStatus)
         }
         func inventory(_ id: String?) throws -> Int32 {
@@ -77,7 +77,7 @@ extension NativeCLI {
         case .installStatus(let id): return try install(id, .installStatus)
         case .installCancel(let id): return try install(id, .installCancel)
         case .snapshotCreate(let id): return try snapshot(id, .create)
-        case .snapshotRestore(let id): return try snapshot(id, .restore)
+        case .snapshotRestore(let id, let snapshotID): return try snapshot(id, .restore, snapshotID: snapshotID)
         case .snapshotExport(let export):
             let result = NativeCLISnapshotExport.run(rootURL: root, options: export)
             return try report(result, result.text, result.exitStatus)
