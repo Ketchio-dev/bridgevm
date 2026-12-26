@@ -129,7 +129,7 @@ extension NativeCLI {
         var lines = ["VM readiness: \(value(snapshot.id))", runningStateNotChecked,
                      "Launch prerequisites: \(snapshot.launchReady ? "ready" : "blocked")"]
         if snapshot.suspendStatePresent == true {
-            lines.append("Saved memory found. Start will try to continue Windows.")
+            lines.append("Saved memory found. Start will try to resume the VM.")
         }
         if !snapshot.engineChecksPerformed {
             lines.append("Engine prerequisite and product release checks were not evaluated.")

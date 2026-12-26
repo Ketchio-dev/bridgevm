@@ -1627,6 +1627,7 @@ function Start-BvDragCatcher {
     Initialize-BvLauncher
     if ([BridgeVM.BvDragOut]::Alive()) { return }
     $script:BvDragCatcherStarted = $true
+    $script:BvDragStartTimedOut = $false
     # One an earlier agent left.
     $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
     Get-Process -Name 'bvdragout-*' -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session } | Stop-Process -Force
@@ -1653,13 +1654,21 @@ function Invoke-BvDragOut([string]$Arg = '') {
         }
         $asked.Restart()
         Start-BvDragCatcher
-        while (-not [BridgeVM.BvDragOut]::Ready() -and $asked.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 15 }
+        while (-not [BridgeVM.BvDragOut]::Ready()) {
+            if ($asked.ElapsedMilliseconds -gt 10000) {
+                # Give a slow start one more drag, then replace the stuck catcher on the next one.
+                if ($script:BvDragStartTimedOut) { [BridgeVM.BvDragOut]::End() }
+                $script:BvDragStartTimedOut = $true
+                throw 'timeout'
+            }
+            Start-Sleep -Milliseconds 15
+        }
         $script:BvDragOutRequest++
         $list = $script:BvDragOutAnswer + $script:BvDragOutRequest
         [BridgeVM.BvDragOut]::Take($script:BvDragOutRequest)
         while (-not [System.IO.File]::Exists($list)) {
-            # Ended, so that it cannot let go of the button in a later drag. One still starting has no request: the next drag uses it.
-            if ($asked.ElapsedMilliseconds -gt 10000) { if ([BridgeVM.BvDragOut]::Ready()) { [BridgeVM.BvDragOut]::End() }; throw 'timeout' }
+            # A catcher with a request must not let go of the button in a later drag.
+            if ($asked.ElapsedMilliseconds -gt 10000) { [BridgeVM.BvDragOut]::End(); throw 'timeout' }
             Start-Sleep -Milliseconds 15
         }
         $text = [System.IO.File]::ReadAllText($list)

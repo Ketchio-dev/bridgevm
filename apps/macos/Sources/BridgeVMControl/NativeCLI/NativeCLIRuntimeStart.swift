@@ -39,8 +39,8 @@ struct NativeCLIRuntimeStart: Encodable {
 /// Text names the result in plain words; run tokens, PIDs, operation IDs and the scope stay in --json.
 extension NativeCLIRuntimeStart {
     var text: String {
-        // Started means the VM is running, not that Windows has finished booting.
-        var lines = [started ? "Started \(vmID). Windows may still be starting up."
+        // Started means the VM is running, not that the guest has finished booting.
+        var lines = [started ? "Started \(vmID). The guest OS may still be starting up."
                              : "Couldn’t confirm that \(vmID) started."]
         if !started, let status = observation?.phase.cliStatus { lines.append("Status: \(status)") }
         if let unavailableReason {

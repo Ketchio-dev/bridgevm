@@ -60,7 +60,7 @@ final class NativeCLISnapshotExportTests: XCTestCase {
                 ["create", fixture.disk.path, fixture.vars.path, fixture.output.path, fixture.id],
             ]
         )
-        XCTAssertTrue(result.text.contains("does not prove a Windows boot"))
+        XCTAssertTrue(result.text.contains("does not prove a guest boot"))
     }
 
     /// An export writes only to its destination (often a backup drive): a full destination is named, not the

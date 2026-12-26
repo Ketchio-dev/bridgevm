@@ -62,7 +62,7 @@ final class NativeRuntimeAppHandlers {
             return .init(phase: .failed, failure: outcome.failureText.map(session.guestText) ?? "The VM is already running.")
         }
         let target = NativeRuntimeProcessObservation(identity)
-        let stopped = "Windows stopped before BridgeVM could confirm startup. Try starting it again."
+        let stopped = "The VM stopped before BridgeVM could confirm startup. Try starting it again."
         guard let controller = session.ownedController, controller.identity == identity else {
             return .init(phase: .failed, target: target, failure: stopped)
         }

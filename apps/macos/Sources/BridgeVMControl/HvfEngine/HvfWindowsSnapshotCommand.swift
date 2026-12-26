@@ -75,7 +75,7 @@ enum HvfWindowsSnapshotCommand {
             throw failure("the bundled snapshot helper is missing or unsafe", .helperMissing)
         }
         if operation != .delete, HvfSuspend.isSuspended(bundlePath: bundle.path) {
-            throw failure("Windows is suspended", .suspended)
+            throw failure("The VM is suspended", .suspended)
         }
         let directory = HvfWindowsSnapshotStore.directory(bundle: bundle)
         let snapshot: URL

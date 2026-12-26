@@ -220,7 +220,7 @@ class Guest:
             self.lines.extend(lines)
         line = self.lines.popleft()
         if guest_restarted(line.rstrip(b"\r")):
-            raise ControlError("Windows or Guest Tools restarted. Check Windows and take a new screenshot before trying again.")
+            raise ControlError("The guest or its agent restarted. Check the VM and take a new screenshot before trying again.")
         return line
 
     def catch_up(self):
@@ -241,7 +241,7 @@ class Guest:
         """Write one command, once. Never call this again for the same action."""
         session = self.check()
         if not guest_ready(session) and not (self.linux and session.get("connectionState") == "booting"):
-            raise ControlError("Guest Tools isn't ready. Use wait-guest, then try again.")
+            raise ControlError("The guest isn't ready. Use wait-guest, then try again.")
         with regular(control or self.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
             if control:
                 # The app seeks before writing, and the VMM can truncate the file under this lock.

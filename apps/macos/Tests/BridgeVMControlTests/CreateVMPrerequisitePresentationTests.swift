@@ -54,23 +54,30 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         }
     }
 
-
-
     /// The sheet asked for a Windows 11 Arm ISO and never said where to get one.
     func testInstallFieldsLinkToMicrosoftsWindowsISODownload() throws {
         try withLibrary { library in
             let sheet = self.sheet(library, NewVMDraft())
             let fields = try XCTUnwrap(values(CreateWindowsInstallFields.self, in: sheet.body).first)
-            XCTAssertTrue(values(URL.self, in: fields.body).contains(
+            XCTAssertTrue(links(in: fields).contains(
                 URL(string: "https://www.microsoft.com/en-us/software-download/windows11arm64")!))
         }
+    }
+
+    // Reflect through View: spelling out the concrete body in the optimized test bundle
+    // links against unavailable SwiftUI task and tag type descriptors on Xcode 27.
+    private func links(in view: some View) -> [URL] {
+        values(URL.self, in: view.body)
     }
 
     func testReadyMediaUsesAnEditableWindowsNameAndRequiresAReplacementWhenCleared() throws {
         try withLibrary { library in
             let half = try footer(of: sheet(library, NewVMDraft(isoPath: "Windows.iso", driverFolder: "drivers")))
             XCTAssertEqual(half.hint, "Choose the SHA-256 manifest to continue.")
-            let install = sheet(library, NewVMDraft(isoPath: "Windows.iso"))
+            var draft = NewVMDraft(isoPath: "Windows.iso")
+            XCTAssertFalse(draft.ready, "wait for the edition list")
+            draft.iso = .init()
+            let install = sheet(library, draft)
             XCTAssertEqual(install.draft.name, "Windows 11")
             XCTAssertTrue(install.canCreate)
             let cleared = try footer(of: sheet(library, NewVMDraft(name: "", isoPath: "Windows.iso")))

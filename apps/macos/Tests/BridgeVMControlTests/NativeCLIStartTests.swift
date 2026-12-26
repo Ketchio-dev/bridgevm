@@ -71,7 +71,7 @@ final class NativeCLIStartTests: XCTestCase {
         let started = NativeCLIRuntimeStart(vmID: "vm", libraryPath: "/l", appInstanceID: Fixture.app,
             operationID: Fixture.operationID, started: true,
             observation: .init(phase: .started, target: target, helperPID: 456), unavailableReason: nil)
-        XCTAssertEqual(started.text, "Started vm. Windows may still be starting up.\n")
+        XCTAssertEqual(started.text, "Started vm. The guest OS may still be starting up.\n")
         let json = String(decoding: try JSONEncoder().encode(started), as: UTF8.self)
         for value in [Fixture.token, Fixture.operationID, "app-owned-runtime-start", "\"started\"", "456"] {
             XCTAssertTrue(json.contains(value), value)

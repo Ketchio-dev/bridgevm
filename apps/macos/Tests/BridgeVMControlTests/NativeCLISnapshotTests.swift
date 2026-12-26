@@ -116,7 +116,7 @@ final class NativeCLISnapshotTests: XCTestCase {
             try fixture.invocations().last,
             ["restore", fixture.snapshot.path, fixture.disk.path, fixture.vars.path]
         )
-        XCTAssertTrue(restored.text.contains("does not prove a Windows boot"))
+        XCTAssertTrue(restored.text.contains("does not prove a guest boot"))
     }
 
     func testRestoreReportsWhenTheDiskWasRestoredButMemoryWasNot() throws {

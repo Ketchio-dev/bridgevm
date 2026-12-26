@@ -9,8 +9,8 @@ struct NewVMImportFields: View {
             LibraryFileField(title: "Linux installer ISO or disk",
                 detail: "Choose an installer ISO for ARM64 (aarch64) Linux, or a RAW or QCOW2 disk with it installed that starts with UEFI. For an installed disk, you need its user name and password.",
                 accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.diskPath)
-            if draft.isInstallerISO {
-                Text("Keep the ISO where it is until Linux is installed.")
+            if draft.isInstallerISO, draft.linuxISO?.problem == nil {
+                Text("Choose Start in the library to run the installer. Keep the ISO where it is until Linux is installed.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } else {

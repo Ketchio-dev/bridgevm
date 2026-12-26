@@ -25,7 +25,7 @@ struct NativeCLISnapshotList: Encodable {
                   [engine.targetDiskPath, engine.uefiVarsPath].allSatisfy({ path in
                       let url = URL(fileURLWithPath: path)
                       return HvfWindowsSnapshotCommand.canonical(url) && HvfWindowsSnapshotCommand.regularFile(url)
-                  }) else { throw NativeCLIError.unavailable("Missing or unsafe Windows disk or boot settings.") }
+                  }) else { throw NativeCLIError.unavailable("Missing or unsafe VM disk or boot settings.") }
             snapshots = try HvfWindowsSnapshotStore.inventory(bundle: bundle).map {
                 Snapshot(id: $0.id, date: $0.date.ISO8601Format(), live: $0.live, name: $0.name)
             }

@@ -7,7 +7,7 @@ import SwiftUI
 /// change is refused (`BVSUSPEND refused: …`) and work on the disk waits while it exists.
 enum HvfSuspend {
     static let command = "SUSPEND"
-    static let resumeFirst = "Windows is suspended. Start it and shut it down, or choose Discard Suspended State in the VM’s menu, then try again."
+    static let resumeFirst = "The VM is suspended. Start it and shut it down, or choose Discard Suspended State in the VM’s menu, then try again."
 
     static func stateURL(bundlePath: String) -> URL {
         URL(fileURLWithPath: bundlePath).appendingPathComponent("metadata/suspend.state")

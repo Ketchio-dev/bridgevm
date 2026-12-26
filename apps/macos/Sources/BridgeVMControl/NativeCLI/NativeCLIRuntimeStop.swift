@@ -70,7 +70,7 @@ extension NativeCLIRuntimeStop {
         if unavailableReason == Self.stillShuttingDown {
             return """
             \(vmID) is still shutting down. It wasn’t forced off, and an update may be installing.
-            Run `bridgevm app stop \(vmID)` to wait again. If Windows is locked, sign in first; if an app blocks the shutdown, close it.
+            Run `bridgevm app stop \(vmID)` to wait again. If the screen is locked, sign in first; if an app blocks the shutdown, close it.
             `bridgevm app stop \(vmID) --force` turns the VM off now and can lose data.
 
             """
@@ -91,7 +91,7 @@ extension NativeRuntimeStopObservation.Phase {
     /// Where an unfinished stop got to; a finished one is named by the result line.
     var cliStatus: String? {
         switch self {
-        case .guestGrace: return "Waiting for Windows to shut down"
+        case .guestGrace: return "Waiting for the VM to shut down"
         case .cancelling: return "Turning off the VM"
         case .awaitingRunnerExit: return "Waiting for the VM to close"
         case .completed, .unconfirmed: return nil
