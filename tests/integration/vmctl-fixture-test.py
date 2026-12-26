@@ -226,6 +226,32 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         command, = f.commands
         self.assertEqual(base64.b64decode(command.split()[2]), b"scroll:-3@24576x16384")
 
+    def test_scroll_rejects_confirmed_resize_before_the_new_frame_arrives(self):
+        f = self.fixture
+        logs = f.library / f.vm / "logs/hvf"
+        image = f.library.parent / "old.png"
+        ref = json.loads(self.cli("screenshot", image))["ref"]
+        scroll = ("pointer", "scroll:1@0x0", "--on")
+        block = ("BVAGENT CMD DISPLAYMODE 4 1 exit=0\n| BVDISPLAY target=4x1 before=2x1 after=4x1 result=0\r\n"
+                 "| \nBVAGENT END DISPLAYMODE 4 1\n")
+        with (logs / "run.log").open("a") as log:
+            log.write(block.replace("DISPLAYMODE 4 1", "other"))  # Text from a different command.
+            log.write(block.replace("exit=0", "exit=1"))
+            log.write(block.replace("result=0", "result=-2"))
+            log.write(block.replace("4 1", "2 1").replace("4x1", "2x1"))
+        self.cli(*scroll, ref)
+        with (logs / "run.log").open("a") as log:
+            log.write(block)
+        self.assertIn("size changed", self.cli(*scroll, ref, success=False))
+        self.assertEqual(len(f.commands), 1)
+        display = logs / "display.fb"
+        frame = bytearray(display.read_bytes())
+        frame[8], frame[16], frame[24] = 4, 16, 4
+        display.write_bytes(frame + bytes(8))
+        fresh = json.loads(self.cli("screenshot", f.library.parent / "fresh.png"))["ref"]
+        self.cli(*scroll, fresh)
+        self.assertEqual(len(f.commands), 2)
+
     def test_unpublished_frame_is_not_a_screenshot_or_a_change(self):
         display = self.fixture.library / self.fixture.vm / "logs/hvf/display.fb"
         output = self.fixture.library.parent / "frame.png"

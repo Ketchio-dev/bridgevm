@@ -566,7 +566,18 @@ async def invoke(options, name, args, frames, changes):
                 modifiers.sort(key=lambda name: order.index(name) if name in order else 0)
                 operands = ["--", "+".join([*modifiers, key])]
             case "resize":
-                operands = [f"{args['width']}x{args['height']}"]
+                size = args["width"], args["height"]
+                frame = frames.get(vm)
+                same = frame and size == (frame.get("sourceWidth", frame["width"]), frame.get("sourceHeight", frame["height"]))
+                data = {}
+                try:
+                    data = await vmctl(options, command, args, f"{size[0]}x{size[1]}")
+                finally:
+                    # The guest may have resized even if the reply was lost. A VMM rejection never reached it.
+                    if not same and not data.get("error", "").startswith("BridgeVM rejected this display size."):
+                        frames.pop(vm, None)
+                        changes.pop(vm, None)
+                return result(data)
         return result(await vmctl(options, command, args, *operands, payload=payload))
     except TimeoutError:
         if name in UNSURE:
@@ -590,7 +601,7 @@ async def serve(options):
     frame_busy = set()
 
     async def dispatch(name, args):
-        if name not in ("screenshot", "pointer", "focus_window", "press_control", "set_field"):
+        if name not in ("screenshot", "pointer", "resize", "focus_window", "press_control", "set_field"):
             return await invoke(options, name, args, frames, changes)
         # An overlapping capture could otherwise finish after an uncertain click
         # and make a pre-click image actionable. Don't queue a stale request.
