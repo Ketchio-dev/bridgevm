@@ -2,7 +2,7 @@ import Foundation
 
 extension HvfEngineSession {
     private var linuxDropRefusal: String? {
-        if guestAsleep { return "Linux is asleep. Wake it before dropping the files again." }
+        if guestAsleep { return "The files weren’t copied because Linux was asleep. Drop them again when it’s awake." }
         return linuxAgentReady ? nil : HvfLinuxFileDrop.noAgent
     }
 

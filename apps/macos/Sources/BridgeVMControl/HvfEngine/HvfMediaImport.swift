@@ -152,7 +152,7 @@ enum HvfImportSpace {
             bytes += Int64((sparse ? values?.totalFileAllocatedSize : values?.totalFileSize) ?? 0)
         }
         if let limit = target?.volumeMaximumFileSize, limit > 0, largest > limit {
-            return "“\(name)” can’t hold files over \((limit + 1) >> 30) GB, and this VM’s disk is larger. Choose a drive formatted as APFS."
+            return "“\(name)” can’t hold files over \((limit + 1) >> 30) GB, and a file in this VM’s folder is larger. Choose a drive formatted as APFS."
         }
         guard tooLittle(bytes, into: directory, available: available) else { return nil }
         return "“\(name)” doesn’t have enough free space for " + (moving ? "this VM. Free up space, or choose another drive."
