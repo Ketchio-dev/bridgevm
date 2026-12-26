@@ -34,11 +34,9 @@ struct HvfRuntimeKeyboardInput: View {
                 Label("Waiting for Windows to confirm input…", systemImage: "clock")
                     .font(.callout).foregroundStyle(.secondary)
                     .accessibilityIdentifier("bridgevm.runtime.keyboard.pending")
-            } else if draft.unconfirmed != nil || draft.submissionRefused {
+            } else if let notice = draft.deliveryNotice {
                 Label {
-                    Text(draft.unconfirmed != nil
-                         ? "Check what appeared in Windows before sending this text again."
-                         : "Couldn’t send the text. Check the VM connection and try again. Your draft is still here.")
+                    Text(notice)
                 } icon: {
                     Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
                 }

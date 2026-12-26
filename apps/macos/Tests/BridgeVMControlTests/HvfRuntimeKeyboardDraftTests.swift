@@ -69,8 +69,27 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
             session.cancelOrderedInputTarget()
             XCTAssertNil(session.submittedKeyboardDraft)
             XCTAssertNotNil(session.keyboardDraft.unconfirmed)
+            XCTAssertTrue(try XCTUnwrap(draft.deliveryNotice).contains("Check what appeared"))
             XCTAssertEqual(session.keyboardDraft.text, "첫째 줄\n둘째 줄!")
             XCTAssertNil(try fixture.bytes(fixture.input))
+        }
+    }
+
+    func testOversizedDraftSuggestsShorterSectionsAndKeepsTheOriginal() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            let draft = session.keyboardDraft
+            let original = String(repeating: "한", count: 21_846) // 65,538 UTF-8 bytes
+            draft.text = original
+            draft.submit(to: session)
+            XCTAssertTrue(try XCTUnwrap(draft.deliveryNotice).contains("shorter"))
+            XCTAssertEqual(draft.text, original)
+            XCTAssertEqual(try fixture.commands().count, 1, "Only the input handshake")
+            XCTAssertNil(try fixture.bytes(fixture.input))
+            draft.text = "한"
+            XCTAssertNil(draft.deliveryNotice)
         }
     }
 
