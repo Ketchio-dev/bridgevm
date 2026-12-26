@@ -44,6 +44,22 @@ final class FirstRunImportProgressTests: XCTestCase {
         try fixture.assertPersisted()
     }
 
+    func testLinuxInstallerNeedsAWritableLocationNotACopyOfTheISO() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        let iso = Data(count: 0x8001) + Data("CD001".utf8)
+        try iso.write(to: fixture.disk)
+        let stages = Stages()
+        let inputs = FirstRunImport.Inputs(displayName: "Linux", diskPath: fixture.disk.path,
+            memMiB: 4096, cpuCount: 2, linux: true, expectsInstaller: true, storageDir: fixture.vars)
+        let result = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library, progress: { stages.append($0) })
+        guard case .failed(let message) = result else { return XCTFail("Location is a file") }
+        XCTAssertTrue(message.contains("Location"), message)
+        XCTAssertFalse(stages.snapshot.contains(where: { $0.canCancel }), "There is no copy or conversion to cancel")
+        XCTAssertEqual(try Data(contentsOf: fixture.disk), iso)
+        XCTAssertTrue(VMLibrary.list(rootURL: fixture.library).isEmpty)
+    }
+
     func testValidationFailureDoesNotClaimCopyOrSaveStarted() throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }

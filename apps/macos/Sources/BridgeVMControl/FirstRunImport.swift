@@ -207,8 +207,12 @@ enum FirstRunImportWorker {
             NSLog("%@", WindowsFileFailureFeedback.diagnostic("import-vtpm-check", error))
             return .failed(error.localizedDescription)
         }
+        // A Linux installer stays in place. Only a disk copy or conversion can be cancelled.
+        let installing = inputs.expectsInstaller ?? (inputs.linux && VMLibrary.isInstallerISO(inputs.diskPath))
         do {
-            progress(HvfImportedDiskFormat.detect(path: inputs.diskPath).map { .converting($0, percent: 0) } ?? .copying)
+            if !installing {
+                progress(HvfImportedDiskFormat.detect(path: inputs.diskPath).map { .converting($0, percent: 0) } ?? .copying)
+            }
             let prepared = try FirstRunImport.prepare(inputs, slug: VMLibrary.registrationSlug(for: inputs.displayName),
                 libraryRoot: libraryRoot, snapshotHelper: snapshotHelper,
                 converting: { progress(.converting($0, percent: $1)) })
@@ -224,6 +228,10 @@ enum FirstRunImportWorker {
         } catch is FirstRunImportDestination.NameInUse {
             return .failed(FirstRunImportDestination.NameInUse.sentence)
         } catch {
+            if installing {
+                return .failed(WindowsFileFailureFeedback.report("linux-install", error, sentence:
+                    "BridgeVM couldn’t create the Linux VM files. Check that you can save files on the drive and have enough free space, or choose another Location in Advanced settings."))
+            }
             return .failed(WindowsFileFailureFeedback.reportImport("import", error))
         }
     }
