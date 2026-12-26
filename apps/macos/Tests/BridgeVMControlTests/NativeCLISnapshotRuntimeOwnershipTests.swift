@@ -56,7 +56,7 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
         let suspended = fixture.vars.deletingLastPathComponent().appendingPathComponent("suspend.state")
         try Data([1]).write(to: suspended)
         let reason = try XCTUnwrap(fixture.run(.create).unavailableReason)
-        XCTAssertTrue(reason.contains("suspended") && reason.contains("outside the VM"), reason)
+        XCTAssertTrue(reason.contains("suspended") && reason.contains("Start it and copy important files outside the VM"), reason)
         XCTAssertTrue(FileManager.default.fileExists(atPath: suspended.path))
     }
 

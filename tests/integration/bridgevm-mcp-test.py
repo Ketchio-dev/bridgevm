@@ -853,7 +853,7 @@ print(Path(__file__).with_name("reply").read_text())
                 (dict(unavailableReason="BridgeVM can’t access the VM’s system disk or boot settings. Check both files in the VM’s folder before creating a snapshot."), "system disk"),
                 (dict(unavailableReason="The VM is suspended. Start it and shut it down."), "suspended"),
                 (dict(unavailableReason="Shutdown discards changes to the system disk. /private/helper"), "outside the VM"),
-                (dict(unavailableReason="The VM is suspended. Resume it and copy important files outside the VM /private"), "outside the VM"),
+                (dict(unavailableReason="The VM is suspended. Start it and copy important files outside the VM /private"), "Start it and copy important files outside the VM"),
                 (dict(unavailableReason="Shut down the VM and wait for other operations to finish before creating a snapshot."), "paused"),
                 (dict(cancelSignal=15, unavailableReason="Canceled; no partial snapshot was added."), "canceled"),
                 (dict(unavailableReason="/private/helper failed"), "about: snapshots"),
