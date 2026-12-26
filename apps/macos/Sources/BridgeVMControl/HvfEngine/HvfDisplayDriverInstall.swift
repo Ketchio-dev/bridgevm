@@ -127,6 +127,9 @@ enum HvfDisplayDriverInstall {
     }
 
     @MainActor static func unavailableReason(_ session: HvfEngineSession) -> String? {
+        if session.discardsChangesAtShutdown {
+            return "Driver changes won’t survive shutdown. Copy important files outside the VM, then shut down Windows, turn off Discard changes at shutdown in Disk settings and start Windows again."
+        }
         guard case .connected = session.connectionState else { return "Start Windows and wait for it to connect." }
         return session.serviceStarted ? nil : "Wait for Guest Tools to start in Windows."
     }
@@ -170,7 +173,7 @@ enum HvfDisplayDriverInstall {
         let boot = session?.guestBoot
         @MainActor func current() -> Bool {
             guard let session else { return true }
-            return session.guestBoot == boot && agentReady(session)
+            return session.guestBoot == boot && unavailableReason(session) == nil
         }
         Task { @MainActor in
             let outcome = await install(driver, runner: runner, pollInterval: pollInterval, clock: clock, current: current)
@@ -503,7 +506,8 @@ enum HvfDisplayDriverFlag {
         guard change != Pending() else { return nil }
         var message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", publish: publish) {
             $0.waitingDisplayDriver = suspended ? change : nil
-            if suspended { return }
+            // Older builds could stage drivers before suspending a temporary Windows disk.
+            if suspended || session.discardsChangesAtShutdown { return }
             if change.displayDriver { $0.virtioDisplayDriverInstalled = true }
             if let use3D = change.use3D { $0.experimental3DAllowed = use3D }
         }
@@ -545,7 +549,7 @@ struct HvfDisplayDriverInstallButton: View {
                 if compact { Text(installing ? "Installing…" : "Install Driver") }
                 else { Label(title, systemImage: "arrow.down.circle") }
             }
-            .disabled(installing || !HvfDisplayDriverInstall.agentReady(session))
+            .disabled(installing || HvfDisplayDriverInstall.unavailableReason(session) != nil)
             .accessibilityLabel(installing ? "Installing display driver" : compact ? "Install Driver" : title)
             .accessibilityIdentifier("bridgevm.runtime.display-driver.install")
             .help("Windows downloads the Microsoft-signed display driver from Red Hat (about 95 MB), checks that it’s the expected file, and installs it.")
@@ -566,7 +570,7 @@ struct HvfDisplayDriverInstallButton: View {
                 // The message names this button, in every build: Settings shows the 3D controls only with the 3D stack.
                 if outcome.kept3D {
                     Button(removing ? "Removing…" : "Remove 3D Driver", action: remove3D)
-                        .disabled(removing || !HvfDisplayDriverInstall.agentReady(session))
+                        .disabled(removing || HvfDisplayDriverInstall.unavailableReason(session) != nil)
                         .accessibilityIdentifier("bridgevm.runtime.display-driver.remove-3d")
                         .help(HvfGraphics3DSetting.removeHelp)
                     if let removal {

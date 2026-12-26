@@ -37,6 +37,7 @@ enum HvfDisplayDriverNotice: Equatable {
 
 extension HvfEngineSession {
     var displayDriverNotice: HvfDisplayDriverNotice? {
+        guard !discardsChangesAtShutdown else { return nil }
         // Until restart, adapter replies can still describe the state before the reinstall.
         if !displayDriverRestartRequired, displayDriverUnbound,
            config.libraryContext?.config.virtioDisplayDriverInstalled == true,
@@ -64,7 +65,7 @@ extension HvfEngineSession {
     /// cleanup and the saved driver flag, then use the normal new-runtime start path.
     @discardableResult
     func restartForDisplayDriver() -> Task<Void, Never>? {
-        guard !displayDriverRestarting, terminationStopAvailable,
+        guard !discardsChangesAtShutdown, !displayDriverRestarting, terminationStopAvailable,
               let identity = ownedProcessIdentity else { return nil }
         // requestGUIStart refuses while a Settings sheet is open: Windows would shut down and stay off.
         guard openSettingsSheets.isEmpty else {

@@ -90,8 +90,9 @@ Before **Create**, you can turn off **Share clipboard** and, for Windows,
 disk size. New disks default to 64 GiB. Memory defaults to 6 GiB, or 4 GiB on
 an 8 GiB Mac.
 
-Once Windows connects, [install the display driver](docs/install.md#display-drivers-after-setup)
-and choose **Restart Now** to make the desktop follow the VM window. By default, new Windows
+Leave **Discard changes at shutdown** off during setup. Once Windows connects,
+[install the display driver](docs/install.md#display-drivers-after-setup) and choose
+**Restart Now** to make the desktop follow the VM window. By default, new Windows
 VMs sync files both ways between `C:\bridgevm-share` and
 `~/BridgeVM Shared Folders/<VM name>`. [Windows can change or delete these Mac files](docs/install.md#shared-folder-and-dropped-files).
 

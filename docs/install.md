@@ -309,6 +309,10 @@ Restarting from inside the guest or suspending the VM keeps the changes. Shared 
 data disks and the TPM aren't rolled back. The VM must be on APFS. The copy uses
 Mac storage only for what the VM changes. A duplicate keeps this setting.
 
+Leave this setting off for Windows updates, Guest Tools and display drivers you
+want to keep. If it’s already on, copy important files outside the VM **before**
+shutting down to turn it off. Turning it off won’t recover discarded changes.
+
 If you’ve set VM windows to **Shut Down** when closed, BridgeVM still asks before
 shutting down a VM that discards changes. Choose **Suspend** to keep your work
 without leaving the VM running.
@@ -401,6 +405,10 @@ in the Mac’s default app; anything else, such as a script or an installer, is
 only shown in Finder. Folders have no **Open on Mac**.
 
 ### Display drivers after setup
+
+Turn off **Discard changes at shutdown** before installing or removing a display
+driver. The driver’s **Restart Now** shuts down the VM and starts it again, so
+changes on a temporary system disk would be lost.
 
 The General Preview bundles no Windows driver and accepts no graphics-driver
 package at creation; Windows is created with the standard display and 3D

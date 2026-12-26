@@ -520,6 +520,63 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
         }
     }
 
+    func testTemporaryWindowsCannotScheduleDriverActivationOrAnAutomaticShutdown() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config("temporary-driver")
+        saved.rollbackEnabled = true
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "guest")
+        session.serviceStarted = true
+        XCTAssertTrue(HvfDisplayDriverInstall.agentReady(session), "Disc and data disk commands still use the agent")
+        XCTAssertNil(session.displayDriverNotice)
+        XCTAssertTrue(HvfDisplayDriverInstall.unavailableReason(session)?.contains("Discard changes at shutdown") == true)
+        var sent = 0
+        for driver in [HvfDisplayDriverInstall.Driver.viogpudo, .viogpu3d] {
+            let outcome = await withCheckedContinuation { (done: CheckedContinuation<HvfDisplayDriverInstall.Outcome, Never>) in
+                HvfDisplayDriverInstall.start(driver, session: session, runner: { _, _ in
+                    sent += 1
+                    return ("BVDRIVER result=staged detail=ok", 0)
+                }, onInstalled: { _ in XCTFail("A temporary driver can’t activate at next start") }) { done.resume(returning: $0) }
+            }
+            XCTAssertFalse(outcome.takesEffect)
+        }
+        let removal = await HvfGraphics3DDriverRemoval.run(session) { _, _ in
+            sent += 1
+            return ("BVDRIVER result=removed detail=ok", 0)
+        }
+        XCTAssertFalse(removal.confirmed)
+        XCTAssertEqual(sent, 0)
+        session.markStopped()
+        XCTAssertNil(library.latestConfiguration(for: saved).experimental3DAllowed)
+        XCTAssertTrue(session.applyRollbackToggle(false) == (false, nil))
+        session.connectionState = .connected(host: "guest")
+        session.serviceStarted = true
+        XCTAssertEqual(session.displayDriverNotice, .install)
+        XCTAssertNil(HvfDisplayDriverInstall.unavailableReason(session))
+    }
+
+    func testDriverStagedOnAnOlderBuildsTemporaryDiskDoesNotSurviveShutdown() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config("resumed-driver")
+        saved.rollbackEnabled = true
+        saved.waitingDisplayDriver = .init(displayDriver: true, use3D: true)
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "guest")
+        session.serviceStarted = true
+        XCTAssertNil(session.displayDriverNotice, "Restart Now would discard saved files")
+        session.markStopped()
+        let latest = library.latestConfiguration(for: saved)
+        XCTAssertNil(latest.waitingDisplayDriver)
+        XCTAssertNil(latest.virtioDisplayDriverInstalled)
+        XCTAssertNil(latest.experimental3DAllowed)
+    }
+
     func testReplyFromBeforeRestartOrShutdownCannotEnableTheNextBoot() async throws {
         for (driver, stopped) in [(HvfDisplayDriverInstall.Driver.viogpudo, false), (.viogpudo, true), (.viogpu3d, false), (.viogpu3d, true)] {
             let fixture = try HvfRuntimeSessionStoreFixture()
