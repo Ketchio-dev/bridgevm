@@ -155,6 +155,20 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertTrue(later.config.virtioGpu2d)
     }
 
+    func testDiscardKeepsSavedMemoryWhenTheVMChangedBeforeConfirmation() throws {
+        let (fixture, library, saved, _, state) = try suspendedVM(); defer { fixture.clean() }
+        XCTAssertTrue(library.canDiscardSuspendedState(saved))
+        var replacement = saved
+        replacement.displayName = "Another VM"
+        fixture.save(replacement)
+        try Data("another session".utf8).write(to: state, options: .atomic)
+        XCTAssertNotNil(library.discardSuspendedState(saved))
+        XCTAssertEqual(try Data(contentsOf: state), Data("another session".utf8))
+        library.reload()
+        XCTAssertNil(library.discardSuspendedState(replacement))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
+    }
+
     func testDiscardingTheSuspendedStateAppliesTheWaitingDisplayDriver() throws {
         let (fixture, library, saved, session, _) = try suspendedVM(); defer { fixture.clean() }
         XCTAssertNil(HvfDisplayDriverFlag.record(session))

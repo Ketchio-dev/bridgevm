@@ -121,6 +121,9 @@ extension LibraryModel {
     /// Why the saved state could not be discarded, or nil.
     func discardSuspendedState(_ config: VMConfig) -> String? {
         if let refusal = libraryActionRefusal(for: config) { return refusal }
+        guard VMLibrary.isCurrentRegistration(config, rootURL: rootURL) else {
+            return "This VM changed. Refresh the library and check the VM before discarding its saved state."
+        }
         do { try FileManager.default.removeItem(at: HvfSuspend.stateURL(bundlePath: config.bundlePath)) }
         catch { return "Couldn’t remove the suspended state. Check access to the VM’s folder, then try again." }
         if let session = hvfRuntimeDetailSession(for: config) {
