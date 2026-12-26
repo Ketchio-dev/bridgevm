@@ -145,6 +145,16 @@ try {
     Assert ((Parts ([IO.Path]::GetDirectoryName($target))).Count -eq 0) 'no temporary after LPUTEND'
     $cases++
 
+    # A changed Windows file: report the actual UTF-8 leaf, not its parent or the incoming path.
+    $stem = [string][char]0xD55C + ' clip'
+    $changed = Join-Path ([IO.Path]::GetDirectoryName($target)) ($stem + '.mov')
+    [IO.File]::WriteAllText($changed, 'guest edit')
+    Assert ((Put 'LPUTBEG' ((B64 $changed) + ' 3 1794096312123 0 -') $null) -ceq 'OK LPUTBEG') 'conflicting LPUTBEG'
+    Assert ((Put 'LPUTDATA' '0 4' $tail) -ceq 'OK LPUTDATA 0') 'conflicting LPUTDATA'
+    $reply = Put 'LPUTEND' '1' $null
+    Assert ($reply -ceq ('SHARECOPY ' + (B64 ($stem + ' (Windows copy).mov')) + "`nPUTOK " + (B64 $changed) + ' 3')) "conflicting LPUTEND: $reply"
+    $cases++
+
     # Abort, a wrong sequence number, a short end, more than announced: the target as it was, no temporary.
     $dir = [IO.Path]::GetDirectoryName($target)
     foreach ($bad in @(

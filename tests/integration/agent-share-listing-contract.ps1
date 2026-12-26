@@ -348,12 +348,12 @@ try {
     [IO.File]::WriteAllText($report, 'windows save')
     $arg = (& $b64 $report) + ' ' + [Convert]::ToBase64String([byte[]](1, 2)) + ' 1794096312123' + $seen
     & $verbs['PUT']
-    Assert ($script:sent -clike 'PUTOK *' -and [IO.File]::ReadAllBytes($report).Length -eq 2) "PUT over an unseen save: $script:sent"
+    Assert ($script:sent -ceq ('SHARECOPY ' + (& $b64 'report (Windows copy 2).docx') + "`nPUTOK " + (& $b64 $report) + ' 2') -and [IO.File]::ReadAllBytes($report).Length -eq 2) "PUT over an unseen save: $script:sent"
     Assert ([IO.File]::ReadAllText((Join-Path $root 'report (Windows copy 2).docx')) -ceq 'windows save') 'PUT replaced an unseen Windows save'
     [IO.File]::WriteAllText($report, 'windows save 2')
     $arg = (& $b64 $report) + ' 3 1 1794096312123 2 ' + $macTime.ToString('o')
     & $verbs['PUTBEG']; $arg = '0 ' + [Convert]::ToBase64String([byte[]](4, 5, 6)); & $verbs['PUTCHUNK']; $arg = '1'; & $verbs['PUTEND']
-    Assert ($script:sent -clike 'PUTOK *' -and [IO.File]::ReadAllBytes($report).Length -eq 3) "PUTEND over an unseen save: $script:sent"
+    Assert ($script:sent -ceq ('SHARECOPY ' + (& $b64 'report (Windows copy 3).docx') + "`nPUTOK " + (& $b64 $report) + ' 3') -and [IO.File]::ReadAllBytes($report).Length -eq 3) "PUTEND over an unseen save: $script:sent"
     Assert ([IO.File]::ReadAllText((Join-Path $root 'report (Windows copy 3).docx')) -ceq 'windows save 2') 'PUTEND replaced an unseen Windows save'
     $arg = (& $b64 $report) + ' ' + [Convert]::ToBase64String([byte[]](7)) + ' 1794096312123 3 ' + $macTime.ToString('o')
     & $verbs['PUT']
@@ -365,12 +365,12 @@ try {
     [IO.File]::WriteAllBytes($fresh, [byte[]]@())
     $arg = (& $b64 $fresh) + ' AQ== 1794096312123 0 -'
     & $verbs['PUT']
-    Assert ($script:sent -clike 'PUTOK *' -and [IO.File]::ReadAllBytes($fresh).Length -eq 1) "new PUT: $script:sent"
+    Assert ($script:sent -ceq ('SHARECOPY ' + (& $b64 'fresh (Windows copy).txt') + "`nPUTOK " + (& $b64 $fresh) + ' 1') -and [IO.File]::ReadAllBytes($fresh).Length -eq 1) "new PUT: $script:sent"
     Assert ([IO.File]::ReadAllBytes((Join-Path $root 'fresh (Windows copy).txt')).Length -eq 0) 'PUT lost an unlisted empty file'
     # The same contents are no Windows version of their own.
     $arg = (& $b64 $fresh) + ' AQ== 1794096312999 0 -'
     & $verbs['PUT']
-    Assert ($script:sent -clike 'PUTOK *' -and @([IO.Directory]::GetFiles($root, 'fresh*')).Count -eq 2) 'a file with the same contents was kept as a copy'
+    Assert ($script:sent -ceq ('PUTOK ' + (& $b64 $fresh) + ' 1') -and @([IO.Directory]::GetFiles($root, 'fresh*')).Count -eq 2) 'a file with the same contents was kept as a copy'
     $cases++
 
     # Past 260 characters: Win32 refuses the path unless it starts with \\?\. One such file used to
