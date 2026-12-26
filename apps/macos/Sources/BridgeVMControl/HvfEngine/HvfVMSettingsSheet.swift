@@ -40,8 +40,8 @@ struct HvfVMSettingsSheet: View {
                 : "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet"
             case .keyboard: "Command key Windows Mac shortcuts"
-            case .disk: "installer ISO virtual disk size expand remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
-                + (linux ? "" : " new data disks add")
+            case .disk: "installer ISO new virtual disk size expand remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
+                + (linux ? "" : " data disks add")
             case .snapshots: "create snapshot name rename restore revert delete"
             case .allVMs: "keep Mac awake while a VM is running or installing Windows sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             }

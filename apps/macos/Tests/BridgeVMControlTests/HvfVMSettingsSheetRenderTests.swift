@@ -14,6 +14,7 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         XCTAssertEqual(Destination.matches("3D graphics", linux: true), [.display])
         XCTAssertEqual(Destination.matches("installer ISO", linux: true), [.disk])
         XCTAssertEqual(Destination.matches("expand disk", linux: true), [.disk])
+        XCTAssertEqual(Destination.matches("New virtual disk size", linux: true), [.disk])
         for query in ["virtiofs", "/media/Mac", "systemd", "read-only"] {
             XCTAssertEqual(Destination.matches(query, linux: true), [.sharing], query)
             XCTAssertTrue(Destination.matches(query).isEmpty, query)
