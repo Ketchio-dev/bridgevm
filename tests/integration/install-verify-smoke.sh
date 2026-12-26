@@ -68,26 +68,80 @@ fi
 exec 8<&-
 codesign --verify --deep --strict "$DEST/BridgeVM.app"
 
-# Interrupt a real update after the previous app has been moved to its backup.
+# Interrupt before publication, before final verification or after it, just
+# as the installer is about to remove its backup. Signal only our installer.
 INTERRUPT_BIN="$WORK/interrupt-bin"; mkdir "$INTERRUPT_BIN"
 cat > "$INTERRUPT_BIN/mv" <<'EOF'
 #!/bin/bash
 set -eu
-/bin/mv "$@"
-if [[ $1 == "$INSTALL_TEST_DEST/BridgeVM.app" && $2 == "$INSTALL_TEST_DEST/BridgeVM.app.backup-"* ]]; then
-  echo "interrupted after moving previous app" >&2
-  kill -TERM "$PPID"
+app="$INSTALL_TEST_DEST/BridgeVM.app"
+if [[ ${0##*/} == rm ]]; then
+  if [[ $INTERRUPT_AT != verified || $2 != "$app.backup-"* ]]; then exec /bin/rm "$@"; fi
+else
+  /bin/mv "$@"
+  if [[ $1 == "$app" && $2 == "$app.backup-"* ]]; then
+    if [[ $INTERRUPT_AT == occupied ]]; then
+      /bin/mv "$INSTALL_TEST_DEST/other" "$app"
+      exit 0
+    fi
+    [[ $INTERRUPT_AT == backup ]] || exit 0
+  elif [[ $1 == -n && $2 == "$INSTALL_TEST_DEST/.BridgeVM.app.install-"*/BridgeVM.app && $3 == "$INSTALL_TEST_DEST/" ]]; then
+    case $INTERRUPT_AT in
+      published) ;;
+      replaced) /bin/mv "$app" "$INSTALL_TEST_DEST/aside"; /bin/mv "$INSTALL_TEST_DEST/other" "$app" ;;
+      *) exit 0 ;;
+    esac
+  else
+    exit 0
+  fi
 fi
+[[ $(ps -ww -p "$PPID" -o command=) == *"bash scripts/install-bridgevm.sh --dest $INSTALL_TEST_DEST" ]]
+echo "interrupting at $INTERRUPT_AT" >&2
+kill -TERM "$PPID"
 EOF
 chmod +x "$INTERRUPT_BIN/mv"
-old_inode=$(stat -f %i "$DEST/BridgeVM.app")
-PATH="$INTERRUPT_BIN:$PATH" INSTALL_TEST_DEST="$DEST" \
-  check "interrupted update exits unsuccessfully" fail run_installer "$GOOD_ASSETS" "$DEST"
-if ! grep -Fq 'interrupted after moving previous app' "$WORK/last.out" ||
-   [[ "$(stat -f %i "$DEST/BridgeVM.app")" != "$old_inode" ]] ||
-   compgen -G "$DEST/.BridgeVM.app.install-*" >/dev/null; then
-  fail=$((fail+1)); echo "FAIL: interrupted update did not restore and clean up" >&2
+ln -s mv "$INTERRUPT_BIN/rm"
+interrupted_install() {
+  local status=0
+  PATH="$INTERRUPT_BIN:$PATH" INSTALL_TEST_DEST="$1" INTERRUPT_AT="$2" \
+    run_installer "$GOOD_ASSETS" "$1" || status=$?
+  [[ $status == 143 ]] && ! compgen -G "$1/.BridgeVM.app.install-*" >/dev/null
+}
+FRESH="$WORK/fresh"; mkdir "$FRESH"
+check "cancel first install before verification" ok interrupted_install "$FRESH" published
+[[ ! -e "$FRESH/BridgeVM.app" ]]
+cp -R "$DEST/BridgeVM.app" "$FRESH/BridgeVM.app.backup-earlier"
+check "retry first install" ok run_installer "$GOOD_ASSETS" "$FRESH"
+old_inode=$(stat -f %i "$FRESH/BridgeVM.app")
+for point in backup published; do
+  check "cancel update at $point" ok interrupted_install "$FRESH" "$point"
+  said "interrupting at $point"
+  [[ $(stat -f %i "$FRESH/BridgeVM.app") == "$old_inode" ]]
+done
+check "cancel after verification" ok interrupted_install "$FRESH" verified
+if grep -Fq 'Could not restore' "$WORK/last.out"; then
+  fail=$((fail+1)); echo "FAIL: verified install reported a rollback failure" >&2
 fi
+verified_inode=$(stat -f %i "$FRESH/BridgeVM.app")
+[[ $verified_inode != "$old_inode" ]]
+codesign --verify --deep --strict "$FRESH/BridgeVM.app"
+cp -R "$FRESH/BridgeVM.app" "$FRESH/other"
+other_inode=$(stat -f %i "$FRESH/other")
+check "cancel after destination was replaced" ok interrupted_install "$FRESH" replaced
+[[ $(stat -f %i "$FRESH/BridgeVM.app") == "$other_inode" ]]
+stat -f %i "$FRESH"/BridgeVM.app.backup-* | grep -qx "$verified_inode"
+codesign --verify --deep --strict "$FRESH/BridgeVM.app.backup-earlier"
+
+# A different bundle appears after the backup but before publication. Neither
+# publication nor rollback may nest a bundle inside that directory.
+mkdir "$FRESH/other"
+occupied_inode=$(stat -f %i "$FRESH/other")
+PATH="$INTERRUPT_BIN:$PATH" INSTALL_TEST_DEST="$FRESH" INTERRUPT_AT=occupied \
+  check "destination filled before publication" fail run_installer "$GOOD_ASSETS" "$FRESH"
+said "could not move the new app into place"
+said "The previous app is at $FRESH/BridgeVM.app.backup-"
+[[ $(stat -f %i "$FRESH/BridgeVM.app") == "$occupied_inode" && -z $(ls -A "$FRESH/BridgeVM.app") ]]
+stat -f %i "$FRESH"/BridgeVM.app.backup-* | grep -qx "$other_inode"
 
 # --- checksum failures -------------------------------------------------------
 BAD_SUM="$WORK/bad-sum"; cp -R "$GOOD_ASSETS" "$BAD_SUM"
