@@ -328,11 +328,13 @@ final class HvfLinuxGuestTests: XCTestCase {
         let staging = try XCTUnwrap(session.copyDroppedFiles([file]))
         session.handle(.unknown("BVSLEEP asleep"))
         await staging.value
-        XCTAssertTrue(session.fileDrops.notice?.text.contains("Linux is asleep") == true)
+        XCTAssertTrue(session.fileDrops.notice?.text.contains("Linux was asleep") == true)
         let retry = session.copyDroppedFiles([file])
         XCTAssertNil(retry)
         await retry?.value
-        XCTAssertTrue(session.fileDrops.notice?.text.contains("Wake") == true)
+        session.handle(.unknown("BVSLEEP awake"))
+        XCTAssertTrue(session.fileDrops.notice?.text.contains("Drop them again") == true)
+        XCTAssertFalse(session.fileDrops.notice?.text.contains("Linux is asleep") == true)
         XCTAssertTrue((FileManager.default.contents(atPath: session.config.ctlFilePath) ?? Data()).isEmpty)
     }
 

@@ -43,6 +43,45 @@ final class FirstRunOptionalRecoveryTests: XCTestCase {
         }
     }
 
+    func testFocusingVariablesAfterEditingDiskDoesNotRestoreOldFiles() async throws {
+        try await UI.run { _, _, host in
+            let window = try XCTUnwrap(host.window)
+            let disk = try XCTUnwrap(UI.fields(host).dropFirst().first)
+            XCTAssertTrue(window.makeFirstResponder(disk))
+            let editor = try XCTUnwrap(disk.currentEditor() as? NSTextView)
+            editor.insertText("B.raw", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            await UI.settle(host)
+            let variables = try XCTUnwrap(UI.fields(host).dropFirst(2).first)
+            XCTAssertTrue(window.makeFirstResponder(variables))
+            await UI.settle(host)
+            XCTAssertTrue(window.makeFirstResponder(nil))
+            await UI.settle(host)
+            XCTAssertEqual(disk.stringValue, "B.raw")
+            XCTAssertEqual(variables.stringValue, "", "Focus alone must not choose the previous disk’s UEFI file")
+        }
+    }
+
+    func testRecoveryFilesFollowOnlyTheirOriginalTPMFolder() async throws {
+        try await UI.run { fixture, _, host in
+            let paths = try await self.selectRecoveryDrafts(fixture, host: host)
+            let folder = try XCTUnwrap(UI.fields(host).dropFirst(3).first)
+            UI.edit(folder, to: "")
+            await UI.settle(host)
+            UI.edit(folder, to: fixture.root.appendingPathComponent("second-state").path)
+            await UI.settle(host)
+            XCTAssertEqual(UI.fields(host).dropFirst(4).map(\.stringValue), ["", ""])
+            UI.edit(folder, to: paths.state.path + " ")
+            await UI.settle(host)
+            XCTAssertEqual(UI.fields(host).dropFirst(4).map(\.stringValue), [paths.package.path, paths.code.path])
+            UI.edit(try XCTUnwrap(UI.fields(host).dropFirst().first), to: "B.raw")
+            await UI.settle(host)
+            XCTAssertEqual(UI.fields(host).count, 4, "Choose B’s TPM folder before accepting recovery files")
+            UI.edit(folder, to: fixture.root.appendingPathComponent("second-state").path)
+            await UI.settle(host)
+            XCTAssertEqual(UI.fields(host).dropFirst(4).map(\.stringValue), ["", ""])
+        }
+    }
+
     func testStateRequiresBothRecoveryPathsBeforeReturnCanSubmit() async throws {
         try await UI.run { fixture, library, host in
             let state = fixture.root.appendingPathComponent("state")

@@ -80,26 +80,88 @@ struct NewVMDraft {
     var showsOwnDrivers = false
     /// Never pair a Linux disk with the Windows import’s boot settings and TPM.
     var windowsDisk = ""
-    var linuxVarsPath = ""
+    // A typed path passes through incomplete values. Only compare the final choice with the original disk.
+    private(set) var editingWindowsDisk: String?
+    var typedWindowsDisk: String {
+        get { editingWindowsDisk ?? windowsDisk }
+        set { editingWindowsDisk = newValue }
+    }
+    var replacingWindowsDisk: Bool {
+        !windowsDisk.isEmpty && !windowsDisk.utf8.elementsEqual(typedWindowsDisk.utf8)
+    }
+    /// The Windows picker may finish after switching guest cards.
+    var selectedWindowsDisk: String {
+        get { typedWindowsDisk }
+        set { chooseWindowsDisk(newValue) }
+    }
+    @discardableResult
+    mutating func chooseWindowsDisk(_ path: String) -> Bool {
+        editingWindowsDisk = path
+        let clear = replacingWindowsDisk && (!varsPath.isEmpty || !vtpmPath.isEmpty)
+        if replacingWindowsDisk {
+            varsPath = ""
+            vtpmPath = ""
+            recovery = RecoveryFiles()
+            if clear {
+                originalVMFilesOpened = true
+                originalFilesCleared = true
+            }
+        }
+        windowsDisk = path
+        editingWindowsDisk = nil
+        return clear
+    }
+    // Intermediate keystrokes hide the variables; retyping the same disk brings them back.
+    private(set) var linuxVariables = (disk: "", path: "")
+    var linuxVarsPath: String {
+        get { linuxVariables.disk.utf8.elementsEqual(linuxMedia.utf8) ? linuxVariables.path : "" }
+        set { linuxVariables = (linuxMedia, newValue) }
+    }
     var linuxMedia = "" {
         didSet {
             isInstallerISO = VMLibrary.isInstallerISO(linuxMedia)
             linuxISO = nil
-            if linuxMedia != oldValue || isInstallerISO { linuxVarsPath = "" }
+            if isInstallerISO { linuxVarsPath = "" }
         }
+    }
+    var selectedLinuxMedia: String {
+        get { linuxMedia }
+        set {
+            linuxMedia = newValue
+            finishTypingLinuxMedia()
+        }
+    }
+    mutating func finishTypingLinuxMedia() {
+        if !linuxVariables.disk.utf8.elementsEqual(linuxMedia.utf8) { linuxVarsPath = "" }
     }
     var importsLinuxDisk: Bool { kind == .linux && !linuxMedia.isEmpty && !isInstallerISO }
     var diskPath: String {
-        get { kind == .linux ? linuxMedia : windowsDisk }
-        set { if kind == .linux { linuxMedia = newValue } else { windowsDisk = newValue } }
+        get { kind == .linux ? linuxMedia : typedWindowsDisk }
+        set { if kind == .linux { selectedLinuxMedia = newValue } else { chooseWindowsDisk(newValue) } }
     }
     private(set) var isInstallerISO = false
-    var varsPath = ""
-    var vtpmPath = ""
-    var vtpmPackagePath = ""
-    var vtpmCodePath = ""
+    var varsPath = "" { didSet { originalFilesCleared = false } }
+    var vtpmPath = "" { didSet { originalFilesCleared = false } }
+    /// Clearing and retyping the same folder restores its drafts. A different folder never uses them.
+    struct RecoveryFiles {
+        var folder = "", package = "", code = ""
+    }
+    private(set) var recovery = RecoveryFiles()
+    private var matchingRecovery: RecoveryFiles {
+        let folder = FirstRunImportVTPMValidation.trimmed(vtpmPath) ?? ""
+        return recovery.folder.utf8.elementsEqual(folder.utf8) ? recovery : RecoveryFiles(folder: folder)
+    }
+    var vtpmPackagePath: String {
+        get { matchingRecovery.package }
+        set { recovery = matchingRecovery; recovery.package = newValue }
+    }
+    var vtpmCodePath: String {
+        get { matchingRecovery.code }
+        set { recovery = matchingRecovery; recovery.code = newValue }
+    }
     /// The user opened the collapsed UEFI variables and TPM group (NewVMImportFields).
     var originalVMFilesOpened = false
+    private(set) var originalFilesCleared = false
     var storageDir: URL?
     var memMiB = CreateVMMemoryOptions.current.recommendedMiB
     var cpuCount = VMResourceLimits.defaultCPU
@@ -139,7 +201,7 @@ struct NewVMDraft {
         if installerToRead != nil { return "Reading the ISO…" }
         if kind == .installWindows, let problem = iso?.problem { return isoHint(problem) }
         if kind == .linux, let problem = linuxISO?.problem { return isoHint(problem) }
-        if kind == .importDisk, FirstRunImportVTPMValidation.trimmed(vtpmPath) != nil,
+        if kind == .importDisk, !replacingWindowsDisk, FirstRunImportVTPMValidation.trimmed(vtpmPath) != nil,
            case .failure(let missing) = FirstRunImportVTPMValidation.recoveryFiles(package: vtpmPackagePath, code: vtpmCodePath) {
             return missing.description
         }
@@ -154,8 +216,8 @@ struct NewVMDraft {
     var importInputs: FirstRunImport.Inputs? {
         guard kind != .installWindows else { return nil }
         let windows = kind == .importDisk
-        let tpm = windows ? FirstRunImportVTPMValidation.trimmed(vtpmPath) : nil
-        let variables = windows ? varsPath : (importsLinuxDisk ? linuxVarsPath : "")
+        let tpm = windows && !replacingWindowsDisk ? FirstRunImportVTPMValidation.trimmed(vtpmPath) : nil
+        let variables = importsLinuxDisk ? linuxVarsPath : (windows && !replacingWindowsDisk ? varsPath : "")
         return FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: variables,
             vtpmStateDir: tpm, vtpmRecoveryPackagePath: tpm == nil ? nil : vtpmPackagePath,
             vtpmRecoveryCodePath: tpm == nil ? nil : vtpmCodePath, memMiB: memMiB, cpuCount: cpuCount,

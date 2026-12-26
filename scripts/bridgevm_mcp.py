@@ -133,7 +133,7 @@ TOOLS = {
                  "description": "Guest pixels"},
         "changedSince": {**FRAME, "description": "Wait for a change in the last screenshot’s area. Use its frameId alone. "
                          "After a resize or restart, take a new screenshot without changedSince. Do the same before pointer input."}}),
-    "pointer": (("input", "screen"), "Click, drag or scroll on the latest screenshot. x and y are pixels of that image, from its top left. "
+    "pointer": (("input", "screen"), "Use the latest screenshot once. x and y are pixels of that image, from its top left. "
                 "To aim at a control, subtract the image's cropX and cropY from its at. drag needs toX and toY; scroll needs ticks, "
                 "positive up. A click may only wake Linux, or reach an app if already awake. Take a new screenshot to see the result.",
                 {"frameId": FRAME, "action": {"type": "string", "enum": [
@@ -556,10 +556,7 @@ async def pointer(options, args, frames):
     place = ",".join(f"{x}x{y}" for x, y in points)
     if action == "scroll":
         place = f"{args['ticks']}@{place}"
-    data = await vmctl(options, "pointer", args, f"{action}:{place}", "--on", frame["ref"])
-    if data["ok"] and not data.get("wakeAttempted") and action not in ("drag", "scroll"):
-        frames[vm] = frame
-    return result(data)
+    return result(await vmctl(options, "pointer", args, f"{action}:{place}", "--on", frame["ref"]))
 
 
 async def invoke(options, name, args, frames, changes):

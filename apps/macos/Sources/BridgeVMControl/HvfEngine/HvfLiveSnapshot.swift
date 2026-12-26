@@ -11,6 +11,14 @@ enum HvfLiveSnapshot {
     static func stagingURL(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/live-snapshot", isDirectory: true) }
     static func stateFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("state") }
     static func tpmFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("tpm") }
+
+    /// Presence only. The VMM checks the saved state itself when resuming.
+    enum MemoryFile { case absent, present, unavailable }
+    static func memoryFile(_ file: URL) -> MemoryFile {
+        var info = stat()
+        guard lstat(file.path, &info) == 0 else { return errno == ENOENT ? .absent : .unavailable }
+        return info.st_mode & S_IFMT == S_IFREG && info.st_size > 0 ? .present : .unavailable
+    }
     /// Where the VMM looks for the TPM state of the Windows it continues (tpm_libtpms.rs).
     static func savedTPM(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/vtpm/tpm2-00.volatilestate") }
 
@@ -49,7 +57,11 @@ enum HvfLiveSnapshot {
     /// Once the disk has been restored, publish its saved memory last and whole.
     static func restoreMemory(snapshot: URL, bundle: URL, rollback: Bool, hasDataDisks: Bool) -> String? {
         let files = FileManager.default, state = stateFile(snapshot)
-        guard files.fileExists(atPath: state.path) else { return nil }
+        switch memoryFile(state) {
+        case .absent: return nil
+        case .unavailable: return memoryLost
+        case .present: break
+        }
         let destination = HvfSuspend.stateURL(bundlePath: bundle.path)
         // A killed rollback session's copies are not the disk this memory belongs to.
         if rollback, !HvfRollback.discardCopies(bundlePath: bundle.path) {
@@ -65,6 +77,7 @@ enum HvfLiveSnapshot {
             }
             try? files.removeItem(at: staged)
             try files.copyItem(at: state, to: staged)
+            guard memoryFile(staged) == .present else { throw CocoaError(.fileReadCorruptFile) }
             try files.moveItem(at: staged, to: destination)
             return hasDataDisks ? "The disk was restored. " + dataDiskWarning : nil
         } catch {

@@ -739,6 +739,7 @@ sys.exit(0 if report['complete'] else 1)
             self.assertEqual((await self.call(client, "list"))["vms"][0]["guestOS"], "linux")
             frame = await self.call(client, "screenshot", vm=self.vm)
             await self.call(client, "pointer", vm=self.vm, frameId=frame["frameId"], action="click", x=1, y=0)
+            await self.call(client, "pointer", vm=self.vm, frameId=frame["frameId"], action="move", x=0, y=0, error=True)
             typed = await self.call(client, "text", vm=self.vm, text="ls\n")
             self.assertNotIn("note", typed)
             self.assertIn("Linux doesn't confirm input", typed["output"])
@@ -796,6 +797,7 @@ sys.exit(0 if report['complete'] else 1)
             click = dict(vm=self.vm, frameId=capture["frameId"], action="click", x=0, y=0)
             await self.call(client, "pointer", **click)
             self.assertEqual(base64.b64decode(self.fixture.commands[-1].split()[2]), b"click:2x1/24576x16384@123:456:1,0,1,1")
+            click["frameId"] = (await self.call(client, "screenshot", vm=self.vm, window=target))["frameId"]
             self.fixture.window = "123 456 0 0 1 1"  # The same window moved.
             denied = await self.call(client, "pointer", error=True, **click)
             self.assertIn("window", denied["error"])
@@ -893,6 +895,11 @@ sys.exit(0 if report['complete'] else 1)
             await self.call(client, "pointer", **click)
             payload = self.fixture.commands[0].split()[2]
             self.assertEqual(base64.b64decode(payload), b"click:2x1/24576x16384")
+            # Even a successful click can change what lies under these pixels.
+            spent = await self.call(client, "pointer", error=True, **click)
+            self.assertIn("new screenshot", spent["error"])
+            self.assertEqual(len(self.fixture.commands), 1)
+            click["frameId"] = (await self.call(client, "screenshot", vm=self.vm))["frameId"]
             (self.fixture.library / self.vm / "state").write_text(json.dumps({"token": "new-run"}))
             refused = await self.call(client, "pointer", error=True, **click)
             self.assertIn("started again", refused["error"])

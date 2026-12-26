@@ -102,13 +102,37 @@ final class HvfSuspendTests: XCTestCase {
 
         // A start that was refused says why, and discarding the saved state lets Windows start fresh.
         session.suspendReported("BVSUSPEND refused: the VM's settings changed since it was suspended")
-        XCTAssertTrue(try XCTUnwrap(session.runtimeFailureText).contains("settings changed. Change them back, or choose Discard Suspended State"))
+        let message = try XCTUnwrap(session.runtimeFailureText)
+        XCTAssertTrue(message.contains("settings changed"))
+        XCTAssertTrue(message.contains("Discard Suspended State, then Start"))
+        XCTAssertFalse(message.contains("Change them back"), "Hardware settings are locked while suspended")
         XCTAssertTrue(library.canDiscardSuspendedState(saved))
         XCTAssertNil(library.discardSuspendedState(saved))
         XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
         XCTAssertNil(session.runtimeFailureText)
         XCTAssertFalse(library.canDiscardSuspendedState(saved))
         XCTAssertNotNil(library.requestWindowsClone(saved))
+    }
+
+    func testChangedResourcesAreShownEvenWhenTheHelperExitsBeforePolling() throws {
+        let (fixture, _, _, session, state) = try suspendedVM(); defer { fixture.clean() }
+        let log = session.config.runLogURL
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let changed = "BVSUSPEND refused: the VM's settings changed since it was suspended"
+        let shape = "BVSUSPEND shape saved: cpus=3 ram=5368709120 battery=false data_disks=0 other devices"
+        try Data("\(shape)\nBVSUSPEND shape now:   cpus=4 ram=6442450944 battery=false\n\(changed)\n".utf8).write(to: log)
+        session.connectionState = .booting
+        session.markStopped()
+        let message = try XCTUnwrap(session.runtimeFailureText)
+        XCTAssertTrue(message.contains("3 CPUs and 5 GB"), message)
+        XCTAssertFalse(message.contains("other devices"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: state.path))
+
+        session.handle(.unknown(changed))
+        XCTAssertFalse(try XCTUnwrap(session.runtimeFailureText).contains("3 CPUs"), "Don’t reuse an earlier refusal’s settings")
+        session.handle(.unknown(shape))
+        session.handle(.unknown(changed))
+        XCTAssertTrue(try XCTUnwrap(session.runtimeFailureText).contains("3 CPUs and 5 GB"))
     }
 
     func testResumeRefusalAtTeardownStillExplainsRecovery() throws {
@@ -144,11 +168,13 @@ final class HvfSuspendTests: XCTestCase {
             session.config.linuxGuest = true
             let path = fixture.root.appendingPathComponent("Windows Projects/Fedora.iso").path
             session.config.installerISO = path
+            session.handle(.unknown("BVSUSPEND shape saved: cpus=2 ram=4294967296 battery=false"))
             session.handle(.unknown("BVSUSPEND refused: the VM's settings changed since it was suspended"))
             let message = try XCTUnwrap(session.runtimeFailureText)
             XCTAssertTrue(message.hasPrefix("Linux couldn’t continue"))
-            XCTAssertTrue(message.contains("missing: \(path). Put that file back"))
-            XCTAssertTrue(message.contains("Discard Suspended State to start Linux"))
+            XCTAssertTrue(message.contains("Put the missing file back: \(path)"))
+            XCTAssertTrue(message.contains("Discard Suspended State, then Start"))
+            XCTAssertTrue(message.contains("2 CPUs and 4 GB"))
         }
     }
 

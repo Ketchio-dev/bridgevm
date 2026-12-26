@@ -151,6 +151,7 @@ position. Choose **New VM…** to use a different installer or edition.
    under **UEFI variables file (optional)**. For a BridgeVM export, choose
    `disk.raw` and the matching `vars.fd` from the same folder. The export does
    not include TPM state. Have your BitLocker recovery key ready if needed.
+   If you change the disk path, choose the matching boot and TPM files again.
 3. To keep the VM on another drive, open **Advanced settings** and choose a
    **Location**. Choose **Create**. Select the saved VM in the library and choose **Start** to
    boot it.
@@ -255,7 +256,8 @@ change them, and links in the folder that lead out of it don't reach your Mac. A
 that is open in Linux stays readable while the VM runs if you move or delete it on
 the Mac. After resuming or restoring a live snapshot, close and reopen any shared
 files that changed on the Mac. If the folder is on an external drive, shut the VM
-down before you eject the drive.
+down before you eject the drive. If the folder goes missing, reconnect the drive
+or restore the folder to its original location, then reopen `/media/Mac` in Linux.
 With **Share a folder** on, some Linux kernels (including Fedora 45’s) can’t put
 the VM to sleep. Use [**Suspend** in BridgeVM](#suspend) instead.
 
@@ -288,10 +290,19 @@ Shut down the VM to **Restore…**. This returns the system disk to its size and
 contents at the snapshot, undoing any later expansion. It doesn’t restore shared
 files or data disks. **Before** restoring a live snapshot, check that the hardware
 settings match the saved session. It can’t resume with added data disks attached.
-After restoring, choose **Resume**. You may need the BridgeVM version that made
-the snapshot. If you can’t resume, [Discard Suspended State](#suspend) loses
-unsaved work but keeps the named snapshot. You can rename or delete snapshots
-while the VM runs.
+Use the BridgeVM version that made the live snapshot. The v0.1.2 download can
+restore a disk and boot settings, but not a saved session. After restoring, choose **Resume**.
+
+If the CPU count or memory changed, note the saved values in the refusal message.
+Hardware settings are locked while suspended. First check **Settings → Snapshots**
+for the original snapshot marked **Windows running** or **Linux running**.
+Keep it. The label indicates a saved memory file, not a guarantee it will resume.
+Only if you still have that snapshot on APFS and this Mac supports the saved values,
+[discard the active suspended state](#suspend),
+set the original values in **Settings**, then restore that same snapshot again **before**
+starting. Restoring replaces the system disk again. Discarding loses open work
+but doesn’t delete the named snapshot. Without a separate snapshot, you can’t
+get that work back. You can rename or delete snapshots while the VM runs.
 
 ### Suspend
 

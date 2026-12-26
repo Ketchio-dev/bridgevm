@@ -9,6 +9,10 @@ struct LibraryFileField: View {
     var acceptsParallelsDisk = false
     /// The file kinds the chooser offers and a drop accepts; nil takes any file.
     var extensions: [String]?
+    /// For a path whose change can clear other form fields, don't treat each keystroke as a file choice.
+    var typing: Binding<String>?
+    var finishTyping: (() -> Void)?
+    @FocusState private var editing: Bool
     @State private var isDropTarget = false
     @State private var dropRejected = false
 
@@ -17,7 +21,11 @@ struct LibraryFileField: View {
             Label(title, systemImage: chooseDirectory ? "folder" : "doc")
                 .font(.callout.weight(.semibold))
             HStack(spacing: 10) {
-                TextField(chooseDirectory ? "Folder path" : "File path", text: $path)
+                TextField(chooseDirectory ? "Folder path" : "File path", text: typing ?? $path)
+                    .focused($editing)
+                    .onChange(of: editing) { _, focused in
+                        if !focused { finishTyping?() }
+                    }
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel(title).accessibilityIdentifier("\(accessibilityIdentifier).path")
                     .help(path.isEmpty ? detail : path)

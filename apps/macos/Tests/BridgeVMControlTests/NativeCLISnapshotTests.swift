@@ -153,6 +153,21 @@ final class NativeCLISnapshotTests: XCTestCase {
         XCTAssertTrue(restored.text.contains("does not prove a guest boot"))
     }
 
+    func testAnEmptyMemoryFileIsNotAResumableSnapshot() throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        XCTAssertTrue(NativeCLISnapshot.run(rootURL: f.library, id: f.id, operation: .create, repoRoot: f.repo).complete)
+        let memory = HvfLiveSnapshot.stateFile(f.snapshot)
+        try Data().write(to: memory)
+        let list = NativeCLISnapshotList(rootURL: f.library, id: f.id)
+        XCTAssertEqual(list.snapshots.first?.live, false)
+        let restore = NativeCLISnapshot.run(rootURL: f.library, id: f.id, operation: .restore, repoRoot: f.repo)
+        XCTAssertTrue(restore.complete, "Restoring the disk already succeeded")
+        XCTAssertEqual(restore.warning, HvfLiveSnapshot.memoryLost)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.vars.deletingLastPathComponent().appendingPathComponent("suspend.state").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: memory.path))
+    }
+
     func testAddedDataDiskWarnsOnlyWhenRestoringMemory() throws {
         let f = try Fixture()
         defer { f.remove() }

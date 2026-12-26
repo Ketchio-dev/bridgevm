@@ -3,6 +3,68 @@ import XCTest
 @testable import BridgeVMControl
 
 @MainActor final class FirstRunImportDraftTests: XCTestCase {
+    func testReplacingWindowsDiskOnRetryClearsOnlyItsOriginalVMFiles() throws {
+        var draft = NewVMDraft(kind: .importDisk, varsPath: "A.fd", vtpmPath: "A-state", shareFolder: false)
+        draft.vtpmPackagePath = "A-package"
+        draft.vtpmCodePath = "A-code"
+        draft.diskPath = "A.raw"
+        let original = try XCTUnwrap(draft.importInputs)
+        XCTAssertEqual(original.varsPath, "A.fd")
+        XCTAssertEqual(original.vtpmStateDir, "A-state")
+        XCTAssertEqual(original.vtpmRecoveryPackagePath, "A-package")
+        XCTAssertEqual(original.vtpmRecoveryCodePath, "A-code")
+        var progress = FirstRunImportProgress()
+        _ = progress.begin(draft: draft)
+        progress.finish(error: "Copy interrupted")
+        var retry = try XCTUnwrap(progress.retryDraft)
+        retry.kind = .linux
+        retry.kind = .importDisk
+        retry.diskPath = "A.raw"
+        XCTAssertEqual(retry.importInputs, original)
+        retry.diskPath = "B.raw"
+        let changed = try XCTUnwrap(retry.importInputs)
+        XCTAssertEqual(changed.diskPath, "B.raw")
+        XCTAssertFalse(changed.shareFolder)
+        XCTAssertTrue(retry.showsOriginalVMFiles)
+        XCTAssertTrue(retry.originalFilesCleared)
+        XCTAssertFalse(retry.chooseWindowsDisk("B.raw"), "An existing notice shouldn’t consume another Create")
+        XCTAssertEqual(changed.varsPath, "")
+        XCTAssertNil(changed.vtpmStateDir)
+        XCTAssertNil(changed.vtpmRecoveryPackagePath)
+        XCTAssertNil(changed.vtpmRecoveryCodePath)
+        retry.vtpmPath = "B-state"
+        retry.vtpmPath = ""
+        XCTAssertFalse(retry.originalFilesCleared, "A deliberate edit acknowledges the warning")
+        XCTAssertEqual(retry.vtpmPackagePath, "")
+        XCTAssertEqual(retry.vtpmCodePath, "")
+    }
+
+    func testTypingAnInitialOrUnchangedDiskKeepsMatchingBootFiles() async throws {
+        var draft = NewVMDraft(kind: .importDisk, varsPath: "A.fd", vtpmPath: "A-state")
+        draft.vtpmPackagePath = "A-package"
+        draft.vtpmCodePath = "A-code"
+        let host = NSHostingView(rootView: NewVMImportFields(draft: Binding(get: { draft }, set: { draft = $0 })))
+        host.frame = NSRect(x: 0, y: 0, width: 550, height: 800)
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        let field = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first)
+        for value in ["A", "A.", "A.raw"] { FirstRunOptionalRecoveryFixture.edit(field, to: value) }
+        XCTAssertEqual(draft.diskPath, "A.raw")
+        XCTAssertEqual(draft.importInputs?.varsPath, "A.fd")
+        draft.diskPath = "A.raw"
+        for value in ["", "A", "A.raw"] { FirstRunOptionalRecoveryFixture.edit(field, to: value) }
+        XCTAssertEqual(draft.importInputs?.vtpmRecoveryPackagePath, "A-package")
+        FirstRunOptionalRecoveryFixture.edit(field, to: "B.raw")
+        XCTAssertEqual(draft.importInputs?.varsPath, "")
+        XCTAssertNil(draft.importInputs?.vtpmStateDir)
+        // A drop into a different field doesn't necessarily move keyboard focus first.
+        let variables = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).dropFirst().first)
+        FirstRunOptionalRecoveryFixture.edit(variables, to: "B.fd")
+        XCTAssertEqual(draft.importInputs?.varsPath, "B.fd")
+        XCTAssertNil(draft.importInputs?.vtpmStateDir)
+        draft.diskPath = "B.raw"
+        XCTAssertEqual(draft.varsPath, "B.fd")
+    }
+
     func testEditedNamesStayOnRetryEvenWhenTheyMatchGuestSuggestions() throws {
         for name in ["Windows 11", "Linux"] {
             var draft = NewVMDraft(kind: .importDisk, windowsDisk: "Windows.raw")

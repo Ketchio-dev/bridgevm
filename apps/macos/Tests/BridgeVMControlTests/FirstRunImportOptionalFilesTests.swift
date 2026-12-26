@@ -20,6 +20,22 @@ final class FirstRunImportOptionalFilesTests: XCTestCase {
         }
     }
 
+    func testRetypingTheSameLinuxDiskKeepsItsVariables() async throws {
+        var draft = NewVMDraft(kind: .linux)
+        draft.diskPath = "Linux.raw"
+        draft.linuxVarsPath = "Linux.fd"
+        let host = NSHostingView(rootView: NewVMImportFields(draft: Binding(get: { draft }, set: { draft = $0 })))
+        host.frame = NSRect(x: 0, y: 0, width: 540, height: 640)
+        await UI.settle(host)
+        let disk = try XCTUnwrap(UI.fields(host).first)
+        UI.edit(disk, to: "Linux.ra")
+        XCTAssertEqual(draft.importInputs?.varsPath, "")
+        UI.edit(disk, to: "Linux.raw")
+        XCTAssertEqual(draft.importInputs?.varsPath, "Linux.fd")
+        UI.edit(disk, to: "Other.raw")
+        XCTAssertEqual(draft.importInputs?.varsPath, "")
+    }
+
     func testLinuxImportsOnlyTheChosenMatchingVariablesFile() async throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
@@ -65,6 +81,11 @@ final class FirstRunImportOptionalFilesTests: XCTestCase {
         draft.diskPath = fixture.disk.path
         XCTAssertFalse(draft.ready)
         XCTAssertEqual(draft.linuxVarsPath, "")
+        draft.linuxISO = .init()
+        draft.finishTypingLinuxMedia()
+        XCTAssertNil(draft.installerToRead, "Leaving the field must not restart ISO inspection")
+        draft.selectedLinuxMedia = fixture.disk.path
+        XCTAssertEqual(draft.installerToRead, fixture.disk.path, "Choosing the file again explicitly should recheck it")
         draft.linuxISO = .init()
         let iso = try XCTUnwrap(draft.importInputs)
         XCTAssertNil(FirstRunImport.validate(iso))
