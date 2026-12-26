@@ -10,6 +10,15 @@ final class HvfKeyboardDraft: ObservableObject {
     @Published private(set) var submissionRefused = false
     @Published private(set) var unconfirmed: UUID?
 
+    var deliveryNotice: String? {
+        if unconfirmed != nil { return "Check what appeared in Windows before sending this text again." }
+        guard submissionRefused else { return nil }
+        if text.utf8.count > HvfOrderedInputQueue.maximumBytes {
+            return "Your draft is still here. Send shorter sections and check each one in Windows."
+        }
+        return "Couldn’t send the full text. Your draft is still here. Check Windows for partial input before sending again."
+    }
+
     func submit(to session: HvfEngineSession) {
         guard session.keyboardDraft === self, !text.isEmpty, session.submittedKeyboardDraft == nil else { return }
         // A late receipt belongs to this attempt, even if the editor has been recreated.
