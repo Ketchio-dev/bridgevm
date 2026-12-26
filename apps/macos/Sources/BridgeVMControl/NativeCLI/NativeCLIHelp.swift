@@ -30,6 +30,7 @@ extension NativeCLI {
       snapshot-restore ID  Go back to the newest snapshot.
       snapshot-export ID FOLDER
                            Copy the current disk and boot settings to a new folder.
+                           Reusing a BridgeVM export folder can replace the previous export.
 
     Create and install Windows.
       create-windows NAME --iso ABSOLUTE_PATH
