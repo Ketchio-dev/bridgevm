@@ -615,6 +615,9 @@ By default a local build reports version `0.1.0` (build `1`), not the source
 revision. For a problem report, include the commit or archive tag you built.
 `install.sh` installs a published release, not the code in your checkout.
 
+To run a local build on an older Mac, build it there. Bundled Homebrew libraries
+can require a newer macOS than the app itself.
+
 The builder keeps its sources and build trees below `BRIDGEVM_3D_DIR` and
 installs into `BRIDGEVM_VENUS_PREFIX`, which the Rust linker reads. The
 packager always builds the Windows HVF probe with its `venus` feature and

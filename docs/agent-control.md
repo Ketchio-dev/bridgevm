@@ -50,7 +50,7 @@ in it. With exactly one `--vm`, the client can leave out `vm`.
 | Open an app | `bridgevm_launch_app` by name, then `bridgevm_windows` with `waitForTitle` | `bridgevm_key`, `bridgevm_text` |
 | Look | `bridgevm_windows`: all windows, and the front one's controls | `bridgevm_screenshot` |
 | Act | `bridgevm_press_control` or `bridgevm_set_field` by exact name | `bridgevm_pointer`, `bridgevm_text`, `bridgevm_key` |
-| Check | The action itself returns the new state | `bridgevm_screenshot` with `changedSince` |
+| Check | Read the returned windows and controls. On `stateError`, call `bridgevm_windows` instead of repeating the action. | `bridgevm_screenshot` with `changedSince` |
 | Before stopping | Read saved settings with `bridgevm_status` and `{"vm":"dev-vm","about":"settings"}` | The same |
 | Stop | Save your work. If `rollbackEnabled` is `true`, copy important files outside the VM. Then use `bridgevm_power` with `stop`. | The same |
 

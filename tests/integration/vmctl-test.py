@@ -714,6 +714,17 @@ class ControlTests(Run):
             self.assertIn(message, result["error"])
             self.assertNotIn("controls", result)
 
+    def test_after_a_posted_click_read_the_result_without_clicking_again(self):
+        for reply in ("END complete", "END partial", "ERR timeout"):
+            with self.subTest(reply=reply):
+                self.answer = self.with_windows(lambda cmd: (0, reply if " list " in cmd else "SENT click\nPOSTED"))
+                before = len(self.sent)
+                result = self.result("press-control", "7:9", "button", "OK")
+                self.assertTrue(result["requested"])
+                self.assertFalse(result["confirmed"])
+                self.assertIn("Check the result", result["stateError"])
+                self.assertEqual(sum(" press " in cmd for cmd in self.sent[before:]), 1)
+
     def test_service_loss_reading_the_result_does_not_suggest_another_press(self):
         def pressed(command):
             self.session["guestServiceStarted"] = False
