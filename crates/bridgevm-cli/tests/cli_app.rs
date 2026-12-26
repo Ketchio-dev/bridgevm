@@ -36,6 +36,16 @@ fn wrong_arguments_exit_2_with_nothing_on_stdout() {
     }
 }
 
+#[test]
+fn help_points_to_the_apps_command_list() {
+    for args in [&["--help"][..], &["help", "app"]] {
+        let output = invoke(args);
+        assert!(output.status.success());
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.contains("app --help"), "{help}");
+    }
+}
+
 /// The app's CLI replaces this process: same PID, streams, exact arguments and exit status.
 #[cfg(target_os = "macos")]
 #[test]
