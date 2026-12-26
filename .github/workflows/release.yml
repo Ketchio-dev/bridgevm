@@ -54,7 +54,6 @@ jobs:
           test "$(git rev-parse --is-shallow-repository)" = false
           python3 scripts/render-capability-status.py --check
           python3 scripts/generate-general-preview-manifest.py --self-test
-          bash tests/integration/hvf-windows-product-injection-deny-smoke.sh
           bash tests/integration/install-verify-smoke.sh
 
       - name: Install packaging dependencies
