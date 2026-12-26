@@ -381,6 +381,26 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(session.linuxAgentReady)
     }
 
+    func testSleepingLinuxDoesNotOfferOrQueueControlAltDelete() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        let display = HvfDisplayWindowState(session: session)
+        let input = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).sendsKeys)
+        session.handle(.unknown("BVSLEEP asleep"))
+        let menu = HvfVirtualMachineMenuState(session: session)
+        XCTAssertFalse(menu.sendsKeys)
+        XCTAssertTrue(menu.restarts && menu.stops)
+        display.perform(.ctrlAltDelete) // The menu could already have been open.
+        XCTAssertTrue(try Data(contentsOf: input).isEmpty)
+        XCTAssertTrue(session.sendKey("enter"))
+        session.handle(.unknown("BVSLEEP awake"))
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).sendsKeys)
+        display.perform(.ctrlAltDelete)
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY enter\nKEY ctrl+alt+delete\n")
+    }
+
     /// The display is dark or frozen then, and only a press ends it.
     func testASleepingLinuxSaysHowToWakeItUntilItIsAwakeOrRestarts() throws {
         let spoken = HvfNoticeAnnouncement.post

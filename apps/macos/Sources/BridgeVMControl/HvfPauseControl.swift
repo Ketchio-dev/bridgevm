@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension HvfEngineSession {
+    /// Resume can follow a pending Pause, but another Pause must wait for the resume acknowledgement.
+    var pauseToggleAvailable: Bool { pause.showsResume || (pause == .running && pauseAvailable) }
+}
+
 /// Pause or Resume for one VM, with the probe's answer under it when Pause did not happen.
 @MainActor
 struct HvfPauseControl<Content: View>: View {
@@ -16,7 +21,8 @@ struct HvfPauseControl<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            content(session.pause.showsResume || session.pauseAvailable, session.pause.showsResume) {
+            content(session.pauseToggleAvailable, session.pause.showsResume) {
+                guard session.pauseToggleAvailable else { return }
                 resultMessage = session.togglePause().message
             }
             if let text = session.pauseNotice ?? resultMessage {
@@ -78,8 +84,10 @@ struct HvfPauseMenuItem: View {
 
     var body: some View {
         let paused = session.pause.showsResume
-        if paused || session.pauseAvailable {
-            Button { session.togglePause() } label: {
+        if session.pauseToggleAvailable {
+            Button {
+                if session.pauseToggleAvailable { session.togglePause() }
+            } label: {
                 Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
             }
             .accessibilityIdentifier("bridgevm.library.vm.pause")

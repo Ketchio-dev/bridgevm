@@ -87,9 +87,9 @@ extension HvfVirtualMachineMenuState {
         linux = session.isLinuxGuest
         discardChanges = session.config.rollback
         let running = session.vmmControlAvailable && !session.runtimeStartupWorkerPending
-        sendsKeys = running && !session.pause.holdsInput
+        sendsKeys = running && !session.pause.holdsInput && !session.controlAltDeleteWouldOnlyWake
         paused = session.pause.showsResume
-        pauses = paused || session.pauseAvailable // HvfPauseControl
+        pauses = session.pauseToggleAvailable
         suspends = session.suspendAvailable
         takesDisc = session.discAvailable
         hasDisc = takesDisc && session.disc != nil
@@ -131,11 +131,13 @@ extension HvfDisplayWindowState {
     func perform(_ action: HvfVirtualMachineMenuAction) {
         switch action {
         case .ctrlAltDelete:
+            guard !session.controlAltDeleteWouldOnlyWake else { return }
             if !session.sendToolbarKey("ctrl+alt+delete") { tell(session.guestText("Couldn’t send Ctrl+Alt+Delete to Windows. Try again in a moment.")) }
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
         case .pause:
+            guard session.pauseToggleAvailable else { return }
             tell(session.togglePause().message)
         case .suspend:
             tell(session.requestSuspend().message)
