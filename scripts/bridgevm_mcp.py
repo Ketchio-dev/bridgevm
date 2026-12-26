@@ -236,6 +236,10 @@ def running(report):
         data = dict(state="not running", guestReady=False)
         if saved == "missing":
             data["note"] = "No saved VM has this ID. Check bridgevm_list."
+        elif isinstance(report.get("suspendStatePresent"), bool):
+            data["suspendStatePresent"] = report["suspendStatePresent"]
+            if data["suspendStatePresent"]:
+                data["note"] = "Saved memory found. Start will try to resume the VM."
         last = next(filter(None, map(ended, report["sessions"])), None)
         if last:
             data["lastExit"] = select(last, "reason status")

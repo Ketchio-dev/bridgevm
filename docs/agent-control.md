@@ -113,6 +113,8 @@ is for Linux started outside the app.
 
 - A tool is missing: its group isn't allowed. Change the arguments and restart the client.
 - Guest Tools never starts: check `bridgevm_status`. `lastExit` means the VM process ended.
+  If the VM is not running and `suspendStatePresent` is `true`, `start` will try
+  to restore saved memory. `resume` is only for a paused VM.
 - The guest can't be reached although it runs: `note` in `bridgevm_status` says why.
 - Controls or files require newer Guest Tools: check the VM in the library for an
   [update message](install.md#updating-rolling-back-uninstalling). Quit and reopen BridgeVM
