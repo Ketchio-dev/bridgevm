@@ -143,6 +143,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             return HvfEngineSession.refreshStorage
         case .missingMedia?:
             return "BridgeVM can’t find this VM’s folder. Reconnect its drive before \(action)."
+        case .unavailablePair?:
+            return "BridgeVM can’t access the VM’s system disk or boot settings. Check both files in the VM’s folder before \(action)."
         case .notLibraryVM?:
             return "Open the VM from the BridgeVM library to use snapshots."
         case .helperMissing?:

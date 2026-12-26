@@ -18,7 +18,7 @@ enum HvfWindowsSnapshotCommand {
         case suspended
         /// A snapshot of the running Windows failed; the description is the sentence to show.
         case live
-        case missingMedia, registrationChanged
+        case missingMedia, registrationChanged, unavailablePair
     }
 
     static func notStopped() -> NSError {
@@ -68,11 +68,14 @@ enum HvfWindowsSnapshotCommand {
             throw failure("the VM’s folder is unavailable", .missingMedia)
         }
         guard disk.path == expectedDisk.path, vars.path == expectedVars.path,
-              canonical(disk), canonical(vars), regularFile(disk), regularFile(vars) else {
+              canonical(disk), canonical(vars) else {
             throw failure("snapshot media is outside the managed Windows HVF bundle", .notLibraryVM)
         }
         guard let vmID = config.vtpmKeyID, vmID == VMConfig.slugify(vmID) else {
             throw failure("snapshot requires the VM stable identifier", .notLibraryVM)
+        }
+        guard regularFile(disk), regularFile(vars) else {
+            throw failure("the managed disk or boot settings are unavailable", .unavailablePair)
         }
         let executable = repoRoot.appendingPathComponent("target/release/examples/snapshot_pair_cli")
         guard canonical(executable), regularFile(executable),

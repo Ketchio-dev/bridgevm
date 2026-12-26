@@ -77,6 +77,10 @@ final class NativeCLISnapshotTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
         try FileManager.default.removeItem(at: fixture.disk)
         XCTAssertFalse(NativeCLISnapshotList(rootURL: fixture.library, id: fixture.id).complete)
+        let result = NativeCLISnapshot.run(rootURL: fixture.library, id: fixture.id, operation: .create, repoRoot: fixture.repo)
+        XCTAssertFalse(result.complete)
+        XCTAssertTrue(result.unavailableReason?.contains("system disk") == true, result.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.log.path))
     }
 
     func testCreateAndRestoreUseOnlySavedManagedPaths() throws {
