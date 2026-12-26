@@ -317,7 +317,16 @@ esac
 [[ -f "$FAKE_GITHUB_DIR/$name" ]] || exit 22
 if [[ -n "$out" ]]; then cp "$FAKE_GITHUB_DIR/$name" "$out"; else cat "$FAKE_GITHUB_DIR/$name"; fi
 EOF
-chmod +x "$FAKE_NET/curl"
+# Keep the bootstrap workspace observable even on macOS where mktemp -d
+# can ignore TMPDIR. Leave explicit destination staging paths alone.
+cat > "$FAKE_NET/mktemp" <<'EOF'
+#!/bin/bash
+if [[ $# == 1 && $1 == -d ]]; then
+  exec /usr/bin/mktemp -d "${0%/*}/work.XXXXXX"
+fi
+exec /usr/bin/mktemp "$@"
+EOF
+chmod +x "$FAKE_NET/curl" "$FAKE_NET/mktemp"
 NET="$WORK/github"; cp -R "$GOOD_ASSETS" "$NET"
 cp scripts/install-bridgevm.sh "$NET/"
 cat > "$NET/releases.json" <<EOF
@@ -337,6 +346,25 @@ check "unreachable GitHub API refuses" fail \
   online "$OFFLINE" bash scripts/install-bridgevm.sh --dest "$DEST" --dry-run
 said "Couldn't reach GitHub to find the newest release."
 
+check "unavailable pinned release" fail \
+  online "$OFFLINE" bash install.sh --version "$VERSION" --dry-run
+said "Couldn't get the GitHub release for $VERSION."
+check "advertised manifest unavailable" fail \
+  online "$LEGACY" bash install.sh --version "$VERSION" --dry-run
+said "Couldn't download $RELEASE_MANIFEST for $VERSION."
+
+check "bootstrap help" ok bash install.sh --help
+said "--dest <dir>"
+CUSTOM="$WORK/O'Brien 앱 모음"; mkdir "$CUSTOM"
+check "custom destination" ok online "$NET" bash install.sh --version "$VERSION" --dest "$CUSTOM"
+# Parse the copyable command without opening the app.
+python3 - "$WORK/last.out" "$CUSTOM/BridgeVM.app" <<'EOF'
+import shlex, sys
+from pathlib import Path
+command = Path(sys.argv[1]).read_text().splitlines()[-1].removeprefix("First run: ")
+assert shlex.split(command) == ["open", sys.argv[2]], command
+EOF
+
 # Rosetta (an Intel Homebrew bash or Terminal) makes uname -m say x86_64.
 ROSETTA="$WORK/rosetta-bin"; mkdir "$ROSETTA"
 printf '#!/bin/sh\n[ "$1" = -m ] && echo x86_64 && exit 0\nexec /usr/bin/uname "$@"\n' > "$ROSETTA/uname"
@@ -353,6 +381,9 @@ STALE="$WORK/stale-github"; mkdir "$STALE"; cp "$BOOT/scripts/install-bridgevm.s
 check "curl | bash refuses a stale download" fail \
   online "$STALE" bash -c 'cd "$0" && bash -s -- --dry-run < "$1"' "$WORK" "$ROOT/install.sh"
 said "The downloaded installer didn't match"
+if compgen -G "$FAKE_NET/work.*" >/dev/null; then
+  fail=$((fail+1)); echo "FAIL: bootstrap left its temporary workspace behind" >&2
+fi
 
 # --- a running BridgeVM -------------------------------------------------------
 # Copied system binaries are killed by launch constraints, so rename sleep.

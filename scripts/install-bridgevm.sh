@@ -21,7 +21,7 @@ KEEP_BACKUP=0
 LAUNCH=0
 VERBOSE=0
 usage() {
-  cat >&2 <<'EOF'
+  cat <<'EOF'
 usage: install-bridgevm.sh [options]
   --version <tag>   install an exact release tag (e.g. v0.1.2)
   --latest          install the latest verified General Preview (default)
@@ -30,8 +30,8 @@ usage: install-bridgevm.sh [options]
   --keep-backup     keep the previous app as a .backup bundle
   --launch          open the app after a successful install
   --verbose         print each verification step
+  -h, --help        show these options
 EOF
-  exit 2
 }
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -43,7 +43,8 @@ while [[ $# -gt 0 ]]; do
     --launch) LAUNCH=1; shift ;;
     --no-launch) LAUNCH=0; shift ;;
     --verbose) VERBOSE=1; shift ;;
-    *) usage ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
   esac
 done
 log() { [[ $VERBOSE -eq 1 ]] && echo "install: $*" >&2 || true; }
@@ -148,7 +149,7 @@ if [[ -z "$VERSION" ]]; then
     curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=20" -o "$work/github-releases.json" ||
       fail "Couldn't reach GitHub to find the newest release. Check your connection, wait a few minutes, or pass --version vX.Y.Z."
     VERSION=$(json newest "$work/github-releases.json") || VERSION=""
-    [[ -n "$VERSION" ]] || fail "no verified general-preview release is published"
+    [[ -n "$VERSION" ]] || fail "Couldn't identify a General Preview in GitHub's release list. Try again later or pass --version vX.Y.Z."
   fi
 fi
 [[ "$VERSION" =~ ^v[0-9]+(\.[0-9]+){2}([.-][0-9A-Za-z]+)*$ ]] ||
@@ -159,8 +160,10 @@ if [[ -n "${BRIDGEVM_INSTALL_ASSET_DIR:-}" ]]; then
   cp "$BRIDGEVM_INSTALL_ASSET_DIR/github-release.json" "$release_json" &&
     cp "$BRIDGEVM_INSTALL_ASSET_DIR/github-commit.json" "$commit_json" || fail "test fixture has no release provenance metadata"
 else
-  curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$VERSION" -o "$release_json" || fail "could not resolve GitHub release metadata for $VERSION"
-  curl -fsSL "https://api.github.com/repos/$REPO/commits/$VERSION" -o "$commit_json" || fail "could not resolve the commit for release tag $VERSION"
+  curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$VERSION" -o "$release_json" ||
+    fail "Couldn't get the GitHub release for $VERSION. Check the tag or try again later."
+  curl -fsSL "https://api.github.com/repos/$REPO/commits/$VERSION" -o "$commit_json" ||
+    fail "Couldn't verify the commit for $VERSION on GitHub. Check the tag or try again later."
 fi
 fetch() {
   if [[ -n "${BRIDGEVM_INSTALL_ASSET_DIR:-}" ]]; then
@@ -170,10 +173,10 @@ fetch() {
       "https://github.com/$REPO/releases/download/$VERSION/$1" -o "$2"
   fi
 }
-fetch "SHA256SUMS" "$work/SHA256SUMS" || fail "could not fetch SHA256SUMS for $VERSION"
-fetch "$RELEASE_MANIFEST" "$work/$RELEASE_MANIFEST" ||
-  fail "$VERSION has no general-preview release contract; refusing the legacy release"
-fetch "$TARBALL" "$work/$TARBALL" || fail "could not fetch $TARBALL"
+for asset in SHA256SUMS "$RELEASE_MANIFEST" "$TARBALL"; do
+  fetch "$asset" "$work/$asset" ||
+    fail "Couldn't download $asset for $VERSION. Try again later or choose a General Preview that includes this file."
+done
 verify_checksum() {
   local name="$1" expected actual
   expected=$(awk -v name="$name" '$2 == name || $2 == "./" name { print $1 }' "$work/SHA256SUMS")
@@ -282,4 +285,6 @@ exec 9<&-
 echo "Installed $final_app ($VERSION)"
 echo "Your VMs and their data were not touched."
 [[ $LAUNCH -eq 1 ]] && open "$final_app"
-echo "First run: open BridgeVM from Applications or:  open '$final_app'"
+# Close the quoted path around each literal apostrophe (Bash and zsh).
+escaped_quote="'\\''"
+printf "First run: open '%s'\n" "${final_app//\'/$escaped_quote}"
