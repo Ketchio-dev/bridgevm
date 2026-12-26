@@ -267,7 +267,7 @@ extension LibraryModel {
     @discardableResult
     func discardFirstRunImportFailure() -> Bool {
         guard !firstRunImportBusy, firstRunImport.publishedConfig == nil else { return false }
-        if firstRunImport.error != nil { firstRunImport.returnToInputs() }
+        if firstRunImport.error != nil || firstRunImport.stage == .cancelled { firstRunImport.returnToInputs() }
         return true
     }
 }

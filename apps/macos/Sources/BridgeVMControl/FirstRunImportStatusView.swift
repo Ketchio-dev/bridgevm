@@ -35,6 +35,10 @@ struct FirstRunImportStatusView: View {
                 .padding(16)
                 .modifier(LibraryCardSurface())
             }
+            if let draft = library.firstRunImport.cancelledDraft {
+                Text(FirstRunImportStage.cancelled.label).font(.headline)
+                Text(draft.name)
+            }
             if library.firstRunImport.savedWithNotice, let saved = library.firstRunImport.publishedConfig,
                       let notice = library.firstRunImportError {
                 VStack(alignment: .leading, spacing: 10) {
@@ -68,6 +72,10 @@ struct FirstRunImportStatusView: View {
                     }
                     .keyboardShortcut(.defaultAction)
                     .disabled(library.firstRunImportBusy).accessibilityIdentifier("bridgevm.first-run.import.recover")
+                } else if library.firstRunImport.cancelledDraft != nil {
+                    Button("Get Started") { library.discardFirstRunImportFailure() }
+                    Button("Edit Import…", action: editAction)
+                        .keyboardShortcut(.defaultAction).accessibilityIdentifier("bridgevm.first-run.import.edit")
                 } else if !library.firstRunImportBusy {
                     Button("Change and Try Again…", action: editAction)
                         .keyboardShortcut(.defaultAction).accessibilityIdentifier("bridgevm.first-run.import.edit")

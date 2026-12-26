@@ -3,6 +3,57 @@ import XCTest
 @testable import BridgeVMControl
 
 @MainActor final class FirstRunImportDraftTests: XCTestCase {
+    func testExplicitCancelOffersTheSubmittedDraftWithoutReopeningIt() throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let library = fixture.library()
+        var window = LibraryWindowPresentation()
+        let binding = Binding(get: { window }, set: { window = $0 })
+        for kind in [NewVMDraft.Kind.importDisk, .linux] {
+            var draft = NewVMDraft.new(kind, file: fixture.root.appendingPathComponent("원본.raw"))
+            draft.name = "업무용"
+            draft.storageDir = fixture.root
+            draft.network = false
+            draft.memMiB = 4096
+            draft.cpuCount = 2
+            if kind == .importDisk { draft.showsOriginalVMFiles = true }
+            library.selectedID = LibraryModel.firstRunImportSelectionID
+            let id = library.firstRunImport.begin(displayName: draft.name, draft: draft)
+            library.firstRunImport.advance(.copying, operation: id)
+            window.newVM()
+            window.sheet = nil
+            library.firstRunImport.cancelHandle?.cancel()
+            XCTAssertNil(library.finishFirstRunImport(.cancelled, adopt: nil))
+            XCTAssertNil(library.firstRunImportError)
+            XCTAssertNil(window.sheet)
+            XCTAssertFalse(library.firstRunImportBusy)
+            let view = FirstRunView(library: library)
+            var body = ""
+            dump(FirstRunImportStatusView(library: library, editAction: {}, newAction: {}).body, to: &body)
+            for label in ["Import canceled", "Edit Import…", "Get Started"] { XCTAssertTrue(body.contains(label)) }
+            view.editImport(in: binding)
+            XCTAssertEqual(window.sheet, .create)
+            XCTAssertEqual(window.newVMDraft.importInputs, draft.importInputs)
+            XCTAssertEqual(window.newVMDraft.showsOriginalVMFiles, draft.showsOriginalVMFiles)
+            XCTAssertTrue(library.discardFirstRunImportFailure())
+            XCTAssertNil(library.firstRunImport.retryDraft)
+        }
+    }
+
+    func testCancelWithoutDraftLeavesSelectionAndHonorsPendingQuit() {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let library = fixture.library()
+        library.selectedID = "other"
+        var quit = false
+        library.quitAfterVMPreparation = .init(confirmed: true, onSuccess: { quit = true })
+        _ = library.firstRunImport.begin()
+        XCTAssertNil(library.finishFirstRunImport(.cancelled, adopt: nil))
+        XCTAssertTrue(quit)
+        XCTAssertNil(library.firstRunImport.cancelledDraft)
+        XCTAssertEqual(library.selectedID, "other")
+    }
+
     func testCancellingAnotherNewVMDoesNotReplaceTheFailedImport() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }

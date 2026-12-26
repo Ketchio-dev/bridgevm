@@ -7,7 +7,8 @@ struct FirstRunView: View {
 
     private var showsImport: Bool {
         library.firstRunImportBusy || library.firstRunImport.publishedConfig != nil
-            || library.selectedID == LibraryModel.firstRunImportSelectionID && library.firstRunImportError != nil
+            || library.selectedID == LibraryModel.firstRunImportSelectionID
+                && (library.firstRunImportError != nil || library.firstRunImport.cancelledDraft != nil)
     }
 
     var body: some View {
