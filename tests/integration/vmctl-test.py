@@ -355,7 +355,6 @@ class SessionTests(Run):
         original = dict(self.session, guestServiceStarted=False)
         for change, message in [(dict(ownedProcess=dict(process, token="new")), "started again"),
                                 (dict(paused=True, suspending=True), "suspended"), (dict(paused=True), "Resume"),
-                                (dict(connectionState="stopping"), "Check its status"),
                                 (dict(lastOwnedExit=dict(process=process)), "Check its status"),
                                 (dict(ownership="attached-observation"), "Start it, or shut it down"),
                                 (dict(configurationMatch="different"), "settings changed")]:
@@ -363,6 +362,12 @@ class SessionTests(Run):
             self.on_status = lambda count: setattr(self, "session", original if count == 1 else dict(original, **change))
             with self.subTest(change=change):
                 self.assertIn(message, self.result("wait-guest", status=1)["error"])
+
+    def test_shutdown_without_a_guest_service_does_not_claim_the_vm_stopped(self):
+        self.session.update(connectionState="stopping", guestServiceStarted=False)
+        for args in [("wait-guest",), ("key", "enter")]:
+            self.assertIn("shutting down", self.result(*args, status=1)["error"])
+        self.assertEqual(self.ctl.read_text(), "")
 
     def test_a_vm_whose_shutdown_an_app_blocks_still_takes_commands(self):
         self.session.update(connectionState="stopping")

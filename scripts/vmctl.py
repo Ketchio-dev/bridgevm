@@ -97,7 +97,11 @@ def guest_ready(session):
         raise ControlError("The VM is paused. Resume it before sending anything.")
     state, started = session.get("connectionState"), session.get("guestServiceStarted")
     # An app can block a shutdown until someone answers it. Older apps only report the connection.
-    return state == "connected" and started is not False or state == "stopping" and started is True
+    if state == "stopping":
+        if started is not True:
+            raise ControlError("The VM is shutting down and the guest isn't taking commands. Check its status in BridgeVM.")
+        return True
+    return state == "connected" and started is not False
 
 
 NO_LINUX_AGENT = ("If this repeats, install the qemu-guest-agent package in Linux and restart Linux. "
