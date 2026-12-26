@@ -44,9 +44,12 @@ final class HvfClipboardImageNoticeTests: XCTestCase {
         let mac = "BVAGENT CLIPSYNC skip host-files too-large files=300 bytes=0 copy=3 t=500"
         let windows = "BVAGENT CLIPSYNC refused guest-files too-large files=2 bytes=70000000 copy=4 t=600"
         let session = session()
-        feed(session, [mac, "BVAGENT CLIPSYNC host->guest bytes=40 copy=3 t=501"])
+        feed(session, [mac])
+        let limitMessage = "The selection exceeds the clipboard limits. Windows can receive only the file names."
+        XCTAssertEqual(session.clipboardImageNotice.displayed?.text, limitMessage, "the names have not been sent yet")
+        feed(session, ["BVAGENT CLIPSYNC host->guest bytes=40 copy=3 t=501"])
         XCTAssertEqual(session.clipboardImageNotice.shown, .macFilesTooLarge)
-        XCTAssertEqual(session.clipboardImageNotice.displayed?.text, "The selection exceeds the clipboard limits. Only the file names were sent to Windows.")
+        XCTAssertEqual(session.clipboardImageNotice.displayed?.text, limitMessage)
         XCTAssertEqual(session.clipboardImageNotice.displayed?.help.contains("64 MiB"), true)
         XCTAssertEqual(session.clipboardImageNotice.displayed?.help.contains("Drag the selection onto the VM window"), true, "what to do instead")
         feed(session, [windows])
@@ -60,7 +63,7 @@ final class HvfClipboardImageNoticeTests: XCTestCase {
         feed(session, ["BVAGENT CLIPSYNC skip host-files unreadable files=2 bytes=0 copy=7 t=900",
                        "BVAGENT CLIPSYNC host->guest bytes=6 copy=7 t=901"])
         XCTAssertEqual(session.clipboardImageNotice.shown, .macFilesUnreadable)
-        XCTAssertEqual(session.clipboardImageNotice.displayed?.text, "Your Mac couldn’t read the full selection. Only the file names were sent to Windows.")
+        XCTAssertEqual(session.clipboardImageNotice.displayed?.text, "Your Mac couldn’t read the full selection. Windows can receive only the file names.")
     }
 
     /// The limits a too-large line names depend on the guest agent; a large copy the receiving
@@ -73,6 +76,8 @@ final class HvfClipboardImageNoticeTests: XCTestCase {
         XCTAssertEqual(session.clipboardImageNotice.displayed?.help.contains("up to 4096 items and 16 GiB in total"), true)
         feed(session, ["BVAGENT CLIPSYNC skip host-files too-large files=300 bytes=0 limit-files=256 limit-bytes=67108864 copy=4 t=6"])
         XCTAssertEqual(session.clipboardImageNotice.shown, .macFilesTooLarge)
+        feed(session, ["BVAGENT CLIPSYNC host->guest ERR CLIPSET"])
+        XCTAssertEqual(session.clipboardImageNotice.displayed?.text, "The selection exceeds the clipboard limits. Windows can receive only the file names.")
         XCTAssertEqual(session.clipboardImageNotice.displayed?.help.contains("up to 256 items and 64 MiB in total"), true)
         feed(session, ["BVAGENT CLIPSYNC refused guest-files low-space files=1 bytes=9000000000 copy=5 t=7"])
         XCTAssertEqual(session.clipboardImageNotice.shown, .windowsFilesLowSpace)
