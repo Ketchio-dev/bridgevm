@@ -54,16 +54,20 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         }
     }
 
-
-
     /// The sheet asked for a Windows 11 Arm ISO and never said where to get one.
     func testInstallFieldsLinkToMicrosoftsWindowsISODownload() throws {
         try withLibrary { library in
             let sheet = self.sheet(library, NewVMDraft())
             let fields = try XCTUnwrap(values(CreateWindowsInstallFields.self, in: sheet.body).first)
-            XCTAssertTrue(values(URL.self, in: fields.body).contains(
+            XCTAssertTrue(links(in: fields).contains(
                 URL(string: "https://www.microsoft.com/en-us/software-download/windows11arm64")!))
         }
+    }
+
+    // Reflect through View: spelling out the concrete body in the optimized test bundle
+    // links against unavailable SwiftUI task and tag type descriptors on Xcode 27.
+    private func links(in view: some View) -> [URL] {
+        values(URL.self, in: view.body)
     }
 
     func testReadyMediaUsesAnEditableWindowsNameAndRequiresAReplacementWhenCleared() throws {
