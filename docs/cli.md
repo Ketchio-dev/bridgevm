@@ -44,7 +44,7 @@ vmctl start dev-vm                          # BridgeVM must be open; no window o
 vmctl wait-guest dev-vm --timeout 120       # Until Windows takes commands. Safe to repeat
 
 vmctl launch-app dev-vm Calculator
-vmctl windows dev-vm --wait-title Calculator   # The windows, and the front one's controls
+vmctl windows dev-vm --wait-title Calculator   # Wait for a matching title without changing focus
 vmctl press-control dev-vm 123:456 button Seven   # 123:456 is the window, from the list
 
 vmctl exec dev-vm <<< 'Get-ComputerInfo OsName'
@@ -60,7 +60,8 @@ finish, then use `start` before `stop`.
 
 Exit code 3 (`stillShuttingDown` in JSON) means the VM is still running. Check `status` or the VM
 window. Let updates finish. If Windows is locked, sign in; if an app blocks shutdown, save your work
-and close it. Another `stop` waits again and may ask the guest to shut down again.
+and close it. Another `stop` waits again and may ask the guest to shut down again. In Linux,
+save your work first: a second request can shut down the guest without a desktop prompt.
 
 `stop dev-vm --force` can lose unsaved work and interrupt updates. With Guest Tools ready, BridgeVM
 gives Windows up to 30 seconds to force apps to close before stopping the VM. The command waits up
@@ -82,6 +83,9 @@ Use `windows` or `screenshot` for the VM, `status` for a start or stop, and `set
 window you name. `press-control` and `set-field` take a control's type and exact name from that
 list and show the new state afterwards; a dialog that opened is the front window. Positions are
 in pixels of the VM's screen.
+
+With `--wait-title`, an existing window counts. If the only matches are minimized, restore one
+and list the windows again to read its controls.
 
 - `confirmed: false` after a press is normal for ordinary buttons: Windows doesn't report what
   the app did. The new state shows it.
@@ -151,8 +155,9 @@ bridgevm app install-status dev-vm
 The first command prints the VM ID. The Microsoft-signed Windows drivers are about 95 MB
 and only need to be downloaded once. The ISO must be a file, not a link, and is
 copied into the VM. An ISO with more than one
-edition installs its first, usually Home; `--edition "Windows 11 Pro"` picks another. The
-installation runs in the app and continues if you close the terminal. When it is done, start the
+edition installs its first, usually Home; `--edition "Windows 11 Pro"` picks another. If more
+than one image has the same name, choose the image number in the app’s **Edition** menu.
+Installation runs in the app and continues if you close the terminal. When it is done, start the
 VM from the library and finish setup in its window. If you used `vmctl start`, choose
 **Open Display** in the library.
 
