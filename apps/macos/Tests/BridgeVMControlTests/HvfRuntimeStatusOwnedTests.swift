@@ -58,6 +58,38 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertEqual(f.session.connectionState, .stopped)
     }
 
+    func testStatusReportsTheLatestWindowsToolsIDWithoutAssumingServiceReadiness() async throws {
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.clean() }
+        let root = f.library.rootURL, id = f.config.slug
+        XCTAssertTrue(VMLibrary.save(f.config, rootURL: root))
+        let owner = try NativeRuntimeControlTestSupport.owner(f.library)
+        defer { owner.close() }
+        f.start()
+        f.run.controller.receive(.ready)
+        f.run.controller.receive(.helperStarted(pid: 1235, generation: 0))
+        func check(_ expected: String?) async throws {
+            let status = await Task.detached { NativeCLIRuntimeStatus.snapshot(rootURL: root, id: id) }.value
+            let data = try JSONEncoder().encode(status)
+            let report = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let session = try XCTUnwrap((report["sessions"] as? [[String: Any]])?.first)
+            XCTAssertEqual(session["lastReportedGuestToolsID"] as? String, expected)
+            XCTAssertEqual(status.text.contains("Last reported Guest Tools ID:"), expected != nil)
+            XCTAssertFalse(status.text.contains("private"))
+        }
+        f.session.handle(.ready(host: "WIN agent=0123456789abcdef", tMs: 1))
+        try await check("0123456789abcdef")
+        XCTAssertEqual(try f.status().guestServiceStarted, false)
+        f.session.handle(.ready(host: "WIN agent=private", tMs: 2))
+        try await check(nil)
+        f.session.handle(.ready(host: "WIN agent=fedcba9876543210", tMs: 3))
+        try await check("fedcba9876543210")
+        f.session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        try await check(nil)
+        try f.exitChild()
+        f.session.poll()
+    }
+
     func testUnmountedDiskOverridesTheLastGuestHelloUntilExit() throws {
         let f = try HvfRuntimeStatusOwnedFixture()
         defer { f.clean() }

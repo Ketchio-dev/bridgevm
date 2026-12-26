@@ -267,6 +267,12 @@ def running(report):
         data["note"] = "Started with custom paths, so these tools can't reach it. The user must use its VM window, or restart it normally."
     elif session.get("configurationMatch") not in (None, "same"):
         data["note"] = "Its settings changed after it started. Shut it down and start it again before using other tools."
+    elif (len(report["sessions"]) == 1 and state == "running" and session["connectionState"] == "connected"
+          and session.get("configurationMatch") == "same" and session.get("ownedProcess")):
+        # Native status reports this only for Windows. An ID is not evidence of service readiness.
+        tools_id = session.get("lastReportedGuestToolsID")
+        if isinstance(tools_id, str) and re.fullmatch(r"[0-9a-f]{16}", tools_id):
+            data["lastReportedGuestToolsID"] = tools_id
     return data
 
 

@@ -61,6 +61,8 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     var driveDisconnected: Bool? = nil
     /// Guest Tools reached the current boot's command service. Older apps omit this observation.
     var guestServiceStarted: Bool? = nil
+    /// Last Windows greeting for this boot, not the bundled version or a service probe.
+    var lastReportedGuestToolsID: String? = nil
     /// The current owned helper's output startup, not device health or evidence of playback.
     var audioOutputStartup: AudioOutputStartup? = nil
     /// A replacement failed after startup and no successful replacement has been observed since.

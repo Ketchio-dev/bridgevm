@@ -128,6 +128,33 @@ final class FirstRunImportTransactionTests: XCTestCase {
         XCTAssertFalse(HvfImportSpace.exceedsFileLimit(fixture.disk, limit: 512))
     }
 
+    func testUEFIDriveDisconnectedAfterValidationCanBeReconnectedForRetry() throws {
+        let f = try FirstRunImportTransactionFixture()
+        defer { f.remove() }
+        let drive = f.root.appendingPathComponent("Boot Settings"), away = f.root.appendingPathComponent("offline")
+        let vars = drive.appendingPathComponent("vars.fd")
+        try FileManager.default.createDirectory(at: drive, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: f.vars, to: vars)
+        var inputs = f.inputs()
+        inputs.varsPath = vars.path
+        let result = FirstRunImportWorker.run(inputs, libraryRoot: f.library, snapshotHelper: HvfMediaImportTestSupport.helper,
+            progress: { stage in
+                if stage == .copying {
+                    do { try FileManager.default.moveItem(at: drive, to: away) }
+                    catch { XCTFail("Could not disconnect the test folder: \(error)") }
+                }
+            })
+        guard case .failed(let message) = result else { return XCTFail("The selected UEFI file is missing") }
+        XCTAssertTrue(message.contains("UEFI variables file") && message.contains("Reconnect"), message)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.entry.path))
+        try FileManager.default.moveItem(at: away, to: drive)
+        guard case .committed = FirstRunImportWorker.run(inputs, libraryRoot: f.library, snapshotHelper: HvfMediaImportTestSupport.helper)
+        else { return XCTFail("The same inputs should work after reconnecting") }
+        let saved = try XCTUnwrap(VMLibrary.list(rootURL: f.library).first)
+        let layout = FirstRunImport.BundleLayout(bundleURL: URL(fileURLWithPath: saved.bundlePath))
+        XCTAssertTrue(FileManager.default.contentsEqual(atPath: vars.path, andPath: layout.varsURL.path))
+    }
+
     /// A RAW disk whose copy failed, such as its drive unplugged mid-copy.
     func testAFailedRawCopySaysWhatToCheck() throws {
         let fixture = try FirstRunImportTransactionFixture()

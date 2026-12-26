@@ -26,7 +26,8 @@ final class VMCreationCollisionRetentionTests: XCTestCase {
             collideThenMoveWinner(config, root: root, archive: archive)
         })
         guard case let .failed(message) = result else { return XCTFail("collision must remain a failed import") }
-        XCTAssertEqual(message, "Another VM with the same ID was added to your library at the same time, so BridgeVM kept the files it prepared. Check your library, then try again.")
+        XCTAssertTrue(message.contains("BridgeVM kept the files it prepared"), message)
+        XCTAssertTrue(message.contains("Change and Try Again…") && message.contains("different name"), message)
         XCTAssertFalse(NativeLibraryReader.entryMayExist(fixture.entry.appendingPathComponent("vm.json")))
         XCTAssertEqual(try Data(contentsOf: fixture.entry.appendingPathComponent("bundle/disks/hvf-target.raw")),
             try Data(contentsOf: fixture.disk))

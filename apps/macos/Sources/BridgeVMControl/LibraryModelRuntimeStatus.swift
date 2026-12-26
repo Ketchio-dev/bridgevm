@@ -41,6 +41,9 @@ extension LibraryModel {
                controller.process === session.process,
                controller.activeHelperGeneration == session.helperLogGeneration {
                 status.virtioGPUDevicePresent = session.deviceShape.virtioGPUDevicePresent
+                if !session.isLinuxGuest, !session.driveDisconnected, status.connectionState == "connected" {
+                    status.lastReportedGuestToolsID = session.guestToolsID
+                }
                 let notice = session.audioNotice
                 if !controller.config.audioEnabled { status.audioOutputStartup = .notRequested }
                 else if notice.soundOff { status.audioOutputStartup = .failed }

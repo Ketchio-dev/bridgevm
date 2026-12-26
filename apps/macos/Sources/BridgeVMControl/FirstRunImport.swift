@@ -232,7 +232,18 @@ enum FirstRunImportWorker {
                 return .failed(WindowsFileFailureFeedback.report("linux-install", error, sentence:
                     "BridgeVM couldn’t create the Linux VM files. Check that you can save files on the drive and have enough free space, or choose another Location in Advanced settings."))
             }
-            return .failed(WindowsFileFailureFeedback.reportImport("import", error))
+            let message = WindowsFileFailureFeedback.reportImport("import", error)
+            // The native pair copy reports a missing source without saying which file disappeared.
+            let failure = error as NSError
+            let missing = failure.domain == "BridgeVM.MediaImport"
+                ? failure.localizedDescription.hasSuffix("(os error 2)")
+                : (error as? CocoaError)?.code == .fileReadNoSuchFile
+            if missing, message == WindowsFileFailureFeedback.importing, !inputs.varsPath.isEmpty,
+               (try? HvfUnavailableMediaDeletion.absent(inputs.varsPath)) == true,
+               FileManager.default.isReadableFile(atPath: inputs.diskPath) {
+                return .failed("BridgeVM can’t find the UEFI variables file. Reconnect its drive or choose the matching file again, then retry the import.")
+            }
+            return .failed(message)
         }
     }
 }
@@ -245,7 +256,9 @@ extension FirstRunImportWorker {
         case .committed:
             return .committed(prepared.config)
         case .notPublished(let error):
-            let message = (error as? VMRegistrationCollision)?.localizedDescription ?? WindowsFileFailureFeedback.publication
+            let message = error is VMRegistrationCollision
+                ? "Another VM took this ID. BridgeVM kept the files it prepared but didn’t add this VM. Choose Change and Try Again… and enter a different name."
+                : WindowsFileFailureFeedback.publication
             return .failed(WindowsFileFailureFeedback.report("import-publication", error, sentence: message))
         case .publishedButUnsynced(let error):
             return .publishedButUnsynced(prepared.config,

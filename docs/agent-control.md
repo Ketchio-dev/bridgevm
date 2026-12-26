@@ -133,8 +133,10 @@ is for Linux started outside the app.
   guest for a fresh reply.
 - Controls or files require newer Guest Tools: check the VM in the library for an
   [update message](install.md#updating-rolling-back-uninstalling). Quit and reopen BridgeVM
-  to retry a failed update. Reopening won’t retry a skipped version. For the last reported
-  Guest Tools ID, see **Advanced Controls › Guest Tools activity** in the app.
+  to retry a failed update. Reopening won’t retry a skipped version. `bridgevm_status` can
+  include `lastReportedGuestToolsID` for a connected Windows VM. That’s the ID Windows
+  reported, not the bundled version or proof an update succeeded. You can also see it in
+  **Advanced Controls › Guest Tools activity**.
 
 The same commands in a terminal are in the [command-line guide](cli.md).
 
