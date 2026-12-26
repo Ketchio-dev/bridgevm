@@ -47,8 +47,8 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
     }
 
     func testCLIStartWaitsForResumeNotGuestBootAndRejectsAnEndedRunner() async throws {
-        enum Mode { case cold, resumed, linuxResume, refused }
-        for mode in [Mode.cold, .resumed, .linuxResume, .refused] {
+        enum Mode { case cold, resumed, linuxResume, refused, staleCopies }
+        for mode in [Mode.cold, .resumed, .linuxResume, .refused, .staleCopies] {
             let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }
             let runner = try HvfOwnedRuntimeControllerTests.Fixture(); defer { runner.clean() }
             var config = f.config()
@@ -57,7 +57,7 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
             let model = f.library()
             let session = try XCTUnwrap(model.hvfRuntimeSession(for: config))
             let state = HvfSuspend.stateURL(bundlePath: config.bundlePath)
-            if mode != .cold {
+            if mode != .cold && mode != .staleCopies {
                 try FileManager.default.createDirectory(at: state.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data("saved".utf8).write(to: state)
             }
@@ -75,6 +75,19 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
             let controller = try XCTUnwrap(session.ownedController)
             defer { session.timer?.invalidate(); controller.closeOwnerChannel() }
             controller.receive(.ready)
+            if mode == .staleCopies {
+                // Simulate process termination arriving before the last stdout event on the same ticket.
+                let delayed = runner.controller
+                XCTAssertEqual(delayed.identity, controller.identity)
+                session.ownedController = delayed
+                delayed.receive(.ready)
+                try await runner.exit()
+                XCTAssertEqual(try observe().phase, .awaitingStartup)
+                delayed.receive(.complete(failure: "rollbackCleanupFailed"))
+                XCTAssertEqual(try observe().phase, .failed)
+                XCTAssertEqual(try observe().failure, HvfRollback.cleanupFailure)
+                continue
+            }
             controller.receive(.helperStarted(pid: 1235, generation: 0))
             if mode != .cold { XCTAssertEqual(try observe().phase, .awaitingStartup) }
             if mode == .refused {

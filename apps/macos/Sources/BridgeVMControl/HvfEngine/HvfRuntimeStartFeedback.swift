@@ -33,6 +33,7 @@ extension HvfEngineSession {
         guard !hasPendingRuntimeStart, let controller = ownedController, controller.operation == nil,
               controller.teardownConfirmed else { return nil }
         switch controller.completion?.failure {
+        case "rollbackCleanupFailed": return HvfRollback.cleanupFailure
         case "mediaAdmissionFailed":
             return guestText("Windows couldn’t start because another process is still using this VM’s disk. Wait a minute, then start it again.")
         case "helperFailed": return guestText("Windows stopped unexpectedly. You can start it again.")
