@@ -94,11 +94,11 @@ final class HvfClipboardImageNotice: ObservableObject {
         case .windowsImageTooLarge:
             return ("The image copied in Windows is too large to send to your Mac.", imageHelp, "photo")
         case .macFilesTooLarge:
-            return ("The selection exceeds the clipboard limits. Only the file names were sent to Windows.", macFilesHelp, "doc.on.doc")
+            return ("The selection exceeds the clipboard limits. Windows can receive only the file names.", macFilesHelp, "doc.on.doc")
         case .windowsFilesTooLarge:
             return ("The Windows selection exceeds the clipboard limits for copying files to your Mac.", windowsFilesHelp, "doc.on.doc")
         case .macFilesUnreadable:
-            return ("Your Mac couldn’t read the full selection. Only the file names were sent to Windows.",
+            return ("Your Mac couldn’t read the full selection. Windows can receive only the file names.",
                     "Check that you can read each file and folder, then copy them again.", "doc.on.doc")
         case .windowsFilesLowSpace:
             return ("Your Mac doesn’t have enough space for the files copied in Windows.",
