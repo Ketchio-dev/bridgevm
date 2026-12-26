@@ -79,7 +79,7 @@ UNSURE = {  # After a timeout: may have happened.
     "set_field": "The text may have been set. Look with bridgevm_windows before trying again.",
     "launch_app": "The app may still open. Look with bridgevm_windows before trying again.",
     "change_setting": "The change may be saved. Read bridgevm_status about settings before trying again.",
-    "snapshot_create": "The snapshot may still finish. Read bridgevm_status about snapshots before trying again."}
+    "snapshot_create": "Snapshot not confirmed. It may still finish. Check bridgevm_status with about: snapshots before requesting another."}
 
 
 def text(maximum, **more):
@@ -267,6 +267,8 @@ def summary(command, report, allowed):
                       "retinaResolution microphoneEnabled clipboardSyncEnabled sharedFolderConfigured durableDiskWritesEnabled rollbackEnabled "
                       "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")
     if command == "snapshot-list":
+        if report.get("complete") is False:
+            return dict(error="Cannot list snapshots. Check the VM ID and make sure the VM’s drive is connected.")
         return dict(snapshots=[select(entry, "id date live") for entry in report["snapshots"]])
     if command == "readiness":
         return dict(select(report, "launchReady suspendStatePresent"),
@@ -351,7 +353,18 @@ def refusal(command, reason, report):
     if command in POWER and " " in sentence and not re.search(r"[/\\]", sentence):
         return re.sub(r"check `bridgevm app status`|Run `bridgevm app list`", "see bridgevm_list and bridgevm_status", sentence)
     if command == "snapshot-create":
-        return "No snapshot was confirmed. Shut the VM down, read bridgevm_status about snapshots, then try again."
+        # Unrecognized reasons may be raw helper output, including host paths.
+        if report.get("cancelSignal"):
+            return "Snapshot creation was canceled. Check bridgevm_status with about: snapshots to see whether it finished."
+        if reason.startswith("The VM is suspended."):
+            return "The VM is suspended. Start it, save your work and shut it down before creating a snapshot."
+        if reason == "Shut down the VM and wait for other operations to finish before creating a snapshot.":
+            return "If the VM is paused, resume it. Save your work, shut down the VM and wait for other operations to finish."
+        if reason == "Open the VM from the BridgeVM library to use snapshots.":
+            return "Check the VM in the BridgeVM library and reconnect its disk if needed."
+        if reason == "Free up space on the drive that holds the VM before creating a snapshot.":
+            return reason
+        return UNSURE["snapshot_create"]
     if command == "readiness":
         return "The VM can't start yet: see launchBlockers."
     return REASONS.get(reason, "BridgeVM couldn't do this. Read bridgevm_status; if it doesn't help, the user must check the VM in BridgeVM.")
@@ -361,7 +374,7 @@ async def native(options, command, vm=None, *settings):
     argv = [options.bridgevm, "app", command, *([vm] if vm else []), *settings]
     argv += ["--library", options.library] if options.library else []
     code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800}.get(command, 90))
-    if code and not stdout.strip():
+    if code and not stdout.strip() and command != "snapshot-create":
         return failure("BridgeVM couldn't read this VM. Check its id with bridgevm_list.")
     report = json.loads(stdout)
     data = {"ok": code == 0} | summary(command, report, options.vm)
@@ -528,6 +541,8 @@ async def invoke(options, name, args, frames, changes):
     except OSError:
         return failure("BridgeVM's command line tool can't run. The user must check --bridgevm and --library in this server's arguments.")
     except (ValueError, LookupError):
+        if name == "snapshot_create":
+            return failure(UNSURE[name])
         return failure("BridgeVM gave no usable answer. Read bridgevm_status before trying again.")
 
 

@@ -692,6 +692,30 @@ print(Path(__file__).with_name("reply").read_text())
             await self.call(client, "pointer", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
 
+    async def test_unavailable_snapshots_are_not_empty_and_an_uncertain_create_is_not_replayed(self):
+        reply = self.refusing_app()
+        async with self.client("--vm", self.vm, "--allow", "snapshot") as client:
+            reply.write_text(json.dumps(dict(complete=False, snapshots=[])))
+            listing = await self.call(client, "status", about="snapshots", error=True)
+            self.assertNotIn("snapshots", listing)
+            self.assertIn("drive", listing["error"])
+            cases = [
+                (dict(unavailableReason="Open the VM from the BridgeVM library to use snapshots."), "reconnect"),
+                (dict(unavailableReason="The VM is suspended. Start it and shut it down."), "suspended"),
+                (dict(unavailableReason="Shut down the VM and wait for other operations to finish before creating a snapshot."), "paused"),
+                (dict(cancelSignal=15, unavailableReason="Canceled; no partial snapshot was added."), "canceled"),
+                (dict(unavailableReason="/private/helper failed"), "about: snapshots"),
+                (None, "about: snapshots"),  # No reply at all.
+            ]
+            for fields, expected in cases:
+                with self.subTest(expected=expected):
+                    reply.write_text(json.dumps(dict(complete=False, detail="private", **fields)) if fields else "")
+                    result = await self.call(client, "snapshot_create", error=True)
+                    self.assertIn(expected, result["error"])
+                    self.assertNotIn("try again", result["error"])
+                    self.assertNotIn("private", str(result))
+            self.assertEqual([args[1] for args in self.fixture.calls], ["snapshot-list"] + ["snapshot-create"] * len(cases))
+
     async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
         root = self.fixture.library.parent
         # Match native cancellation: signal the helper and wait for cleanup before exiting.
