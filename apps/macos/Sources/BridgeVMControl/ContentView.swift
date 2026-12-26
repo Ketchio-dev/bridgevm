@@ -51,7 +51,9 @@ struct ContentView: View {
             CloneWindowsHVFSheet(library: library, config: cfg)
         }
         .confirmationDialog(
-            presentation.deletionTarget.map { LibraryDeletionPrompt(config: $0, rootURL: library.rootURL).title } ?? "",
+            presentation.deletionTarget.map {
+                LibraryDeletionPrompt(config: $0, rootURL: library.rootURL, registrationID: library.disambiguatingID(for: $0)).title
+            } ?? "",
             isPresented: Binding(
                 get: { presentation.deletionTarget != nil },
                 set: { if !$0 { presentation.deletionTarget = nil } }
@@ -123,13 +125,14 @@ struct LibraryDeletionPrompt: Equatable {
     let confirmTitle: String
     let message: String
 
-    init(config: VMConfig, rootURL: URL) {
+    init(config: VMConfig, rootURL: URL, registrationID: String? = nil) {
+        let subject = "“\(config.name)”" + (registrationID.map { " (VM ID: \($0))" } ?? "")
         if let target = VMLibrary.deletionTarget(for: config, rootURL: rootURL) {
-            title = "Delete “\(config.name)”?"
+            title = "Delete \(subject)?"
             confirmTitle = "Delete VM and Disk"
             message = "You can’t undo this. BridgeVM deletes the VM’s settings, disk and snapshots in \(Self.shown(target.path))."
         } else {
-            title = "Remove “\(config.name)” from the library?"
+            title = "Remove \(subject) from the library?"
             confirmTitle = "Remove from Library"
             message = "The VM’s files stay in \(Self.shown(config.bundlePath))."
         }

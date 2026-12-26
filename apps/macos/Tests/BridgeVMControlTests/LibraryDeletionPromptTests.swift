@@ -32,6 +32,29 @@ final class LibraryDeletionPromptTests: XCTestCase {
                        "You can’t undo this. BridgeVM deletes the VM’s settings, disk and snapshots in \(path).", engine)
     }
 
+    @MainActor func testMatchingNamesIdentifyTheMoveAndDeletionTargets() throws {
+        let f = try LibraryDashboardNavigationFixture()
+        defer { f.clean() }
+        let library = f.library
+        var a = config("original", engine: "hvf-engine", bundlePath: f.root.appendingPathComponent("original/bundle").path)
+        var b = config("copy", engine: "hvf-engine", bundlePath: f.root.appendingPathComponent("서울 자료/bundle").path)
+        a.name = "업무"
+        b.name = a.name.decomposedStringWithCanonicalMapping
+        library.vms = [a]
+        XCTAssertNil(LibraryVMContextMenu(library: library, config: a).moveMessage)
+        library.vms.append(b)
+        for vm in [a, b] {
+            let id = try XCTUnwrap(library.disambiguatingID(for: vm))
+            let prompt = LibraryDeletionPrompt(config: vm, rootURL: f.root, registrationID: id)
+            let ordinary = LibraryDeletionPrompt(config: vm, rootURL: f.root)
+            XCTAssertTrue(prompt.title.contains("VM ID: \(vm.slug)"))
+            XCTAssertEqual(prompt.message, ordinary.message)
+            XCTAssertEqual(prompt.confirmTitle, ordinary.confirmTitle)
+            let move = try XCTUnwrap(LibraryVMContextMenu(library: library, config: vm).moveMessage)
+            XCTAssertTrue(move.contains("VM ID: \(vm.slug)"))
+        }
+    }
+
     func testStaleSavedPathNamesTheEntryBundleThatDeletionRemoves() throws {
         let (temp, root) = scratch()
         defer { try? FileManager.default.removeItem(at: temp) }

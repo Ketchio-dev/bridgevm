@@ -69,6 +69,10 @@ struct LibraryVMContextMenu: View {
         library.reload()
     }
 
+    var moveMessage: String? {
+        library.disambiguatingID(for: config).map { "Move “\(config.name)” (VM ID: \($0))" }
+    }
+
     private func chooseMoveDestination() {
         guard library.admitBundleMove(config) else { return }
         let panel = NSOpenPanel()
@@ -76,6 +80,7 @@ struct LibraryVMContextMenu: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
+        if let moveMessage { panel.message = moveMessage }
         panel.prompt = "Move Here"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         library.moveWindowsHVFBundle(config, to: destination)
