@@ -234,8 +234,8 @@ Supported disk formats and conversion steps are in the install guide's
 - [Documentation](docs/README.md) — guides, plans and dated engineering records.
 - [Current status](STATUS.md) — priorities, evidence and known limitations.
 - [Security model](docs/security/model.md) and [private vulnerability reporting](SECURITY.md).
-- [Good first issues](https://github.com/Ketchio-dev/bridgevm/labels/good%20first%20issue)
-  and [contribution guide](CONTRIBUTING.md).
+- [Report a bug or request a feature](https://github.com/Ketchio-dev/bridgevm/issues/new/choose).
+- [Contribute](CONTRIBUTING.md) — find the right code and tests for your change.
 
 ## License
 
