@@ -429,11 +429,15 @@ final class HvfSecondDisplayTests: XCTestCase {
             view.mouseDragged(with: try event(.leftMouseDragged, end))
             view.refreshFrame(at: 1)
             view.show(display: .second) // Windows moved the window there meanwhile
-            view.mouseUp(with: try event(.leftMouseUp, end))
             let actions = try sent()
-            XCTAssertEqual(actions.count, 3, "\(actions)")
             XCTAssertTrue(actions.first?.hasPrefix("press:") == true && actions.first?.contains("2/") == false)
-            XCTAssertEqual(Array(actions.dropFirst()), ["move:2/16384x16384", "release:2/16384x16384"])
+            XCTAssertEqual(Array(actions.dropFirst()), ["move:2/16384x16384"], "switching displays is not a mouse-up")
+            view.refreshFrame(at: 2)
+            let farther = CGPoint(x: -1440, y: 527.5)
+            view.mouseDragged(with: try event(.leftMouseDragged, farther))
+            view.refreshFrame(at: 3)
+            view.mouseUp(with: try event(.leftMouseUp, farther))
+            XCTAssertEqual(try sent(), ["move:2/8192x16384", "release:2/8192x16384"])
         }
     }
 }
