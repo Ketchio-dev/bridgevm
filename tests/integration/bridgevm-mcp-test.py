@@ -299,6 +299,30 @@ sys.exit(0 if report['complete'] else 1)
                 self.assertIn("note", data)
                 self.assertNotIn("private", json.dumps(data))
 
+    async def test_status_reports_only_the_connected_windows_runs_guest_tools_id(self):
+        reply = self.recorded_app()
+        key = "lastReportedGuestToolsID"
+        process = dict(token="private", processID=42)
+        session = dict(ownership="owned", configurationMatch="same", connectionState="connected",
+                       ownedProcess=process, guestServiceStarted=False, lastReportedGuestToolsID="0123456789abcdef")
+        ended = dict(session, lastOwnedExit=dict(process=process, reason="exit", status=0))
+        async with self.client("--vm", self.vm) as client:
+            async def status(*sessions):
+                reply.write_text(json.dumps(dict(complete=True, sessions=sessions)))
+                return await self.call(client, "status")
+
+            self.assertEqual(await status(session), dict(ok=True, state="running", guestReady=False,
+                                                        lastReportedGuestToolsID=session[key]))
+            omitted = [(ended,), (session, ended), (dict(session, pendingStart=True),),
+                       (dict(session, driveDisconnected=True),), (dict(session, connectionState="booting"),),
+                       (dict(session, configurationMatch="different"),), (dict(session, ownership="attached-observation"),),
+                       (dict(session, lastReportedGuestToolsID="0123456789ABCDEF"),),
+                       (dict(session, lastReportedGuestToolsID="0123456789abcdef private"),)]
+            for sessions in omitted:
+                self.assertNotIn(key, await status(*sessions))
+        self.assertEqual([call[1] for call in self.fixture.calls], ["status"] * (1 + len(omitted)))
+        self.assertEqual(self.fixture.commands, [])
+
     async def test_each_saved_setting_needs_its_own_grant_and_is_sent_once(self):
         # The native CLI echoes what it saved, here with a private field that must not leak.
         reply = self.recorded_app()

@@ -255,7 +255,9 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 A field that is missing is unknown or was never set, not `false`. In `status`, look for a session with
 `ownership: "owned"`. In Windows, `guestServiceStarted: true` means the Guest Tools command
 service started during this boot. It can stay true while Guest Tools updates. Neither `status`
-nor `wait-guest` checks for a fresh reply. In Linux, the field reports whether BridgeVM has
+nor `wait-guest` checks for a fresh reply. `lastReportedGuestToolsID`, when present, is the
+ID Windows last reported this boot, not the version bundled with the Mac app.
+In Linux, `guestServiceStarted` reports whether BridgeVM has
 heard from `qemu-guest-agent` without detecting a loss of contact since then.
 `paused: true` means input is on hold. If `driveDisconnected: true` appears, stop sending
 commands and check the VM in BridgeVM.

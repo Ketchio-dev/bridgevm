@@ -116,6 +116,9 @@ extension NativeRuntimeSessionObservation {
             }
         case .unverified?, nil: break
         }
+        if let id = lastReportedGuestToolsID {
+            lines.append("  Last reported Guest Tools ID: \(id)")
+        }
         if let exit = lastOwnedExit {
             lines.append(exit.reason == "uncaughtSignal" ? "  Last run ended by signal \(exit.status)."
                          : "  Last run ended with exit status \(exit.status).")
