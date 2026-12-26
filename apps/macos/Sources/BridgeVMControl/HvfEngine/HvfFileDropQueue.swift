@@ -122,7 +122,7 @@ final class HvfFileDropQueue: ObservableObject {
         guard case let .unknown(raw) = event else { return }
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         if HvfGuestResetRecord.matches(line) {
-            return abandon(HvfLinuxGuest.text("Windows restarted before the copy finished. Try again.", linux: linux))
+            return abandon(HvfLinuxGuest.text("Windows restarted before confirming the copy. Check for the files in Windows before you try again.", linux: linux))
         }
         if line == "BVQGA ready" { linuxLost?.cancel() }
         if line == "BVQGA lost" {
@@ -244,7 +244,7 @@ final class HvfFileDropQueue: ObservableObject {
         case "guest-error":
             return "Windows couldn’t save the files. Check free disk space and write access to the Windows desktop."
         case "stalled", "agent-restarted":
-            return "Guest Tools disconnected during the copy. Try again after it reconnects."
+            return "Guest Tools didn’t confirm the copy. Check for the files in Windows before you try again."
         case "read-error", "staging-unreadable":
             return "The copy stopped because the Mac couldn’t read a file. Check its permissions and try again."
         default:
