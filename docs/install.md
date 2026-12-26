@@ -288,10 +288,16 @@ Shut down the VM to **Restore…**. This returns the system disk to its size and
 contents at the snapshot, undoing any later expansion. It doesn’t restore shared
 files or data disks. **Before** restoring a live snapshot, check that the hardware
 settings match the saved session. It can’t resume with added data disks attached.
-After restoring, choose **Resume**. You may need the BridgeVM version that made
-the snapshot. If you can’t resume, [Discard Suspended State](#suspend) loses
-unsaved work but keeps the named snapshot. You can rename or delete snapshots
-while the VM runs.
+Use the BridgeVM version that made the live snapshot. The v0.1.2 download can
+restore a disk and boot settings, but not a saved session. After restoring, choose **Resume**.
+
+If the CPU count or memory changed, note the saved values in the refusal message.
+Hardware settings are locked while suspended. If you still have the original live
+snapshot on APFS, you can [discard the active suspended state](#suspend), set the
+original values in **Settings**, then restore that same snapshot again **before**
+starting. Restoring replaces the system disk again. Discarding loses open work
+but doesn’t delete the named snapshot. Without a separate snapshot, you can’t
+get that work back. You can rename or delete snapshots while the VM runs.
 
 ### Suspend
 

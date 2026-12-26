@@ -141,6 +141,7 @@ final class HvfEngineSession: ObservableObject {
     var timer: Timer?
     private var runLog = HvfSessionRunLog()
     var observedResume = false
+    var savedResumeResources: String?
     // The runner's child events and the log can arrive in either order across a restart.
     var helperLogGeneration: UInt64 = 0
     var deviceShape = HvfDeviceShape()
@@ -397,7 +398,7 @@ final class HvfEngineSession: ObservableObject {
         runLog.drain(from: config.runLogURL) { event in
             diskSyncNotice.consume(event)
             if case .unknown(let line) = event {
-                if line.hasPrefix("BVSUSPEND refused: ") { suspendReported(line) }
+                if line.hasPrefix("BVSUSPEND refused: ") || line.hasPrefix(HvfSuspend.savedShape) { suspendReported(line) }
                 if line.hasPrefix("BVROLLBACK failed: ") { startRefusal = HvfRollback.failedText(line) }
             }
         }

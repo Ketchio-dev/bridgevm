@@ -41,22 +41,41 @@ enum HvfSuspend {
         return "Windows couldn’t be suspended and is still running."
     }
 
+    static let savedShape = "BVSUSPEND shape saved: "
+
+    /// The probe prints the saved machine before refusing a shape mismatch (suspend.rs).
+    /// Show only the numeric settings that can help recover a live snapshot, not the device dump.
+    static func changedResources(_ line: String, current: HvfEngineConfig) -> String? {
+        let fields = line.dropFirst(savedShape.count).split(separator: " ", maxSplits: 2)
+        guard fields.count >= 2, fields[0].hasPrefix("cpus="), fields[1].hasPrefix("ram="),
+              let cpus = Int(fields[0].dropFirst(5)), HvfEngineConfig.supportedCPURange.contains(cpus),
+              let bytes = Int(fields[1].dropFirst(4)), bytes.isMultiple(of: 1 << 20) else { return nil }
+        let mib = bytes >> 20
+        guard (1024...65_536).contains(mib), cpus != current.smpCpus || mib != current.ramMiB else { return nil }
+        let memory = mib.isMultiple(of: 1024) ? VMResourceLimits.memoryText(mib: mib) : "\(mib) MiB"
+        return "The saved session used \(VMResourceLimits.cpuText(cpus)) and \(memory) of memory. "
+    }
+
     /// `BVSUSPEND refused: <reason>`: nothing ran, and the saved state is still there.
     /// The runtime skips missing media (changed settings) and counts a replaced installer ISO as a changed disk.
-    static func refusedText(_ reason: String, files: [String] = [], installerISO: String? = nil, linux: Bool = false) -> String {
+    static func refusedText(_ reason: String, files: [String] = [], installerISO: String? = nil, linux: Bool = false,
+                            resources: String? = nil) -> String {
         var missing = reason.split(separator: "is missing: ", maxSplits: 1).dropFirst().first.map(String.init)
         if missing == nil, reason.contains("settings changed") {
             missing = ([installerISO].compactMap(\.self) + files).first { !FileManager.default.isReadableFile(atPath: $0) }
         }
+        let guest = linux ? "Linux" : "Windows"
+        if missing == nil, reason.contains("settings changed") {
+            return "\(guest) couldn’t continue because the VM’s settings changed. " + (resources ?? "")
+                + "Hardware settings are locked while suspended. To start without saved memory, choose Discard Suspended State, then Start. You’ll lose unsaved work."
+        }
         let cause = if let missing { "because it was using a file that is missing: \(missing). Put that file back" }
-            else if reason.contains("settings changed") { "because the VM’s settings changed. Change them back" }
             else if installerISO != nil, reason.contains("disk changed") { "because the VM’s disk or installer ISO changed while it was suspended. Put the original file back" }
             else if reason.contains("disk changed") || reason.contains("variables changed") { "because the VM’s disk changed while it was suspended. Undo that change" }
             else if reason.contains("TPM did not open") { "because its TPM didn’t open. Restart your Mac and try again" }
             else if reason.contains("another version") { "because another version of BridgeVM saved it. Use that version" }
             else { "from its saved state. Try again" }
         // The cause can include a verbatim Mac path, not guest-specific wording.
-        let guest = linux ? "Linux" : "Windows"
         return "\(guest) couldn’t continue \(cause), or choose Discard Suspended State to start \(guest) as after a power loss."
     }
 }
@@ -90,13 +109,18 @@ extension HvfEngineSession {
 
     /// A `BVSUSPEND` line from run.log.
     func suspendReported(_ line: String) {
+        if line.hasPrefix(HvfSuspend.savedShape) {
+            savedResumeResources = HvfSuspend.changedResources(line, current: config)
+            return
+        }
         suspendSentAt = nil // the probe has the request
         if line.hasPrefix("BVSUSPEND failed: ") {
             pause = .running
             pauseNotice = discSaveFailure(line) ?? HvfSuspend.failedNotice(line, discardChanges: config.rollback)
         } else if line.hasPrefix("BVSUSPEND refused: ") {
             startRefusal = HvfSuspend.refusedText(line, files: config.dataDisks,
-                installerISO: isLinuxGuest ? config.installerISO : nil, linux: isLinuxGuest)
+                installerISO: isLinuxGuest ? config.installerISO : nil, linux: isLinuxGuest, resources: savedResumeResources)
+            savedResumeResources = nil
         } else if line.hasPrefix("BVSUSPEND saving") {
             pause = .suspending // also for a request this app didn't send
         } else if line == "BVSUSPEND resumed" || line.hasPrefix("BVSUSPEND resumed ") {
