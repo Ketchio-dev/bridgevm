@@ -245,7 +245,9 @@ def running(report):
     data = dict(state=state, guestReady=state in ("running", "stopping") and session.get("guestServiceStarted") is True)
     if state == "starting":
         return data
-    if len(live) > 1 or session["ownership"] != "owned":
+    if session.get("driveDisconnected"):
+        data.update(guestReady=False, note="The VM’s drive was disconnected. The user must check the VM in BridgeVM.")
+    elif len(live) > 1 or session["ownership"] != "owned":
         data["note"] = "BridgeVM can't control this run from here. The user must use its VM window."
     elif session.get("standardAutomationPaths") is False:
         data["note"] = "Started with custom paths, so these tools can't reach it. The user must use its VM window, or restart it normally."

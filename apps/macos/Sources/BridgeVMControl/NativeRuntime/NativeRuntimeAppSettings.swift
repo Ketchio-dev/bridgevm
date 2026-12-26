@@ -50,7 +50,8 @@ extension LibraryModel {
             guard NativeRuntimeSetting.supported(cpuCount: cpus, memoryMiB: memory, keeping: saved)
             else { return .hostResourceLimit }
         case .toggle(.retina, let on):
-            guard HvfEngineConfig.virtioGpu2d(for: saved) else { return .unsupportedTarget }
+            // Linux uses the 2D display but not Retina. Allow clearing a choice saved by older builds.
+            guard !saved.isLinux || !on, HvfEngineConfig.virtioGpu2d(for: saved) else { return .unsupportedTarget }
             // Retrying a failed 3D enable will hide Retina. Keep its saved choice until then.
             pending = hostSettingPending || (driverPending?.use3D == true && (saved.retinaResolution ?? false) != on)
         case .toggle(.hardwareCursor, _):

@@ -257,9 +257,8 @@ extension ControlAppTermination.Presenter {
     static func quitAlert(running: Int, installs: Int = 0) -> NSAlert {
         let alert = NSAlert()
         if installs > 0 {
-            alert.messageText = "Cancel Windows installation and quit BridgeVM?"
-            let target = installs == 1 ? "the installation" : "all \(installs) installations"
-            alert.informativeText = "BridgeVM will cancel \(target) and clean up. An installation that is almost done finishes first."
+            alert.messageText = "Quit BridgeVM during Windows installation?"
+            alert.informativeText = "BridgeVM waits for installations already being saved and cancels the rest. To start over after cancellation, open the VM in your library."
             if running > 0 {
                 alert.informativeText += running == 1 ? " The running VM will also shut down." : " The \(running) running VMs will also shut down."
             }
@@ -267,7 +266,7 @@ extension ControlAppTermination.Presenter {
             alert.messageText = "Shut down \(running == 1 ? "the running VM" : "the \(running) running VMs") and quit BridgeVM?"
             alert.informativeText = "BridgeVM quits when shutdown is complete. Apps in the VM may ask you to save your work first."
         }
-        alert.addButton(withTitle: installs > 0 ? "Cancel Installation and Quit" : "Shut Down and Quit")
+        alert.addButton(withTitle: installs > 0 ? "Quit BridgeVM" : "Shut Down and Quit")
         alert.addButton(withTitle: installs > 0 ? "Keep Using BridgeVM" : "Cancel").keyEquivalent = "\u{1b}"
         return alert
     }

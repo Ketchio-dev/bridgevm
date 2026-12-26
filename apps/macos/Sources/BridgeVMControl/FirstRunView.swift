@@ -39,6 +39,8 @@ struct FirstRunView: View {
     }
 
     func choose(_ kind: NewVMDraft.Kind, file: URL?, in presentation: Binding<LibraryWindowPresentation>?) {
+        // A welcome drop can finish after the user has already opened a different form.
+        guard presentation?.wrappedValue.sheet != .create else { return }
         library.discardFirstRunImportFailure() // a new form never shows an earlier import's error
         presentation?.wrappedValue.newVM(kind, file: file)
     }

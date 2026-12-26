@@ -41,7 +41,8 @@ next sign in to Windows.
   can control Windows apps by name, copy files and work with Linux VMs.
   Commands, tool names and permissions have changed. Use the matching scripts
   and update your client configuration. A normal `stop` leaves a VM running
-  if shutdown takes too long. Wait again rather than interrupt an update.
+  if shutdown takes too long. Check `status` before another `stop`: it can
+  request shutdown again.
 
 ### What's fixed
 
@@ -50,6 +51,13 @@ next sign in to Windows.
   dropped text when Windows is busy and split Korean letters in pasted text.
 - Windows setup no longer stalls preparing the installer disk on macOS 27.
   A successful installation removes the temporary disk and ISO copy.
+- If Windows setup is still pending and the ISO is missing, put a copy of the
+  original at `disks/installer.iso` in the VM bundle and choose **Try Again**.
+- When you drop files into Windows, BridgeVM now names the first item your Mac
+  couldn’t read. If Windows restarts before confirming a copy, check for the
+  files in Windows before trying again.
+- For a missing data disk, **Remove… → Forget Missing Disk** removes the entry
+  from Settings without deleting any files.
 - When a shared file changes on both sides while Windows is off, BridgeVM
   keeps a Windows copy beside the Mac file instead of losing it. Renaming
   or recreating the folder in Windows no longer deletes unrelated Mac files.

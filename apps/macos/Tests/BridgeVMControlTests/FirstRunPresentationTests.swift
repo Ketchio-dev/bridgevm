@@ -73,6 +73,27 @@ final class FirstRunPresentationTests: XCTestCase {
         }
     }
 
+    func testASecondWelcomeDropDoesNotReplaceAnOpenDraft() throws {
+        try withLibrary { library in
+            var window = LibraryWindowPresentation()
+            let binding = Binding(get: { window }, set: { window = $0 })
+            let welcome = FirstRunView(library: library)
+            let name = "업무용 Windows 東京".decomposedStringWithCanonicalMapping
+            let iso = URL(fileURLWithPath: "/fixture/설치.iso"), disk = URL(fileURLWithPath: "/fixture/원본.raw")
+            for kind in [NewVMDraft.Kind.installWindows, .importDisk] {
+                window.sheet = nil
+                let installing = kind == .installWindows
+                welcome.choose(kind, file: installing ? iso : disk, in: binding)
+                window.newVMDraft.name = name
+                welcome.choose(installing ? .importDisk : .installWindows, file: installing ? disk : iso, in: binding)
+                let draft = window.newVMDraft
+                XCTAssertEqual(draft.kind, kind)
+                XCTAssertEqual(Array(draft.name.utf8), Array(name.utf8))
+                XCTAssertEqual(installing ? draft.isoPath : draft.importInputs?.diskPath, installing ? iso.path : disk.path)
+            }
+        }
+    }
+
     func testActiveImportStagesAlwaysKeepStatus() throws {
         try withLibrary { library in
             let operation = library.firstRunImport.begin()

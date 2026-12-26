@@ -58,6 +58,23 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertEqual(f.session.connectionState, .stopped)
     }
 
+    func testUnmountedDiskOverridesTheLastGuestHelloUntilExit() throws {
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.clean() }
+        f.start()
+        f.session.handle(.serviceStart(tMs: 1))
+        XCTAssertEqual(try f.status().guestServiceStarted, true)
+        f.session.volumeUnmounted(URL(fileURLWithPath: f.session.config.targetDiskPath).deletingLastPathComponent())
+        XCTAssertTrue(f.session.driveDisconnected)
+        let status = try f.status()
+        XCTAssertEqual(status.guestServiceStarted, false)
+        XCTAssertEqual(status.driveDisconnected, true)
+        XCTAssertTrue(status.cliLines.first?.contains("disconnected") == true, "\(status.cliLines)")
+        try f.exitChild()
+        f.session.poll()
+        XCTAssertEqual(try f.status().cliLines.first, "State: Stopped")
+    }
+
     func testPauseAndResumeReachCLIStatusWithoutChangingTheConnection() async throws {
         let f = try HvfRuntimeStatusOwnedFixture()
         defer { f.clean() }

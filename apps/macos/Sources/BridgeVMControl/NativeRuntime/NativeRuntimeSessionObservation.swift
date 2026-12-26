@@ -57,6 +57,8 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     var paused: Bool? = nil
     /// Also keep paused true so older clients won't deliver input during the save.
     var suspending: Bool? = nil
+    /// macOS reported that the volume holding this run's disk was unmounted.
+    var driveDisconnected: Bool? = nil
     /// Guest Tools reached the current boot's command service. Older apps omit this observation.
     var guestServiceStarted: Bool? = nil
     /// The current owned helper's output startup, not device health or evidence of playback.

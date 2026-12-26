@@ -65,6 +65,7 @@ extension NativeRuntimeSessionObservation {
         switch connectionState {
         case _ where pendingStart == true: state = "Preparing to start"
         case _ where exited: state = "Stopped"
+        case _ where driveDisconnected == true: state = "The VM’s drive was disconnected. Check the VM in BridgeVM."
         case _ where paused == true && canReportPause: state = suspending == true ? "Suspending" : "Paused"
         case "connected"?: state = "Running"
         case "booting"?: state = "Booting Windows"
