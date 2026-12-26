@@ -594,7 +594,12 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func flagsChanged(with event: NSEvent) {
-        guard holdsPhysicalKeys else { return super.flagsChanged(with: event) }
+        guard holdsPhysicalKeys else {
+            // Still release held chords, but never carry a tap begun while paused into Resume.
+            super.flagsChanged(with: event)
+            if session?.pause.holdsInput == true { cancelModifierTap() }
+            return
+        }
         cancelModifierTap()
         // The Mac sends no key-up for a key released while Command is down.
         if event.modifierFlags.contains(.command) { session?.releaseHeldKeys(); return }

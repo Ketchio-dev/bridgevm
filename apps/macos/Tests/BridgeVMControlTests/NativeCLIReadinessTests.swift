@@ -60,6 +60,20 @@ final class NativeCLIReadinessTests: XCTestCase {
         XCTAssertEqual(try contents(root), before)
     }
 
+    func testReadinessDistinguishesAnAbsentVMFolderFromMissingFilesInsideIt() throws {
+        let (root, config) = try fixture()
+        let engine = try XCTUnwrap(HvfEngineConfig.libraryVM(config, rootURL: root))
+        func advice(_ code: String) throws -> String {
+            try XCTUnwrap(engine.readiness(repoRoot: root).launchBlockers.first { $0.code == code }).summary
+        }
+        XCTAssertTrue(try advice("target-disk-missing").contains("whole folder"))
+        XCTAssertFalse(try advice("uefi-vars-missing").contains("backup copy"))
+
+        try FileManager.default.createDirectory(atPath: config.bundlePath, withIntermediateDirectories: true)
+        XCTAssertTrue(try advice("target-disk-missing").contains("hvf-target.raw"))
+        XCTAssertTrue(try advice("uefi-vars-missing").contains("backup copy"))
+    }
+
     func testMissingPrerequisitesPreserveAppIssueCodesScopesAndSummariesWithoutWrites() throws {
         let (root, config) = try fixture()
         let repo = root.appendingPathComponent("absent-repo")

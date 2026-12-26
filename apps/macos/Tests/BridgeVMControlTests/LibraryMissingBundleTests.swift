@@ -10,7 +10,7 @@ final class LibraryMissingBundleTests: XCTestCase {
         let bundle = URL(fileURLWithPath: f.source.bundlePath)
         let unplugged = f.assets.root.appendingPathComponent("unplugged")
         try FileManager.default.moveItem(at: bundle, to: unplugged)
-        let message = "BridgeVM can’t find this VM’s files. Connect the drive that holds them, then try again."
+        let message = "BridgeVM can’t find this VM’s folder. Reconnect its drive or put the whole folder back at the path shown under Location, then choose Refresh Library."
 
         // The menu asks before it opens the folder panel.
         XCTAssertFalse(f.library.admitBundleMove(f.source))
@@ -42,7 +42,7 @@ final class LibraryMissingBundleTests: XCTestCase {
         let f = try LibraryMoveSelectionFixture()
         let bundle = URL(fileURLWithPath: f.source.bundlePath)
         let unplugged = f.assets.root.appendingPathComponent("unplugged")
-        let message = "BridgeVM can’t find this VM’s files. Connect the drive that holds them, then try again."
+        let message = "BridgeVM can’t find this VM’s folder. Reconnect its drive or put the whole folder back at the path shown under Location, then choose Refresh Library."
 
         // A drive pulled after the Duplicate sheet opened: the copy fails asking for the drive, as Move
         // does, not with “missing or stored outside its folder … import the disk as a new VM”.

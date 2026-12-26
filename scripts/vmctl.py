@@ -98,7 +98,7 @@ def guest_ready(session):
     if session.get("suspending"):
         raise ControlError("The VM is being suspended. Wait for it to stop, then use Start to continue it.")
     if session.get("paused"):
-        raise ControlError("The VM is paused. Resume it before sending anything.")
+        raise ControlError("The VM is paused. If you already requested Resume, wait for status to show it’s running. Otherwise, resume it first.")
     state, started = session.get("connectionState"), session.get("guestServiceStarted")
     # An app can block a shutdown until someone answers it. Older apps only report the connection.
     if state == "stopping":
@@ -479,10 +479,14 @@ def screen_state(guest, rows=None, title=None):
         state["windows"] = rows
         shown = [row for row in rows if not row["taskbar"] and not row["minimized"]]
         # Windows can open an app behind the others, or leave nothing active: then the topmost window counts.
-        front = (title and [row for row in shown if title.casefold() in row["title"].casefold()]
-                 or [row for row in shown if row["foreground"]] or [row for row in shown if row["title"]])
-        if not front:
-            raise ControlError("No app window is open, so no controls were read.")
+        if title:
+            front = [row for row in shown if title.casefold() in row["title"].casefold()]
+            if not front:
+                raise ControlError("Only minimized windows matched. Restore one and list the windows again to read its controls.")
+        else:
+            front = [row for row in shown if row["foreground"]] or [row for row in shown if row["title"]]
+            if not front:
+                raise ControlError("No app window is open, so no controls were read.")
         # An app can put an invisible helper window in front of its real one.
         real = [row for row in shown if row["pid"] == front[0]["pid"] and not row["popup"]] if front[0]["popup"] else []
         for row in front[:1] + real[:1]:
@@ -1005,6 +1009,8 @@ def pointer(guest, options):
         error = UNCERTAIN["pointer"]
     elif reason == "pointer-drag-incomplete":
         error = "The drag stopped partway and the button was released there. It was not replayed. Take a new screenshot to see what moved."
+    elif options.on and reason == "pointer-input-display":
+        error = "Nothing was sent. Use one display and take a new screenshot at the current size."
     elif code == 255 or reason.startswith(("pointer-input-", "unsupported-pointer-input")):
         error = ("Nothing was sent. Use a single primary display, check for overlays over the window, update Guest Tools "
                  "and take a new screenshot.")

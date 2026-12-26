@@ -411,7 +411,9 @@ class SessionTests(Run):
         self.session["paused"] = True  # A capture can still use the last frame.
         self.on_status = lambda count: None
         self.result("screenshot", self.root / "paused.png")
-        self.assertIn("paused", self.result("screenshot", self.root / "x.png", "--window", "7:9", status=1)["error"])
+        error = self.result("screenshot", self.root / "x.png", "--window", "7:9", status=1)["error"]
+        self.assertIn("paused", error)
+        self.assertIn("already requested Resume", error)
 
     def test_resize_cannot_append_during_a_locked_app_write(self):
         with self.vmm.open("r+b") as app:
@@ -798,6 +800,12 @@ class InputTests(Run):
         for bad in (ref, "0" + ref, "bad"):
             self.assertIn("this VM" if bad == "bad" else "started again", self.result(*click, bad, status=1)["error"])
         self.assertEqual(len(self.sent), 1)
+
+    def test_move_on_a_mismatched_display_asks_for_a_current_screenshot(self):
+        self.answer = lambda _: (1, 'BVINPUT_FAILED req Exception calling "BuildPointer" with "1" argument(s): "pointer-input-display"')
+        result = self.result("pointer", "move:1x0", "--on", self.capture(), status=1)
+        self.assertEqual(result["error"], "Nothing was sent. Use one display and take a new screenshot at the current size.")
+        self.assertEqual(self.verbs(), ["POINTERINPUT"])
 
     def test_drag_reports_what_may_have_happened_and_is_never_repeated(self):
         ref = self.capture().replace("/full/-/", "/0,0,2,1/7:9/")  # As --window gives it.

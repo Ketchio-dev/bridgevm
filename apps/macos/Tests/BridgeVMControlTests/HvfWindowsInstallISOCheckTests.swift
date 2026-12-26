@@ -170,6 +170,38 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertTrue(HvfWindowsEdition.matches(args))
     }
 
+    func testDuplicateLocalizedNamesKeepTheirImageNumbersAndBlankDisplayNameUsesName() throws {
+        let file = root.appendingPathComponent("install.wim")
+        try wim("""
+            <WIM>
+            <IMAGE INDEX="1"><NAME>Home</NAME><DISPLAYNAME>윈도우</DISPLAYNAME></IMAGE>
+            <IMAGE INDEX="3"><NAME>Pro</NAME><DISPLAYNAME>윈도우</DISPLAYNAME></IMAGE>
+            <IMAGE INDEX="5"><NAME>Education</NAME><DISPLAYNAME>  </DISPLAYNAME></IMAGE>
+            </WIM>
+            """).write(to: file)
+        let editions = HvfWindowsEdition.read(file)
+        XCTAssertEqual(editions.map { $0.pickerLabel(in: editions) }, ["Image 1: 윈도우", "Image 3: 윈도우", "Education"])
+        XCTAssertNil(try NativeCLICreateWindows.edition(nil, in: editions))
+        XCTAssertEqual(try NativeCLICreateWindows.edition("education", in: editions)?.index, 5)
+        XCTAssertThrowsError(try NativeCLICreateWindows.edition("윈도우", in: editions)) { error in
+            guard case NativeCLIError.invalid(let message) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(message.contains("Edition menu"))
+        }
+        var draft = NewVMDraft(isoPath: file.path)
+        draft.iso = .init(editions: editions)
+        draft.edition = 3
+        XCTAssertNil(draft.confirmWindowsISO(.init(editions: editions)))
+        let selected = try XCTUnwrap(editions.first { $0.index == draft.edition })
+        XCTAssertEqual(selected, .init(index: 3, name: "윈도우"))
+        let request = HvfWindowsInstallRequest(isoPath: file.path, diskGiB: 64, edition: selected.index, editionName: selected.name)
+        XCTAssertTrue(request.save(bundlePath: root.path))
+        let saved = try HvfWindowsInstallRequest.read(bundlePath: root.path)
+        let plan = HvfWindowsInstallPlan(repoRoot: root, bundlePath: root.path, slug: "vm", request: saved)
+        let env = plan.sourceBuildCommand().environment
+        XCTAssertEqual(env["WINDOWS_IMAGE_INDEX"], "3")
+        XCTAssertEqual(env["BRIDGEVM_EDITION_TOKEN"], HvfWindowsEdition.nameToken("윈도우"))
+    }
+
     private func image(_ name: String, bootFile: String, windows: String = "sources/install.wim",
                        _ content: Data = Data("wim".utf8)) throws -> URL {
         let image = root.appendingPathComponent(name, isDirectory: true).appendingPathComponent(windows)

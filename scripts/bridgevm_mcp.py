@@ -109,7 +109,8 @@ TOOLS = {
                 "front one, or window, with their type, name, value and at [x, y, width, height]. Scroll to see more. Passwords are "
                 "never shown. complete:false: some controls are missing. No useful controls: use bridgevm_screenshot.", {}, {
                     "window": WINDOW,
-                    "waitForTitle": text(256, minLength=1, description="First wait until a window title contains this"),
+                    "waitForTitle": text(256, minLength=1, description="Wait for a title containing this. Existing and minimized windows count. "
+                                         "This does not change focus. Restore a minimized window to read its controls."),
                     "waitForClosed": {**WINDOW, "description": "First wait until this window is gone"}}),
     "press_control": (("press-control",), "Press a button, checkbox, menu or list item from bridgevm_windows by exact type and name. "
                       "Returns the new state; a dialog that opened is the front window. A list or tree item may only be selected: "
@@ -396,10 +397,20 @@ def refusal(command, reason, report, settings):
 async def native(options, command, vm=None, *settings):
     argv = [options.bridgevm, "app", command, *([vm] if vm else []), *settings]
     argv += ["--library", options.library] if options.library else []
-    code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800}.get(command, 90))
-    if code and not stdout.strip() and command not in ("snapshot-create", "set"):
-        return failure("BridgeVM couldn't read this VM. Check its id with bridgevm_list.")
-    report = json.loads(stdout)
+    pause_action = command in ("pause", "resume", "suspend")
+    try:
+        code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800}.get(command, 90))
+        if code and not stdout.strip() and not pause_action and command not in ("snapshot-create", "set"):
+            return failure("BridgeVM couldn't read this VM. Check its id with bridgevm_list.")
+        report = json.loads(stdout)
+    except (TimeoutError, ValueError):
+        if not pause_action:
+            raise
+        code, report = 1, {}
+    # NativeCLIRuntimePause omits requested after losing the owner's reply. False is a refusal.
+    if pause_action and report.get("requested") is None:
+        message = f"The {command} request wasn't confirmed and may still take effect. Check bridgevm_status before repeating it."
+        return result(dict(ok=False, requested=None, error=message))
     data = {"ok": code == 0} | summary(command, report, options.vm)
     if code and "error" not in data:
         data["error"] = refusal(command, report.get("unavailableReason") or "", report, settings)

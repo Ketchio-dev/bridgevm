@@ -241,8 +241,9 @@ extension HvfEngineConfig {
         }
         let allow = "In Finder, select it, choose File › Get Info and give yourself Read & Write access."
 
+        let missingFolder = libraryContext.flatMap { LibraryModel.missingBundleRefusal($0.config) }
         if !isFile(targetDiskPath) {
-            launch("target-disk-missing", "BridgeVM can’t find this VM’s disk file. Reconnect the drive it’s on, or put “\((targetDiskPath as NSString).lastPathComponent)” back where it was, then start the VM again.")
+            launch("target-disk-missing", missingFolder ?? "BridgeVM can’t find this VM’s disk file. Reconnect the drive it’s on, or put “\((targetDiskPath as NSString).lastPathComponent)” back where it was, then start the VM again.")
         } else {
             if !writable(targetDiskPath) {
                 launch("target-disk-access", "BridgeVM isn’t allowed to read and change this VM’s disk file. \(allow)")
@@ -252,7 +253,8 @@ extension HvfEngineConfig {
             }
         }
         if !isFile(uefiVarsPath) {
-            launch("uefi-vars-missing", "This VM’s startup settings file, “\((uefiVarsPath as NSString).lastPathComponent)”, is missing. Put a backup copy back in the VM’s metadata folder.")
+            launch("uefi-vars-missing", missingFolder == nil ? "This VM’s startup settings file, “\((uefiVarsPath as NSString).lastPathComponent)”, is missing. Put a backup copy back in the VM’s metadata folder."
+                : "This VM’s startup settings are in the missing VM folder.")
         } else {
             if !writable(uefiVarsPath) {
                 launch("uefi-vars-access", "BridgeVM isn’t allowed to read and change this VM’s startup settings file. \(allow)")

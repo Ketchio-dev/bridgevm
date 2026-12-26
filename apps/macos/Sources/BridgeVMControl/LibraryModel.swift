@@ -210,12 +210,11 @@ final class LibraryModel: ObservableObject {
 }
 
 extension LibraryModel {
-    static let missingBundleMessage = "BridgeVM can’t find this VM’s files. Connect the drive that holds them, then try again."
-
     /// The saved bundle is gone (its drive is disconnected, say). Move used to ask for a folder and then
     /// fail with “could not confirm the move”, and Show in Finder opened nothing.
-    static func missingBundleRefusal(_ cfg: VMConfig) -> String? {
-        (try? cfg.bundleIsAbsent()) == true ? missingBundleMessage : nil
+    nonisolated static func missingBundleRefusal(_ cfg: VMConfig) -> String? {
+        guard (try? cfg.bundleIsAbsent()) == true else { return nil }
+        return "BridgeVM can’t find this VM’s folder. Reconnect its drive or put the whole folder back at the path shown under Location, then choose Refresh Library."
     }
 
     /// Checked before the folder panel opens.

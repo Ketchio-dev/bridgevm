@@ -7,6 +7,12 @@ struct HvfWindowsEdition: Equatable, Hashable, Sendable {
     let index: Int
     let name: String
 
+    /// Keep the image number in the picker only; the saved name still matches the mounted image.
+    func pickerLabel(in editions: [Self]) -> String {
+        let duplicate = editions.contains { $0.index != index && $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        return duplicate ? "Image \(index): \(name)" : name
+    }
+
     /// Only a fixed-size comparison value crosses the builder environment, never ISO-supplied text.
     static func nameToken(_ name: String) -> String {
         Data(SHA256.hash(data: Data(name.precomposedStringWithCanonicalMapping.utf8))).base64EncodedString()
@@ -35,8 +41,8 @@ struct HvfWindowsEdition: Equatable, Hashable, Sendable {
               let images = try? XMLDocument(xmlString: text, options: .nodeLoadExternalEntitiesNever).nodes(forXPath: "/WIM/IMAGE") else { return [] }
         return images.compactMap { node in
             guard let image = node as? XMLElement, let index = image.attribute(forName: "INDEX")?.stringValue.flatMap({ Int($0) }),
-                  let name = (image.elements(forName: "DISPLAYNAME").first ?? image.elements(forName: "NAME").first)?.stringValue,
-                  !name.isEmpty else { return nil }
+                  let name = ["DISPLAYNAME", "NAME"].compactMap({ image.elements(forName: $0).first?.stringValue })
+                    .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
             return .init(index: index, name: name)
         }
     }

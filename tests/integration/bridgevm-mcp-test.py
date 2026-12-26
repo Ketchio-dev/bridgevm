@@ -125,6 +125,22 @@ sys.exit(1)
                     self.assertNotIn(str(self.fixture.library), json.dumps(data))
         self.assertEqual(len(self.fixture.calls), len(cases))
 
+    async def test_pause_family_lost_replies_are_uncertain_and_not_replayed(self):
+        reply = self.refusing_app()
+        async with self.client("--vm", self.vm, "--allow", "lifecycle") as client:
+            for action, output in [("suspend", json.dumps(dict(operation="suspend", unavailableReason="transportFailure"))),
+                                   ("pause", ""), ("resume", '{"requested":')]:
+                reply.write_text(output)
+                data = await self.call(client, "power", action=action, error=True)
+                self.assertIsNone(data["requested"])
+                self.assertIn("may still", data["error"])
+                self.assertIn("bridgevm_status", data["error"])
+            reply.write_text(json.dumps(dict(requested=False, unavailableReason="The VM is already running.")))
+            refused = await self.call(client, "power", action="resume", error=True)
+            self.assertIs(refused["requested"], False)
+            self.assertEqual(refused["error"], "The VM is already running.")
+        self.assertEqual([call[1] for call in self.fixture.calls], ["suspend", "pause", "resume", "resume"])
+
     async def test_installation_status_reports_progress_not_just_a_successful_query(self):
         app = self.fixture.bridgevm
         app.write_text(f"#!{sys.executable}\n" + r'''
@@ -351,6 +367,19 @@ print(Path(__file__).with_name("reply").read_text())
         refused = await asyncio.to_thread(subprocess.run, [sys.executable, SERVER, "--vm", "x", "--allow", "put-file"],
                                           capture_output=True, timeout=10)
         self.assertIn(b"--files", refused.stderr)
+
+    async def test_minimized_title_match_does_not_read_another_apps_controls(self):
+        self.fixture.window_flags = "min=1"
+        self.fixture.other_windows = ["7 9 0 0 800 600 T3RoZXI= fg=1"]  # Other
+        async with self.client("--vm", self.vm, "--allow", "windows") as client:
+            seen = await self.call(client, "windows", waitForTitle="문서")
+            self.assertEqual(len(seen["windows"]), 2)
+            self.assertIn("minimized", seen["stateError"])
+            self.assertNotIn("controlsWindow", seen)
+            self.assertNotIn("controls", seen)
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["WINLIST"])
+            explicit = await self.call(client, "windows", waitForTitle="문서", window="7:9")
+            self.assertEqual(explicit["controlsWindow"], "7:9")
 
     async def test_windows_can_wait_for_a_title(self):
         async with self.client("--vm", self.vm, "--allow", "windows") as client:
