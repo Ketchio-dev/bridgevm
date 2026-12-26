@@ -142,6 +142,7 @@ final class HvfEngineSession: ObservableObject {
     /// restart starts a new VM process with the settings of the start (hvf-runner), so they go again
     /// at each service start until the VM stops.
     var liveControlLines: [String: String] = [:]
+    @Published var guestToolsID: String?
     var guestStartApps = false // the agent's last READY carried `startapps` (HvfGuestStartApps)
     var hardwareCursorOffSent = false // HWCursor=0 went to the guest after the setting was turned off
     // Windows links (HvfGuestLinks.swift): the registration's removal went to the guest after the setting was
@@ -286,6 +287,15 @@ final class HvfEngineSession: ObservableObject {
         }
         timer?.tolerance = 0.01 // lets macOS fire it with other wake-ups
         poll()
+    }
+
+    /// Menu tracking can keep the ordinary timer from observing a reboot. Consume one normal
+    /// batch, and don't launch if the menu predates a reset or more log bytes were waiting.
+    func catchUpForAppLaunch() -> Bool {
+        let boot = guestBoot
+        guard let end = TailOffsetReader.size(of: config.runLogURL) else { return false }
+        poll()
+        return guestBoot == boot && runLog.offset >= end
     }
 
     func poll() {

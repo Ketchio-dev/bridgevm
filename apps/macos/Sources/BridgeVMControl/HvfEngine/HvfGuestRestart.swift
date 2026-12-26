@@ -123,6 +123,7 @@ extension HvfEngineSession {
         serviceStarted = false
         linuxAgentReady = false
         if guestAsleep { guestAsleep = false }
+        guestToolsID = nil
         guestStartApps = false
         guestSecondDisplay = false
         guestShowsPointer = false

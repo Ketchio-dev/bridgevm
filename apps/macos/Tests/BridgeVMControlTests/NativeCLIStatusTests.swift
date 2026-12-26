@@ -46,6 +46,61 @@ final class NativeCLIStatusTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["broken"])
     }
 
+    @MainActor func testSuspensionIsSavedStateNotThePreviousExit() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let root = fixture.root
+        let exit = NativeRuntimeExitObservation(process: .init(token: NativeRuntimeControlTestSupport.token, processID: 7),
+                                                reason: "exit", status: 0)
+        let ended = NativeRuntimeSessionObservation(ownership: .ownedExitObserved, connectionState: "stopped",
+            acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: nil, lastOwnedExit: exit, graphicsMode: nil)
+        let running = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "booting",
+            acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: .init(token: UUID().uuidString, processID: 8),
+            lastOwnedExit: exit, graphicsMode: nil)
+        func status(_ id: String, _ sessions: [NativeRuntimeSessionObservation]) async throws -> NativeCLIRuntimeStatus {
+            let owner = try NativeRuntimeControlTestSupport.owner(root: root) { _, _ in
+                NativeRuntimeResponse(appInstanceID: NativeRuntimeControlTestSupport.app, observedAt: 1, sessions: sessions)
+            }
+            defer { owner.close() }
+            return await Task.detached { NativeCLIRuntimeStatus.snapshot(rootURL: root, id: id) }.value
+        }
+        for linux in [false, true] {
+            var vm = fixture.config(linux ? "fedora" : "windows")
+            if linux { vm.bootMode = HvfLinuxGuest.bootMode }
+            fixture.save(vm)
+            let state = HvfSuspend.stateURL(bundlePath: vm.bundlePath)
+            let stopped = try await status(vm.slug, [ended])
+            XCTAssertTrue(stopped.text.contains("State: Stopped"), stopped.text)
+            XCTAssertEqual(stopped.suspendStatePresent, false)
+            try Data("saved".utf8).write(to: state)
+            let suspended = try await status(vm.slug, [ended])
+            XCTAssertTrue(suspended.text.contains("State: Suspended"), suspended.text)
+            XCTAssertFalse(suspended.text.contains("State: Stopped"))
+            XCTAssertTrue(suspended.text.contains("Start will try to resume the VM."))
+            XCTAssertTrue(suspended.text.contains("Last run ended with exit status 0."))
+            let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(suspended)) as? NSDictionary
+            XCTAssertEqual(json?["suspendStatePresent"] as? Bool, true)
+            XCTAssertNil(json?["linux"])
+            let reopened = try await status(vm.slug, [])
+            XCTAssertTrue(reopened.text.contains("State: Suspended"))
+            var starting = ended
+            starting.pendingStart = true
+            let pending = try await status(vm.slug, [starting])
+            XCTAssertTrue(pending.text.contains("State: Preparing to start"))
+            XCTAssertNil(pending.suspendStatePresent)
+            let resuming = try await status(vm.slug, [running])
+            XCTAssertNil(resuming.suspendStatePresent)
+            XCTAssertTrue(resuming.text.contains(linux ? "State: Running" : "State: Booting Windows"))
+            try FileManager.default.removeItem(at: state)
+            let resumed = try await status(vm.slug, [running])
+            XCTAssertFalse(resumed.text.contains("State: Suspended"))
+            try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)
+            let unknown = try await status(vm.slug, [ended])
+            let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(unknown)) as? NSDictionary
+            XCTAssertNil(encoded?["suspendStatePresent"])
+        }
+    }
+
     /// Text uses the dashboard's state words; PIDs, run tokens, ownership codes and the scope stay in JSON.
     func testStatusTextIsPlainAndJSONKeepsProcessIdentity() throws {
         let token = NativeRuntimeControlTestSupport.token

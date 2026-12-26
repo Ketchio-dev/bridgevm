@@ -204,6 +204,12 @@ struct HvfEngineView: View {
     private var eventFeedCard: some View {
         LibraryCard {
             VStack(alignment: .leading, spacing: 10) {
+                if let id = session.guestToolsID {
+                    LabeledContent("Last reported Guest Tools ID") {
+                        Text(id).monospaced().textSelection(.enabled)
+                    }
+                    .accessibilityIdentifier("bridgevm.runtime.events.agent-id")
+                }
                 if session.events.isEmpty {
                     // Not an empty 220 pt black pane.
                     Text("No Guest Tools activity yet. Messages from Guest Tools appear here while Windows runs.")

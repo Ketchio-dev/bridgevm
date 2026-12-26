@@ -20,7 +20,20 @@ final class HvfGuestStartAppsController: ObservableObject {
     private var timer: Timer?
     private var loadedAt: Date?
 
-    init(session: HvfEngineSession) { self.session = session }
+    private var bootChange: AnyCancellable?
+
+    init(session: HvfEngineSession) {
+        self.session = session
+        // A reboot invalidates even a freshly loaded list and any answers still on their way.
+        bootChange = session.$guestBoot.dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            pending = nil
+            launches.removeAll()
+            endReadingIfIdle()
+            apps = []
+            status = .idle
+        }
+    }
 
     deinit { timer?.invalidate() }
 
@@ -84,12 +97,19 @@ final class HvfGuestStartAppsController: ObservableObject {
             case .failure(.restarted): status = .idle // asked again when the menu opens
             }
         }
+        var refusals: [String] = []
         launches.removeAll { launch in
             guard let answer = launch.consume(lines: lines, now: now) else { return false }
-            if answer == .refused { onNotice?(HvfGuestStartApps.launchFailed(launch.app.name)) }
+            if answer == .refused { refusals.append(HvfGuestStartApps.launchFailed(launch.app.name)) }
             return true
         }
         endReadingIfIdle()
+        // A modal notice can run a nested event loop and synchronously invalidate this list.
+        let boot = session.guestBoot
+        for message in refusals {
+            guard session.guestBoot == boot else { break }
+            onNotice?(message)
+        }
     }
 
     private func beginReading(_ session: HvfEngineSession) {

@@ -5,6 +5,23 @@ import XCTest
 
 @MainActor
 final class CloneWindowsHVFSheetTests: XCTestCase {
+    func testOnlyMatchingNamesShowTheOriginalVMID() throws {
+        let fixture = try VMCloneDestinationFixture()
+        let library = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)
+        var source = fixture.config(windows: true)
+        source.name = "업무"
+        var other = source
+        other.id = "copy"
+        other.name = source.name.decomposedStringWithCanonicalMapping
+        library.vms = [source]
+        XCTAssertNil(CloneWindowsHVFSheet(library: library, config: source).sourceID)
+        library.vms.append(other)
+        for vm in library.vms {
+            let sheet = CloneWindowsHVFSheet(library: library, config: vm)
+            XCTAssertEqual(sheet.sourceID, vm.slug)
+        }
+    }
+
     func testSuggestedNameCanBeUsedWhenTheSourceNameAlreadyFillsTheLimit() async throws {
         let fixture = try VMCloneDestinationFixture()
         let library = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)

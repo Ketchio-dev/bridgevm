@@ -68,17 +68,19 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.returncode, 2)
         self.assertIn(b"--vm", refused.stderr)
 
-    def refusing_app(self):
-        """Every command exits 1 with the report saved by the caller, as the native CLI does for a refusal."""
+    def recorded_app(self, exit_code=0):
+        """Record each invocation and return the report saved by the caller."""
         self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
 import json, sys
 from pathlib import Path
 with Path(__file__).with_name('calls').open('a') as log:
     print(json.dumps(sys.argv[1:]), file=log)
 print(Path(__file__).with_name('reply').read_text())
-sys.exit(1)
-''')
+''' + f"sys.exit({exit_code})\n")
         return self.fixture.bridgevm.with_name("reply")
+
+    def refusing_app(self):
+        return self.recorded_app(exit_code=1)
 
     async def test_refused_lifecycle_actions_pass_on_the_app_sentence_but_no_host_detail(self):
         reply = self.refusing_app()
@@ -226,12 +228,13 @@ sys.exit(0 if report['complete'] else 1)
         reply = self.refusing_app()
         async with self.client("--vm", self.vm) as client:
             for saved, guidance in [("present", "open with this library"), ("missing", "bridgevm_list")]:
-                reply.write_text(json.dumps(dict(complete=False, sessions=[], savedConfiguration=dict(state=saved),
+                reply.write_text(json.dumps(dict(complete=False, sessions=[], suspendStatePresent=True, savedConfiguration=dict(state=saved),
                                                  unavailableReason="ownerUnavailable")))
                 data = await self.call(client, "status", error=True)
                 self.assertIn(guidance, data["error"])
                 self.assertNotIn("state", data)
                 self.assertNotIn("guestReady", data)
+                self.assertNotIn("suspendStatePresent", data)
 
     async def test_status_gives_one_answer_without_exposing_process_identity(self):
         process, older = dict(token="private", processID=4242), dict(token="private older", processID=4242)
@@ -250,15 +253,20 @@ sys.exit(0 if report['complete'] else 1)
                  ([dict(owned, connectionState="stopping")], dict(up, state="stopping")),
                  ([dict(owned, paused=True)], dict(up, state="paused", guestReady=False)),
                  ([dict(owned, paused=True, suspending=True)], dict(up, state="suspending", guestReady=False)))
-        app = self.fixture.bridgevm
-        app.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nprint(Path(__file__).with_name('reply').read_text())")
+        reply = self.recorded_app()
 
-        async def status(sessions, saved="present"):
-            app.with_name("reply").write_text(json.dumps(dict(savedConfiguration=dict(state=saved, digest="private"),
-                                                              appInstanceID="private", sessions=sessions)))
+        async def status(sessions, saved="present", **extra):
+            reply.write_text(json.dumps(dict(savedConfiguration=dict(state=saved, digest="private"),
+                                             appInstanceID="private", sessions=sessions, **extra)))
             return await self.call(client, "status", vm=self.vm)
 
         async with self.client() as client:
+            self.assertEqual(await status([dict(stopped, lastOwnedExit=exited)], suspendStatePresent=True),
+                             dict(off | last, suspendStatePresent=True, note="Saved memory found. Start will try to resume the VM."))
+            self.assertEqual(await status([], suspendStatePresent=False), dict(off, suspendStatePresent=False))
+            self.assertEqual(await status([owned], suspendStatePresent=True), up)
+            self.assertEqual(await status([dict(stopped, pendingStart=True)], suspendStatePresent=True), dict(off, state="starting"))
+            self.assertEqual([call[1] for call in self.fixture.calls], ["status"] * 4)
             self.assertIn("bridgevm_list", (await status([], "missing"))["note"])
             for sessions, expected in cases:
                 with self.subTest(sessions=sessions):
@@ -273,13 +281,7 @@ sys.exit(0 if report['complete'] else 1)
 
     async def test_each_saved_setting_needs_its_own_grant_and_is_sent_once(self):
         # The native CLI echoes what it saved, here with a private field that must not leak.
-        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
-import json, sys
-from pathlib import Path
-with Path(__file__).with_name("calls").open("a") as log:
-    print(json.dumps(sys.argv[1:]), file=log)
-print(Path(__file__).with_name("reply").read_text())
-''')
+        reply = self.recorded_app()
         cases = (
             ("network", dict(networkEnabled=False), ["network=off"], ("off", 0, None)),
             ("durability", dict(durableDiskWritesEnabled=True), ["durable-disk-writes=on"], ("on", 1)),
@@ -290,7 +292,6 @@ print(Path(__file__).with_name("reply").read_text())
             ("resolution", dict(guestResolution="auto"), ["resolution=auto"], ("AUTO", "1280x720", "")),
             ("resources", dict(cpuCount=2, memoryMiB=4096), ["cpus=2", "memory-mib=4096"], (0, 2.0)),
         )
-        reply = self.fixture.bridgevm.with_name("reply")
         tool = "change_setting"
         for group, args, flags, invalid in cases:
             with self.subTest(group=group):

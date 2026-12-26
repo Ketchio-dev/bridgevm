@@ -43,7 +43,8 @@ enum NativeCLICreateWindows {
         let saved = try requireCreated(VMLibrary.createWindowsHVFInstall(name: request.name, isoPath: request.isoPath, edition: edition,
             diskGiB: request.diskGiB, drivers: drivers, width: request.resolution.width, height: request.resolution.height,
             guestResolution: request.resolution.text, memMiB: request.memoryMiB, cpuCount: request.cpuCount,
-            networkEnabled: request.networkEnabled, libraryRoot: libraryRoot))
+            networkEnabled: request.networkEnabled, shareClipboard: request.shareClipboard,
+            shareFolder: request.shareFolder, libraryRoot: libraryRoot))
         return NativeCLICreateWindowsOutput(id: saved.slug.precomposedStringWithCanonicalMapping, displayName: saved.displayName,
             backendKind: saved.backendKind, bootMode: saved.bootMode ?? "", installPending: true,
             cpuCount: request.cpuCount, memoryMiB: request.memoryMiB, diskGiB: request.diskGiB,
@@ -97,6 +98,8 @@ struct NativeCLICreateWindowsOptions: Equatable {
     let resolution: Resolution
     let networkEnabled: Bool
     var edition: String?
+    var shareClipboard = true
+    var shareFolder = true
 
     static let diskChoices = [64, 96, 128, 256, 512]
     static let memoryChoices = [2_048, 4_096, 6_144, 8_192, 12_288, 16_384, 24_576, 32_768]
@@ -127,7 +130,7 @@ enum NativeCLICreateWindowsParser {
         // The Create sheet's recommendation: 6 GiB, or 4 GiB on an 8 GiB Mac.
         var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB, cpus = 4
         var resolution = NativeCLICreateWindowsOptions.resolutions["1440x900"]!
-        var json = false, network = true, index = 0
+        var json = false, index = 0
         var seen = Set<String>()
         while index < arguments.count {
             let argument = arguments[index]
@@ -149,7 +152,7 @@ enum NativeCLICreateWindowsParser {
                 guard absolute(path) else { throw NativeCLIError.invalid("--library requires an absolute path without '..'.") }
                 library = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
             case "--json": try once(argument, seen: &seen); json = true
-            case "--no-network": try once(argument, seen: &seen); network = false
+            case "--no-network", "--no-clipboard", "--no-shared-folder": try once(argument, seen: &seen)
             case "--fetch-drivers": break // scripts for 0.1 pass it; every VM gets the drivers now
             default:
                 guard !argument.hasPrefix("-"), name == nil else {
@@ -182,7 +185,8 @@ enum NativeCLICreateWindowsParser {
             throw NativeCLIError.invalid("--cpus must be between 1 and \(maximumCPUs) on this Mac.")
         }
         let request = NativeCLICreateWindowsOptions(name: name, isoPath: iso, diskGiB: disk,
-            memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: network, edition: edition)
+            memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: !seen.contains("--no-network"),
+            edition: edition, shareClipboard: !seen.contains("--no-clipboard"), shareFolder: !seen.contains("--no-shared-folder"))
         return .init(command: .createWindows(request), libraryRoot: library ?? defaultLibrary,
                      json: json, showHelp: false)
     }

@@ -154,6 +154,7 @@ extension HvfDisplayWindowState {
         case .taskbar:
             toggleTaskbar()
         case let .startApp(app):
+            guard session.catchUpForAppLaunch(), startApps.apps.contains(app) else { return }
             if !startApps.launch(app) { tell(HvfGuestStartApps.notSent) }
         case .allApps:
             show(.allApps)
@@ -311,7 +312,9 @@ private struct HvfVirtualMachineSessionMenuItems: View {
     @ObservedObject var session: HvfEngineSession
 
     var body: some View {
+        let boot = session.guestBoot
         HvfVirtualMachineMenuItems(state: HvfVirtualMachineMenuState(session: session), startApps: display.startApps) {
+            if case .startApp = $0, session.guestBoot != boot { return }
             display.perform($0)
         }
     }

@@ -18,7 +18,8 @@ final class HvfSessionRunLog {
     /// The batch ending exactly at the boundary is historical *during* event dispatch.
     /// Once dispatched, that same batch completes replay and can release the pending resume.
     var readingBacklog: Bool { backlogEnd.map { reader.offset <= $0 } ?? false }
-    var caughtUp: Bool { reader.offset >= (backlogEnd ?? 0) }
+    var offset: UInt64 { reader.offset }
+    var caughtUp: Bool { offset >= (backlogEnd ?? 0) }
 
     /// Several generations can share a run.log. Remember only the last service start
     /// until the whole attachment snapshot has been observed, even across many polls.

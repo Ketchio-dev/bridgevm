@@ -139,6 +139,9 @@ final class HvfGuestStartAppsTests: XCTestCase {
 }
 
 #if canImport(AppKit)
+import AppKit
+import SwiftUI
+
 /// The submenu's state follows the session in front: no VM, a VM not yet ready, a paused one, or an agent without the
 /// marker each say why in one sentence; the marker comes from READY and from an agent restart's re-READY.
 @MainActor
@@ -154,6 +157,7 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
             session.handle(event)
         }
         XCTAssertEqual(session.connectionState, .connected(host: "WIN v3-share2 putdata bigfile agent=0123456789abcdef"))
+        XCTAssertEqual(session.guestToolsID, "0123456789abcdef")
         XCTAssertEqual(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, HvfGuestStartApps.notReady, "no service yet")
         session.serviceStarted = true
         XCTAssertEqual(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, HvfGuestStartApps.agentTooOld,
@@ -166,11 +170,13 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         for event in BvAgentEvent.parse(lines: ["BVAGENT re-READY WIN v3-share2 putdata bigfile startapps agent=fedcba9876543210 t=9"]) {
             session.handle(event)
         }
+        XCTAssertEqual(session.guestToolsID, "fedcba9876543210")
         XCTAssertNil(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, "the updated agent takes the verbs")
         session.pause = .paused
         XCTAssertEqual(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, HvfGuestStartApps.paused)
         session.pause = .running
         session.handle(.ready(host: "WIN v3-share2", tMs: 12))
+        XCTAssertNil(session.guestToolsID)
         XCTAssertEqual(HvfVirtualMachineMenuState(session: session).windowsAppsUnavailable, HvfGuestStartApps.agentTooOld,
                        "a rolled-back agent loses it again")
     }
@@ -218,6 +224,21 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(notices.count, 1, "an opened app says nothing")
     }
 
+    func testARefusalCanReportARebootWhileShowingTheNotice() throws {
+        let session = makeSession(marker: true)
+        let display = HvfDisplayWindowState(session: session)
+        XCTAssertTrue(display.startApps.refresh())
+        try answerApps(display)
+        let app = try XCTUnwrap(display.startApps.apps.first)
+        XCTAssertTrue(display.startApps.launch(app))
+        let launch = try XCTUnwrap(sent().last)
+        display.startApps.onNotice = { _ in session.handle(.unknown(HvfGuestResetRecord.processRecreation)) }
+        try log(["BVAGENT CMD \(launch) exit=1", "BVSTARTAPP failed", "BVAGENT END \(launch)"], session)
+        display.startApps.poll()
+        XCTAssertTrue(display.startApps.apps.isEmpty)
+        XCTAssertEqual(display.startApps.status, .idle)
+    }
+
     /// AppKit tracks an open menu in the event-tracking run-loop mode: the reply is read there too, so the menu
     /// that asked fills in while it stays open.
     func testTheListArrivesWhileTheMenuThatAskedIsStillOpen() throws {
@@ -241,10 +262,7 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         let session = makeSession(marker: true)
         let display = HvfDisplayWindowState(session: session)
         XCTAssertTrue(display.startApps.refresh())
-        let question = try XCTUnwrap(sent().last)
-        let row = ["Calculator", "Demo.Calculator!App"].map { Data($0.utf8).base64EncodedString() }.joined(separator: "|")
-        try log(["BVAGENT CMD \(question) exit=0", row, "BVAGENT END \(question)"], session)
-        display.startApps.poll()
+        try answerApps(display)
         func choice() throws -> HvfMenuAction {
             let menu = try XCTUnwrap(HvfDockMenu.make(displays: [display]))
             return try XCTUnwrap(menu.item(withTitle: "Calculator")?.target as? HvfMenuAction)
@@ -267,8 +285,57 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") })
 
         HvfDockMenu.appIsActive = { true }
+        display.startApps.loadIfStale()
+        try answerApps(display)
         try choice().run()
         XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }.count, 1)
+    }
+
+    func testWindowsAppsMenuWaitsForTheNewBootsList() throws {
+        guard #available(macOS 14.4, *) else { throw XCTSkip("Requires NSHostingMenu") }
+        let session = makeSession(marker: true)
+        let display = HvfDisplayWindowState(session: session)
+        let target = HvfVirtualMachineMenuTarget.shared
+        target.became(display)
+        defer { target.resigned(display) }
+        target.menuBarOpened()
+        try answerApps(display, id: "Old.Calculator!App")
+        let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuContent())
+        @MainActor func item(_ title: String) throws -> NSMenuItem {
+            // SwiftUI publishes the replacement rows on the next run-loop turn.
+            let end = Date().addingTimeInterval(2)
+            var row: NSMenuItem?
+            repeat {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                menu.update()
+                let apps = try XCTUnwrap(menu.item(withTitle: "Windows Apps")?.submenu)
+                apps.update()
+                row = apps.item(withTitle: title)
+            } while row == nil && Date() < end
+            return try XCTUnwrap(row, title)
+        }
+        // Invoke the rendered item's own callback without NSApp or a window.
+        @MainActor func choose(_ item: NSMenuItem) throws {
+            let callback = try XCTUnwrap(item.target)
+            _ = callback.perform(try XCTUnwrap(item.action), with: item)
+        }
+        let old = try item("Calculator")
+        try choose(old)
+        // The default-mode log timer has not fired while the native menu tracks the mouse.
+        try log([HvfGuestResetRecord.processRecreation, "BVAGENT READY host=WIN startapps t=2",
+                 "BVAGENT SERVICE start t=3"], session)
+        try choose(old)
+        session.poll()
+        guard display.startApps.unavailableReason == nil else { return XCTFail("New boot must accept launches") }
+        try choose(old) // Before SwiftUI updates the menu.
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }.count, 1)
+        target.menuBarOpened()
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPPS ") }.count, 2)
+        XCTAssertNil(try item(HvfGuestStartApps.loading).menu?.item(withTitle: "Calculator"))
+        try answerApps(display, id: "New.Calculator!App")
+        try choose(item("Calculator"))
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") },
+                       ["Old.Calculator!App", "New.Calculator!App"].compactMap(HvfGuestStartApps.launchCommand))
     }
 
     func testTheMenuOpensTheAllAppsSheet() {
@@ -276,6 +343,13 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         display.perform(.allApps)
         XCTAssertTrue(display.showsAllApps)
         XCTAssertFalse(display.showsWindowInventory)
+    }
+
+    private func answerApps(_ display: HvfDisplayWindowState, id: String = "Demo.Calculator!App") throws {
+        let question = try XCTUnwrap(sent().last { $0.hasPrefix("STARTAPPS ") })
+        let row = ["Calculator", id].map { Data($0.utf8).base64EncodedString() }.joined(separator: "|")
+        try log(["BVAGENT CMD \(question) exit=0", row, "BVAGENT END \(question)"], display.session)
+        display.startApps.poll()
     }
 
     private var ctlPath = ""

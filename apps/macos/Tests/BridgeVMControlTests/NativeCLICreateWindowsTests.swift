@@ -31,6 +31,22 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         XCTAssertTrue(result.text.contains("bridgevm app install \(result.id)"))
     }
 
+    func testSharingCanBeDisabledIndependentlyBeforeInstallation() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        for flag in ["--no-clipboard", "--no-shared-folder"] {
+            let parsed = try NativeCLICreateWindowsParser.parse(
+                arguments: ["create-windows", "Dev", "--iso", fixture.iso.path, flag],
+                defaultLibrary: fixture.library, hostCPU: 8)
+            guard case .createWindows(let request) = parsed.command else { return XCTFail("wrong command") }
+            let result = try NativeCLICreateWindows.create(request, drivers: .synthetic, libraryRoot: fixture.library)
+            let saved = try NativeLibraryReader.readConfig(rootURL: fixture.library, id: result.id)
+            XCTAssertEqual(saved.sharesClipboard, flag != "--no-clipboard")
+            XCTAssertEqual(saved.sharedFolder != nil, flag != "--no-shared-folder")
+            XCTAssertTrue(result.networkEnabled)
+        }
+    }
+
     func testEquivalentNameSpellingsCreateDistinctIDsThatRoundTripThroughInventory() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
