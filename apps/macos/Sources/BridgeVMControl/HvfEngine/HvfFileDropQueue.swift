@@ -275,7 +275,8 @@ final class HvfFileDropQueue: ObservableObject {
         let job = jobs.remove(at: index)
         Self.discard(job.staging)
         guard jobs.isEmpty else {
-            if result.failed { noteEarlierIssue(job, result) }
+            // Queued progress replaces this notice before the user can see what was skipped.
+            if result.failed || job.staged.skipped > 0 { noteEarlierIssue(job, result) }
             return show()
         }
 

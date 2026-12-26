@@ -11,7 +11,10 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
             XCTAssertTrue(Destination.matches(query, linux: true).isEmpty, query)
             XCTAssertFalse(Destination.matches(query).isEmpty, query)
         }
-        XCTAssertEqual(Destination.matches("3D graphics", linux: true), [.display])
+        XCTAssertEqual(Destination.matches("Startup resolution", linux: true), [.display])
+        XCTAssertEqual(Destination.matches("Automatic firmware", linux: true), [.display])
+        XCTAssertTrue(Destination.matches("3D graphics", linux: true).isEmpty)
+        XCTAssertEqual(Destination.matches("3D graphics", displayTerms: "3D graphics", linux: true), [.display])
         XCTAssertEqual(Destination.matches("installer ISO", linux: true), [.disk])
         XCTAssertEqual(Destination.matches("expand disk", linux: true), [.disk])
         XCTAssertEqual(Destination.matches("New virtual disk size", linux: true), [.disk])

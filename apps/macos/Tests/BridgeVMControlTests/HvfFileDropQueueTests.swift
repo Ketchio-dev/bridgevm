@@ -184,6 +184,29 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(try lastLine().last, "open")
     }
 
+    func testQueuedSuccessKeepsTheEarlierDestinationAndSkippedItems() throws {
+        for linux in [false, true] {
+            let queue = HvfFileDropQueue(), root = scratch().appendingPathComponent("staging")
+            queue.linux = linux
+            let first = queue.begin(in: root, itemName: "Batch", at: HvfGuestPixel(x: 42, y: 86))
+            let second = queue.begin(in: root, at: HvfGuestPixel(x: 50, y: 100))
+            queue.staged(first.id, summary(files: 1, bytes: 0, skipped: 1), sent: true)
+            queue.staged(second.id, summary(files: 1, bytes: 0), sent: true)
+            if linux {
+                queue.consume(.commandOutput(label: "BVQGA \(first.id)", body: "drop=0"))
+                queue.consume(.commandOutput(label: "BVQGA \(second.id)", body: "drop=10"))
+            } else {
+                queue.consume(.unknown("BVAGENT DROP done \(first.id) files=1 bytes=0 placed=none"))
+                queue.consume(.unknown("BVAGENT DROP done \(second.id) files=1 bytes=0 placed=copy"))
+            }
+            let notice = try XCTUnwrap(queue.notice)
+            XCTAssertTrue(notice.failed)
+            XCTAssertTrue(notice.text.hasPrefix(linux ? "Copied to your home folder in Linux" : "Dropped into Windows"))
+            XCTAssertTrue(notice.text.contains(linux ? "Copied to the Linux desktop" : "Copied to the Windows desktop"))
+            XCTAssertTrue(notice.text.contains("Skipped 1 unsupported item"))
+        }
+    }
+
     func testACompletedCopyWhoseWindowDropFailedSurvivesAQueuedSuccess() throws {
         let queue = HvfFileDropQueue(), root = scratch()
         defer { try? FileManager.default.removeItem(at: root) }

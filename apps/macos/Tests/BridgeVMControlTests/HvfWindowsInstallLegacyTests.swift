@@ -12,7 +12,7 @@ import XCTest
             vm.networkEnabled = false
             if reuseISO { vm.enableNewWindowsShare(otherRegistrations: [], home: fixture.root) }
             let iso = reuseISO ? fixture.root.appendingPathComponent("setup.iso") : nil
-            window.replaceWindowsSetup(vm, installer: iso)
+            window.replaceWindowsSetup(vm, installer: iso.map { .init(isoPath: $0.path, diskGiB: 64) })
             XCTAssertEqual(window.sheet, .create)
             XCTAssertEqual(window.newVMDraft.isoPath, iso?.path ?? "")
             XCTAssertEqual(window.newVMDraft.shareClipboard, !reuseISO)
@@ -21,6 +21,61 @@ import XCTest
             window.newVM()
             XCTAssertTrue(window.newVMDraft.shareClipboard && window.newVMDraft.shareFolder && window.newVMDraft.network)
         }
+    }
+
+    func testReplacementKeepsOnlyTheSameNamedWindowsImage() throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let vm = fixture.config("original")
+        let file = fixture.root.appendingPathComponent("setup.iso")
+        let pro = HvfWindowsEdition(index: 3, name: "Windows 11 Pro")
+        let home = HvfWindowsEdition(index: 1, name: "Windows 11 Home")
+        let request = HvfWindowsInstallRequest(isoPath: file.path, diskGiB: 64, edition: pro.index, editionName: pro.name)
+        var window = LibraryWindowPresentation()
+        window.replaceWindowsSetup(vm, installer: request)
+        let same = HvfWindowsInstallISOCheck.Result(editions: [home, pro])
+        var draft = window.newVMDraft
+        draft.iso = same
+        XCTAssertEqual(draft.edition, request.edition)
+        XCTAssertNil(draft.confirmWindowsISO(same))
+        draft.isoPath = file.path // Returning after a driver download failed or was cancelled.
+        draft.iso = same
+        XCTAssertEqual(draft.edition, pro.index)
+        draft = window.newVMDraft
+        draft.iso = same
+        draft.edition = home.index
+        XCTAssertNotNil(draft.confirmWindowsISO(.init(problem: CreateFailure.isoUnreadable)))
+        draft.isoPath = file.path
+        draft.iso = same
+        XCTAssertNil(draft.confirmWindowsISO(same))
+        XCTAssertEqual(draft.edition, home.index, "Respect an explicit new selection")
+
+        let changed = HvfWindowsInstallISOCheck.Result(editions: [home])
+        draft = window.newVMDraft
+        draft.iso = changed
+        XCTAssertTrue(try XCTUnwrap(draft.confirmWindowsISO(changed)).contains("Home"))
+        var restored = draft
+        restored.isoPath = file.path
+        restored.iso = same
+        XCTAssertEqual(restored.edition, pro.index, "Review isn’t confirmation")
+        XCTAssertNil(draft.confirmWindowsISO(changed), "Allow a deliberate second Create")
+
+        draft = window.newVMDraft
+        draft.iso = .init(editions: [home, .init(index: 2, name: pro.name)])
+        let review = draft.confirmWindowsISO(try XCTUnwrap(draft.iso)) ?? ""
+        XCTAssertTrue(review.contains("image 2") && review.contains("image 3"), review)
+        XCTAssertEqual(draft.edition, home.index, "Don’t remap Pro to a new image")
+        draft = window.newVMDraft
+        let moved = HvfWindowsInstallISOCheck.Result(editions: [.init(index: 2, name: pro.name)])
+        draft.iso = moved
+        let warning = draft.confirmWindowsISO(moved) ?? ""
+        XCTAssertTrue(warning.contains("image 2") && warning.contains("image 3"), warning)
+        XCTAssertNil(draft.confirmWindowsISO(moved))
+        draft = window.newVMDraft
+        draft.isoPath = "other.iso"
+        draft.iso = same
+        XCTAssertEqual(draft.edition, home.index)
+        XCTAssertNil(draft.confirmWindowsISO(same))
     }
 
     private func statusCard(_ session: HvfWindowsInstallSession, _ config: VMConfig) -> String {

@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension HvfEngineSession {
+    /// A sleeping Linux guest consumes the first key to wake, without receiving the chord.
+    var controlAltDeleteWouldOnlyWake: Bool { isLinuxGuest && guestAsleep }
+}
+
 struct HvfRuntimeSpecialKeys: View {
     @ObservedObject var session: HvfEngineSession
     @State private var inputRefused = false
@@ -63,7 +68,10 @@ struct HvfRuntimeSpecialKeys: View {
         HStack(spacing: 4) {
             Button("Win") { send("win") }.accessibilityLabel("Windows key").help("Open the Windows Start menu")
                 .accessibilityIdentifier("bridgevm.runtime.specialkeys.windows")
-            Button("Ctrl+Alt+Delete") { send("ctrl+alt+delete") }
+            Button("Ctrl+Alt+Delete") {
+                if !session.controlAltDeleteWouldOnlyWake { send("ctrl+alt+delete") }
+            }
+            .disabled(session.controlAltDeleteWouldOnlyWake)
         }
     }
 

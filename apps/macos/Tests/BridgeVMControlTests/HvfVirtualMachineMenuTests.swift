@@ -68,6 +68,28 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         XCTAssertTrue(body.contains("HvfWindowInventoryPanel"), body)
     }
 
+    func testPauseWaitsForResumeButRestartStaysAvailable() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        defer { session.closeLiveInput() }
+        f.controller.receive(.ready)
+        session.beginOwnedInputBoot()
+        session.connectionState = .booting
+        let display = HvfDisplayWindowState(session: session)
+        display.perform(.pause)
+        let pausing = HvfVirtualMachineMenuState(session: session)
+        XCTAssertTrue(pausing.pauses && pausing.paused, "Resume while pausing")
+        display.perform(.pause)
+        let resuming = HvfVirtualMachineMenuState(session: session)
+        XCTAssertFalse(resuming.pauses)
+        XCTAssertTrue(resuming.restarts)
+        display.perform(.pause) // stale menu item
+        let input = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "PAUSE\nRESUME\n")
+        session.handle(.unknown("BVPAUSE resumed ms=20"))
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).pauses)
+    }
+
     func testItemsFollowTheSessionInFront() throws {
         let off = HvfVirtualMachineMenuState(session: nil)
         XCTAssertEqual(off, HvfVirtualMachineMenuState(sendsKeys: false, pauses: false, paused: false,

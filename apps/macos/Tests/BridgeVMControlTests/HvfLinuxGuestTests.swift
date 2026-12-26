@@ -104,7 +104,6 @@ final class HvfLinuxGuestTests: XCTestCase {
         let without = arguments(launch.runnable3D(repoRoot: resources))
         XCTAssertFalse(without.contains("--virtio-gpu-3d"))
         XCTAssertTrue(without.contains("--virtio-gpu"))
-        XCTAssertTrue(HvfVMSettingsSheet.Destination.display.isShown(linux: true, offers3D: true))
     }
 
     func testInstallerThatDisappearsWhileChoosingLeavesThePreviousSelectionAlone() throws {
@@ -382,6 +381,26 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(session.linuxAgentReady)
     }
 
+    func testSleepingLinuxDoesNotOfferOrQueueControlAltDelete() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        let display = HvfDisplayWindowState(session: session)
+        let input = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).sendsKeys)
+        session.handle(.unknown("BVSLEEP asleep"))
+        let menu = HvfVirtualMachineMenuState(session: session)
+        XCTAssertFalse(menu.sendsKeys)
+        XCTAssertTrue(menu.restarts && menu.stops)
+        display.perform(.ctrlAltDelete) // The menu could already have been open.
+        XCTAssertTrue(try Data(contentsOf: input).isEmpty)
+        XCTAssertTrue(session.sendKey("enter"))
+        session.handle(.unknown("BVSLEEP awake"))
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).sendsKeys)
+        display.perform(.ctrlAltDelete)
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY enter\nKEY ctrl+alt+delete\n")
+    }
+
     /// The display is dark or frozen then, and only a press ends it.
     func testASleepingLinuxSaysHowToWakeItUntilItIsAwakeOrRestarts() throws {
         let spoken = HvfNoticeAnnouncement.post
@@ -418,11 +437,7 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertEqual(resize.take(at: 11), size)
     }
 
-    func testSettingsOfferOnlyWhatLinuxTakes() {
-        let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true, offers3D: false) }
-        XCTAssertEqual(shown, [.general, .hardware, .disk, .sharing, .network, .keyboard, .snapshots, .allVMs])
-        XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false, offers3D: false) },
-                       HvfVMSettingsSheet.Destination.allCases)
+    func testLinuxWordingPreservesTheWindowsKeyName() {
         XCTAssertEqual(HvfLinuxGuest.text("Windows waits. The Windows key opens it.", linux: true),
                        "Linux waits. The Windows key opens it.")
     }
