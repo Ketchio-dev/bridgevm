@@ -65,6 +65,9 @@ fn a_late_putok_of_another_file_confirms_nothing() {
     let ok = |name: &str| format!("PUTOK {} 3", base64_encode(format!("C:\\share\\{name}").as_bytes()));
     h.handle_service_reply(&ok("a.txt"), None, None, t0);
     assert!(h.in_flight.is_some(), "a.txt's reply confirmed b.txt");
+    let copy = base64_encode(b"b (Windows copy).txt");
+    h.handle_service_reply(&format!("SHARECOPY {copy}"), None, None, t0);
+    assert!(h.in_flight.is_some(), "a conflict notice confirmed b.txt");
     h.handle_service_reply(&ok("b.txt"), None, None, t0);
     assert!(h.in_flight.is_none());
 }

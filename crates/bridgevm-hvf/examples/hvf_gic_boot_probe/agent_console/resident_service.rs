@@ -619,6 +619,17 @@ impl AgentConsoleHarness {
         let Some((req, _)) = self.in_flight.as_ref() else {
             return;
         };
+        // Windows kept an unsynced edit beside the original. This is not a PUT acknowledgement.
+        if let Some(leaf) = line.strip_prefix("SHARECOPY ") {
+            if matches!(
+                req,
+                ServiceReq::SharePut { phase: SharePutPhase::Legacy | SharePutPhase::End, .. }
+                    | ServiceReq::ShareBigPut(BigPutStep::End { .. })
+            ) && leaf.len() <= 1024 && base64_decode(leaf).is_ok() {
+                println!("BVAGENT SHARE guest-copy {leaf}");
+            }
+            return;
+        }
         match req {
             ServiceReq::ClipPoll => self.handle_clip_poll_reply(line, now),
             ServiceReq::ClipPush(text, _) => {

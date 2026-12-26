@@ -3,6 +3,25 @@ import XCTest
 
 final class HvfShareRecoveredCopyTests: XCTestCase {
     @MainActor
+    func testWindowsKeptACopyDuringUploadBeforeTheMacHasIt() {
+        let notice = HvfShareRootNotice()
+        var stream = BvAgentEvent.Stream()
+        let copy = "이전 (Windows copy 2).txt"
+        func report(_ leaf: String) -> String {
+            "BVAGENT SHARE guest-copy " + Data(leaf.utf8).base64EncodedString()
+        }
+        for event in stream.parse(["BVAGENT SHARE guest->host \(copy) bytes=8 t=10", report("folder/file.txt"),
+                                   report("C:\\other"), report("hidden\nname"), report("..")]) {
+            notice.consume(event)
+        }
+        XCTAssertNil(notice.lastRecoveredCopy)
+        for event in stream.parse([report(copy), "BVAGENT SHARE host->guest 이전.txt bytes=10 t=20"]) {
+            notice.consume(event)
+        }
+        XCTAssertEqual(notice.lastRecoveredCopy, copy)
+    }
+
+    @MainActor
     func testShortenedCopyNameCanLoseAFieldSeparatorFromTheOriginal() {
         let notice = HvfShareRootNotice()
         let stem = String(repeating: "가", count: 76)

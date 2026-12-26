@@ -1,4 +1,5 @@
 import Combine
+import Foundation
 
 /// Informational log-derived feedback; it never authorizes a filesystem action.
 @MainActor
@@ -72,8 +73,17 @@ final class HvfShareRootNotice: ObservableObject {
         }
     }
 
-    /// The host reports both leaf names after publishing the copy beside the original.
+    /// The actual leaf name reported by whichever side kept the Windows edit.
     private static func recoveredCopy(in line: String) -> String? {
+        // Guest Tools can keep a sibling in Windows during a PUT, before the next sync to the Mac.
+        let guest = "BVAGENT SHARE guest-copy "
+        if line.hasPrefix(guest) {
+            let encoded = line.dropFirst(guest.count)
+            guard encoded.utf8.count <= 1024, let bytes = Data(base64Encoded: String(encoded)),
+                  let leaf = String(data: bytes, encoding: .utf8), !leaf.isEmpty, leaf != ".", leaf != "..",
+                  !leaf.contains("/"), !leaf.contains("\\"), !leaf.contains(":"), hvfShareShowable(leaf[...]) else { return nil }
+            return leaf
+        }
         let prefix = "BVAGENT SHARE conflict kept-mac="
         guard line.hasPrefix(prefix) else { return nil }
         let names = line.dropFirst(prefix.count)
