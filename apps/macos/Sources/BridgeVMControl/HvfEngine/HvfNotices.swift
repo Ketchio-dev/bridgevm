@@ -39,6 +39,16 @@ struct HvfNoticeRow: View {
     }
 }
 
+extension HvfEngineSession {
+    var sharedFolderNotice: (text: String, help: String)? {
+        guard isLinuxGuest, let path = config.shareHostDir,
+              shareRootNotice.missingFolder != nil || shareRootNotice.isBlocked else { return shareRootNotice.displayed }
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        return ("Linux can’t read the shared folder “\(name)”.",
+                "Reconnect its drive or put the folder back in its original location on your Mac.")
+    }
+}
+
 /// The notices under a VM's dashboard buttons.
 struct HvfDashboardNotices: View {
     @ObservedObject var session: HvfEngineSession
@@ -56,8 +66,11 @@ struct HvfDashboardNotices: View {
         }
         HvfGuestToolsAction(session: session)
         HvfObserving(session.shareRootNotice) {
-            HvfNoticeRow(id: "share.notice", symbol: "folder.badge.questionmark", text: $0.displayed.map { session.guestText($0.text) },
-                         help: $0.displayed?.help, warning: true)
+            let notice = session.sharedFolderNotice
+            HvfNoticeRow(id: "share.notice", symbol: "folder.badge.questionmark", text: notice?.text,
+                         help: notice?.help, warning: true)
+                // Already guest-specific. A Mac folder name can itself contain “Windows”.
+                .environment(\.hvfLinuxGuest, false)
             HvfNoticeRow(id: "share.recoveredCopy", symbol: "doc.on.doc",
                          text: $0.lastRecoveredCopy.map { _ in "The Windows version was saved beside the original file." },
                          help: $0.lastRecoveredCopy)
