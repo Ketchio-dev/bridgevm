@@ -364,6 +364,24 @@ and can take several minutes. **Cancel Check** stops the check without changing
 the snapshot. Verification doesn’t check saved memory, TPM state or whether the
 VM will boot.
 
+### Pause on minimize
+
+In current source builds, **Settings › All VMs › Pause when the VM window is
+minimized** pauses a running VM when you minimize its window to the Dock.
+Restore the window to resume. It’s off by default: leave it off if downloads or
+other work should continue in the background. Pausing keeps the VM in memory.
+
+This applies to single-display VMs started by the app, outside App Windows.
+It doesn’t change what happens when you close a window. A VM you paused
+manually stays paused, as does one paused because its drive filled up.
+
+### Pause or resume from the Dock
+
+With the VM display open, Control-click BridgeVM in the Dock and choose **Pause**
+or **Resume**. If several VM displays are open, use the action under the VM’s name.
+Pausing keeps the VM in memory. It doesn’t shut down the guest or bring its window
+to the front.
+
 ### Suspend
 
 **Pause** keeps the VM in Mac memory. **Suspend** in the VM's library menu or

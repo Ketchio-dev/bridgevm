@@ -29,7 +29,9 @@ final class HvfDockMenuTests: XCTestCase {
         let menu = try XCTUnwrap(HvfDockMenu.make(displays: [work, lab, other]))
         let items = menu.items.filter { !$0.isSeparatorItem }
         XCTAssertEqual(items.filter { !$0.isEnabled }.map(\.title), ["Windows (work)", "Windows (lab)", "Preview"])
-        XCTAssertEqual(items.filter { $0.isEnabled }.map(\.title), Array(repeating: HvfDockMenu.startMenuTitle, count: 3))
+        XCTAssertEqual(items.filter { $0.isEnabled }.map(\.title),
+                       [HvfDockMenu.startMenuTitle, "Pause", HvfDockMenu.startMenuTitle, "Pause", HvfDockMenu.startMenuTitle, "Pause"])
+        XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 2)
         XCTAssertEqual(work.session.displayTitle, "Windows")
     }
 
@@ -39,6 +41,7 @@ final class HvfDockMenuTests: XCTestCase {
         state.windowsAppsUnavailable = nil
         state.appWindowsOn = true
         state.appWindowsAvailable = true
+        state.pauses = true
         XCTAssertEqual(HvfDockMenu.entries(state: state, apps: [calculator, notepad], appsStatus: "Loading…"), [
             .init(title: HvfDockMenu.startMenuTitle, action: .startMenu),
             .init(title: "Calculator", action: .startApp(calculator)),
@@ -46,7 +49,9 @@ final class HvfDockMenuTests: XCTestCase {
             .init(title: "All Apps…", action: .allApps),
             .init(title: "Leave App Windows", action: .appWindows),
             .init(title: "Show Windows Taskbar", action: .taskbar),
+            .init(title: "Pause", action: .pause(resume: false)),
         ])
+        state.pauses = false
         state.taskbarShown = true
         XCTAssertEqual(HvfDockMenu.entries(state: state, apps: [], appsStatus: "").last,
                        .init(title: "Hide Windows Taskbar", action: .taskbar))

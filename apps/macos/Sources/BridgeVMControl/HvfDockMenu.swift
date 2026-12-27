@@ -1,12 +1,14 @@
 #if canImport(AppKit)
 import AppKit
+import SwiftUI
 
-/// The Dock icon's menu: for each VM window, Windows' Start menu, its apps (Virtual Machine > Windows Apps), App
-/// Windows on or off and, while App Windows is on, Windows' taskbar shown or hidden. In App Windows the VM window is
-/// hidden, and the Dock is where a Mac user looks for them.
+/// The Dock icon's menu: Pause or Resume for each VM window, plus Windows' Start menu, apps, App Windows and taskbar.
+/// In App Windows the VM window is hidden, and the Dock is where a Mac user looks for them.
 @MainActor
 enum HvfDockMenu {
-    enum Action: Equatable { case startMenu, startApp(HvfGuestStartApp), allApps, appWindows, taskbar }
+    enum Action: Equatable {
+        case startMenu, startApp(HvfGuestStartApp), allApps, appWindows, taskbar, pause(resume: Bool)
+    }
 
     /// One menu line: `action` nil is a label.
     struct Entry: Equatable {
@@ -31,6 +33,10 @@ enum HvfDockMenu {
         }
         if state.appWindowsOn {
             entries.append(Entry(title: HvfAppWindows.taskbarMenuTitle(shown: state.taskbarShown), action: .taskbar))
+        }
+        if state.pauses {
+            entries.append(Entry(title: HvfPauseControl<EmptyView>.title(paused: state.paused),
+                                 action: .pause(resume: state.paused)))
         }
         return entries
     }
@@ -57,6 +63,10 @@ enum HvfDockMenu {
         case .allApps: display.perform(.allApps)
         case .appWindows: display.perform(.appWindows)
         case .taskbar: display.perform(.taskbar)
+        case let .pause(resume):
+            // The VM menu rechecks availability, but its toggle must still mean what the Dock item said.
+            guard display.session.pause.showsResume == resume else { return }
+            display.perform(.pause)
         }
     }
 
@@ -83,12 +93,14 @@ enum HvfDockMenu {
             for line in lines {
                 let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
                 if let action = line.action {
-                    let run = HvfMenuAction { [weak display] in
-                        // Windows can restart while the menu is open or while BridgeVM comes forward.
-                        whenActive {
-                            guard let display, display.session.guestBoot == boot else { return }
-                            perform(action, display: display)
-                        }
+                    // The guest can restart while the menu is open or while BridgeVM comes forward.
+                    let dispatch: @MainActor () -> Void = { [weak display] in
+                        guard let display, display.session.guestBoot == boot else { return }
+                        perform(action, display: display)
+                    }
+                    let run = HvfMenuAction {
+                        // Pause and Resume control the VMM without bringing a guest window to the front.
+                        if case .pause = action { dispatch() } else { whenActive(dispatch) }
                     }
                     item.target = run
                     item.action = #selector(HvfMenuAction.run)
