@@ -6,6 +6,13 @@ private final class PaletteEffectBackend: VMBackend {
     func isRunning() -> Bool { calls += 1; return false }
 }
 
+private final class PalettePinDefaults: UserDefaults {
+    private var pins: [String]?
+    override func stringArray(forKey defaultName: String) -> [String]? { pins }
+    override func set(_ value: Any?, forKey defaultName: String) { pins = value as? [String] }
+    override func removeObject(forKey defaultName: String) { pins = nil }
+}
+
 @MainActor
 final class HvfRuntimePaletteTests: XCTestCase {
     @MainActor
@@ -89,6 +96,61 @@ final class HvfRuntimePaletteTests: XCTestCase {
         XCTAssertEqual(fixture.creations, before)
         XCTAssertEqual(fixture.backend.calls, 0)
         XCTAssertEqual(fixture.processLookups, 0)
+    }
+
+    func testPalettePinsAndRevealsOnlyTheSelectedVMAndOrdersGoToLikeTheSidebar() throws {
+        let fixture = Fixture()
+        defer { fixture.clean() }
+        let vm = fixture.config(pending: true)
+        fixture.save(vm)
+        let library = fixture.library()
+        library.pinDefaults = PalettePinDefaults()
+        var other = vm
+        other.id = "other"
+        library.vms.insert(other, at: 0)
+        library.selectedID = vm.slug
+        var dismissals = 0, revealed: [URL] = []
+        let palette = CommandPaletteView(library: library, showDashboard: { XCTFail("Unexpected navigation") }, createAction: {})
+        func commands() -> [PaletteCommand] {
+            palette.commands(dismiss: { dismissals += 1 }, reveal: { revealed += $0 })
+        }
+        let initial = commands()
+        let pin = try XCTUnwrap(initial.first { $0.title == "Pin to Top" })
+        let finder = try XCTUnwrap(initial.first { $0.title == "Show in Finder" })
+        XCTAssertEqual(pin.subtitle, "Windows · windows")
+        XCTAssertEqual(finder.subtitle, pin.subtitle)
+        pin.action()
+        let pinned = commands()
+        let unpin = try XCTUnwrap(pinned.first { $0.title == "Unpin" })
+        XCTAssertNotEqual(pin.id, unpin.id, "Return must not run the opposite action after a pin change")
+        XCTAssertEqual(library.pinnedSlugs, [vm.slug])
+        XCTAssertEqual(pinned.filter { $0.title == "Go to Windows" }.map(\.subtitle),
+                       ["Select this VM · windows", "Select this VM · other"])
+        pin.action() // An old Pin command must not toggle the pin back or dismiss again.
+        XCTAssertEqual(library.pinnedSlugs, [vm.slug])
+        finder.action()
+        XCTAssertEqual(revealed, [URL(fileURLWithPath: vm.bundlePath)])
+        XCTAssertEqual(dismissals, 2)
+
+        library.selectedID = other.slug
+        unpin.action()
+        finder.action()
+        XCTAssertEqual(library.selectedID, other.slug)
+        XCTAssertEqual(library.pinnedSlugs, [vm.slug])
+        library.selectedID = vm.slug
+        unpin.action()
+        XCTAssertTrue(library.pinnedSlugs.isEmpty)
+        XCTAssertEqual(commands().filter { $0.title == "Go to Windows" }.map(\.id), ["navigate.other", "navigate.windows"])
+        library.vms.removeLast()
+        pin.action()
+        finder.action()
+        library.selectedID = other.slug
+        try XCTUnwrap(initial.first { $0.id == "navigate.windows" }).action()
+        XCTAssertEqual(library.selectedID, other.slug)
+        XCTAssertTrue(library.pinnedSlugs.isEmpty)
+        XCTAssertEqual(revealed.count, 1)
+        XCTAssertEqual(dismissals, 3)
+        XCTAssertEqual(fixture.creations, [0, 0, 0])
     }
 
     /// A stopped ready VM offers Start, built from what already exists: listing creates no model or session.
