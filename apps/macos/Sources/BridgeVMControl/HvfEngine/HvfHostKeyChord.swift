@@ -16,6 +16,8 @@ enum HvfCommandKeyMode: String, CaseIterable, Equatable {
 struct HvfHostKeyMapping: Equatable {
     var commandKey = HvfCommandKeyMode.mac
     var modifierChords = false
+    /// A Windows guest: 'Mac shortcuts' sends ⌘⇧Z as Ctrl+Y, the redo most Windows apps take. Linux apps take Ctrl+Shift+Z.
+    var redoIsCtrlY = false
 }
 
 extension HvfHostKeyCommand {
@@ -33,6 +35,7 @@ extension HvfHostKeyCommand {
         let held = [flags.contains(.command) ? "cmd" : nil, flags.contains(.control) ? "ctrl" : nil,
                     flags.contains(.option) ? "opt" : nil, flags.contains(.shift) ? "shift" : nil].compactMap { $0 }
         if mapping.commandKey == .mac, let action = macTextNavigation[(held + [key]).joined(separator: "+")] { return .key(action) }
+        if mapping.commandKey == .mac, mapping.redoIsCtrlY, key == "z", flags == [.command, .shift] { return .key("ctrl+y") }
         let command = flags.contains(.command)
         let parts = [command && mapping.commandKey == .windows ? "win" : nil,
                      flags.contains(.control) || command && mapping.commandKey == .mac ? "ctrl" : nil,

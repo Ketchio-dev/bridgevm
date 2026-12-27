@@ -302,6 +302,9 @@ keyboard settings. In Windows, use **Ctrl+Shift+Esc** for Task Manager or
 **Windows+E** for File Explorer. **Print Screen** sends a key to the guest;
 use **Save Screenshot…** to save an image on your Mac instead.
 
+With **Mac shortcuts** on, ⌘⇧Z redoes in Windows by sending Ctrl+Y. With current
+Guest Tools, pinch on the trackpad to zoom in Windows apps that zoom with Ctrl+scroll.
+
 ### Save a screenshot
 
 Bring a running Windows or Linux display to the front and choose **Virtual Machine ›

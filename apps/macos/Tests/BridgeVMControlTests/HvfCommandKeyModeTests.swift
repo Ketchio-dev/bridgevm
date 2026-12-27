@@ -13,7 +13,8 @@ final class HvfCommandKeyModeTests: XCTestCase {
         let library = fixture.library(probe: probe)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         XCTAssertEqual(session.config.commandKeyMode, .mac, "An absent key is Mac-like")
-        XCTAssertEqual(session.keyMapping, HvfHostKeyMapping(commandKey: .mac, modifierChords: true))
+        XCTAssertEqual(session.keyMapping.commandKey, .mac)
+        XCTAssertTrue(session.keyMapping.modifierChords)
 
         XCTAssertTrue(session.applyCommandKeyMode(.windows) == (.windows, nil))
         let latest = library.latestConfiguration(for: saved)
@@ -27,6 +28,35 @@ final class HvfCommandKeyModeTests: XCTestCase {
         XCTAssertTrue(session.applyCommandKeyMode(.mac) == (.mac, nil))
         XCTAssertNil(library.latestConfiguration(for: saved).commandKeyMode)
         XCTAssertEqual(HvfCommandKeyMode(saved: "hand-edited"), .mac)
+    }
+
+    /// Many Windows apps redo with Ctrl+Y only. Linux apps redo with Ctrl+Shift+Z, and so may a few Windows ones:
+    /// Control+Shift+Z still sends it.
+    func testCommandShiftZRedoesInWindows() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        func sent(_ flags: NSEvent.ModifierFlags, _ characters: String) throws -> HvfHostKeyCommand {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0x06))
+            return HvfHostKeyCommand.resolve(event: event, mapping: session.keyMapping)
+        }
+        for z in ["Z", "z", "ㅋ"] { // ㅋ: a Korean input source
+            XCTAssertEqual(try sent([.command, .shift], z), .key("ctrl+y"), z)
+            XCTAssertEqual(try sent([.command, .shift, .capsLock], z), .key("ctrl+y"), z)
+            XCTAssertEqual(try sent([.control, .shift], z), .key("ctrl+shift+z"), z)
+            XCTAssertEqual(try sent(.command, z), .key("ctrl+z"), z)
+            XCTAssertEqual(try sent([.command, .option, .shift], z), .key("ctrl+alt+shift+z"), z)
+            XCTAssertEqual(try sent([.command, .control, .shift], z), .key("ctrl+shift+z"), z)
+        }
+        session.config.commandKeyMode = .windows
+        XCTAssertEqual(try sent([.command, .shift], "Z"), .key("win+shift+z"))
+        session.config.commandKeyMode = .mac
+        session.config.linuxGuest = true
+        XCTAssertEqual(try sent([.command, .shift], "Z"), .key("ctrl+shift+z"))
     }
 
     /// The mode only changes how the app maps keys, so it changes while Windows runs: at once for the
