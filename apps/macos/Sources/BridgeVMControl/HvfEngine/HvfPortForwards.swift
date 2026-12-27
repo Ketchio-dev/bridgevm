@@ -83,7 +83,7 @@ extension HvfEngineSession {
 
 /// Forwards the VMM could not open on the Mac (`BVNET forward-off host=<port> guest=<port>`,
 /// net_nat/port_forward.rs forward_off_line), usually a port another app holds: the VM runs
-/// without them, and until this notice nothing said so. Also whether Windows can reach the
+/// without them until the VMM, which keeps trying, opens one (`BVNET forward-on`). Also whether Windows can reach the
 /// Mac's DNS server (`BVNET dns-unreachable` / `dns-reachable`, net_nat/host_socket.rs).
 /// Cleared at each run.
 @MainActor
@@ -134,13 +134,14 @@ final class HvfPortForwardNotice: ObservableObject {
             if answered { unanswered.removeAll { $0 == port } } else if !unanswered.contains(port) { unanswered.append(port) }
             return
         }
-        let prefix = "BVNET forward-off host="
+        let opened = line.hasPrefix("BVNET forward-on host=")
+        let prefix = opened ? "BVNET forward-on host=" : "BVNET forward-off host="
         guard line.hasPrefix(prefix) else { return }
         let parts = line.dropFirst(prefix.count).split(separator: " ")
         guard parts.count == 2, let host = UInt16(parts[0]), parts[1].hasPrefix("guest="),
               let guest = UInt16(parts[1].dropFirst("guest=".count)) else { return }
         let forward = HvfPortForward(host: host, guest: guest)
-        if !off.contains(forward) { off.append(forward) }
+        if opened { off.removeAll { $0 == forward } } else if !off.contains(forward) { off.append(forward) }
     }
 
     /// New forwards: the VMM says again which of them it couldn't open.
@@ -176,13 +177,13 @@ final class HvfPortForwardNotice: ObservableObject {
         guard let first = off.first else { return nil }
         // A hand-edited vm.json can still hold one; no other app is involved.
         if let reserved = off.first(where: { $0.host < HvfPortForwards.firstOpenMacPort }) {
-            return "Mac port \(reserved.host) doesn’t reach Windows port \(reserved.guest) because macOS keeps ports below 1024 for itself. Choose a Mac port from 1024 up in Settings, then restart Windows."
+            return "Mac port \(reserved.host) doesn’t reach Windows port \(reserved.guest) because macOS keeps ports below 1024 for itself. Choose a Mac port from 1024 up in Settings."
         }
         if off.count == 1 {
-            return "Another app or another BridgeVM VM is using Mac port \(first.host), so it doesn’t reach Windows port \(first.guest). Quit that app or shut down that VM, or choose another Mac port in Settings, then restart Windows."
+            return "Another app or another BridgeVM VM is using Mac port \(first.host), so it doesn’t reach Windows port \(first.guest). Quit that app or shut down that VM, and BridgeVM opens the port within a few seconds. Or choose another Mac port in Settings."
         }
         let ports = off.map { String($0.host) }.joined(separator: ", ")
-        return "Other apps or other BridgeVM VMs are using Mac ports \(ports), so they don’t reach Windows. Quit those apps or shut down those VMs, or choose other Mac ports in Settings, then restart Windows."
+        return "Other apps or other BridgeVM VMs are using Mac ports \(ports), so they don’t reach Windows. Quit those apps or shut down those VMs, and BridgeVM opens the ports within a few seconds. Or choose other Mac ports in Settings."
     }
 }
 
