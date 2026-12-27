@@ -304,7 +304,8 @@ previews are needed. Leave App Windows first. Not available with 3D graphics.
 
 ### Find a VM
 
-Press **Command-F** in the library and type part of a VM’s name or ID. Use ↑ or ↓
+Press **Command-F** in the library and type part of a VM’s name or ID,
+or look for **Windows** or **Linux** even after renaming the VM. Use ↑ or ↓
 to highlight a match, then press **Return** to show its details without starting it.
 If there’s only one match, press **Return** directly. **Escape** clears the search.
 

@@ -17,7 +17,14 @@ struct LibraryWorkspaceList: View {
     var focusesSearchOnAppear = false
     var didSelect: (() -> Void)?
     // Committing a selection opens the dashboard and dismisses the compact list. Arrows only preview.
-    @State private var searchID: String?
+    @State private var standalonePreview: String?
+    private var searchID: String? {
+        get { presentation.map { $0.wrappedValue.searchPreviewID } ?? standalonePreview }
+        nonmutating set {
+            if let presentation { presentation.wrappedValue.searchPreviewID = newValue }
+            else { standalonePreview = newValue }
+        }
+    }
 
     func matchingVMs(pinned: Set<String>) -> [VMConfig] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -25,6 +32,7 @@ struct LibraryWorkspaceList: View {
             $0.name.localizedStandardContains(term)
                 || $0.displayName.localizedStandardContains(term)
                 || $0.slug.localizedStandardContains(term)
+                || ($0.engineKind == .hvfEngine && ($0.isLinux ? "Linux" : "Windows").localizedStandardContains(term))
         }
         guard !pinned.isEmpty else { return matches }
         return matches.filter { pinned.contains($0.slug) } + matches.filter { !pinned.contains($0.slug) }
@@ -42,7 +50,7 @@ struct LibraryWorkspaceList: View {
             // A single match needs no arrow press. Don't guess between matches.
             let slug = searchID ?? (matches.count == 1 ? matches.first?.slug : nil)
             guard let slug, matches.contains(where: { $0.slug == slug }) else { return }
-            searchID = slug
+            searchID = nil
             library.selectedID = slug
             didSelect?()
             return
@@ -78,7 +86,8 @@ struct LibraryWorkspaceList: View {
                                     library: library,
                                     config: config,
                                     model: library.model(for: config),
-                                    selected: (searchID ?? library.selectedID) == config.slug,
+                                    selected: library.selectedID == config.slug,
+                                    previewed: searchID == config.slug,
                                     didSelect: { searchID = nil; didSelect?() },
                                     registrationID: nameCounts[config.name, default: 0] > 1 ? config.slug : nil,
                                     pinned: pinned.contains(config.slug)
@@ -97,7 +106,7 @@ struct LibraryWorkspaceList: View {
                         ContentUnavailableView {
                             Label("No results", systemImage: "magnifyingglass")
                         } description: {
-                            Text("Try a different VM name or ID.")
+                            Text("Try a VM name, ID, or guest OS.")
                         }
                         .accessibilityIdentifier("bridgevm.library.search.no-results")
                     }
@@ -106,6 +115,7 @@ struct LibraryWorkspaceList: View {
         }
         .background(LibraryAppearance.canvas)
         .navigationTitle("Virtual machines")
+        .onDisappear { searchID = nil }
     }
 
     private var header: some View {
@@ -166,6 +176,7 @@ struct LibraryWorkspaceRow: View {
     let config: VMConfig
     @ObservedObject var model: ControlModel
     let selected: Bool
+    var previewed = false
     var didSelect: (() -> Void)?
     var runtimeState: LibraryDashboardRuntimeState? = nil
     var registrationID: String? = nil
@@ -189,7 +200,8 @@ struct LibraryWorkspaceRow: View {
                     in: RoundedRectangle(cornerRadius: 14))
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(selected ? Color.blue : Color.primary.opacity(0.09), lineWidth: selected ? 2 : 1)
+                .strokeBorder(selected || previewed ? Color.blue : Color.primary.opacity(0.09),
+                              style: StrokeStyle(lineWidth: selected || previewed ? 2 : 1, dash: previewed && !selected ? [5, 4] : []))
                 .allowsHitTesting(false)
         }
         .contextMenu { LibraryVMContextMenu(library: library, config: config, running: model.running) }
@@ -202,6 +214,9 @@ struct LibraryWorkspaceRow: View {
                 LibraryVMScreen(config: config, root: library.rootURL)
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 5) {
+                        if previewed && !selected {
+                            Image(systemName: "return").foregroundStyle(.blue).accessibilityHidden(true)
+                        }
                         Text(config.name).font(.title3.weight(.semibold)).lineLimit(1)
                         if pinned {
                             Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
@@ -228,7 +243,7 @@ struct LibraryWorkspaceRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(accessibleName)\(pinned ? ", Pinned" : ""), \(status.text), \(resourceText)")
-        .accessibilityHint("Show VM details")
+        .accessibilityHint(previewed && !selected ? "Press Return to show VM details" : "Show VM details")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

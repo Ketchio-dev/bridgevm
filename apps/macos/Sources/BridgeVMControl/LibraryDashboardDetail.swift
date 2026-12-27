@@ -59,7 +59,8 @@ struct LibraryDashboardDetail: View {
             announcedStatus = status
             AccessibilityNotification.Announcement(message).post()
         }
-        .focusedSceneValue(\.hvfVMSettings, settingsSession == nil || presentation?.wrappedValue.sheetOpen == true ? nil : { showingSettings = true })
+        .focusedSceneValue(\.hvfVMSettings, settingsSession == nil || presentation?.wrappedValue.sheetOpen == true
+            || presentation?.wrappedValue.previewingAnotherVM(config.slug) == true ? nil : { showingSettings = true })
         .sheet(isPresented: $showingSettings, onDismiss: { initialSettingsSection = nil }) { settingsSheet }
         .onChange(of: presentation?.wrappedValue.settingsRequest, initial: true) { _, request in
             guard let request, request.slug == config.slug else { return }

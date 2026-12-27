@@ -279,9 +279,22 @@ struct LibraryVirtualMachineMenuItems: View {
 
     /// Nil while the library shows no VM or has a sheet open.
     init?(library: LibraryModel, presentation: Binding<LibraryWindowPresentation>) {
-        guard !presentation.wrappedValue.sheetOpen,
+        guard !presentation.wrappedValue.sheetOpen, !presentation.wrappedValue.previewingAnotherVM(library.selectedID),
               let config = library.vms.first(where: { $0.slug == library.selectedID }) else { return nil }
         self.library = library; self.config = config; self.presentation = presentation
+    }
+
+    /// The compact VM list has no dashboard to supply the Settings shortcut.
+    var canShowSettings: Bool {
+        let state = presentation.wrappedValue
+        return !state.sheetOpen && !state.previewingAnotherVM(library.selectedID)
+            && library.selectedID == config.slug && library.vms.contains(config)
+            && !library.shouldShowWindowsInstall(for: config) && library.hasHvfRuntimeDetail(config)
+    }
+
+    func requestSettings() {
+        guard canShowSettings else { return }
+        presentation.wrappedValue.settingsRequest = .init(slug: config.slug)
     }
 
     var body: some View {
@@ -320,9 +333,10 @@ struct HvfVirtualMachineMenuContent: View {
         Button("Settings…") {
             if let showSettings { showSettings() }
             else if let display = target.display { display.show(.settings) }
+            else { libraryVM?.requestSettings() }
         }
         .keyboardShortcut(",", modifiers: .command)
-        .disabled(target.display == nil && showSettings == nil)
+        .disabled(target.display == nil && showSettings == nil && libraryVM?.canShowSettings != true)
         Divider()
         if let display = target.display {
             HvfVirtualMachineSessionMenuItems(display: display, session: display.session, audio: display.session.audioNotice)
