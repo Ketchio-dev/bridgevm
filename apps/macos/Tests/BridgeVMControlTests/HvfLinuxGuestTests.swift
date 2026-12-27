@@ -190,7 +190,7 @@ final class HvfLinuxGuestTests: XCTestCase {
 
         let menu = HvfVirtualMachineMenuState(session: session)
         XCTAssertTrue(menu.sendsKeys && menu.pauses && menu.restarts && menu.stops && menu.linux)
-        XCTAssertFalse(menu.takesDisc)
+        XCTAssertTrue(menu.takesDisc)
         session.ownedStartNow = { 1_000_000 }
         session.refreshAgentSilence()
         XCTAssertNil(session.agentSilenceNotice.shown)

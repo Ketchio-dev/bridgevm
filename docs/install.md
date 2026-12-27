@@ -283,8 +283,8 @@ close and reopen the shared files you had open, even if they haven’t changed.
 With **Share a folder** on, some Linux kernels (including Fedora 45’s) can’t put
 the VM to sleep. Use [**Suspend** in BridgeVM](#suspend) instead.
 
-Linux VMs have no BridgeVM Guest Tools, virtual TPM or **Insert Disc Image…**
-command. For automated text input, select the US keyboard layout in Linux.
+Linux VMs have no BridgeVM Guest Tools or virtual TPM. For automated text input,
+select the US keyboard layout in Linux.
 
 ### Send a key to the VM
 
@@ -337,6 +337,11 @@ open `disc.iso` on the BVDISC drive that appears. **Eject Disc Image** takes it
 out. The image is read in place and never changed; keep its drive connected
 while it is in. It stays in through a Windows restart and a suspend, and the
 drive is empty after Windows shuts down.
+
+In Linux (experimental), **Insert Disc Image…** adds a read-only exFAT volume
+called **BVDISC**. Open `disc.iso` there with your Linux disk image tool. This
+doesn’t change the bootable installer ISO in **Settings › Disk**. Unmount the
+image and volume in Linux before choosing **Eject Disc Image**.
 
 ### Snapshots
 
