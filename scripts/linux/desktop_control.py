@@ -103,11 +103,14 @@ class Console:
             raise Refused("frame-unavailable")
 
     def screenshot(self, crop):
-        size = self.read(dimensions, timeout=0.5, require_published=True)
-        area = tuple(crop) if crop else (0, 0, *size)
-        if len(area) != 4 or any(type(value) is not int for value in area):
+        area = tuple(crop) if crop else None
+        if area is not None and (len(area) != 4 or any(type(value) is not int for value in area)):
             raise Refused("invalid-crop")
         png, metadata = self.read(capture, timeout=0.5, crop=area)
+        if area is None:
+            # A resize can land between a separate size check and the capture.
+            area = (0, 0, metadata["width"], metadata["height"])
+            metadata.update(sourceWidth=area[2], sourceHeight=area[3], cropX=0, cropY=0)
         if len(png) > MAX_PNG:
             raise Refused("too-large")
         reply = {"metadata": metadata, "pngBase64": base64.b64encode(png).decode()}
