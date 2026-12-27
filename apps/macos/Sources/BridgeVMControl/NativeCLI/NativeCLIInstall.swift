@@ -7,7 +7,7 @@ enum NativeCLIInstall {
             .init(command: operation.rawValue, vmID: id, libraryPath: libraryPath, appInstanceID: appInstanceID,
                   disposition: response?.disposition, observation: response?.observation, unavailableReason: unavailable,
                   complete: unavailable == nil && (operation != .install
-                      || ![.failed, .cancelled].contains(response?.observation?.phase)))
+                      || ![.failed, .cancelling, .cancelled].contains(response?.observation?.phase)))
         }
         do {
             let target = try NativeCLITarget(rootURL: rootURL, id: id)
@@ -40,7 +40,10 @@ struct NativeCLIInstallResult: Encodable {
         switch disposition {
         case .accepted?:
             if observation?.phase != .failed { lines.append("Installation started.") }
-        case .existing?: lines.append("An installation is already running.")
+        case .existing?:
+            lines.append(observation?.phase == .cancelling
+                ? "No new installation started. Wait for cancellation to finish before you retry."
+                : "An installation is already running.")
         case .cancelAccepted?: lines.append("Cancel requested.")
         case .status?, .refused?, nil: break
         }
