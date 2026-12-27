@@ -15,6 +15,8 @@ struct NativeCLISettings: Encodable {
     let microphoneEnabled, networkEnabled, clipboardSyncEnabled: Bool?
     /// A saved pair only; neither folder is checked for availability.
     let sharedFolderConfigured: Bool
+    let dataDiskCount, portForwardCount: Int?
+    let installerISOConfigured: Bool?
     let durableDiskWritesEnabled, rollbackEnabled: Bool?
     let printToMac, openGuestFilesOnMac, openGuestLinksOnMac: Bool?
 
@@ -42,11 +44,22 @@ struct NativeCLISettings: Encodable {
         networkEnabled = saved.networkEnabled
         clipboardSyncEnabled = saved.clipboardSyncEnabled
         sharedFolderConfigured = saved.sharedFolder != nil
+        let hvf = saved.engineKind == .hvfEngine
+        dataDiskCount = hvf ? HvfDataDisks.names(saved.dataDisks).count : nil
+        portForwardCount = hvf ? HvfPortForwards.saved(saved.portForwards).count : nil
+        installerISOConfigured = hvf && saved.isLinux ? saved.isoPath != nil : nil
         durableDiskWritesEnabled = saved.durableDiskWritesEnabled
         rollbackEnabled = saved.rollbackEnabled
         printToMac = saved.printToMac
         openGuestFilesOnMac = saved.openGuestFilesOnMac
         openGuestLinksOnMac = saved.openGuestLinksOnMac
+    }
+
+    private var devices: String {
+        guard let dataDiskCount, let portForwardCount else { return "" }
+        var lines = "  Data disks: \(dataDiskCount)\n  Port forwards: \(portForwardCount)\n"
+        if let installerISOConfigured { lines += "  Installer ISO configured: \(installerISOConfigured ? "yes" : "no")\n" }
+        return lines
     }
 
     var text: String {
@@ -56,7 +69,7 @@ struct NativeCLISettings: Encodable {
         (backendKind == BackendKind.hvfEngine.rawValue
             ? "  Startup resolution: \(guestResolution ?? "firmware setting")\n"
             : "  Display: \(displayWidth)x\(displayHeight)\n") +
-        "  Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")\n" +
+        devices + "  Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")\n" +
         (rollbackEnabled == true ? "  Discard changes at shutdown: on. Copy important files outside the VM before shutdown.\n" : "") +
         "Use --json for all reported settings.\n"
     }

@@ -55,6 +55,23 @@ final class NativeCLISettingsTests: XCTestCase {
         for key in ["networkEnabled", "hardwareCursor", "clipboardSyncEnabled", "microphoneEnabled", "openGuestLinksOnMac"] {
             XCTAssertEqual(value[key] as? Bool, false, key)
         }
+        XCTAssertEqual(value["dataDiskCount"] as? Int, 0)
+        XCTAssertEqual(value["portForwardCount"] as? Int, 0)
+        XCTAssertNil(value["installerISOConfigured"])
+        saved.bootMode = HvfLinuxGuest.bootMode
+        saved.dataDisks = ["data-1.raw", "data-2.raw", "data-1.raw", "/private/ignored"]
+        saved.portForwards = "8080:80, private, 2222:22"
+        saved.isoPath = "/private/installer.iso"
+        let linux = try read()
+        XCTAssertEqual(linux["dataDiskCount"] as? Int, 2)
+        XCTAssertEqual(linux["portForwardCount"] as? Int, 2)
+        XCTAssertEqual(linux["installerISOConfigured"] as? Bool, true)
+        let text = try NativeCLISettings(rootURL: root, id: id).text
+        XCTAssertTrue(text.contains("Data disks: 2\n  Port forwards: 2\n  Installer ISO configured: yes"))
+        XCTAssertFalse(text.contains("8080"))
+        saved.isoPath = nil
+        XCTAssertEqual(try read()["installerISOConfigured"] as? Bool, false)
+        saved.bootMode = nil
         saved.secondDisplayEnabled = true
         saved.libraryScreenPreview = UUID()
         saved.rollbackEnabled = true
@@ -77,7 +94,8 @@ final class NativeCLISettingsTests: XCTestCase {
         saved.cpuCount = nil; saved.memMiB = nil; saved.networkEnabled = nil
         let sparse = try read()
         XCTAssertEqual(sparse["backendKind"] as? String, "unsupported")
-        for key in ["cpuCount", "memoryMiB", "networkEnabled", "printToMac", "audioEnabled", "guestResolution", "commandKeyMode"] {
+        for key in ["cpuCount", "memoryMiB", "networkEnabled", "printToMac", "audioEnabled", "guestResolution", "commandKeyMode",
+                    "dataDiskCount", "portForwardCount", "installerISOConfigured"] {
             XCTAssertNil(sparse[key], key)
         }
     }

@@ -296,6 +296,7 @@ def summary(command, report, allowed):
         return data
     if command == "settings":
         return select(report, "displayWidth displayHeight cpuCount memoryMiB installPending "
+                      "dataDiskCount portForwardCount installerISOConfigured "
                       "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
                       "retinaResolution secondDisplayEnabled libraryScreenPreviewEnabled microphoneEnabled "
                       "clipboardSyncEnabled sharedFolderConfigured durableDiskWritesEnabled rollbackEnabled "

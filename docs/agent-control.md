@@ -61,7 +61,10 @@ percentage of setup completed. Only `phase: done` means installation finished.
 
 The settings response reports `secondDisplayEnabled` and `libraryScreenPreviewEnabled`
 as saved choices. It never includes a [library preview](install.md#library-previews)
-or its filename. These choices can only be changed in the app.
+or its filename. These choices can only be changed in the app. In current source
+builds it also reports `dataDiskCount`, `portForwardCount` and, for Linux,
+`installerISOConfigured`. These are saved choices, not live attachment or
+connection checks. No disk paths, ISO names or port numbers are included.
 
 With **Discard changes at shutdown** on, even saved files on the system disk are lost
 at shutdown. If the VM is suspended, use `start` to continue it before copying files
