@@ -9,6 +9,8 @@ protocol ControlAppTerminationSession: AnyObject {
     var isInstallation: Bool { get }
     var discardsChangesAtShutdown: Bool { get }
     var requiresTerminationWait: Bool { get }
+    /// Its state is being saved, after which the run ends by itself: quitting waits and asks it nothing.
+    var isSuspending: Bool { get }
     /// The VM the deadline alert names while it is still shutting down; nil keeps the plain sentence.
     var terminationName: String? { get }
     /// The user's Stop; repeating it joins the stop already admitted.
@@ -23,12 +25,14 @@ extension ControlAppTerminationSession {
     var isInstallation: Bool { false }
     var discardsChangesAtShutdown: Bool { false }
     var requiresTerminationWait: Bool { false }
+    var isSuspending: Bool { false }
     var terminationName: String? { nil }
 }
 
 /// Quitting (Cmd+Q, the Dock, the last window, or a Mac logout, restart or shutdown) stops each
 /// running Windows like the Shut Down button first and exits only after every run's teardown is confirmed,
 /// so the library owner lock is released after the stops (`applicationWillTerminate`).
+/// A VM being suspended is only waited for; if it runs on instead, the quit is cancelled.
 @MainActor
 final class ControlAppTermination {
     enum QuitReason: Equatable, Sendable {
@@ -61,6 +65,9 @@ final class ControlAppTermination {
     }
 
     static let deadline: TimeInterval = 60
+    /// A save that started has no time limit of its own. One stuck this long (a drive that stopped
+    /// answering) cancels the quit and is left alone; a large VM on a slow drive takes several minutes.
+    static let suspendLimit: TimeInterval = 15 * 60
 
     static func plan(blockingSessions: Int, reason: QuitReason) -> Plan {
         guard blockingSessions > 0 else { return .terminateNow }
@@ -77,6 +84,11 @@ final class ControlAppTermination {
     private var forced = false
     private var deciding = false
     private var deadlineAt: TimeInterval = 0
+    private var suspendLimitAt: TimeInterval = 0
+    /// Suspending when the quit began, so the user was never asked to shut them down.
+    private var suspendingAtQuit: [ControlAppTerminationSession] = []
+    /// Quit Anyway was chosen while another VM was still being saved.
+    private var quitsAfterSuspend = false
     private var timer: Timer?
 
     init(sessions: @escaping @MainActor () -> [ControlAppTerminationSession], presenter: Presenter,
@@ -94,9 +106,10 @@ final class ControlAppTermination {
             if reason == .user { finishPreparationBeforeQuit(library) } else { explainSystemQuitRefused(library) }
             return .terminateCancel
         }
-        let running = blocking()
+        let blocked = blocking(), suspending = blocked.filter(\.isSuspending)
+        let running = blocked.filter { !$0.isSuspending }
         switch Self.plan(blockingSessions: running.count, reason: reason) {
-        case .terminateNow: return .terminateNow
+        case .terminateNow: if suspending.isEmpty { return .terminateNow }
         case .confirmThenStop:
             let installs = running.filter(\.isInstallation).count
             let prompt = QuitPrompt(running: running.count - installs, installs: installs,
@@ -104,9 +117,11 @@ final class ControlAppTermination {
             guard presenter.confirmQuit(prompt) else { return .terminateCancel }
         case .stopWithoutConfirmation: break
         }
-        pending = true; forced = false
+        pending = true; forced = false; quitsAfterSuspend = false
+        suspendingAtQuit = suspending
         deadlineAt = now() + Self.deadline
-        running.forEach { $0.requestTerminationStop() }
+        suspendLimitAt = now() + Self.suspendLimit
+        stopping().forEach { $0.requestTerminationStop() }
         presenter.showShuttingDown(running.filter { !$0.isInstallation })
         startPolling()
         return .terminateLater
@@ -146,8 +161,13 @@ final class ControlAppTermination {
     /// every run is down, and asks the user at the deadline.
     func poll() {
         guard pending, !deciding else { return }
-        let running = blocking()
-        guard !running.isEmpty else { finish(true); return }
+        guard !suspendFailed else { finish(false); return }
+        let running = stopping()
+        if blocking().contains(where: \.isSuspending) {
+            guard now() < suspendLimitAt else { finish(false); return }
+            guard !running.isEmpty, !quitsAfterSuspend else { return }
+        }
+        guard !running.isEmpty, !quitsAfterSuspend else { finish(true); return }
         running.forEach { $0.requestTerminationStop() }
         // Publication cannot be interrupted; pre-commit cancellation keeps the normal quit choices.
         guard !running.contains(where: \.requiresTerminationWait), now() >= deadlineAt else { return }
@@ -155,17 +175,17 @@ final class ControlAppTermination {
         let choice = presenter.decideAtDeadline(forced, running) { [weak self] in
             guard let self else { return false }
             self.blocking().forEach { $0.pollTerminationWait() }
-            return !self.blocking().isEmpty
+            return !self.stopping().isEmpty && !self.suspendFailed
         }
         deciding = false
         guard pending else { return }
         switch choice {
         case .forceStop:
             forced = true
-            blocking().forEach { $0.requestTerminationForceStop() }
+            stopping().forEach { $0.requestTerminationForceStop() }
         case .keepWaiting: break
         case .cancelQuit: finish(false); return
-        case .quitAnyway: finish(true); return
+        case .quitAnyway: quitsAfterSuspend = true; poll(); return // exiting now would cut another VM's save short
         }
         deadlineAt = now() + Self.deadline
         if blocking().isEmpty { finish(true) }
@@ -173,8 +193,15 @@ final class ControlAppTermination {
 
     private func blocking() -> [ControlAppTerminationSession] { sessions().filter(\.blocksAppTermination) }
 
+    /// The runs this quit may stop: not one being saved, nor one whose save failed without the user's consent to stop it.
+    private func stopping() -> [ControlAppTerminationSession] {
+        blocking().filter { session in !session.isSuspending && !suspendingAtQuit.contains { $0 === session } }
+    }
+
+    private var suspendFailed: Bool { suspendingAtQuit.contains { $0.blocksAppTermination && !$0.isSuspending } }
+
     private func finish(_ quit: Bool) {
-        pending = false
+        pending = false; suspendingAtQuit = []
         timer?.invalidate(); timer = nil
         reply(quit)
     }
