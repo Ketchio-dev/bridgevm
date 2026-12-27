@@ -408,6 +408,7 @@ final class HvfEngineSession: ObservableObject {
             if case .unknown(let line) = event {
                 if line.hasPrefix("BVSUSPEND refused: ") || line.hasPrefix(HvfSuspend.savedShape) { suspendReported(line) }
                 if line.hasPrefix("BVROLLBACK failed: ") { startRefusal = HvfRollback.failedText(line) }
+                if line.hasPrefix("BVTPM failed") { startRefusal = guestText(HvfRuntimeStartOutcome.tpmFailed) }
             }
         }
         timer?.invalidate()
