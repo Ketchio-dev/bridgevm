@@ -58,17 +58,56 @@ pub(in crate::agent_console) fn scan_share_host_dir(share: &mut ShareState, now:
 
 /// Publish an accepted scan, then announce recovery from a root deferral.
 fn accept_scan(share: &mut ShareState, listed: bool, unseen: Vec<String>, now: Instant) -> bool {
-    if !listed || !share.root_matches() {
+    if !listed || !share.root_held_through_walk() {
         share.report_root_state(true);
         return false;
     }
     // Setup of the host pass, which notes its own changes (share_idle.rs).
     share_host_write::forget_absent_share_failures(share);
     std::mem::swap(&mut share.host_scan_scratch, &mut share.host_scan_work);
+    let all_seen = unseen.is_empty();
     share.engine.for_pass().set_host_unseen(unseen);
     share.engine.for_pass().retry_refused_puts(now);
+    settle_returned_root(share, all_seen);
     share.report_root_state(false);
     true
+}
+
+/// A drive that was unplugged may lack its last writes, or have been changed elsewhere. A synced
+/// file it does not hold is not a deletion, and one older than the synced version is not an edit:
+/// neither may reach Windows. Both are treated as a copy from Windows that failed: the next
+/// listing fetches it again, and beside a Mac file that is there it is kept as "(Windows copy)".
+/// A file seen on the drive since it came back is deleted in Windows as ever when it goes.
+fn settle_returned_root(share: &mut ShareState, all_seen: bool) {
+    let Some(mut seen) = share.returned_files.take() else {
+        return;
+    };
+    let mut lost = Vec::new();
+    for file in &share.host_scan_scratch {
+        if seen.insert(file.name.clone())
+            && (share.engine.synced_host_version(&file.name)).is_some_and(|synced| synced.stat.1 > file.mtime_ms)
+        {
+            lost.push(file.name.clone());
+        }
+    }
+    // What this scan would delete, planned on a copy.
+    let mut trial = ShareSync::clone(&share.engine);
+    for action in trial.on_host_scan_normalized(share.host_scan_scratch.iter().cloned()) {
+        match action {
+            SyncAction::DeleteGuest { name } if !seen.contains(&name) => lost.push(name),
+            _ => {}
+        }
+    }
+    // Idle with every name readable: each synced file is on the drive.
+    let settled = trial.idle() && all_seen;
+    for name in lost {
+        println!("BVAGENT SHARE returned-without {name}");
+        // No listed time is empty, so the next listing fetches it.
+        share.engine.on_guest_version(name, 0, 0, Some(""));
+    }
+    if !settled {
+        share.returned_files = Some(seen);
+    }
 }
 
 /// Recursive host walk; snapshots are admitted only by the caller. False when

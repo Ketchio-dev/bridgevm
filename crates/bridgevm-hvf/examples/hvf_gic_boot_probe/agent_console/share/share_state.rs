@@ -31,6 +31,9 @@ pub(in crate::agent_console) struct ShareState {
     pub(in crate::agent_console) host_scan_work: Vec<HostFile>,
     root: root::ShareRoot,
     root_blocked: bool,
+    /// After the folder's drive came back: the Mac files seen since, until all is settled
+    /// (share_host_scan.rs settle_returned_root).
+    pub(in crate::agent_console) returned_files: Option<HashSet<String>>,
     /// A missing guest folder is created at most once per session.
     pub(in crate::agent_console) guest_root_create_sent: bool,
     /// The latest guest listing was refused for its size: the share is paused (share_listing_pause.rs).
@@ -99,6 +102,7 @@ impl ShareState {
             host_scan_work: Vec::new(),
             root,
             root_blocked: false,
+            returned_files: None,
             guest_root_create_sent: false,
             listing_too_large: false,
             listing_failed: false,

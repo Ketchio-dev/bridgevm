@@ -149,3 +149,119 @@ fn a_selected_symlink_root_accepts_its_original_target_and_refuses_a_swapped_tar
     );
     rig.assert_settled();
 }
+
+/// The drive goes: the held descriptor dies and the path is gone. `replug` brings it back.
+fn unplug(rig: &mut Rig, holder: &OwnedHolder) -> PathBuf {
+    let drive = holder.0.join("drive");
+    std::fs::rename(&rig.dir, &drive).unwrap();
+    rig.h.share.as_mut().unwrap().unplug_root();
+    rig.run(4);
+    drive
+}
+
+fn replug(rig: &Rig, drive: &Path) {
+    std::fs::rename(drive, &rig.dir).unwrap();
+}
+
+fn set_mtime(path: &Path, seconds: u64) {
+    let time = std::time::UNIX_EPOCH + Duration::from_secs(seconds);
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+}
+
+#[test]
+fn a_returned_drive_syncs_both_ways_and_deletes_nothing_in_windows() {
+    let mut rig = Rig::new("root-returned");
+    // FSEvents of the old mount reports nothing about the returned one.
+    let changes = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    rig.h.share.as_mut().unwrap().host_watch = HostWatch::manual(changes);
+    for name in ["windows.txt", "mac.txt", "both.txt", "lost.txt", "touched.txt", "rolled-back.txt"] {
+        std::fs::write(rig.dir.join(name), b"synced").unwrap();
+    }
+    rig.run(24);
+    assert_eq!(rig.guest.files.len(), 6);
+    let holder = OwnedHolder::new("returned");
+    let _ = ShareState::take_root_notices();
+    let drive = unplug(&mut rig, &holder);
+    rig.guest.write("windows.txt", b"Windows edit");
+    rig.guest.write("both.txt", b"Windows side");
+    rig.guest.write("touched.txt", b"synced");
+    rig.run(6);
+    std::fs::write(drive.join("mac.txt"), b"Mac edit").unwrap();
+    std::fs::write(drive.join("both.txt"), b"Mac side").unwrap();
+    std::fs::write(drive.join("new.txt"), b"new on the Mac").unwrap();
+    std::fs::remove_file(drive.join("lost.txt")).unwrap();
+    std::fs::remove_file(drive.join("touched.txt")).unwrap();
+    std::fs::write(drive.join("rolled-back.txt"), b"before").unwrap();
+    set_mtime(&drive.join("rolled-back.txt"), 1_000_000_000);
+    replug(&rig, &drive);
+    rig.run(60);
+    assert_eq!(ShareState::take_root_notices(), [
+        "BVAGENT SHARE root-state blocked",
+        "BVAGENT SHARE root-state ready"
+    ]);
+    for (name, bytes) in [
+        ("windows.txt", "Windows edit"),
+        ("mac.txt", "Mac edit"),
+        ("new.txt", "new on the Mac"),
+        ("both.txt", "Mac side"),
+        ("both (Windows copy).txt", "Windows side"),
+        ("lost.txt", "synced"),
+        ("touched.txt", "synced"),
+        ("rolled-back.txt", "before"),
+        ("rolled-back (Windows copy).txt", "synced"),
+    ] {
+        assert_eq!(rig.host(name).as_deref(), Some(bytes.as_bytes()), "{name} on the Mac");
+        assert_eq!(rig.guest.content(name), Some(bytes.as_bytes()), "{name} in Windows");
+    }
+    assert_eq!(rig.guest.files.len(), 9);
+    rig.assert_settled();
+    assert!(rig.h.share.as_ref().unwrap().returned_files.is_none(), "still settling");
+}
+
+/// A folder that never reads clean (a symlink in it) keeps the return unsettled: a later Mac
+/// deletion still goes to Windows, and one hidden by the unreadable name does not.
+#[test]
+fn after_a_return_only_files_seen_on_the_drive_can_be_deleted() {
+    let mut rig = Rig::new("root-returned-delete");
+    std::fs::create_dir(rig.dir.join("sub")).unwrap();
+    for name in ["a.txt", "b.txt", "sub/hidden.txt"] {
+        std::fs::write(rig.dir.join(name), b"synced").unwrap();
+    }
+    rig.run(16);
+    let holder = OwnedHolder::new("returned-delete");
+    let drive = unplug(&mut rig, &holder);
+    std::fs::remove_dir_all(drive.join("sub")).unwrap();
+    symlink("nowhere", drive.join("sub")).unwrap();
+    replug(&rig, &drive);
+    rig.run(12);
+    std::fs::remove_file(rig.dir.join("a.txt")).unwrap();
+    rig.run(12);
+    assert!(rig.guest.content("a.txt").is_none(), "a deletion after the return");
+    std::fs::remove_file(rig.dir.join("sub")).unwrap();
+    rig.run(16);
+    assert_eq!(rig.host("sub/hidden.txt").as_deref(), Some(&b"synced"[..]));
+    assert_eq!(rig.guest.content("sub\\hidden.txt"), Some(&b"synced"[..]));
+    rig.assert_settled();
+}
+
+#[test]
+fn another_folder_or_volume_stays_blocked_after_an_unplug() {
+    for (case, volume) in [("folder", None), ("volume", Some(Some([7; 16]))), ("no-uuid", Some(None))] {
+        let mut rig = Rig::synced(&format!("root-other-{case}"), "a.txt", b"A");
+        let holder = OwnedHolder::new(case);
+        if let Some(volume) = volume {
+            rig.h.share.as_mut().unwrap().set_root_volume(volume);
+        }
+        let drive = unplug(&mut rig, &holder);
+        match volume {
+            Some(_) => replug(&rig, &drive),
+            None => std::fs::create_dir(&rig.dir).unwrap(),
+        }
+        std::fs::write(rig.dir.join("other.txt"), b"other").unwrap();
+        rig.guest.write("a.txt", b"Windows edit");
+        rig.run(12);
+        assert_eq!(rig.guest.content("a.txt"), Some(&b"Windows edit"[..]), "{case}");
+        assert!(rig.guest.content("other.txt").is_none(), "{case}");
+        assert_ne!(rig.host("a.txt").as_deref(), Some(&b"Windows edit"[..]), "{case}");
+    }
+}
