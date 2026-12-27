@@ -1,4 +1,4 @@
-//! Import QCOW2, VDI, VHD, VHDX and Parallels disks as the sparse raw image
+//! Import QCOW2, VDI, VHD, VHDX, VMDK and Parallels disks as the sparse raw image
 //! the runtime boots: `snapshot_pair_cli convert-to-raw <src> <dst>`.
 //!
 //! The source file is untrusted. Its metadata is walked completely before
@@ -28,6 +28,8 @@ mod vdi;
 mod vhd;
 #[path = "disk_import_vhdx.rs"]
 mod vhdx;
+#[path = "disk_import_vmdk.rs"]
+mod vmdk;
 
 /// The largest virtual disk accepted. Windows on Arm images are 64-256 GiB.
 pub const MAX_VIRTUAL_BYTES: u64 = 16 << 40;
@@ -42,6 +44,7 @@ pub enum Format {
     Qcow2,
     Vdi,
     Vhdx,
+    Vmdk,
     Parallels,
 }
 
@@ -52,6 +55,8 @@ impl Format {
             Some(Self::Qcow2)
         } else if head.starts_with(b"vhdxfile") {
             Some(Self::Vhdx)
+        } else if head.starts_with(b"KDMV") {
+            Some(Self::Vmdk)
         } else if head.starts_with(parallels::MAGIC) || head.starts_with(parallels::MAGIC_EXT) {
             Some(Self::Parallels)
         } else if head.get(64..68) == Some(&[0x7f, 0x10, 0xda, 0xbe]) {
@@ -93,7 +98,7 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Refusal::NotAnImage => write!(f, "Choose a QCOW2, VDI, VHD, VHDX, or Parallels disk to convert."),
+            Refusal::NotAnImage => write!(f, "Choose a QCOW2, VDI, VHD, VHDX, VMDK, or Parallels disk to convert."),
             Refusal::Compressed => write!(f, "This QCOW2 uses unsupported compression. Export it as RAW from the original VM app and import the copy."),
             Refusal::Encrypted => write!(f, "This QCOW2 disk is encrypted. Export a decrypted disk with qemu-img and import the result."),
             Refusal::BackingFile => write!(f, "This disk depends on a backing file. Export a standalone disk from the original VM app and import the copy."),
@@ -172,6 +177,7 @@ enum Image {
     Vdi(vdi::Vdi),
     Vhdx(vhdx::Vhdx),
     Vhd(vhd::Vhd),
+    Vmdk(vmdk::Vmdk),
     Parallels(parallels::Parallels),
 }
 
@@ -187,6 +193,7 @@ impl Image {
         match Format::detect(&head) {
             Some(Format::Qcow2) => Ok(Image::Qcow2(qcow2::Qcow2::open(file, file_len)?)),
             Some(Format::Vdi) => Ok(Image::Vdi(vdi::Vdi::open(file, file_len)?)),
+            Some(Format::Vmdk) => Ok(Image::Vmdk(vmdk::Vmdk::open(file, file_len)?)),
             Some(Format::Vhdx) => Ok(Image::Vhdx(vhdx::Vhdx::open(file, file_len)?)),
             Some(Format::Parallels) => Ok(Image::Parallels(parallels::Parallels::open_file(file)?)),
             None => Ok(Image::Vhd(vhd::Vhd::open(file, file_len)?)),
@@ -197,6 +204,7 @@ impl Image {
         match self {
             Image::Qcow2(image) => image.size,
             Image::Vdi(image) => image.size,
+            Image::Vmdk(image) => image.size,
             Image::Vhdx(image) => image.size,
             Image::Vhd(image) => image.size,
             Image::Parallels(image) => image.size,
@@ -215,6 +223,7 @@ impl Image {
         match self {
             Image::Qcow2(image) => image.walk(file, sink),
             Image::Vdi(image) => image.walk(file, sink),
+            Image::Vmdk(image) => image.walk(file, sink),
             Image::Vhdx(image) => image.walk(file, sink),
             Image::Parallels(image) => image.walk(sink),
             Image::Vhd(image) => image.walk(file, sink),

@@ -17,7 +17,7 @@ struct NewVMImportFields: View {
     var body: some View {
         if draft.kind == .linux {
             LibraryFileField(title: "Linux installer ISO or disk",
-                detail: "Choose an installer ISO for ARM64 (aarch64) Linux, or a RAW, QCOW2, VDI or VHD disk with it installed that starts with UEFI. For an installed disk, you need its user name and password.",
+                detail: "Choose an ARM64 (aarch64) Linux installer ISO or a UEFI boot disk (RAW, QCOW2, VDI, VHD or single-file growable VMDK). For an installed disk, you need its user name and password.",
                 accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.selectedLinuxMedia,
                 typing: $draft.linuxMedia, finishTyping: { draft.finishTypingLinuxMedia() })
             if draft.importsLinuxDisk {
@@ -31,7 +31,7 @@ struct NewVMImportFields: View {
             }
         } else {
             LibraryFileField(title: "Windows disk",
-                detail: "Choose a Windows 11 Arm disk (RAW, QCOW2, VDI, VHD or VHDX) or drop a Parallels .pvm or .hdd. BridgeVM makes a RAW copy. For a BridgeVM export, choose disk.raw here and vars.fd from the same export under “Keep BitLocker and boot settings”.",
+                detail: "Choose a Windows 11 Arm disk (RAW, QCOW2, VDI, VHD, VHDX or single-file growable VMDK) or drop a Parallels .pvm or .hdd. BridgeVM makes a RAW copy. For a BridgeVM export, choose disk.raw here and vars.fd from the same export under “Keep BitLocker and boot settings”.",
                 accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.selectedWindowsDisk, acceptsParallelsDisk: true,
                 typing: $draft.typedWindowsDisk, finishTyping: {
                     if let typed = draft.editingWindowsDisk { draft.chooseWindowsDisk(typed) }

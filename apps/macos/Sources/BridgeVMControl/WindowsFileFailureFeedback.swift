@@ -62,7 +62,7 @@ enum WindowsFileFailureFeedback {
         case helperOutOfSpace: return importingOutOfSpace
         // These converter sentences contain fixed guidance. Match the entire sentence
         // before using it in the app, since other helper output can contain file paths.
-        case "Choose a QCOW2, VDI, VHD, VHDX, or Parallels disk to convert.",
+        case "Choose a QCOW2, VDI, VHD, VHDX, VMDK, or Parallels disk to convert.",
              "This QCOW2 uses unsupported compression. Export it as RAW from the original VM app and import the copy.",
              "This QCOW2 disk is encrypted. Export a decrypted disk with qemu-img and import the result.",
              "This disk depends on a backing file. Export a standalone disk from the original VM app and import the copy.",

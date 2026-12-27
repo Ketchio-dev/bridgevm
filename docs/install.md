@@ -173,7 +173,7 @@ Until then Windows has no network, unless it already has the Red Hat NetKVM
 driver. The first time, **Install Guest Tools** downloads the drivers to your Mac
 (about 95 MB), as creating a new VM does.
 
-Import accepts RAW, QCOW2, VHDX, VHD, VDI and Parallels `.hdd` disks. BridgeVM
+Import accepts RAW, QCOW2, VHDX, VHD, VDI, VMDK and Parallels `.hdd` disks. BridgeVM
 copies or converts the disk into the library and leaves the source unchanged.
 
 Current source builds also read standalone dynamic VHD and VirtualBox VDI 1.1
@@ -181,6 +181,11 @@ Current source builds also read standalone dynamic VHD and VirtualBox VDI 1.1
 source VM first. If it uses snapshots, export a standalone copy of the state
 you want, not just the base disk. For encrypted disks, export a decrypted copy
 from the original VM app first.
+
+For VMware disks, choose a single growable VMDK (version 1
+`monolithicSparse` with standard 64 KiB grains and redundant tables).
+For split, linked or compressed disks, export a standalone RAW copy instead.
+Do not select a descriptor, an individual extent or a snapshot file.
 
 Compressed QCOW2 is supported with QEMU's default deflate compression. For
 zstd-compressed QCOW2, import a RAW copy instead. Export a RAW copy from the
@@ -216,7 +221,7 @@ Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of
   shut down the VM and choose **Remove** beside **Installer ISO** in
   **Settings › Disk**. BridgeVM reads the ISO where you keep it, so leave it there
   until Linux is installed.
-- A RAW, QCOW2, VDI or VHD disk with ARM64 Linux that starts with UEFI. If the disk needs a saved
+- A RAW, QCOW2, VDI, VHD or single-file growable VMDK disk with ARM64 Linux that starts with UEFI. If the disk needs a saved
   boot entry, choose its matching 64 MiB **UEFI variables file** before **Create**.
   For a BridgeVM export, choose `disk.raw` and `vars.fd` from the same folder.
   Choose **Create** to copy the disk, then **Start**. You can also
