@@ -506,6 +506,12 @@ Choose a folder outside the VM. BridgeVM saves a new, independent RAW file there
 without removing the original disk or replacing a previous export. This copies
 only the selected data disk, not the system disk, boot settings or other drives.
 
+To use a saved disk again, shut down the destination VM and choose **Import Data
+Disk…** under **Settings › Disk**. Choose the standalone `.raw` file. BridgeVM
+copies it into a new slot, leaving the backup and existing disks alone. It doesn’t
+ask Windows to format the copy. Avoid attaching two copies of the same drive to
+one VM: the guest may keep one offline because the disk IDs match.
+
 **Remove…** lets you move the disk file to the Trash. If the file is missing
 or in use, the VM starts without that disk and BridgeVM tells you. To keep a
 missing disk, restore the file under its original name in the VM’s `disks`

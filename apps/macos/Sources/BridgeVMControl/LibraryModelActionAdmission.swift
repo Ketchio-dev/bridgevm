@@ -43,6 +43,7 @@ extension LibraryModel {
         switch mutation {
         case .snapshot?: return LibraryBusy.snapshot
         case .diskGrow?: return LibraryBusy.diskGrow
+        case .dataDiskImport?: return "This VM is importing a data disk. Try again when that finishes."
         case .dataDiskExport?: return "This VM’s data disk is being exported. Try again when that finishes."
         case .vtpmRecoveryExport?, .vtpmRecoveryRestore?, .vtpmReset?: return LibraryBusy.securityChip
         case nil: return LibraryBusy.runtime

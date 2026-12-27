@@ -25,7 +25,7 @@ struct HvfDataDiskSettings: View {
                     HStack {
                         Text(Self.title(name))
                         Spacer()
-                        Text(HvfDataDisks.bytes(HvfDataDisks.url(name, bundlePath: saved.bundlePath)).map(HvfDiskGrow.gibText) ?? "Missing: \(name)")
+                        Text(HvfDataDisks.bytes(HvfDataDisks.url(name, bundlePath: saved.bundlePath)).map(LibraryDiskUsage.sizeText) ?? "Missing: \(name)")
                             .foregroundStyle(.secondary)
                         Button("Export…") {
                             let source = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
@@ -64,13 +64,23 @@ struct HvfDataDiskSettings: View {
                             .accessibilityIdentifier("bridgevm.runtime.data-disk.add")
                     }
                     .disabled(!editable)
+                    Button("Import Data Disk…") {
+                        FileSelection.choose(directories: false, extensions: ["raw"]) { source in
+                            session.importDataDisk(source, for: saved)
+                        }
+                    }
+                    .disabled(!editable)
+                    .help("Attach an independent copy of a saved RAW data disk. The original file stays in place.")
+                    .accessibilityIdentifier("bridgevm.runtime.data-disk.import")
                 }
-                if let status = session.dataDiskExportStatus {
+                if let status = session.dataDiskTransferStatus {
                     HStack {
                         Text(status).font(.callout).fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("bridgevm.runtime.data-disk.export-status")
                         if let handle = session.dataDiskExport {
                             Button("Cancel Export") { handle.cancel() }
+                        } else if let handle = session.dataDiskImport {
+                            Button("Cancel Import") { handle.cancel() }
                         }
                     }
                 }
@@ -96,6 +106,7 @@ struct HvfDataDiskSettings: View {
     }
 
     private func note(editable: Bool) -> String {
+        if session.dataDiskImport != nil { return "The original RAW file stays in place." }
         if session.dataDiskExport != nil { return "The original disk stays attached to this VM." }
         if !editable { return session.isSuspended ? session.resumeFirstNotice : session.settingsWait(session.guestText(HvfDataDisks.stopFirst)) }
         let directory = URL(fileURLWithPath: session.config.targetDiskPath).deletingLastPathComponent()

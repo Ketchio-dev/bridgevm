@@ -141,6 +141,12 @@ extension HvfEngineSession {
             NSLog("Data disk: couldn’t create %@: %@", url.path, String(describing: error))
             return "Couldn’t create the disk. Make sure the drive that holds this VM is connected and has free space, then try again."
         }
+        return attachDataDisk(name, at: url, identity: created, after: names, publish: publish)
+    }
+
+    /// The file was created by Add Disk or copied by Import Disk. Roll back only that file.
+    func attachDataDisk(_ name: String, at url: URL, identity created: HvfDataDisks.Removal,
+                        after names: [String], publish: RegistrationPublish) -> String? {
         let message = saveLibraryPreference("Data disks", machine: true, publish: { bytes, registration in
             guard HvfDataDisks.removal(at: url) == created else { return .notPublished(CocoaError(.fileNoSuchFile)) }
             return publish(bytes, registration)
