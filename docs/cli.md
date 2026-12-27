@@ -40,6 +40,22 @@ recording or Accessibility.
 library, so use that library for `status`, `start` and guest automation. If you
 moved a VM to another folder in the app, keep using its ID from `bridgevm app list`.
 
+### Choose where the VM files go
+
+Use `--location` with `create-windows`, `create-linux`, `import-windows` or
+`import-linux` to put a new VM on a different drive. For example:
+
+```sh
+bridgevm app import-linux "Linux lab" --disk "/absolute/path/linux.raw" \
+  --location "/Volumes/External/VMs" --json
+```
+
+Choose an existing folder outside other VMs. BridgeVM creates a new subfolder
+for the VM files and keeps the registration in the usual library. Use the ID
+it returns; the folder name may have a number if the name was taken. Keep the
+drive connected while using the VM. Without `--location`, the library also
+holds the VM files. `--library` changes which library receives the registration.
+
 ## From start to stop
 
 These examples use Windows. Choose an ID marked `Guest: Windows` in `vmctl list`.

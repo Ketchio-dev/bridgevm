@@ -58,6 +58,48 @@ final class LibraryCopySpaceTests: XCTestCase {
         try f.assets.assertReadable(f.source)
     }
 
+    func testDataDiskOnANonsparseDriveNeedsTheWholeSizeAndManualSetup() throws {
+        let drive = try LibraryCopySpaceDrive()
+        defer { drive.detach() }
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        var saved = f.config()
+        let bundle = drive.mount.appendingPathComponent("windows/bundle")
+        try FileManager.default.createDirectory(at: bundle.appendingPathComponent("disks"), withIntermediateDirectories: true)
+        saved.bundlePath = bundle.path
+        f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let message = try XCTUnwrap(session.addDataDisk(gib: 1))
+        XCTAssertTrue(message.contains(LibraryCopySpaceDrive.name), message)
+        XCTAssertTrue(message.contains("1 GiB"), message)
+        XCTAssertTrue(session.config.dataDisks.isEmpty)
+        let file = bundle.appendingPathComponent("disks/data-1.raw")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let windows = HvfDataDiskSettings.newDiskNote(linux: false, directory: file.deletingLastPathComponent())
+        XCTAssertTrue(windows.contains("full disk size") && windows.contains("Disk Management"), windows)
+        XCTAssertFalse(windows.contains("Guest Tools"))
+        let linux = HvfDataDiskSettings.newDiskNote(linux: true, directory: file.deletingLastPathComponent())
+        XCTAssertTrue(linux.contains("full disk size") && linux.contains("Linux"), linux)
+        // A blank, allocated file cannot be distinguished from a used disk by its block count.
+        try Data(count: 4096).write(to: file)
+        XCTAssertFalse(HvfDataDisks.isUnwritten(file))
+    }
+
+    func testLinuxInstallerWarnsBeforeCreatingAFullSizeDiskOnANonsparseDrive() throws {
+        let drive = try LibraryCopySpaceDrive()
+        defer { drive.detach() }
+        let f = try FirstRunImportTransactionFixture(); defer { f.remove() }
+        try (Data(count: 0x8001) + Data("CD001".utf8)).write(to: f.disk)
+        let inputs = FirstRunImport.Inputs(displayName: "Live", diskPath: f.disk.path, memMiB: 4096,
+            cpuCount: 2, linux: true, expectsInstaller: true, diskGiB: 16, storageDir: drive.mount)
+        let result = FirstRunImportWorker.run(inputs, libraryRoot: f.library)
+        guard case .failed(let message) = result else { return XCTFail("16 GiB cannot fit in 16 MiB") }
+        XCTAssertTrue(message.contains(LibraryCopySpaceDrive.name), message)
+        XCTAssertTrue(message.contains("16 GiB"), message)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: drive.mount.appendingPathComponent("live").path))
+        XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
+    }
+
     func testMoveAndDuplicateAcrossDrivesSayTheDriveIsFullBeforeCopying() async throws {
         let drive = try LibraryCopySpaceDrive()
         defer { drive.detach() }

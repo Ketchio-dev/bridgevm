@@ -151,6 +151,9 @@ extension FirstRunImport {
         let installs = inputs.linux && VMLibrary.isInstallerISO(inputs.diskPath)
         if let expected = inputs.expectsInstaller, expected != installs { throw ValidationError.media(mediaChanged) }
         if installs {
+            if let problem = HvfImportSpace.blankDiskRefusal(gib: inputs.diskGiB, into: layout.diskURL.deletingLastPathComponent()) {
+                throw ValidationError.media(problem)
+            }
             try HvfLinuxGuest.writeEmptyDisk(to: layout.diskURL, gib: inputs.diskGiB)
             try HvfLinuxGuest.writeEmptyVars(to: layout.varsURL)
         } else {
