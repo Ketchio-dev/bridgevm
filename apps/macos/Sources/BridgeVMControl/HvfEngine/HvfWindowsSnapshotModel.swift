@@ -31,6 +31,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
 
     @Published private(set) var busy = false
     @Published private(set) var checkHandle: HvfHelperProcess.CancelHandle?
+    private(set) var exporting = false
 
     @Published private(set) var status: String? {
         didSet { waitingForFolder = false }
@@ -83,20 +84,32 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         requestListRefresh()
     }
 
-    /// Only the snapshot’s disk and boot settings are read; the VM can keep running.
     @discardableResult
     func verify(_ entry: HvfWindowsSnapshotStore.Entry, session: HvfEngineSession,
                 configuration: HvfEngineConfig) -> Task<Void, Never>? {
+        readSaved(entry, session: session, configuration: configuration, exportingTo: nil)
+    }
+
+    @discardableResult
+    func export(_ entry: HvfWindowsSnapshotStore.Entry, to folder: URL, session: HvfEngineSession,
+                configuration: HvfEngineConfig) -> Task<Void, Never>? {
+        readSaved(entry, session: session, configuration: configuration, exportingTo: folder)
+    }
+
+    /// Neither action needs the current pair. The VM can keep running, but Quit waits for the helper.
+    private func readSaved(_ entry: HvfWindowsSnapshotStore.Entry, session: HvfEngineSession,
+                           configuration: HvfEngineConfig, exportingTo folder: URL?) -> Task<Void, Never>? {
         guard !busy else { return nil }
         let handle = HvfHelperProcess.CancelHandle()
+        exporting = folder != nil
         checkHandle = handle
-
         session.unreservedSnapshotOperations += 1
         busy = true; failed = false
-        status = "Checking the saved disk and boot settings for “\(entry.label)”…"
+        status = exporting ? "Exporting the saved disk and boot settings for “\(entry.label)”…"
+            : "Checking the saved disk and boot settings for “\(entry.label)”…"
         return Task {
             defer {
-                checkHandle = nil; busy = false
+                exporting = false; checkHandle = nil; busy = false
                 requestListRefresh()
                 session.unreservedSnapshotOperations -= 1
                 session.library?.finishVMPreparation(succeeded: true)
@@ -108,20 +121,46 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                     throw HvfWindowsSnapshotCommand.failure("No VM folder", .notLibraryVM)
                 }
                 let repo = session.repoRoot
-                try await Task.detached(priority: .utility) {
+                let context = configuration.libraryContext
+                if exporting, let context, session.library?.fileOperationTitle(for: context.config.slug) != nil {
+                    failed = true
+                    status = "Wait for the library to finish working on this VM, then export again."
+                    return
+                }
+                let output = try await Task.detached(priority: .utility) { () throws -> URL? in
                     let target = try HvfWindowsSnapshotStore.validatedTarget(entry.url, bundle: bundle)
                     let helper = try HvfWindowsSnapshotCommand.helper(in: repo)
-                    _ = try HvfHelperProcess.$cancelHandle.withValue(handle) {
-                        try HvfWindowsSnapshotCommand.invoke(helper, ["verify", target.path])
+                    return try HvfHelperProcess.$cancelHandle.withValue(handle) {
+                        if let folder {
+                            guard let context,
+                                  bundle.path == URL(fileURLWithPath: context.config.bundlePath).standardizedFileURL.path,
+                                  !VMRelocationJournal.isPending(context.config, rootURL: context.rootURL) else {
+                                throw HvfWindowsSnapshotCommand.failure(HvfEngineSession.refreshStorage, .registrationChanged)
+                            }
+                            return try HvfSavedSnapshotExport.copy(target, to: folder, context: context, helper: helper)
+                        }
+                        _ = try HvfWindowsSnapshotCommand.invoke(helper, ["verify", target.path])
+                        return nil
                     }
                 }.value
-                status = "The saved disk and boot settings for “\(entry.label)” match the manifest. Memory and TPM state weren’t checked."
+                if let output {
+                    status = "Exported “\(entry.label)” to “\(output.lastPathComponent)”. \(HvfSavedSnapshotExport.scope)"
+                } else {
+                    status = "The saved disk and boot settings for “\(entry.label)” match the manifest. Memory and TPM state weren’t checked."
+                }
             } catch is HvfHelperProcess.Cancelled {
-                status = "Snapshot check canceled."
+                status = exporting ? "Snapshot export canceled." : "Snapshot check canceled."
             } catch {
                 failed = true
-                status = session.storageRegistrationChanged ? HvfEngineSession.refreshStorage
-                    : "Couldn’t verify “\(entry.label)”. Check the VM’s drive or choose another snapshot before restoring."
+                let detail = error as NSError
+                if session.storageRegistrationChanged || (detail.domain == HvfWindowsSnapshotCommand.errorDomain
+                    && detail.code == HvfWindowsSnapshotCommand.Failure.registrationChanged.rawValue) {
+                    status = HvfEngineSession.refreshStorage
+                } else if exporting {
+                    status = HvfSavedSnapshotExport.message(for: error)
+                } else {
+                    status = "Couldn’t verify “\(entry.label)”. Check the VM’s drive or choose another snapshot before restoring."
+                }
             }
         }
     }

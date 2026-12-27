@@ -20,8 +20,14 @@ struct NativeCLISnapshotList: Encodable {
         do {
             let saved = try NativeLibraryReader.readConfig(rootURL: rootURL, id: id)
             let engine = try NativeCLISnapshotAdmission.engine(saved, rootURL: rootURL)
-            let bundle = try NativeCLISnapshotAdmission.managedBundle(engine)
-            snapshots = try HvfWindowsSnapshotStore.inventory(bundle: bundle).map {
+            guard let bundle = HvfDiskGrow.bundle(config: engine) else {
+                throw NativeCLIError.unavailable("Missing VM folder.")
+            }
+            let entries = try HvfWindowsSnapshotStore.inventory(bundle: bundle)
+            // A readable saved pair can be verified and exported even after loss of the current pair.
+            // With no entries, distinguish a healthy empty library from missing storage as before.
+            if entries.isEmpty { _ = try NativeCLISnapshotAdmission.managedBundle(engine) }
+            snapshots = entries.map {
                 Snapshot(id: $0.id, date: $0.date.ISO8601Format(), live: $0.live, name: $0.name)
             }
             complete = true

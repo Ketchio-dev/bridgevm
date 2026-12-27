@@ -172,7 +172,8 @@ python3 scripts/vmctl.py --bridgevm "$cli" status dev-vm --json
 The [command-line guide](docs/cli.md) goes from starting a VM to stopping it:
 open apps, press controls by name (experimental), send input, run scripts, copy
 files and take screenshots. You can also [list, rename, verify and export saved snapshots](docs/cli.md#snapshots)
-without shutting down the VM. In the app, choose **Settings › Snapshots › Verify**.
+without shutting down the VM. In the app, choose [**Settings › Snapshots**](docs/install.md#snapshots)
+to verify a snapshot or export its disk and boot settings.
 The [MCP server](docs/agent-control.md) can also verify a snapshot with
 `--allow snapshot-verify` without gaining permission to create one.
 

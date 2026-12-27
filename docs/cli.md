@@ -320,7 +320,9 @@ might not expect:
 If **Discard changes at shutdown** is on, copy important files outside the VM before
 shutting down. A snapshot or export made afterward won't include the discarded changes.
 
-`snapshot-list` shows saved snapshots, newest first. Shut down before using
+`snapshot-list` shows saved snapshots, newest first. If the VM’s current disk or
+boot settings are missing but a saved snapshot is still accessible, you can list,
+verify and export that snapshot by ID. Shut down before using
 `snapshot-create`, `snapshot-restore` or exporting the current disk. The CLI saves the system disk
 and UEFI settings, not memory, data disks or TPM state. Only the app can [take a live
 snapshot](install.md#snapshots). Restore replaces the system disk and boot settings,
@@ -371,7 +373,8 @@ tries to resume the saved session. It can’t resume with added data disks attac
   The VM can keep running or stay suspended. BridgeVM checks the exported disk and
   boot settings against that snapshot’s manifest before publishing them. This is
   **not** a resumable session: memory, TPM state and data disks aren’t exported.
-  Both modes write `disk.raw`, `vars.fd` and `manifest.json` outside the VM. Choose a new
+  Both modes write `disk.raw`, `vars.fd` and `manifest.json`. Keep backups outside
+  all VM folders and library entries so deleting a VM won’t delete them. Choose a new
   folder to keep an earlier backup. Export refuses a backup with a different VM ID,
   but **replaces a backup with the same ID**, even from another library. On an exFAT
   drive use a new folder each time.

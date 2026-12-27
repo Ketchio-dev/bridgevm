@@ -23,6 +23,20 @@ final class NativeCLISnapshotExportAdmissionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
     }
 
+    func testBackupCannotBeLostWithTheLibraryEntryOutsideItsBundle() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let entry = fixture.library.appendingPathComponent(fixture.id)
+        let output = entry.appendingPathComponent("backup")
+        let result = fixture.export(to: output)
+        XCTAssertFalse(result.complete, "Deleting the VM would delete this backup too")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        let independent = fixture.root.appendingPathComponent("backup")
+        XCTAssertTrue(fixture.export(to: independent).complete)
+        XCTAssertTrue(VMLibrary.delete(fixture.id, rootURL: fixture.library))
+        XCTAssertEqual(try Data(contentsOf: independent.appendingPathComponent("disk.raw")), Data(repeating: 7, count: 64))
+    }
+
     func testExportDoesNotReplaceAnotherVMsBackup() throws {
         let first = try Fixture(id: "office"), second = try Fixture(id: "home")
         defer { first.remove(); second.remove() }

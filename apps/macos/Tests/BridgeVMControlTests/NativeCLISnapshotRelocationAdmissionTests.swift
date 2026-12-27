@@ -23,6 +23,7 @@ final class NativeCLISnapshotRelocationAdmissionTests: XCTestCase {
 
         let export = f.root.appendingPathComponent("exports/out.snapshot", isDirectory: true)
         let before = try f.tree()
+        XCTAssertFalse(NativeCLISnapshotList(rootURL: f.library, id: f.id).complete)
         let rename = NativeCLISnapshot.rename(rootURL: f.library, id: f.id,
                                               snapshotID: try XCTUnwrap(baseline.snapshotID), name: "Moved")
         for result in [f.run(.restore), f.run(.create), f.export(to: export), rename] {

@@ -364,13 +364,21 @@ Only if you still have that snapshot on APFS and this Mac supports the saved val
 set the original values in **Settings**, then restore that same snapshot again **before**
 starting. Restoring replaces the system disk again. Discarding loses open work
 but doesn’t delete the named snapshot. Without a separate snapshot, you can’t
-get that work back. You can rename, verify or delete snapshots while the VM runs.
+get that work back. You can rename, verify, export or delete snapshots while the VM runs.
 
 Choose **Verify** next to a snapshot to check its saved system disk and boot
 settings against the manifest before restoring. This reads the entire copy
 and can take several minutes. **Cancel Check** stops the check without changing
 the snapshot. Verification doesn’t check saved memory, TPM state or whether the
 VM will boot.
+
+Choose **Export…** next to a snapshot and select a folder outside all VM folders
+and library entries so deleting a VM won’t delete your backup. BridgeVM
+creates a new folder there with the saved system disk, UEFI variables and manifest.
+It checks the copy against the saved manifest and leaves earlier exports alone.
+**Cancel Export** stops the copy. This is not a complete VM backup: it excludes
+memory, TPM state, data disks and shared folders. Keep your BitLocker recovery key
+if the disk is encrypted.
 
 ### Pause on minimize
 
