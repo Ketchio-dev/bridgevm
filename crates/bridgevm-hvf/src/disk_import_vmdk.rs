@@ -131,8 +131,9 @@ impl Vmdk {
 /// Require exactly one extent covering the whole disk. The embedded file
 /// name can be stale after a rename. Never use it to find additional data.
 fn standalone(bytes: &[u8], sectors: u64) -> Result<()> {
-    let text = std::str::from_utf8(bytes.split(|&b| b == 0).next().unwrap_or_default())
-        .map_err(|_| Refusal::Unsupported("VMDK descriptor encoding".into()))?;
+    // Only the ASCII layout fields matter. A Windows writer can put a legacy
+    // code-page filename inside the quotes; its bytes never select a file.
+    let text = String::from_utf8_lossy(bytes.split(|&b| b == 0).next().unwrap_or_default());
     let mut parent = false;
     let mut monolithic = false;
     let mut extent = false;

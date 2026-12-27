@@ -120,7 +120,7 @@ fn vmdk_checks_both_tables_and_imports_only_the_described_sectors() {
         image[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
     image[73..77].copy_from_slice(b"\n \r\n");
-    let desc = b"parentCID = ffffffff\r\ncreateType=\"monolithicSparse\"\r\nRW 257 SPARSE \"Old name=1.vmdk\"\n";
+    let desc = b"encoding=\"windows-1252\"\r\nparentCID = ffffffff\r\ncreateType=\"monolithicSparse\"\r\nRW 257 SPARSE \"Caf\xe9=1.vmdk\"\n";
     image[512..512 + desc.len()].copy_from_slice(desc);
     for dir in [2, 7] {
         image[dir * 512] = (dir + 1) as u8;
@@ -138,6 +138,13 @@ fn vmdk_checks_both_tables_and_imports_only_the_described_sectors() {
         refusal(&s, &image[..image.len() - 1]),
         Refusal::Damaged(_)
     ));
+    let mut split = image.clone();
+    let extra = b"RW 257 SPARSE \"b.vmdk\"\n";
+    split[512 + desc.len()..512 + desc.len() + extra.len()].copy_from_slice(extra);
+    assert_eq!(
+        refusal(&s, &split),
+        Refusal::Unsupported("VMDK extents".into())
+    );
     image[3 * 512 + 8] = 0;
     assert_eq!(
         refusal(&s, &image),
@@ -151,9 +158,6 @@ fn vmdk_checks_both_tables_and_imports_only_the_described_sectors() {
         refusal(&s, &image),
         Refusal::Damaged("duplicate VMDK grain")
     );
-    let extra = b"RW 1 SPARSE \"b.vmdk\"\n";
-    image[512 + desc.len()..512 + desc.len() + extra.len()].copy_from_slice(extra);
-    assert!(matches!(refusal(&s, &image), Refusal::Unsupported(_)));
 }
 
 #[test]
