@@ -31,6 +31,15 @@ struct LibraryDashboardDetail: View {
     @State private var showingAdvanced = false
     @State private var showingSettings = false
     @State private var announcedStatus: String?
+    @Environment(\.controlActiveState) private var controlActiveState
+    @State private var diskRefresh = 0
+    @State private var diskReading: (request: DiskRequest, usage: LibraryDiskUsage?)?
+
+    private struct DiskRequest: Equatable {
+        let config: VMConfig
+        let status: String
+        let refresh: Int
+    }
 
     var body: some View {
         Group {
@@ -138,7 +147,12 @@ struct LibraryDashboardDetail: View {
     }
 
     private var configurationCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let request = DiskRequest(config: config, status: statusText, refresh: diskRefresh)
+        let reading = diskReading?.request == request ? diskReading : nil
+        let placeholder = reading == nil ? "Loading…" : "Unavailable"
+        let capacity = reading?.usage.map { LibraryDiskUsage.sizeText($0.capacity) } ?? placeholder
+        let allocated = reading?.usage.map { LibraryDiskUsage.sizeText($0.allocated) } ?? placeholder
+        return VStack(alignment: .leading, spacing: 16) {
             Text("Configuration").font(.headline)
             // Top-aligned, so a value that wraps (Shared network (NAT)) keeps its row's titles level.
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 2),
@@ -150,6 +164,11 @@ struct LibraryDashboardDetail: View {
                 if config.engineKind == .hvfEngine {
                     LibraryMetadataLabel(title: "Network", value: config.networkEnabled == false ? "Off" : "Shared network (NAT)",
                                          symbol: "network")
+                    LibraryMetadataLabel(title: "System disk size", value: capacity, symbol: "internaldrive")
+                        .accessibilityLabel("System disk size").accessibilityValue(capacity)
+                    LibraryMetadataLabel(title: "Allocated on Mac", value: allocated, symbol: "externaldrive")
+                        .accessibilityLabel("System disk space allocated on Mac").accessibilityValue(allocated)
+                        .help("Space allocated to the system disk file. APFS can share blocks with snapshots and copies.")
                 }
             }
             Divider()
@@ -172,6 +191,17 @@ struct LibraryDashboardDetail: View {
             }
         }
         .padding(20).modifier(LibraryCardSurface())
+        // Refresh Library republishes the list even when only the disk changed, not its registration.
+        .onReceive(library.$vms.dropFirst()) { _ in diskRefresh += 1 }
+        .onDisappear { diskReading = nil }
+        .onChange(of: controlActiveState) { _, state in
+            if state == .key { diskRefresh += 1 }
+        }
+        .task(id: request) {
+            guard request.config.engineKind == .hvfEngine else { return }
+            let result = await Task.detached(priority: .utility) { LibraryDiskUsage.read(request.config) }.value
+            if !Task.isCancelled { diskReading = (request, result) }
+        }
     }
 
     @ViewBuilder private var advancedView: some View {

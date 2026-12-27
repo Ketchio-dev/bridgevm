@@ -437,6 +437,14 @@ its original folder, you can try the move again. It shows the path of any
 unfinished copy it left behind. If it can’t confirm the move, keep both
 folders and compare them with a backup before deleting anything.
 
+### System disk space
+
+Select a VM in the library. **System disk size** shows the virtual capacity, not
+free space inside the guest. **Allocated on Mac** shows the blocks allocated to
+that disk file only. APFS can share those blocks with copies or snapshots, so
+this isn’t how much space deleting the VM would free. Choose **Refresh Library**
+to update the figures.
+
 ### Data disks
 
 Shut down the VM, open **Settings › Disk**, enter a size beside **New data

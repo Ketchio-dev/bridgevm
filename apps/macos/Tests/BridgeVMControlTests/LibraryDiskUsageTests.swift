@@ -1,0 +1,74 @@
+import XCTest
+@testable import BridgeVMControl
+
+final class LibraryDiskUsageTests: XCTestCase {
+    private func makeVM() throws -> VMConfig {
+        let bundle = LibraryDeletionTestDirectory.temporary.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: bundle.appendingPathComponent("disks"), withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: bundle) }
+        return VMConfig(name: "Work", displayName: "Work", backendKind: "hvf-engine", bundlePath: bundle.path,
+            runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
+            guestName: "work", displayWidth: 1280, displayHeight: 800)
+    }
+
+    func testSparseSystemDiskReportsCapacityAndOnlyItsAllocatedBlocks() throws {
+        var vm = try makeVM()
+        vm.dataDisks = ["data-1.raw"]
+        let folder = URL(fileURLWithPath: vm.bundlePath).appendingPathComponent("disks")
+        try Data(count: 1 << 20).write(to: folder.appendingPathComponent("data-1.raw"))
+        let disk = folder.appendingPathComponent("hvf-target.raw")
+        try Data().write(to: disk)
+        let handle = try FileHandle(forWritingTo: disk)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 2 << 30)
+        XCTAssertEqual(LibraryDiskUsage.read(vm)?.allocated, 0)
+        try handle.seek(toOffset: 0)
+        try handle.write(contentsOf: Data(repeating: 1, count: 4096))
+        try handle.synchronize()
+        let usage = try XCTUnwrap(LibraryDiskUsage.read(vm))
+        XCTAssertEqual(usage.capacity, 2 << 30)
+        XCTAssertEqual(LibraryDiskUsage.sizeText(usage.capacity), "2 GiB")
+        XCTAssertGreaterThan(usage.allocated, 0)
+        XCTAssertLessThan(usage.allocated, usage.capacity)
+        let allocation = try disk.resourceValues(forKeys: [.fileAllocatedSizeKey]).fileAllocatedSize
+        XCTAssertEqual(usage.allocated, UInt64(try XCTUnwrap(allocation)))
+    }
+
+    func testUnavailableExplicitDiskNeverFallsBackToDefaultOrPreviousMeasurement() throws {
+        var vm = try makeVM()
+        let bundle = URL(fileURLWithPath: vm.bundlePath)
+        try Data(count: 512).write(to: bundle.appendingPathComponent("disks/hvf-target.raw"))
+        let disk = bundle.appendingPathComponent("custom.raw")
+        vm.diskPath = disk.path
+        XCTAssertNil(LibraryDiskUsage.read(vm))
+        try Data(count: 8192).write(to: disk)
+        XCTAssertEqual(LibraryDiskUsage.read(vm)?.capacity, 8192)
+        try FileManager.default.removeItem(at: disk)
+        XCTAssertNil(LibraryDiskUsage.read(vm))
+        try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: false)
+        XCTAssertNil(LibraryDiskUsage.read(vm))
+    }
+
+    func testRestoreMeasuresSelectedDiskAndNeverFallsBackToPlaceholderWhenCurrentIsMissing() throws {
+        let vm = try makeVM()
+        let folder = URL(fileURLWithPath: vm.bundlePath).appendingPathComponent("disks")
+        let bundle = URL(fileURLWithPath: vm.bundlePath)
+        let disk = folder.appendingPathComponent("hvf-target.raw")
+        let vars = bundle.appendingPathComponent("metadata/hvf-vars.fd")
+        try FileManager.default.createDirectory(at: vars.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 16384).write(to: disk)
+        try Data(count: 512).write(to: vars)
+        let snapshot = bundle.appendingPathComponent("saved.snapshot")
+        let helper = try HvfMediaImportTestSupport.helper
+        _ = try HvfWindowsSnapshotCommand.invoke(helper, ["create", disk.path, vars.path, snapshot.path, "work"])
+        try Data(count: 32768).write(to: disk)
+        _ = try HvfWindowsSnapshotCommand.invoke(helper, ["restore", snapshot.path, disk.path, vars.path])
+        let pair = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .first { $0.hasPrefix(".bridgevm-pair-") })
+        let selected = folder.appendingPathComponent(pair + "/current/disk.raw")
+        XCTAssertEqual(try disk.resourceValues(forKeys: [.fileSizeKey]).fileSize, 32768)
+        XCTAssertEqual(LibraryDiskUsage.read(vm)?.capacity, 16384)
+        try FileManager.default.removeItem(at: selected)
+        XCTAssertNil(LibraryDiskUsage.read(vm))
+    }
+}
