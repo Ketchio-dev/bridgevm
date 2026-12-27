@@ -26,6 +26,7 @@ final class ControlAppTerminationTests: XCTestCase {
         var replies: [Bool] = []
         var shown: [[ObjectIdentifier]] = []
         var clock: TimeInterval = 100
+        var savingFiles = false
         lazy var termination = ControlAppTermination(
             sessions: { [unowned self] in self.sessions },
             presenter: .init(
@@ -36,7 +37,8 @@ final class ControlAppTerminationTests: XCTestCase {
                     return self.deadlineAnswers.removeFirst()
                 },
                 showShuttingDown: { [unowned self] in self.shown.append($0.map(ObjectIdentifier.init)) }),
-            reply: { [unowned self] in self.replies.append($0) }, now: { [unowned self] in self.clock })
+            reply: { [unowned self] in self.replies.append($0) }, now: { [unowned self] in self.clock },
+            savingFiles: { [unowned self] in self.savingFiles })
     }
 
     func testRunningSessionsTerminateLaterWithOneStopEachAndReplyAfterTeardown() {
@@ -248,6 +250,44 @@ final class ControlAppTerminationTests: XCTestCase {
             XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
             XCTAssertEqual(h.confirmations, [1], "The next quit asks about it like any running VM")
             XCTAssertEqual(saving.stops, 1)
+        }
+    }
+
+    /// A file copied out of Windows is being saved on the Mac. Its original is still in Windows and a cut copy
+    /// never gets its name, so a stuck one lets the quit go on.
+    func testQuitWaitsForAFileBeingSavedWithoutAskingButNotForever() {
+        for reason in [ControlAppTermination.QuitReason.user, .logoutRestartOrShutdown] {
+            for stuck in [false, true] {
+                let h = Harness()
+                h.savingFiles = true
+                XCTAssertEqual(h.termination.shouldTerminate(reason: reason), .terminateLater)
+                h.termination.poll()
+                h.clock += ControlAppTermination.suspendLimit - 1; h.termination.poll()
+                XCTAssertEqual(h.replies, [])
+                if stuck { h.clock += 1 } else { h.savingFiles = false }
+                h.termination.poll()
+                XCTAssertEqual(h.replies, [true])
+                XCTAssertEqual(h.confirmations, [])
+                XCTAssertEqual(h.deadlines, [])
+            }
+        }
+    }
+
+    func testAFileStillBeingSavedAfterTheVMStoppedGetsItsOwnTime() {
+        for forced in [false, true] {
+            let h = Harness(), work = FakeSession(running: true)
+            h.sessions = [work]
+            h.savingFiles = true
+            XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
+            h.deadlineAnswers = [forced ? .quitAnyway : .keepWaiting]
+            h.clock += ControlAppTermination.suspendLimit; h.termination.poll()
+            work.blocksAppTermination = forced
+            h.termination.poll()
+            XCTAssertEqual(h.replies, [])
+            h.savingFiles = false
+            h.termination.poll()
+            XCTAssertEqual(h.replies, [true])
+            XCTAssertEqual(h.deadlines, [false])
         }
     }
 

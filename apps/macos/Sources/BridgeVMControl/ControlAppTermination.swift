@@ -33,6 +33,7 @@ extension ControlAppTerminationSession {
 /// running Windows like the Shut Down button first and exits only after every run's teardown is confirmed,
 /// so the library owner lock is released after the stops (`applicationWillTerminate`).
 /// A VM being suspended is only waited for; if it runs on instead, the quit is cancelled.
+/// A file from Windows still being saved on the Mac is waited for too.
 @MainActor
 final class ControlAppTermination {
     enum QuitReason: Equatable, Sendable {
@@ -80,11 +81,14 @@ final class ControlAppTermination {
     private let now: () -> TimeInterval
     private let preparationLibrary: @MainActor () -> LibraryModel?
     private let retryQuit: @MainActor () -> Void
+    private let savingFiles: @MainActor () -> Bool
     private var pending = false
     private var forced = false
     private var deciding = false
     private var deadlineAt: TimeInterval = 0
     private var suspendLimitAt: TimeInterval = 0
+    /// Set once only files being saved are left to wait for.
+    private var savingLimitAt: TimeInterval?
     /// Suspending when the quit began, so the user was never asked to shut them down.
     private var suspendingAtQuit: [ControlAppTerminationSession] = []
     /// Quit Anyway was chosen while another VM was still being saved.
@@ -95,9 +99,11 @@ final class ControlAppTermination {
          reply: @escaping @MainActor (Bool) -> Void,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          preparationLibrary: @escaping @MainActor () -> LibraryModel? = { nil },
-         retryQuit: @escaping @MainActor () -> Void = {}) {
+         retryQuit: @escaping @MainActor () -> Void = {},
+         savingFiles: @escaping @MainActor () -> Bool = { HvfDragOutOffer.savingFiles }) {
         self.sessions = sessions; self.presenter = presenter; self.reply = reply; self.now = now
         self.preparationLibrary = preparationLibrary; self.retryQuit = retryQuit
+        self.savingFiles = savingFiles
     }
 
     func shouldTerminate(reason: QuitReason) -> NSApplication.TerminateReply {
@@ -109,7 +115,7 @@ final class ControlAppTermination {
         let blocked = blocking(), suspending = blocked.filter(\.isSuspending)
         let running = blocked.filter { !$0.isSuspending }
         switch Self.plan(blockingSessions: running.count, reason: reason) {
-        case .terminateNow: if suspending.isEmpty { return .terminateNow }
+        case .terminateNow: if suspending.isEmpty, !savingFiles() { return .terminateNow }
         case .confirmThenStop:
             let installs = running.filter(\.isInstallation).count
             let prompt = QuitPrompt(running: running.count - installs, installs: installs,
@@ -117,7 +123,7 @@ final class ControlAppTermination {
             guard presenter.confirmQuit(prompt) else { return .terminateCancel }
         case .stopWithoutConfirmation: break
         }
-        pending = true; forced = false; quitsAfterSuspend = false
+        pending = true; forced = false; quitsAfterSuspend = false; savingLimitAt = nil
         suspendingAtQuit = suspending
         deadlineAt = now() + Self.deadline
         suspendLimitAt = now() + Self.suspendLimit
@@ -167,7 +173,7 @@ final class ControlAppTermination {
             guard now() < suspendLimitAt else { finish(false); return }
             guard !running.isEmpty, !quitsAfterSuspend else { return }
         }
-        guard !running.isEmpty, !quitsAfterSuspend else { finish(true); return }
+        guard !running.isEmpty, !quitsAfterSuspend else { finishOnceFilesAreSaved(); return }
         running.forEach { $0.requestTerminationStop() }
         // Publication cannot be interrupted; pre-commit cancellation keeps the normal quit choices.
         guard !running.contains(where: \.requiresTerminationWait), now() >= deadlineAt else { return }
@@ -188,7 +194,17 @@ final class ControlAppTermination {
         case .quitAnyway: quitsAfterSuspend = true; poll(); return // exiting now would cut another VM's save short
         }
         deadlineAt = now() + Self.deadline
-        if blocking().isEmpty { finish(true) }
+        if blocking().isEmpty { finishOnceFilesAreSaved() }
+    }
+
+    /// Past the limit the quit goes on: a cut copy never gets its name, and the original is still in Windows.
+    private func finishOnceFilesAreSaved() {
+        if savingFiles() {
+            let limit = savingLimitAt ?? now() + Self.suspendLimit
+            savingLimitAt = limit
+            guard now() >= limit else { return }
+        }
+        finish(true)
     }
 
     private func blocking() -> [ControlAppTerminationSession] { sessions().filter(\.blocksAppTermination) }

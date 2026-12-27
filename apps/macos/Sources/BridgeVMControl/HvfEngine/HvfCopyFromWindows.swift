@@ -57,7 +57,7 @@ extension HvfEngineSession {
             offer.deliver(item, to: output) { [weak self] error in
                 guard let self else { return }
                 guestFilesComing.remove(output.path)
-                guard guestBoot == boot else { return }
+                guard guestBoot == boot || dragOutNotice == progress else { return }
                 report(error == nil ? "Copied “\(output.lastPathComponent)” to Downloads on your Mac."
                     : "Couldn’t save the file in Downloads. Check the folder and free space on your Mac, then try again.")
             }

@@ -167,6 +167,26 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
         }
     }
 
+    func testANewRunRemovesAFileCopyThatACrashCutShort() async throws {
+        let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }
+        let runner = try HvfOwnedRuntimeControllerTests.Fixture(); defer { runner.clean() }
+        let config = f.config(); f.save(config)
+        let model = f.library()
+        let session = try XCTUnwrap(model.hvfRuntimeSession(for: config))
+        let left = URL(fileURLWithPath: session.config.ctlFilePath).deletingLastPathComponent()
+            .appendingPathComponent("drops/cut-short/movie.mov")
+        try FileManager.default.createDirectory(at: left.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("part".utf8).write(to: left)
+        let spawn = runner.spawn(session.config)
+        session.guiStartWorker = { _ in .init(result: .owned(spawn)) }
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { model })
+        _ = try handlers.answer(.start(vmID: config.slug, operationID: UUID(), appInstanceID: "app"), expires: .infinity)
+        for _ in 0..<400 where session.hasPendingRuntimeStart { try await Task.sleep(nanoseconds: 5_000_000) }
+        let controller = try XCTUnwrap(session.ownedController)
+        defer { session.timer?.invalidate(); controller.closeOwnerChannel() }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: left.path))
+    }
+
     func testColdStartReportsOnlyKnownDiskFailures() async throws {
         for copy in [false, true] {
             let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::snapshot_pair::files::{stop_for_test, stream_and_sync};
+use crate::snapshot_pair::files::{stop_for_test, stream_and_sync, stream_import, SOURCE_CHANGED};
 use crate::snapshot_pair::managed::LockedPair;
 use crate::snapshot_pair::tests::Scratch;
 use crate::snapshot_pair::{restore_snapshot, verify_snapshot};
@@ -527,6 +527,55 @@ fn managed_pair_kept_in_a_directory_named_metadata_is_one_binding() {
     assert_eq!(fs::read(dest.join("disk.raw")).unwrap(), b"old");
     assert_eq!(fs::read(dest.join("vars.fd")).unwrap(), b"vars-old");
     fs::remove_dir_all(root).unwrap();
+}
+
+/// A RAW disk on another drive is streamed. Its VM, started in another app during the copy, left
+/// an import that mixed old and new blocks.
+#[test]
+fn an_import_streamed_from_a_source_that_changes_leaves_nothing() {
+    let s = Scratch::new("import-source-changed");
+    let (disk, vars) = (
+        s.write("disk", &vec![7; 2 * COPY_CHUNK]),
+        s.write("vars", b"vars"),
+    );
+    let write = |file: &Path| {
+        let file = fs::OpenOptions::new().write(true).open(file).unwrap();
+        file.write_all_at(b"new", 0).unwrap();
+    };
+    let copy = |from: &Path, to: &Path| {
+        stream_import(from, to, |_| {
+            write(&disk);
+            Ok(())
+        })
+    };
+    let dest = s.path("import");
+    let before = fs::read_dir(&s.0).unwrap().count();
+    let alone = import_using(&disk, &dest, copy).unwrap_err();
+    assert_eq!(alone.to_string(), SOURCE_CHANGED);
+    let paired = create_using(&disk, &vars, &dest, IMPORT_ID, copy).unwrap_err();
+    assert_eq!(paired.to_string(), SOURCE_CHANGED);
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), before);
+
+    // Snapshots do not read a disk another app owns, and keep their copy.
+    let snapshot = |from: &Path, to: &Path| {
+        stream_and_sync(from, to, |_| {
+            write(&disk);
+            Ok(())
+        })
+    };
+    create_using(&disk, &vars, &s.path("snapshot"), "vm", snapshot).unwrap();
+
+    let read = |from: &Path, to: &Path| {
+        stream_import(from, to, |_| {
+            let times = fs::FileTimes::new().set_accessed(std::time::SystemTime::now());
+            fs::File::open(from)?.set_times(times)
+        })
+    };
+    assert!(!import_using(&disk, &dest, read).unwrap());
+    assert_eq!(
+        fs::read(dest.join(DISK_NAME)).unwrap(),
+        fs::read(&disk).unwrap()
+    );
 }
 
 mod runtime_exclusion {

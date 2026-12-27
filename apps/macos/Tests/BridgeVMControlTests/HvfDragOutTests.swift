@@ -145,6 +145,38 @@ final class HvfDragOutTests: XCTestCase {
         XCTAssertEqual(try files.map { try String(contentsOf: $0, encoding: .utf8) }.sorted(), ["0", "1", "2"])
     }
 
+    /// On another volume the move is a copy, which a quit or a full drive can cut short.
+    func testACopyToAnotherVolumeHasItsFinalNameOnlyOnceItIsWhole() throws {
+        let files = FileManager.default, root = files.temporaryDirectory.appendingPathComponent("bv-place-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: root) }
+        let to = root.appendingPathComponent("to")
+        try files.createDirectory(at: to, withIntermediateDirectories: true)
+        let staged = root.appendingPathComponent("a.txt"), final = to.appendingPathComponent("a.txt")
+        let otherVolume = { (from: URL, to: URL) in
+            if from == staged { throw POSIXError(.EXDEV) }
+            try HvfDragOutOffer.rename(from, to)
+        }
+        try Data("whole".utf8).write(to: staged)
+        var partial: URL?
+        XCTAssertThrowsError(try HvfDragOutOffer.place(staged, at: final, rename: otherVolume) { _, target in
+            partial = target
+            try Data("wh".utf8).write(to: target)
+            XCTAssertEqual(try files.contentsOfDirectory(atPath: to.path), [], "still copying")
+            throw POSIXError(.ENOSPC)
+        })
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: to.path), [], "a failed copy")
+        XCTAssertFalse(files.fileExists(atPath: try XCTUnwrap(partial).path))
+        try HvfDragOutOffer.place(staged, at: final, rename: otherVolume)
+        XCTAssertEqual(try String(contentsOf: final, encoding: .utf8), "whole")
+        XCTAssertFalse(files.fileExists(atPath: staged.path))
+
+        for rename in [HvfDragOutOffer.rename, otherVolume] {
+            try Data("other".utf8).write(to: staged)
+            XCTAssertThrowsError(try HvfDragOutOffer.place(staged, at: final, rename: rename))
+            XCTAssertEqual(try String(contentsOf: final, encoding: .utf8), "whole", "never replaced")
+        }
+    }
+
     func testGreekFinalSigmaPromisesLandInReverseOrder() async throws {
         try await checkPromises("Οδηγός.txt", "ΟΔΗΓΌΣ.txt", secondName: "ΟΔΗΓΌΣ 2.txt")
     }

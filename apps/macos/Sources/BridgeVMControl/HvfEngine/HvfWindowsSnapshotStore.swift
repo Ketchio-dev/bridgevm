@@ -112,19 +112,30 @@ enum HvfWindowsSnapshotStore {
         let deleting = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).deleting")
         try? files.removeItem(at: deleting)
         try files.moveItem(at: target, to: deleting)
-        defer { removeLeftovers(bundle: bundle) }
+        defer { removeLeftovers(bundle: bundle, unfinished: false) }
         try files.removeItem(at: deleting)
     }
 
     /// What an interrupted delete left: its files, and the name, memory and TPM state of a snapshot that is gone.
-    static func removeLeftovers(bundle: URL) {
+    /// `unfinished` also takes a live snapshot that was never finished, whose folder is still empty. Not for a
+    /// delete, which can come from the CLI just before the app starts the helper.
+    static func removeLeftovers(bundle: URL, unfinished: Bool = true) {
         let directory = directory(bundle: bundle), files = FileManager.default
         guard HvfWindowsSnapshotCommand.canonical(directory) else { return }
         for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? [] {
             let url = directory.appendingPathComponent(name), snapshot = url.deletingPathExtension()
             let sidecar = ["name", "state", "tpm"].contains(url.pathExtension) && snapshot.pathExtension == "snapshot"
-                && !files.fileExists(atPath: snapshot.path) && HvfWindowsSnapshotCommand.regularFile(url)
+                && HvfWindowsSnapshotCommand.regularFile(url)
+                && (!files.fileExists(atPath: snapshot.path) || unfinished && removeReservation(snapshot))
             if sidecar || (name.hasPrefix(".") && name.hasSuffix(".snapshot.deleting")) { try? files.removeItem(at: url) }
         }
+    }
+
+    /// A helper that outlived the app can still publish into the empty folder. Ask for it first: rmdir then refuses
+    /// a snapshot it has published meanwhile.
+    private static func removeReservation(_ snapshot: URL) -> Bool {
+        guard (try? FileManager.default.contentsOfDirectory(atPath: snapshot.path))?.isEmpty == true,
+              !Shell.isDiskHelperRunning(matching: snapshot.lastPathComponent) else { return false }
+        return rmdir(snapshot.path) == 0
     }
 }

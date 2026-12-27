@@ -47,6 +47,10 @@ final class HvfDragOutOffer {
     // AppKit may hold a promise across a session restart, even before requesting its first file.
     // The promise and any moves keep the offer alive; bookkeeping must not prolong it.
     private static let live = NSHashTable<HvfDragOutOffer>.weakObjects()
+    private static var saving = 0
+    /// An item is on its way to the place its drop chose: Quit waits for it.
+    static var savingFiles: Bool { saving > 0 }
+    var place: @Sendable (URL, URL) throws -> Void = { try HvfDragOutOffer.place($0, at: $1) } // tests hold it
 
     static func cleanUp(in root: URL) {
         let active = Set(live.allObjects.map(\.id))
@@ -95,17 +99,47 @@ final class HvfDragOutOffer {
     func deliver(_ item: Item, to destination: URL, completion: @escaping (Error?) -> Void) {
         let move = { [self] (result: Result<Void, HvfDragOut.Failed>) in
             if case let .failure(error) = result { return completion(error) }
-            Task {
+            Self.saving += 1
+            Task { [place] in
                 // Another volume means a copy, which can take a while.
                 let failure = await Task.detached { () -> Error? in
-                    do { try FileManager.default.moveItem(at: item.staged, to: destination); return nil } catch { return error }
+                    do { try place(item.staged, destination); return nil } catch { return error }
                 }.value
                 undelivered.remove(item.staged.path)
                 if undelivered.isEmpty { discard() }
                 completion(failure)
+                Self.saving -= 1
             }
         }
         if let result { move(result) } else { waiting.append(move) }
+    }
+
+    /// Never under its final name before it is whole, and never over another file.
+    nonisolated static func place(_ staged: URL, at destination: URL,
+                                  rename: (URL, URL) throws -> Void = HvfDragOutOffer.rename,
+                                  copy: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }) throws {
+        do { try rename(staged, destination) } catch let error as POSIXError where error.code == .EXDEV {
+            // Another volume: copied where the user doesn't look, on the destination's volume, then renamed.
+            let files = FileManager.default
+            let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                       appropriateFor: destination.deletingLastPathComponent(), create: true)
+            defer { try? files.removeItem(at: folder) }
+            let whole = folder.appendingPathComponent(destination.lastPathComponent)
+            try copy(staged, whole)
+            try rename(whole, destination)
+            try? files.removeItem(at: staged)
+        }
+    }
+
+    nonisolated static func rename(_ from: URL, _ to: URL) throws {
+        if renamex_np(from.path, to.path, UInt32(RENAME_EXCL)) == 0 { return }
+        var info = stat()
+        // exFAT and some network drives can't refuse to replace by themselves.
+        if errno == ENOTSUP {
+            guard lstat(to.path, &info) != 0 else { throw POSIXError(.EEXIST) }
+            if Darwin.rename(from.path, to.path) == 0 { return }
+        }
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
     }
 
     func discard() { try? FileManager.default.removeItem(at: folder) }

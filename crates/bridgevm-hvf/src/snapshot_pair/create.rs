@@ -3,7 +3,9 @@
 //! The copy is made in `.NAME.staging` beside the destination, then renamed into place whole. An
 //! interrupted create leaves only that staging, which the next one clears.
 
-use super::files::{copy_and_sync, open_regular, sha256_file, stop_requested, COPY_CHUNK};
+use super::files::{
+    copy_and_sync, copy_import, open_regular, sha256_file, stop_requested, COPY_CHUNK,
+};
 use super::{
     managed, powered_off, publish, read_manifest, staging_path, sync_dir, write_file_atomically,
     writer_lease, SnapshotError, SnapshotManifest, DISK_NAME, MANIFEST_NAME,
@@ -16,6 +18,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+/// The VM ID the app and `import_disk` give a pair captured for an import.
+const IMPORT_ID: &str = "import";
+
 /// Capture `disk` and `vars` into `dest` as one atomic pair.
 ///
 /// A running VM's writer leases refuse the capture: between guest generations
@@ -26,6 +31,9 @@ pub fn create_snapshot(
     dest: &Path,
     vm_id: &str,
 ) -> Result<SnapshotManifest, SnapshotError> {
+    if vm_id == IMPORT_ID {
+        return create_using(disk, vars, dest, vm_id, copy_import);
+    }
     create_using(disk, vars, dest, vm_id, copy_and_sync)
 }
 
@@ -415,15 +423,24 @@ fn stream_data_disk(source: &fs::File, file: &fs::File) -> io::Result<()> {
 /// A managed disk brings its selected vars; only an unmanaged disk needs a seed.
 /// Returns true when vars.fd was captured with the disk.
 pub fn import_disk(disk: &Path, destination: &Path) -> Result<bool, SnapshotError> {
+    import_using(disk, destination, copy_import)
+}
+
+/// `copy` copies an unmanaged disk; tests change the source partway.
+fn import_using(
+    disk: &Path,
+    destination: &Path,
+    copy: impl FnOnce(&Path, &Path) -> io::Result<u64>,
+) -> Result<bool, SnapshotError> {
     let disk: PathBuf = fs::canonicalize(disk)?;
     if let Some(vars) = managed::vars_for_disk(&disk)? {
-        create_snapshot(&disk, &vars, destination, "import")?;
+        create_snapshot(&disk, &vars, destination, IMPORT_ID)?;
         return Ok(true);
     }
     let _writer = writer_lease(&disk, "powered-off snapshot create")?;
     let _lease = MediaLease::acquire([disk.as_path()])?;
     fs::create_dir(destination)?;
-    copy_and_sync(&disk, &destination.join(DISK_NAME)).inspect_err(|_| {
+    copy(&disk, &destination.join(DISK_NAME)).inspect_err(|_| {
         let _ = fs::remove_dir_all(destination);
     })?;
     Ok(false)

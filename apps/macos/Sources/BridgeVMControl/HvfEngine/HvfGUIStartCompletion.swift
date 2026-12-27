@@ -25,6 +25,7 @@ extension HvfEngineSession {
                 self?.append(.unknown(message))
             }
             prepareGUIRuntimeObservation()
+            clearLeftoverCopies()
             controller.activate(key: spawn.key)
             if beginGUIRuntimeObservation(ticket) {
                 outcome = .ownedLaunchAccepted(controller.identity)

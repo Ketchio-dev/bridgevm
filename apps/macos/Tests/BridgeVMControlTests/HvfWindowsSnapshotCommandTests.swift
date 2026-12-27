@@ -93,6 +93,27 @@ final class HvfWindowsSnapshotCommandTests: XCTestCase {
         XCTAssertEqual(refusal(.restore), libraryOnly)
     }
 
+    /// The CLI can delete a snapshot while a restore of it runs. The disk was already copied, so the restore
+    /// succeeded and said nothing about the open apps it lost.
+    func testARestoreWhoseMemoryDisappearsMeanwhileSaysSo() throws {
+        for (removed, expected) in [("", nil), ("rm \"$2.state\"", HvfLiveSnapshot.memoryLost), ("rm \"$2.tpm\"", HvfLiveSnapshot.memoryLost)] {
+            let fixture = try makeFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            let snapshot = HvfWindowsSnapshotStore.directory(bundle: fixture.bundle).appendingPathComponent("latest.snapshot")
+            let vtpm = HvfLiveSnapshot.savedTPM(bundle: fixture.bundle).deletingLastPathComponent()
+            for folder in [snapshot, vtpm] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            try Data("memory".utf8).write(to: HvfLiveSnapshot.stateFile(snapshot))
+            try Data("pcrs".utf8).write(to: HvfLiveSnapshot.tpmFile(snapshot))
+            let plan = try HvfWindowsSnapshotCommand.plan(config: fixture.config, repoRoot: fixture.repo,
+                                                          operation: .restore, target: snapshot)
+            try Data("#!/bin/sh\n\(removed)\n".utf8).write(to: plan.executable)
+            XCTAssertEqual(try HvfWindowsSnapshotCommand.restore(plan: plan, arguments: plan.arguments(for: .restore)), expected, removed)
+            XCTAssertEqual(HvfSuspend.isSuspended(bundlePath: fixture.bundle.path), expected == nil, removed)
+        }
+    }
+
     private struct Fixture {
         let root: URL
         let repo: URL

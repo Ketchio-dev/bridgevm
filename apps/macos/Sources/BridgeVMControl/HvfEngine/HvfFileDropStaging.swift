@@ -24,9 +24,20 @@ enum HvfFileDropStaging {
         }
     }
 
+    /// A plain copy would leave the VM's drive less than `margin`, as SHARE_FREE_MARGIN does for copies out of Windows.
+    struct NotEnoughSpace: LocalizedError {
+        let missing: Int64
+        var errorDescription: String? {
+            let size = ByteCountFormatter.string(fromByteCount: missing, countStyle: .file)
+            return "The files weren’t copied because the drive that holds this VM needs \(size) more free space."
+        }
+    }
+
+    static let margin: Int64 = 2 << 30
+
     /// Stages regular files and folders under case-insensitively unique NFC names. Only Windows
     /// drops need Windows-safe names. Symlinks are skipped and never followed.
-    static func stage(_ items: [URL], into root: URL, linux: Bool = false,
+    static func stage(_ items: [URL], into root: URL, linux: Bool = false, free: Int64? = nil,
                       clone: @escaping (String, String) -> Bool = cloneFile) throws -> Summary {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         var walk = Walk(linux: linux, clone: clone)
@@ -40,6 +51,16 @@ enum HvfFileDropStaging {
         for item in items {
             try copy(item.path, into: root.path, taken: &taken, walk: &walk)
         }
+        let plain = walk.plain.reduce(0) { $0 + $1.bytes }, bytes = walk.summary.bytes + plain
+        if linux, bytes > HvfLinuxFileDrop.maxBytes { // refused by its size: don't copy it first
+            walk.summary.files += walk.plain.count
+            walk.summary.bytes = bytes
+            return walk.summary
+        }
+        // Linux's tar file is a full copy as well.
+        let needed = plain + (linux ? bytes : 0)
+        if needed > 0, let free, free < needed + margin { throw NotEnoughSpace(missing: needed + margin - free) }
+        for file in walk.plain { try copyPlainly(file, &walk.summary) }
         return walk.summary
     }
 
@@ -57,6 +78,13 @@ enum HvfFileDropStaging {
         let clone: (String, String) -> Bool
         var excluded = Set<Identity>()
         var summary = Summary()
+        /// Files that could not be cloned, copied once all are known to fit.
+        var plain: [Plain] = []
+    }
+
+    private struct Plain {
+        let source: String, target: String
+        let bytes: Int64
     }
 
     /// An APFS clone, or false (another volume, or no clone support) without leaving a file.
@@ -102,20 +130,30 @@ enum HvfFileDropStaging {
         }
         if walk.clone(source, target) {
             walk.summary.cloned += 1
+            walk.summary.files += 1
+            walk.summary.bytes += Int64(info.st_size)
+        } else if access(source, R_OK) != 0 {
+            walk.summary.couldNotRead(leaf)
         } else {
-            // Another volume (or a file system without clones): a plain data copy.
-            unlink(target)
-            let flags = copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL | COPYFILE_NOFOLLOW_SRC)
-            guard copyfile(source, target, nil, flags) == 0 else {
-                let code = errno
-                unlink(target)
-                if code == EACCES || code == EPERM || code == ENOENT { return walk.summary.couldNotRead(leaf) }
-                throw POSIXError(.init(rawValue: code) ?? .EIO)
-            }
-            walk.summary.copied += 1
+            walk.plain.append(Plain(source: source, target: target, bytes: Int64(info.st_size)))
         }
-        walk.summary.files += 1
-        walk.summary.bytes += Int64(info.st_size)
+    }
+
+    /// Another volume (or a file system without clones): a plain data copy.
+    private static func copyPlainly(_ file: Plain, _ summary: inout Summary) throws {
+        unlink(file.target)
+        let flags = copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL | COPYFILE_NOFOLLOW_SRC)
+        guard copyfile(file.source, file.target, nil, flags) == 0 else {
+            let code = errno
+            unlink(file.target)
+            if code == EACCES || code == EPERM || code == ENOENT {
+                return summary.couldNotRead((file.source as NSString).lastPathComponent)
+            }
+            throw POSIXError(.init(rawValue: code) ?? .EIO)
+        }
+        summary.copied += 1
+        summary.files += 1
+        summary.bytes += file.bytes
     }
 }
 

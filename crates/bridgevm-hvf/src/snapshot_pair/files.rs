@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -83,11 +83,42 @@ pub(super) fn sha256_file(path: &Path) -> io::Result<String> {
     sha256_file_and_size(path).map(|(hash, _)| hash)
 }
 
+/// What an import says when another app's VM wrote to its source during the copy. The app matches
+/// the whole sentence (HvfMediaImport.swift).
+pub(crate) const SOURCE_CHANGED: &str =
+    "The source disk changed during the import, so shut down its VM and try again.";
+
+/// Size and modification time of an import source, compared before and after reading it. The
+/// status change time is left out: tags, permissions and access times also move it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourceState(u64, i64, i64);
+
+impl SourceState {
+    pub(crate) fn of(file: &File) -> io::Result<Self> {
+        let found = file.metadata()?;
+        Ok(Self(found.len(), found.mtime(), found.mtime_nsec()))
+    }
+}
+
 /// Copy `src` to `dst` and fsync the result, returning bytes written.
 ///
 /// Streamed rather than read wholesale: a disk image is tens of gigabytes and
 /// must not be brought into memory to be copied.
 pub(super) fn copy_and_sync(src: &Path, dst: &Path) -> io::Result<u64> {
+    copy_or(src, dst, |src, dst| stream_and_sync(src, dst, |_| Ok(())))
+}
+
+/// `copy_and_sync` for a disk another app's VM may write to. Its leases do not stop that app, so
+/// a streamed copy is refused if the source changed; a clone holds one moment and is always whole.
+pub(super) fn copy_import(src: &Path, dst: &Path) -> io::Result<u64> {
+    copy_or(src, dst, |src, dst| stream_import(src, dst, |_| Ok(())))
+}
+
+fn copy_or(
+    src: &Path,
+    dst: &Path,
+    stream: impl FnOnce(&Path, &Path) -> io::Result<u64>,
+) -> io::Result<u64> {
     // Clone first where the filesystem allows it. On APFS this is a
     // copy-on-write reference: the 64 GiB image clones in 2ms and adds no used
     // bytes, where copying it needs minutes and room for a second full copy.
@@ -103,7 +134,7 @@ pub(super) fn copy_and_sync(src: &Path, dst: &Path) -> io::Result<u64> {
     // No free-space check against the logical size: the copy stays sparse, so a
     // 256 GiB disk holding 40 GB needs about 40 GB. A volume that does fill up
     // fails the write with ENOSPC, and every caller removes its partial copy.
-    stream_and_sync(src, dst, |_| Ok(()))
+    stream(src, dst)
 }
 
 /// The copy taken when cloning is refused, as across volumes. `after_chunk`
@@ -115,9 +146,28 @@ pub(super) fn copy_and_sync(src: &Path, dst: &Path) -> io::Result<u64> {
 pub(super) fn stream_and_sync(
     src: &Path,
     dst: &Path,
+    after_chunk: impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<u64> {
+    stream(src, dst, false, after_chunk)
+}
+
+/// `stream_and_sync`, refused if `src` changed while it was read.
+pub(super) fn stream_import(
+    src: &Path,
+    dst: &Path,
+    after_chunk: impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<u64> {
+    stream(src, dst, true, after_chunk)
+}
+
+fn stream(
+    src: &Path,
+    dst: &Path,
+    importing: bool,
     mut after_chunk: impl FnMut(u64) -> io::Result<()>,
 ) -> io::Result<u64> {
     let mut input = File::open(src)?;
+    let opened = SourceState::of(&input)?;
     let mut output = File::create(dst)?;
     let mut buf = vec![0u8; COPY_CHUNK];
     let mut total = 0u64;
@@ -134,6 +184,9 @@ pub(super) fn stream_and_sync(
         total += n as u64;
         after_chunk(total)?;
         stop_requested()?;
+    }
+    if importing && SourceState::of(&input)? != opened {
+        return Err(io::Error::other(SOURCE_CHANGED));
     }
     // A seek alone does not extend the file: a trailing hole needs the length set.
     output.set_len(total)?;

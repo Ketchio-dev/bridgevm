@@ -157,6 +157,48 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
         }
     }
 
+    /// Its VM was started in the other app during the import: the new VM got a mix of old and new blocks and
+    /// was reported as ready. Writes come from this process, which the check for other apps leaves out.
+    func testAParallelsDiskWrittenDuringTheImportIsRefused() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        let guid = "{5fbaabe3-6958-40ff-92a7-860e329aab41}", none = "{00000000-0000-0000-0000-000000000000}"
+        let disk = fixture.root.appendingPathComponent("harddisk.hdd", isDirectory: true)
+        try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: false)
+        var storages = ""
+        for index in 0..<2 {
+            try Data(repeating: 0x41, count: 32 << 20).write(to: disk.appendingPathComponent("\(index).hds"))
+            storages += "<Storage><Start>\(index * 65536)</Start><End>\((index + 1) * 65536)</End><Image>"
+                + "<GUID>\(guid)</GUID><Type>Plain</Type><File>\(index).hds</File></Image></Storage>"
+        }
+        try Data("""
+        <Disk_Parameters><Disk_size>131072</Disk_size></Disk_Parameters><StorageData>\(storages)</StorageData>\
+        <Snapshots><Shot><GUID>\(guid)</GUID><ParentGUID>\(none)</ParentGUID></Shot></Snapshots>
+        """.utf8).write(to: disk.appendingPathComponent("DiskDescriptor.xml"))
+        var inputs = fixture.inputs()
+        inputs.diskPath = disk.path
+
+        let second = open(disk.appendingPathComponent("1.hds").path, O_WRONLY)
+        XCTAssertGreaterThanOrEqual(second, 0)
+        let running = NSLock(), stopped = DispatchSemaphore(value: 0)
+        running.lock()
+        Thread.detachNewThread {
+            var byte: UInt8 = 0
+            while !running.try() { byte &+= 1; pwrite(second, &byte, 1, 0); usleep(200) }
+            stopped.signal()
+        }
+        let result = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
+                                              snapshotHelper: HvfMediaImportTestSupport.helper)
+        running.unlock()
+        stopped.wait()
+        close(second)
+        guard case .failed(let message) = result else { return XCTFail("a changing disk must be refused: \(result)") }
+        XCTAssertEqual(message, "The source disk changed during the import, so shut down its VM and try again.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.entry.path))
+        guard case .committed = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
+            snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("the same disk must import once its VM is off") }
+    }
+
     private func assertRefused(
         _ sourceDisk: Data, sentence: String, file: StaticString = #filePath, line: UInt = #line
     ) throws {

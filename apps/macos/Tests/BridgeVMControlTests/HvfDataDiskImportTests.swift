@@ -96,6 +96,27 @@ final class HvfDataDiskImportTests: XCTestCase {
         XCTAssertNil(library.latestConfiguration(for: vm).dataDisks)
     }
 
+    /// The helper refuses a source on another drive that its VM wrote to during the copy. On one drive it
+    /// clones, so a stand-in gives the helper's answer.
+    func testASourceThatChangedDuringTheCopySaysToShutDownItsVM() async throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let vm = f.config(); f.save(vm)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: vm))
+        let folder = try prepare(session, vm: vm)
+        let helper = session.repoRoot.appendingPathComponent("target/release/examples/snapshot_pair_cli")
+        let sentence = "The source disk changed during the import, so shut down its VM and try again."
+        try Data("#!/bin/sh\necho '\(sentence)' >&2\nexit 1\n".utf8).write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        let raw = f.root.appendingPathComponent("saved.raw")
+        try Data(repeating: 5, count: 1024).write(to: raw)
+        await session.importDataDisk(raw, for: vm)?.value
+        XCTAssertEqual(session.dataDiskTransferStatus, sentence)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        XCTAssertNil(library.latestConfiguration(for: vm).dataDisks)
+        XCTAssertTrue(session.machineSettingsEditable)
+    }
+
     /// A crash mid-copy left a hidden folder as large as the disk in the VM, and every retry added one.
     func testAnImportRemovesAbandonedCopiesAndNothingElse() async throws {
         let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }

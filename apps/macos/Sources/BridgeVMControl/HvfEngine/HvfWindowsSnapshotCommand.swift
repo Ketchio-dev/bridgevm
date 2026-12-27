@@ -155,6 +155,7 @@ enum HvfWindowsSnapshotCommand {
     /// next start and says they are missing if no agent comes; one that has them notes it again at its start.
     /// Returns what to tell the user about a restore that worked.
     static func restore(plan: Plan, arguments: [String], libraryRoot: URL? = nil) throws -> String? {
+        let expected = HvfLiveSnapshot.Expected(plan.snapshot)
         _ = try invoke(plan.executable, arguments)
         try? FileManager.default.removeItem(at: plan.bundle.appendingPathComponent("metadata/agent-update.json"))
         try? FileManager.default.removeItem(at: plan.bundle.appendingPathComponent("logs/hvf/" + VMLibrary.agentSeenMarkerName))
@@ -166,10 +167,11 @@ enum HvfWindowsSnapshotCommand {
                 return HvfLiveSnapshot.memoryLost
             }
             return HvfLiveSnapshot.restoreMemory(snapshot: plan.snapshot, bundle: plan.bundle,
-                rollback: latest.rollbackEnabled == true, hasDataDisks: !HvfDataDisks.names(latest.dataDisks).isEmpty)
+                rollback: latest.rollbackEnabled == true, hasDataDisks: !HvfDataDisks.names(latest.dataDisks).isEmpty,
+                expected: expected)
         }
         return HvfLiveSnapshot.restoreMemory(snapshot: plan.snapshot, bundle: plan.bundle,
-                                             rollback: plan.rollback, hasDataDisks: plan.hasDataDisks)
+                                             rollback: plan.rollback, hasDataDisks: plan.hasDataDisks, expected: expected)
     }
 
     /// Shared by the session and native CLI: mkdir claims an empty destination exclusively.
@@ -192,12 +194,15 @@ enum HvfWindowsSnapshotCommand {
         return claimed
     }
 
-    static func create(plan: Plan, bundle: URL? = nil, arguments: [String]) throws -> Plan {
+    /// `prepare` runs once the snapshot's folder is reserved, before the helper.
+    static func create(plan: Plan, bundle: URL? = nil, arguments: [String],
+                       prepare: (Plan) throws -> Void = { _ in }) throws -> Plan {
         let claimed = try claim(plan, bundle: bundle)
         // Remove only an empty failed reservation, never a published snapshot or unexpected data.
         defer { _ = rmdir(claimed.snapshot.path) }
         var arguments = arguments
         arguments[3] = claimed.snapshot.path
+        try prepare(claimed)
         _ = try invoke(claimed.executable, arguments)
         return claimed
     }

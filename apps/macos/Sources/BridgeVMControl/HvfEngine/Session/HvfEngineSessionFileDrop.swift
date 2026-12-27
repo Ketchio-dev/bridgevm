@@ -6,6 +6,20 @@ extension HvfEngineSession {
         return linuxAgentReady ? nil : HvfLinuxFileDrop.noAgent
     }
 
+    private var dropsFolder: URL {
+        URL(fileURLWithPath: (config.ctlFilePath as NSString).deletingLastPathComponent)
+            .appendingPathComponent("drops", isDirectory: true)
+    }
+
+    /// For the start of a new run: copies in either direction that a crash cut short. A run the app only attached
+    /// to may still be reading its own.
+    func clearLeftoverCopies() {
+        guard !attachedToExistingProcess else { return }
+        HvfFileDropQueue.discard(dropsFolder, root: dropsFolder)
+        HvfFileDropQueue.sweep(beside: dropsFolder)
+        HvfDragOutOffer.cleanUp(in: HvfDragOut.root(ctlFilePath: config.ctlFilePath))
+    }
+
     /// A Finder drop onto the display: stage the items next to the control file, then hand the
     /// folder to the runtime, which copies it to the guest user's Desktop (file_drop.rs); with
     /// `open` (Finder's Open With, a drop on the Dock icon, HvfOpenFiles) it then opens each item
@@ -26,15 +40,14 @@ extension HvfEngineSession {
         if linux, let linuxDropRefusal { fileDrops.refuse(linuxDropRefusal, itemName: itemName); return nil }
         if guestToolsMissing { fileDrops.refuse(HvfFileDropQueue.noGuestToolsText, itemName: itemName); return nil }
         fileDrops.linux = linux
-        let root = URL(fileURLWithPath: (config.ctlFilePath as NSString).deletingLastPathComponent)
-            .appendingPathComponent("drops", isDirectory: true)
+        let root = dropsFolder, free = freeSpace(root.deletingLastPathComponent())
         let (id, staging) = fileDrops.begin(in: root, open: open, itemName: itemName, at: at)
         return Task { [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) {
                 Result(catching: {
-                    guard linux else { return try HvfFileDropStaging.stage(items, into: staging) }
+                    guard linux else { return try HvfFileDropStaging.stage(items, into: staging, free: free) }
                     let files = staging.appendingPathComponent("files")
-                    let summary = try HvfFileDropStaging.stage(items, into: files, linux: true)
+                    let summary = try HvfFileDropStaging.stage(items, into: files, linux: true, free: free)
                     if summary.bytes <= HvfLinuxFileDrop.maxBytes {
                         try HvfLinuxFileDrop.pack(files, to: staging.appendingPathComponent("files.tar"))
                     }
@@ -55,6 +68,7 @@ extension HvfEngineSession {
         switch outcome {
         case let .failure(error):
             append(.unknown("file drop \(id) staging failed: \(error.localizedDescription)"))
+            if let full = error as? HvfFileDropStaging.NotEnoughSpace { return fileDrops.stagingFailed(id, full.localizedDescription) }
             fileDrops.stagingFailed(id)
         case let .success(summary):
             // A clone is instant and takes no space; a plain copy (another volume) reads every byte.

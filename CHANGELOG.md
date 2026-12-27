@@ -93,7 +93,9 @@ administrator rights.
 - For a missing data disk, **Remove… → Forget Missing Disk** removes the entry
   from Settings without deleting any files.
 - When a shared file changes on both sides while Windows is off, BridgeVM
-  keeps both versions and shows the Windows copy’s name. Renaming
+  keeps both versions and shows the Windows copy’s name. The same now holds
+  when the shared drive is plugged in after Windows starts, and sharing resumes
+  when the drive is reconnected. Renaming
   or recreating the folder in Windows no longer deletes unrelated Mac files.
   Windows deletions normally go to the Mac Trash. Drives without a Trash and
   some temporary files are exceptions.
@@ -109,6 +111,12 @@ administrator rights.
   in the VM window or App Windows, not only in the library.
 - A second VM or import with the default name no longer fails: BridgeVM suggests
   a free name. You can cancel while the Windows files are being copied.
+- An import stops if the source disk changes while it is copied. A file copied
+  from Windows gets its name only when it is complete.
+- A Windows duplicate can start after restoring a snapshot taken while Windows
+  ran. The duplicate restores the disk, not the apps that were open.
+- A port forward opens by itself once its Mac port is free. If the Mac's first
+  DNS server stops answering, the VM uses the next one.
 - Fixed dropped large UDP packets that could prevent VPN connections. Sound
   output can recover after playback stalls, and BridgeVM retries a microphone
   that wasn't ready when recording started.
