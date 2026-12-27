@@ -156,6 +156,20 @@ final class HvfWindowsInstallTests: XCTestCase {
 
     // MARK: progress filtering
 
+    @MainActor
+    func testSourceActivityMovesPastMountingBeforeSetupFilesAreCopied() {
+        let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan())
+        session.stage = .preparingSource
+        session.appendLog("[build-src] attaching ISO")
+        XCTAssertEqual(session.sourceActivity, "Mounting the installer…")
+        session.appendLog("[build-src] ISO mounted at /private/example/iso")
+        XCTAssertEqual(session.sourceActivity, "Checking the Windows ISO…")
+        session.appendLog("[build-src] creating destination raw /private/example/setup.raw")
+        XCTAssertEqual(session.sourceActivity, "Creating the setup disk…")
+        session.appendLog("[build-src] copying ISO tree (only what starts Windows PE)")
+        XCTAssertEqual(session.sourceActivity, "Copying setup files from the ISO…")
+    }
+
     func testProgressLineFilterKeepsLoadBearingBootLines() {
         XCTAssertTrue(HvfWindowsInstallSession.isProgressLine("BVAGENT READY host=X"))
         XCTAssertTrue(HvfWindowsInstallSession.isProgressLine(

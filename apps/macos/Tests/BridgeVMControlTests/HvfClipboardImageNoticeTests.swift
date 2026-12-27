@@ -52,6 +52,8 @@ final class HvfClipboardImageNoticeTests: XCTestCase {
         XCTAssertEqual(session.clipboardImageNotice.displayed?.text, limitMessage)
         XCTAssertEqual(session.clipboardImageNotice.displayed?.help.contains("64 MiB"), true)
         XCTAssertEqual(session.clipboardImageNotice.displayed?.help.contains("Drag the selection onto the VM window"), true, "what to do instead")
+        XCTAssertEqual(session.clipboardImageNotice.displayed?.help.contains("an empty area of the Windows desktop"), true,
+                       "Dropping on a folder window can move the files into that folder instead.")
         feed(session, [windows])
         XCTAssertEqual(session.clipboardImageNotice.shown, .windowsFilesTooLarge)
         XCTAssertEqual(session.clipboardImageNotice.displayed?.text, "The Windows selection exceeds the clipboard limits for copying files to your Mac.")

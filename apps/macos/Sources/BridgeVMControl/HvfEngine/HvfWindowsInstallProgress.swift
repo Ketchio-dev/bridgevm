@@ -53,6 +53,8 @@ extension HvfWindowsInstallStage {
     /// Builder log lines can include private paths. Only show the known operation.
     static func sourceActivity(for line: String) -> String? {
         if line == "[build-src] attaching ISO" { return "Mounting the installer…" }
+        if line.hasPrefix("[build-src] ISO mounted at ") { return "Checking the Windows ISO…" }
+        if line.hasPrefix("[build-src] creating destination raw ") { return "Creating the setup disk…" }
         if line.hasPrefix("[build-src] copying ISO tree") { return "Copying setup files from the ISO…" }
         if line.hasPrefix("[build-src] copying the Windows image") { return "Copying Windows from the ISO…" }
         if line == "[build-src] finishing installation media" { return "Finishing installation media…" }

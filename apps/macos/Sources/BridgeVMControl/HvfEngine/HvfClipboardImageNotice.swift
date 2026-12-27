@@ -83,7 +83,7 @@ final class HvfClipboardImageNotice: ObservableObject {
         let textHelp = "Copy the text in smaller sections, or save it as a file and move it through a shared folder."
         let limits = "Each copy can contain up to \(fileLimits.files) items and \(Self.size(fileLimits.bytes)) in total."
         let windowsFilesHelp = "\(limits) Use a shared folder for larger selections, up to 16 GiB per file."
-        let macFilesHelp = "\(limits) Drag the selection onto the VM window to copy it to the Windows desktop."
+        let macFilesHelp = "\(limits) Drag the selection onto the VM window and drop it on an empty area of the Windows desktop."
         switch shown {
         case .macTextTooLarge:
             return ("The text copied on your Mac is too large to send to Windows.", textHelp, "doc.plaintext")
