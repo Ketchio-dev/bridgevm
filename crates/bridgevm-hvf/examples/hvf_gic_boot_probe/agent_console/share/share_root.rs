@@ -176,7 +176,7 @@ impl ShareState {
         if !matches!(self.host_watch, HostWatch::Off) {
             self.host_watch = HostWatch::Pending;
         }
-        self.returned_files = Some(HashSet::new());
+        self.root_returned = true;
         // Also when no scan noticed that it was away.
         self.engine.note_host_away();
     }

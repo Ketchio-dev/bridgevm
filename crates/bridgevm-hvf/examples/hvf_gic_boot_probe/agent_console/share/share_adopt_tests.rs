@@ -1137,3 +1137,65 @@ fn a_windows_file_kept_beside_once_is_not_kept_again_at_every_start() {
         assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"an older file put here"[..]));
     }
 }
+
+/// The same with the drive plugged in after each start, on drives that keep file times to the
+/// millisecond, to 10 ms (exFAT) and to 2 s (FAT).
+#[test]
+fn a_windows_file_kept_beside_once_is_not_kept_again_when_the_drive_comes_late() {
+    let v0 = (now_ms() - 2 * HOUR_MS) / 2_000 * 2_000 + 1_239;
+    let names: Vec<String> = (0..6).map(|i| format!("doc{i}.bin")).collect();
+    let round = |rig: &Rig, step: u128| {
+        for name in rig.host_names() {
+            let path = rig.dir.join(name);
+            let ms = file_mtime_ms(&path).unwrap() / step * step;
+            let time = std::time::UNIX_EPOCH + Duration::from_millis(ms as u64);
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+        }
+    };
+    for (step, late) in [(1, true), (10, true), (2_000, true), (10, false), (2_000, false)] {
+        let mut rig = Rig::new(&format!("copy-once-late-{step}-{late}"));
+        let away = rig.dir.with_extension("away");
+        // Newer in Windows for a drive there from the start, which keeps no older one.
+        let mac = if late { v0 + HOUR_MS } else { v0 - HOUR_MS };
+        for name in &names {
+            std::fs::write(rig.dir.join(name), b"the Mac's file").unwrap();
+            let time = std::time::UNIX_EPOCH + Duration::from_millis(mac as u64);
+            std::fs::File::options().write(true).open(rig.dir.join(name)).unwrap().set_modified(time).unwrap();
+        }
+        for start in 0..4 {
+            rig.h.share = None;
+            round(&rig, step);
+            rig.guest = NtfsGuest::default();
+            for name in &names {
+                rig.guest.write(name, b"old version");
+                rig.guest.stamps.insert(name.to_uppercase(), v0);
+            }
+            if late {
+                std::fs::rename(&rig.dir, &away).unwrap();
+            }
+            new_session(&mut rig, None);
+            if late {
+                rig.run(3);
+                std::fs::rename(&away, &rig.dir).unwrap();
+            }
+            rig.run(60);
+            assert_eq!(rig.host_names().len(), 12, "step {step}, late {late}, start {start}: {:?}", rig.host_names());
+            for name in &names {
+                assert_eq!(rig.host(name).as_deref(), Some(&b"the Mac's file"[..]));
+                assert_eq!(rig.guest.content(name), Some(&b"the Mac's file"[..]));
+                let copy = name.replace(".bin", " (Windows copy).bin");
+                assert_eq!(rig.host(&copy).as_deref(), Some(&b"old version"[..]));
+            }
+        }
+        // An edit within the same rounding step is not the kept version.
+        rig.h.share = None;
+        round(&rig, step);
+        rig.guest = NtfsGuest::default();
+        rig.guest.write("doc0.bin", b"new version");
+        rig.guest.stamps.insert("DOC0.BIN".into(), v0 + 2_000);
+        new_session(&mut rig, None);
+        rig.run(60);
+        let kept = rig.host_names().iter().any(|name| rig.host(name).as_deref() == Some(&b"new version"[..]));
+        assert!(kept || late, "step {step}: a Windows edit is taken for the copy kept before");
+    }
+}

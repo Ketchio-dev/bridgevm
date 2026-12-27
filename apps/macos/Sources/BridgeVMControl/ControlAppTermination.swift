@@ -144,7 +144,12 @@ final class ControlAppTermination {
 
     private func finishPreparationBeforeQuit(_ library: LibraryModel) {
         if library.quitAfterVMPreparation == nil {
-            let retry = { [weak self] in DispatchQueue.main.async { self?.retryQuit() } }
+            // Not from a main queue block: AppKit waits inside terminate(_:) for a file still being saved,
+            // and that queue would run nothing until it returned.
+            let retry = { [weak self] in
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { self?.retryQuit() } }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
             // runModal can deliver the worker's completion before the user answers.
             // Remember success during that interval. A failure clears the intent.
             var finished = false

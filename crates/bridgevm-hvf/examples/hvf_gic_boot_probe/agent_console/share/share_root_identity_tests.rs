@@ -227,6 +227,10 @@ fn set_mtime(path: &Path, seconds: u64) {
     std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
 }
 
+fn still_settling(rig: &Rig) -> bool {
+    !rig.h.share.as_ref().unwrap().returned_files.is_empty()
+}
+
 #[test]
 fn a_returned_drive_syncs_both_ways_and_deletes_nothing_in_windows() {
     let mut rig = Rig::new("root-returned");
@@ -274,11 +278,11 @@ fn a_returned_drive_syncs_both_ways_and_deletes_nothing_in_windows() {
     }
     assert_eq!(rig.guest.files.len(), 9);
     rig.assert_settled();
-    assert!(rig.h.share.as_ref().unwrap().returned_files.is_none(), "still settling");
+    assert!(!still_settling(&rig));
 }
 
-/// A folder that never reads clean (a symlink in it) keeps the return unsettled: a later Mac
-/// deletion still goes to Windows, and one hidden by the unreadable name does not.
+/// With a symlink where a folder was, a later Mac deletion still goes to Windows, and a file
+/// hidden by the unreadable name is not taken for one.
 #[test]
 fn after_a_return_only_files_seen_on_the_drive_can_be_deleted() {
     let mut rig = Rig::new("root-returned-delete");
@@ -323,4 +327,92 @@ fn another_folder_or_volume_stays_blocked_after_an_unplug() {
         assert!(rig.guest.content("other.txt").is_none(), "{case}");
         assert_ne!(rig.host("a.txt").as_deref(), Some(&b"Windows edit"[..]), "{case}");
     }
+}
+
+/// The drive holds an older file, and Windows deleted or renamed its own meanwhile.
+#[test]
+fn an_older_file_on_a_returned_drive_that_windows_deleted_syncs_again() {
+    for renamed in [false, true] {
+        let mut rig = Rig::synced(&format!("root-returned-older-{renamed}"), "a.txt", b"synced");
+        let holder = OwnedHolder::new("returned-older");
+        let drive = unplug(&mut rig, &holder);
+        std::fs::write(drive.join("a.txt"), b"before").unwrap();
+        set_mtime(&drive.join("a.txt"), 1_000_000_000);
+        rig.guest.files.clear();
+        if renamed {
+            rig.guest.write("b.txt", b"synced");
+        }
+        rig.run(4);
+        replug(&rig, &drive);
+        rig.run(16);
+        assert_eq!(rig.host("a.txt").as_deref(), Some(&b"before"[..]));
+        assert_eq!(rig.guest.content("a.txt"), Some(&b"before"[..]), "renamed={renamed}");
+        std::fs::write(rig.dir.join("a.txt"), b"Mac edit").unwrap();
+        rig.run(12);
+        assert_eq!(rig.guest.content("a.txt"), Some(&b"Mac edit"[..]), "renamed={renamed}");
+        rig.guest.write("a.txt", b"Windows edit");
+        rig.run(12);
+        assert_eq!(rig.host("a.txt").as_deref(), Some(&b"Windows edit"[..]), "renamed={renamed}");
+        assert_eq!(rig.host("b.txt").is_some(), renamed);
+        rig.assert_settled();
+    }
+}
+
+/// A symlink is never readable. It keeps nothing waiting unless a synced file may be under it.
+#[test]
+fn an_unreadable_name_on_a_returned_drive_does_not_keep_the_return_unsettled() {
+    let mut rig = Rig::synced("root-returned-symlink", "a.txt", b"synced");
+    symlink("nowhere", rig.dir.join("link")).unwrap();
+    rig.run(4);
+    let holder = OwnedHolder::new("returned-symlink");
+    let drive = unplug(&mut rig, &holder);
+    replug(&rig, &drive);
+    rig.run(16);
+    assert!(!still_settling(&rig), "each later scan is planned twice");
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"synced"[..]));
+    rig.assert_settled();
+}
+
+/// Files under a folder that cannot be read at the return: once it can, one the drive lacks and
+/// one it holds an older version of are no deletion and no edit, however late that is.
+#[test]
+fn files_hidden_at_a_return_are_settled_when_their_folder_can_be_read() {
+    let mut rig = Rig::new("root-returned-hidden");
+    std::fs::create_dir(rig.dir.join("sub")).unwrap();
+    for name in ["a.txt", "sub/lost.txt", "sub/older.txt", "sub/same.txt"] {
+        std::fs::write(rig.dir.join(name), b"synced").unwrap();
+    }
+    rig.run(20);
+    let holder = OwnedHolder::new("returned-hidden");
+    let drive = unplug(&mut rig, &holder);
+    let sub = holder.0.join("sub");
+    std::fs::rename(drive.join("sub"), &sub).unwrap();
+    symlink("nowhere", drive.join("sub")).unwrap();
+    std::fs::remove_file(sub.join("lost.txt")).unwrap();
+    std::fs::write(sub.join("older.txt"), b"before").unwrap();
+    set_mtime(&sub.join("older.txt"), 1_000_000_000);
+    replug(&rig, &drive);
+    rig.run(60);
+    assert!(still_settling(&rig));
+    assert_eq!(rig.guest.files.len(), 4);
+    std::fs::remove_file(rig.dir.join("sub")).unwrap();
+    std::fs::rename(&sub, rig.dir.join("sub")).unwrap();
+    rig.run(24);
+    for (name, bytes) in [
+        ("a.txt", "synced"),
+        ("sub/lost.txt", "synced"),
+        ("sub/same.txt", "synced"),
+        ("sub/older.txt", "before"),
+        ("sub/older (Windows copy).txt", "synced"),
+    ] {
+        assert_eq!(rig.host(name).as_deref(), Some(bytes.as_bytes()), "{name} on the Mac");
+        assert_eq!(rig.guest.content(&name.replace('/', "\\")), Some(bytes.as_bytes()), "{name} in Windows");
+    }
+    assert_eq!(rig.guest.files.len(), 5);
+    assert!(!still_settling(&rig));
+    // Seen on the drive now: a later Mac deletion is one.
+    std::fs::remove_file(rig.dir.join("sub/same.txt")).unwrap();
+    rig.run(12);
+    assert!(rig.guest.content("sub\\same.txt").is_none());
+    rig.assert_settled();
 }
