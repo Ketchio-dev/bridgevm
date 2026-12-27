@@ -126,6 +126,7 @@ class Fixture:
         self.sleep_after_key = False
         self.sleep_receipt = False
         self.reject_click = False
+        self.active_displays = 1
         self.exec_status = 0
         self.received = {}
         self.window = "123 456 -4 50 800 600"
@@ -247,10 +248,13 @@ class Fixture:
                         label, output = reply(command)
                         code = self.exec_status if command.startswith("powershell.exe ") else 0
                         if command.startswith("POINTERINPUT "):
-                            # Guest Tools checks a window target itself, just before inserting.
-                            _, _, target = base64.b64decode(command.split()[2]).decode().partition("/")
+                            # BuildPointer checks the display before the window for WIDTHxHEIGHT/ requests.
+                            geometry, slash, target = base64.b64decode(command.split()[2]).decode().partition("/")
                             _, _, target = target.partition("@")
-                            if target and target.replace(":", " ").replace(",", " ") != self.window:
+                            if self.active_displays != 1 and slash and "x" in geometry:
+                                code, output = 1, (f'BVINPUT_FAILED {label.split()[1]} Exception calling "BuildPointer" '
+                                                   'with "1" argument(s): "pointer-input-display"')
+                            elif target and target.replace(":", " ").replace(",", " ") != self.window:
                                 code, output = 1, 'BVINPUT_FAILED "pointer-input-window"'
                         print(f"BVAGENT CMD {label} exit={code}\n| {output}\nBVAGENT END {label}", file=log, flush=True)
 

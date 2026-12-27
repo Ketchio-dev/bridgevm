@@ -524,12 +524,32 @@ sys.exit(0 if report['complete'] else 1)
             shot = await self.call(client, "screenshot", display=2, crop=dict(x=0, y=0, width=1, height=1))
             self.assertEqual((shot["display"], shot["width"]), (2, 1))
             for frame in (first, shot):
-                await self.call(client, "pointer", action="click", x=0, y=0, frameId=frame["frameId"], error=True)
+                denied = await self.call(client, "pointer", action="click", x=0, y=0, frameId=frame["frameId"], error=True)
+                self.assertIn("one active display", denied["error"])
             image[24], image[64] = 6, 20
             second.write_bytes(image)
             changed = await self.call(client, "screenshot", changedSince=shot["frameId"])
             self.assertEqual(changed["display"], 2)
             self.assertEqual(self.fixture.commands, [])
+
+    async def test_primary_click_needs_one_active_windows_display_and_a_new_frame(self):
+        self.fixture.active_displays = 2
+        async with self.client("--vm", self.vm, "--allow", "screen", "input") as client:
+            shot = await self.call(client, "screenshot")
+            click = dict(action="click", x=0, y=0, frameId=shot["frameId"])
+            denied = await self.call(client, "pointer", error=True, **click)
+            self.assertIn("Nothing was sent", denied["error"])
+            self.assertIn("one active display", denied["error"])
+            self.assertIn("new screenshot", denied["error"])
+            self.assertEqual(len(self.fixture.commands), 1)
+            self.assertEqual(base64.b64decode(self.fixture.commands[0].split()[2]), b"click:2x1/8192x16384")
+            self.fixture.active_displays = 1
+            spent = await self.call(client, "pointer", error=True, **click)
+            self.assertIn("new screenshot", spent["error"])
+            self.assertEqual(len(self.fixture.commands), 1)
+            click["frameId"] = (await self.call(client, "screenshot"))["frameId"]
+            await self.call(client, "pointer", **click)
+            self.assertEqual(len(self.fixture.commands), 2)
 
     async def test_screen_only_wait_checks_visible_crop_and_never_grants_input(self):
         async with self.client("--vm", self.vm, "--allow", "screen") as client:
@@ -842,6 +862,7 @@ sys.exit(0 if report['complete'] else 1)
             self.assertIn("new screenshot", (await self.call(client, "pointer", error=True, **click))["error"])
 
     async def test_scroll_checks_the_window_before_dispatching_once(self):
+        self.fixture.active_displays = 2  # Scroll has no Guest Tools frame guard.
         async with self.client("--vm", self.vm, "--allow", "windows", "input", "screen") as client:
             async def target():
                 frame = await self.call(client, "screenshot", window="123:456")
