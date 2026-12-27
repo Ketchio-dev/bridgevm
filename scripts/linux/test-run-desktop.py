@@ -14,10 +14,10 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import zlib
 
-from desktop_control import Console, GRANTS
+from desktop_control import Console, GRANTS, capture
 
 
 LAUNCHER = Path(__file__).with_name("run-desktop.py")
@@ -335,6 +335,22 @@ class Control(unittest.TestCase):
         for sequence in (0, 3):  # Nothing published yet, or a write in progress.
             self.publish(sequence)
             self.assertEqual(self.send(console, "screenshot")["error"], "frame-unavailable")
+
+    def test_full_screenshot_includes_the_new_edge_after_resize(self):
+        console = self.console("click")
+        self.publish(4, width=3)
+
+        def capture_after_resize(source, **options):
+            self.publish(6, width=4)
+            return capture(source, **options)
+
+        with patch("desktop_control.capture", capture_after_resize):
+            shot = self.send(console, "screenshot")
+        png = base64.b64decode(shot["pngBase64"])
+        self.assertEqual(struct.unpack_from(">2I", png, 16), (4, 1))
+        self.assertEqual(shot["metadata"]["sourceWidth"], 4)
+        self.send(console, "click", sessionId="session", frameId=shot["frameId"], x=3, y=0)
+        self.assertEqual(self.written(), ["POINTER click:28672x16384"])
 
     def test_resize_rejects_a_reset_display_even_if_the_size_matches(self):
         console = self.console("resize")
