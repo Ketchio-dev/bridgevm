@@ -1,8 +1,8 @@
 import Foundation
 
 /// Import through New VM's worker. Never ask for TPM material or boot the imported VM.
-struct NativeCLIImportWindows: Encodable {
-    let schema = "bridgevm.app-import-windows.v1"
+struct NativeCLIImportDisk: Encodable {
+    let schema: String
     let complete: Bool
     let id, displayName, warning, unavailableReason: String?
 
@@ -16,10 +16,11 @@ struct NativeCLIImportWindows: Encodable {
                     helper: URL = HvfMediaImportHelper.bundled) -> Self {
         Self(FirstRunImportWorker.run(inputs, libraryRoot: libraryRoot, snapshotHelper: helper) { stage in
             NativeCLI.write(stage.label + "\n", to: .standardError)
-        })
+        }, linux: inputs.linux)
     }
 
-    init(_ result: FirstRunImportResult) {
+    init(_ result: FirstRunImportResult, linux: Bool = false) {
+        schema = linux ? "bridgevm.app-import-linux.v1" : "bridgevm.app-import-windows.v1"
         let saved: VMConfig?
         switch result {
         case .committed(let config):
@@ -38,6 +39,6 @@ struct NativeCLIImportWindows: Encodable {
         complete = unavailableReason == nil
         id = saved?.slug.precomposedStringWithCanonicalMapping
         displayName = saved?.displayName
-        warning = saved.flatMap { HvfWindowsImportNotice.read(bundlePath: $0.bundlePath) }
+        warning = linux ? nil : saved.flatMap { HvfWindowsImportNotice.read(bundlePath: $0.bundlePath) }
     }
 }

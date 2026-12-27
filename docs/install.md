@@ -217,7 +217,8 @@ Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of
 - A RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. If the disk needs a saved
   boot entry, choose its matching 64 MiB **UEFI variables file** before **Create**.
   For a BridgeVM export, choose `disk.raw` and `vars.fd` from the same folder.
-  Choose **Create** to copy the disk, then **Start**.
+  Choose **Create** to copy the disk, then **Start**. You can also
+  [import a Linux disk from the CLI](cli.md#import-an-installed-linux-disk-experimental).
   You need an account on that disk already: a cloud image without a configured
   login has none.
 
