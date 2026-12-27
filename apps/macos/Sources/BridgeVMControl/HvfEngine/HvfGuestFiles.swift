@@ -101,10 +101,16 @@ try {
     /// `name`, else `name 2`, `name 3`…, as Finder numbers copies. `taken`: files still on their way there.
     static func freeURL(_ name: String, in folder: URL, taken: Set<String> = []) -> URL {
         let plain = folder.appendingPathComponent(name)
-        let (stem, ext) = (plain.deletingPathExtension().lastPathComponent, plain.pathExtension)
+        let ending = plain.pathExtension.isEmpty ? "" : "." + plain.pathExtension
         var url = plain, number = 2
-        while FileManager.default.fileExists(atPath: url.path) || taken.contains(url.path.lowercased()) {
-            url = folder.appendingPathComponent("\(stem) \(number)" + (ext.isEmpty ? "" : ".\(ext)"))
+        // Case-insensitive APFS equates e.g. Greek ς and σ, unlike lowercased().
+        while FileManager.default.fileExists(atPath: url.path) || taken.contains(where: { $0.caseInsensitiveCompare(url.path) == .orderedSame }) {
+            // APFS allows 255 UTF-16 units. If the extension alone won't fit, number the whole name instead.
+            let suffix = " \(number)", limit = 255 - suffix.utf16.count
+            let ext = ending.utf16.count < limit ? ending : ""
+            var stem = ext.isEmpty ? name : plain.deletingPathExtension().lastPathComponent
+            while stem.utf16.count > limit - ext.utf16.count { stem.removeLast() }
+            url = folder.appendingPathComponent(stem + suffix + ext)
             number += 1
         }
         return url
@@ -159,9 +165,9 @@ extension HvfEngineSession {
                 return
             }
             let destination = HvfGuestFiles.freeURL(item.name, in: self.guestFilesFolder, taken: self.guestFilesComing)
-            self.guestFilesComing.insert(destination.path.lowercased())
+            self.guestFilesComing.insert(destination.path)
             offer.deliver(item, to: destination) { error in
-                self.guestFilesComing.remove(destination.path.lowercased())
+                self.guestFilesComing.remove(destination.path)
                 if error == nil { self.openGuestFile(destination, copied: true) }
                 else if self.dragOutNotice == nil { self.dragOutNotice = HvfGuestFiles.failed(name) }
             }

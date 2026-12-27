@@ -24,7 +24,7 @@ struct CommandPaletteView: View {
         self.createAction = createAction
     }
 
-    private var commands: [PaletteCommand] {
+    func commands(dismiss: @escaping () -> Void, reveal: @escaping ([URL]) -> Void) -> [PaletteCommand] {
         // The selected VM's commands (Start, Open Display, Shut Down) leave a compact library list too, as Go to does.
         var c = library.selectedPaletteCommands { showDashboard(); dismiss() }
         c.append(.init(id: "create", title: "New VM", subtitle: "Install Windows, import a disk or try Linux", systemImage: "plus", action: createAction))
@@ -33,10 +33,30 @@ struct CommandPaletteView: View {
             library.reload()
             dismiss()
         })
-        let named = Dictionary(grouping: library.vms, by: \.name)
-        for vm in library.vms {
-            let subtitle = named[vm.name]?.count == 1 ? "Select this VM" : "Select this VM · \(vm.slug)"
-            c.append(.init(id: "navigate.\(vm.slug)", title: "Go to \(vm.name)", subtitle: subtitle, systemImage: "desktopcomputer") {
+        let pins = library.pinnedSlugs
+        let counts = library.vmNameCounts
+        func suffix(_ vm: VMConfig) -> String { counts[vm.name] == 1 ? "" : " · \(vm.slug)" }
+        // Only the palette needs these here: the Virtual Machine menu already has the row actions.
+        if let vm = library.vms.first(where: { $0.slug == library.selectedID }) {
+            let target = vm.name + suffix(vm)
+            let pinned = pins.contains(vm.slug)
+            let stillSelected = { library.selectedID == vm.slug && library.vms.contains(vm) }
+            c.append(.init(id: pinned ? "unpin.\(vm.slug)" : "pin.\(vm.slug)", title: pinned ? "Unpin" : "Pin to Top",
+                           subtitle: target, systemImage: pinned ? "pin.slash" : "pin") {
+                guard stillSelected(), library.pinnedSlugs.contains(vm.slug) == pinned else { return }
+                library.setPinned(!pinned, for: vm)
+                dismiss()
+            })
+            c.append(.init(id: "finder.\(vm.slug)", title: "Show in Finder", subtitle: target, systemImage: "folder") {
+                guard stillSelected() else { return }
+                dismiss()
+                library.revealBundleInFinder(vm, reveal: reveal)
+            })
+        }
+        let workspace = LibraryWorkspaceList(library: library, query: .constant(""))
+        for vm in workspace.matchingVMs(pinned: pins) {
+            c.append(.init(id: "navigate.\(vm.slug)", title: "Go to \(vm.name)", subtitle: "Select this VM" + suffix(vm), systemImage: "desktopcomputer") {
+                guard library.vms.contains(vm) else { return }
                 library.selectedID = vm.slug
                 showDashboard()
                 dismiss()
@@ -46,7 +66,8 @@ struct CommandPaletteView: View {
     }
 
     private var filtered: [PaletteCommand] {
-        query.isEmpty ? commands
+        let commands = commands(dismiss: { dismiss() }, reveal: { NSWorkspace.shared.activateFileViewerSelecting($0) })
+        return query.isEmpty ? commands
             // Case and accents ignored, as the library search does: “cafe” finds Go to Café.
             : commands.filter { $0.title.localizedStandardContains(query) || $0.subtitle.localizedStandardContains(query) }
     }

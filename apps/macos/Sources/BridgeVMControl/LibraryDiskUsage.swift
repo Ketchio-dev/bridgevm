@@ -5,6 +5,45 @@ struct LibraryDiskUsage: Sendable {
     let capacity: UInt64
     let allocated: UInt64
 
+    struct DataDisks: Sendable {
+        let count: Int
+        let capacity: UInt64?
+        let unavailable: [String]
+
+        var summary: String {
+            let disks = count == 1 ? "1 data disk" : "\(count) data disks"
+            if let capacity { return "\(disks) · \(LibraryDiskUsage.sizeText(capacity)) total capacity" }
+            return "\(disks) · \(unavailable.count) unavailable"
+        }
+
+        @MainActor var warning: String? {
+            guard !unavailable.isEmpty else { return nil }
+            let titles = unavailable.map { HvfDataDiskSettings.title($0) }.formatted(.list(type: .and))
+            return "\(titles) \(unavailable.count == 1 ? "is" : "are") unavailable. Check Settings › Disk."
+        }
+    }
+
+    static func readDataDisks(_ config: VMConfig) -> DataDisks? {
+        let names = HvfDataDisks.names(config.dataDisks)
+        guard !names.isEmpty else { return nil }
+        guard config.bundlePath.hasPrefix("/"), !config.bundlePath.utf8.contains(0) else {
+            return DataDisks(count: names.count, capacity: nil, unavailable: names)
+        }
+        var capacity: UInt64 = 0
+        var unavailable: [String] = []
+        for name in names {
+            // The raw NVMe backend needs a writable file with whole 512-byte sectors.
+            let path = HvfDataDisks.url(name, bundlePath: config.bundlePath).path
+            guard let disk = measure(path), disk.capacity.isMultiple(of: 512), access(path, R_OK | W_OK) == 0,
+                  disk.capacity <= UInt64.max - capacity else {
+                unavailable.append(name)
+                continue
+            }
+            capacity += disk.capacity
+        }
+        return DataDisks(count: names.count, capacity: unavailable.isEmpty ? capacity : nil, unavailable: unavailable)
+    }
+
     static func read(_ config: VMConfig) -> Self? {
         let media = HvfMediaLeaseSession.finalMediaPaths(config)
         guard media.disk.hasPrefix("/"), !media.disk.utf8.contains(0), let original = measure(media.disk) else { return nil }

@@ -34,6 +34,33 @@ final class LibraryDiskUsageTests: XCTestCase {
         XCTAssertEqual(usage.allocated, UInt64(try XCTUnwrap(allocation)))
     }
 
+    @MainActor
+    func testDataDiskSummaryCountsOnlyRegisteredDisksAndHidesPartialCapacity() throws {
+        var vm = try makeVM()
+        let first = HvfDataDisks.url("data-1.raw", bundlePath: vm.bundlePath)
+        let other = HvfDataDisks.url("data-7.raw", bundlePath: vm.bundlePath)
+        try Data(count: 1 << 20).write(to: first)
+        try Data(count: 2 << 20).write(to: other)
+        XCTAssertNil(LibraryDiskUsage.readDataDisks(vm))
+
+        vm.dataDisks = ["data-1.raw", "data-1.raw", "../other.raw"]
+        XCTAssertEqual(LibraryDiskUsage.readDataDisks(vm)?.summary, "1 data disk · 1 MiB total capacity")
+        vm.dataDisks = ["data-1.raw", "data-7.raw"]
+        let complete = try XCTUnwrap(LibraryDiskUsage.readDataDisks(vm))
+        XCTAssertEqual(complete.summary, "2 data disks · 3 MiB total capacity")
+        XCTAssertNil(complete.warning)
+
+        try FileManager.default.removeItem(at: other)
+        let partial = try XCTUnwrap(LibraryDiskUsage.readDataDisks(vm))
+        XCTAssertNil(partial.capacity)
+        XCTAssertEqual(partial.summary, "2 data disks · 1 unavailable")
+        XCTAssertEqual(partial.warning, "Data disk 7 is unavailable. Check Settings › Disk.")
+        try FileManager.default.createSymbolicLink(at: other, withDestinationURL: first)
+        XCTAssertEqual(LibraryDiskUsage.readDataDisks(vm)?.unavailable, ["data-7.raw"])
+        try Data([42]).write(to: first)
+        XCTAssertEqual(LibraryDiskUsage.readDataDisks(vm)?.unavailable, ["data-1.raw", "data-7.raw"])
+    }
+
     func testUnavailableExplicitDiskNeverFallsBackToDefaultOrPreviousMeasurement() throws {
         var vm = try makeVM()
         let bundle = URL(fileURLWithPath: vm.bundlePath)

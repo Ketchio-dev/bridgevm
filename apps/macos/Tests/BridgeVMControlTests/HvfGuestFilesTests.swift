@@ -54,6 +54,25 @@ final class HvfGuestFilesTests: XCTestCase {
         XCTAssertNil(Files.shared(#"C:\Share\sub\a.txt"#, guestDir: nil, hostDir: nil))
     }
 
+    func testMaximumLengthCopiesAvoidExistingAndIncomingFiles() throws {
+        let files = FileManager.default, folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let text = String(repeating: "文", count: 243), prefix = "ς" + text
+        let name = prefix + "e\u{301}x.command" // 255 UTF-16 units; removing two would split the accented e.
+        let original = folder.appendingPathComponent(name)
+        let equivalent = folder.appendingPathComponent("σ" + text + "éx.command")
+        let second = Files.freeURL(name, in: folder, taken: [equivalent.path])
+        XCTAssertEqual(second.lastPathComponent, prefix + " 2.command")
+        try Data("old".utf8).write(to: original)
+        XCTAssertEqual(Files.freeURL(name, in: folder), second)
+        let third = Files.freeURL(name, in: folder, taken: [second.path])
+        XCTAssertEqual(third.lastPathComponent, prefix + " 3.command")
+        try Data("third".utf8).write(to: third, options: .withoutOverwriting)
+        try Data("second".utf8).write(to: second, options: .withoutOverwriting)
+        XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), "old")
+    }
+
     func testAFileWindowsSendsLandsInDownloadsAndOpens() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), files = FileManager.default; defer { fixture.clean() }
         let saved = fixture.config(); fixture.save(saved)
