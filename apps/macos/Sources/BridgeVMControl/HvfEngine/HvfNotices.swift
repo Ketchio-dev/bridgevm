@@ -51,7 +51,8 @@ extension HvfEngineSession {
               shareRootNotice.missingFolder != nil || shareRootNotice.isBlocked else { return shareRootNotice.displayed }
         let name = URL(fileURLWithPath: path).lastPathComponent
         return ("Linux can’t read the shared folder “\(name)”.",
-                "Reconnect its drive or put the folder back in its original location on your Mac. Then reopen \(HvfLinuxGuest.sharedFolderPath) in Linux.")
+                "Reconnect its drive or put the folder back in its original location on your Mac. Then reopen \(HvfLinuxGuest.sharedFolderPath) in Linux. " +
+                "If Linux can’t read a file you had open before the VM was suspended, close and reopen it.")
     }
 }
 

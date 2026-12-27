@@ -266,6 +266,8 @@ the Mac. After resuming or restoring a live snapshot, close and reopen any share
 files that changed on the Mac. If the folder is on an external drive, shut the VM
 down before you eject the drive. If the folder goes missing, reconnect the drive
 or restore the folder to its original location, then reopen `/media/Mac` in Linux.
+If the folder was unavailable when you resumed the VM or restored a live snapshot,
+close and reopen the shared files you had open, even if they haven’t changed.
 With **Share a folder** on, some Linux kernels (including Fedora 45’s) can’t put
 the VM to sleep. Use [**Suspend** in BridgeVM](#suspend) instead.
 
