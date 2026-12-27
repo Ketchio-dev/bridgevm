@@ -90,7 +90,8 @@ struct HvfVMSettingsSheet: View {
                         DispatchQueue.main.async { proxy.scrollTo(initialSection, anchor: .top) }
                     }
             }
-            .background(HvfSettingsDismissGuard(shouldDismiss: { validate(proxy) }))
+            .background(HvfSettingsDismissGuard(draft: draft, shouldDismiss: { validate(proxy) },
+                                                jumpToProblem: { jumpToProblem(proxy) }))
             .focusedSceneValue(\.hvfVMSettings, { finish(proxy) })
         }
         .frame(width: 680, height: captureHeight)
@@ -267,12 +268,16 @@ struct HvfVMSettingsSheet: View {
 
     private func validate(_ proxy: ScrollViewProxy) -> Bool {
         if draft.finish() { return true }
+        jumpToProblem(proxy)
+        return false
+    }
+
+    private func jumpToProblem(_ proxy: ScrollViewProxy) {
         if draft.nameMessage != nil {
             jump(to: .general, proxy)
         } else {
             jump(to: draft.shareMessage == nil ? .network : .sharing, proxy)
         }
-        return false
     }
 
     private func finish(_ proxy: ScrollViewProxy) {

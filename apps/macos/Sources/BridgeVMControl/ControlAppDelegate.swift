@@ -26,7 +26,8 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func shouldTerminate(reason: ControlAppTermination.QuitReason) -> NSApplication.TerminateReply {
-        let saved = HvfVMSettingsDraft.saveOpenSheets()
+        // A logout goes on past an edit that can't be saved, so only the user's own Quit shows it.
+        let saved = HvfVMSettingsDraft.saveOpenSheets(revealingProblem: reason == .user)
         guard saved || reason != .user else { return .terminateCancel }
         ControlDisplayClose.quitting = true
         let result = termination.shouldTerminate(reason: reason)

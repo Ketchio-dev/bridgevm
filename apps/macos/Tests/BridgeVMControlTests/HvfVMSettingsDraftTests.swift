@@ -397,6 +397,80 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).name, "Work PC")
     }
 
+    /// Records being brought forward instead of appearing on screen.
+    private final class UnshownWindow: NSWindow {
+        var parentForSheet: NSWindow?
+        var raised = 0
+        override var sheetParent: NSWindow? { parentForSheet }
+        override func makeKeyAndOrderFront(_ sender: Any?) { raised += 1 }
+    }
+
+    /// Before: AppKit's default blocked Quit while the Settings sheet was open, and a quit cancelled by an
+    /// edit that can't be saved showed nothing.
+    func testQuitReachesOpenSettingsAndShowsTheEditItCouldNotSave() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        func unshown() -> UnshownWindow {
+            let window = UnshownWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 400),
+                                       styleMask: [.titled], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let window = unshown(), parent = unshown()
+        XCTAssertTrue(window.preventsApplicationTerminationWhenModal, "AppKit's default")
+        var sheet = HvfVMSettingsSheet(session: session)
+        sheet.captureHeight = 400
+        let host = NSHostingView(rootView: sheet)
+        window.contentView = host
+        defer { window.contentView = nil }
+        typealias UI = FirstRunOptionalRecoveryFixture
+        await UI.settle(host)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !(window.delegate is HvfSettingsDismissGuard.Coordinator), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let coordinator = try XCTUnwrap(window.delegate as? HvfSettingsDismissGuard.Coordinator)
+        var activated = 0
+        coordinator.activateApp = { activated += 1 }
+        XCTAssertFalse(window.preventsApplicationTerminationWhenModal, "Quit must reach the app delegate")
+
+        func forwards() -> NSTextField? {
+            UI.fields(host).first { $0.placeholderString == "8080:80, 3390:3389" }
+        }
+        let field = try XCTUnwrap(forwards())
+        XCTAssertTrue(field.visibleRect.isEmpty, "Network starts below the visible part")
+        UI.edit(field, to: "not-a-port")
+        await UI.settle(host)
+        let wasQuitting = ControlDisplayClose.quitting
+        defer { ControlDisplayClose.quitting = wasQuitting }
+        let delegate = ControlAppDelegate()
+        XCTAssertEqual(delegate.shouldTerminate(reason: .logoutRestartOrShutdown), .terminateNow)
+        XCTAssertEqual([window.raised, activated], [0, 0], "A logout goes on, so nothing comes forward")
+        XCTAssertTrue(forwards()?.visibleRect.isEmpty == true)
+
+        XCTAssertEqual(delegate.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertEqual([window.raised, activated], [1, 1])
+        let scrolled = ContinuousClock.now + .seconds(2)
+        while forwards()?.visibleRect.isEmpty != false, ContinuousClock.now < scrolled {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertTrue(forwards()?.visibleRect.isEmpty == false, "The bad field is on screen")
+
+        window.parentForSheet = parent
+        XCTAssertEqual(delegate.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertEqual([parent.raised, window.raised], [1, 1], "A sheet comes forward with its parent window")
+
+        UI.edit(try XCTUnwrap(forwards()), to: "8080:80")
+        await UI.settle(host)
+        XCTAssertEqual(delegate.shouldTerminate(reason: .user), .terminateNow)
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).portForwards, "8080:80")
+        XCTAssertEqual([parent.raised, window.raised], [1, 1])
+    }
+
     /// Turning sharing on only reveals the fields. Before: it saved at once with an empty Mac folder,
     /// which showed a warning before the user could type anything.
     func testTurningSharingOnWithoutAFolderWaitsForDone() throws {
