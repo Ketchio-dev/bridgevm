@@ -76,7 +76,8 @@ rm -f "$OUT"
 # macOS 27 gives a volume 20 seconds to open. A FAT32 volume for everything took 1 to 20 on a busy Mac; each of these
 # took under 3. No diskutil: it formats through storagekitd, which hangs for good once another disk's mount blocked it.
 BOOT_MIB=2048
-WIM_MIB=$(( $(stat -f %z "$ISO_MNT/sources/$IMAGE") / 1048576 + 128 ))
+WIM_BYTES="$(stat -f %z "$ISO_MNT/sources/$IMAGE")"
+WIM_MIB=$((WIM_BYTES / 1048576 + 128))
 mkfile -n "$((BOOT_MIB + WIM_MIB))m" "$OUT"
 partition() {  # TYPE FIRST_MIB END_MIB: one MBR entry
   local n
@@ -116,11 +117,14 @@ log "copying the Windows image"
 cp "$ISO_MNT/sources/$IMAGE" "$WIM_VOL/$IMAGE" &
 WIM_COPY="$!"
 # The app shows this percentage: the copy takes minutes on a slow or busy drive.
-while sleep 2; kill -0 "$WIM_COPY" 2>/dev/null; do
-  log "copied $(( $(stat -f %z "$WIM_VOL/$IMAGE") / 1048576 * 100 / WIM_MIB ))% of the Windows image"
+while (( WIM_BYTES > 0 )) && sleep 2 && kill -0 "$WIM_COPY" 2>/dev/null; do
+  copied="$(stat -f %z "$WIM_VOL/$IMAGE" 2>/dev/null)" || continue
+  # The destination can reach its final size before cp reports a write error.
+  log "copied $((copied >= WIM_BYTES ? 99 : copied * 100 / WIM_BYTES))% of the Windows image"
 done
 wait "$WIM_COPY"
 
+log "finishing installation media"
 sync
 bridgevm_detach_image "$DST_DEV"
 DST_DEV=""
