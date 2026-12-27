@@ -492,6 +492,26 @@ class ReplyTests(Run):
                 self.assertRegex(self.result("exec", status=1, stdin=b"1")["error"], message)
                 self.assertEqual(len(self.ctl.read_text().splitlines()), 1)
 
+    def test_linux_resize_needs_published_pixels_even_when_the_size_matches(self):
+        def publish(sequence):
+            header = struct.pack("<6IQ32x", 0x42564642, 1, 800, 600, 3200, 0x34325258, sequence)
+            self.display.write_bytes(header + bytes(3200 * 600))
+
+        self.answer = lambda command: self.write("live input accepted: resize=800x600\n")
+        record = dict(backendKind="hvf-engine", guestOS="linux", bundlePath=str(self.root))
+        publish(0)
+        with patch.object(vmctl, "saved_record", return_value=record):
+            self.assertIn("screenshot", self.result("resize", "800x600", status=1)["error"])
+            # The next request gets a picture after its receipt, not when the header arrives.
+            def deliver(delay):
+                if len(self.sent) == 2:
+                    publish(2)
+                self.sleep(delay)
+
+            with patch.object(vmctl.time, "sleep", side_effect=deliver):
+                self.assertIn("800x600", self.result("resize", "800x600")["output"])
+            self.assertEqual(self.sent, ["RESIZE 800x600"] * 2)
+
     def test_resize_requires_the_requested_size_to_be_read_back(self):
         for after, status in (("1280x800", 1), ("2560x1600", 0)):
             reply = f"BVDISPLAY target=2560x1600 virtio=found before=1280x800 after={after} primary=DISPLAY1 result=0\r\n"

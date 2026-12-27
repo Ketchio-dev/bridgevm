@@ -1066,12 +1066,17 @@ def linux_pointer(guest, options):
 def linux_resize(guest, options):
     linux_send(guest, "RESIZE " + options.value)
     deadline = time.monotonic() + min(guest.remaining(), 10)
-    while time.monotonic() < deadline:
-        with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
-            if "{}x{}".format(*dimensions(source, 5)) == options.value:
-                return report(options, 0, output=f"Linux now shows {options.value}.")
-        time.sleep(0.2)
-    raise ControlError("Linux hasn't switched to the requested size. Take a screenshot to see its size.")
+    while (left := deadline - time.monotonic()) > 0:
+        # A resize can replace the file or set its dimensions before publishing the first picture.
+        try:
+            with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
+                size = dimensions(source, min(left, 0.2), require_published=True)
+        except (FileNotFoundError, ValueError):
+            size = None
+        if size and "{}x{}".format(*size) == options.value:
+            return report(options, 0, output=f"Linux now shows {options.value}.")
+        time.sleep(max(0, min(deadline - time.monotonic(), 0.2)))
+    raise ControlError("Could not confirm the new Linux display size. Take a screenshot to see its size.")
 
 
 def key(guest, options):

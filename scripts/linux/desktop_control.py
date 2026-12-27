@@ -123,7 +123,7 @@ class Console:
         size = metadata["sourceWidth"], metadata["sourceHeight"]
         if command == "resize":
             line = f"RESIZE {MODES[MODES.index(request['mode'])]}"
-            if self.read(dimensions, timeout=0.2) != size:
+            if self.read(dimensions, timeout=0.2, require_published=True) != size:
                 raise Refused("stale-frame")
         else:
             verb = f"scroll:{NOTCH[request['direction']]}@" if command == "scroll" else command + ":"

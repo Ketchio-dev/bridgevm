@@ -181,6 +181,9 @@ back a window can expose it.
 `wait-guest`, `exec`, `put-file` and `get-file` need its `qemu-guest-agent` package. The commands
 for windows, controls and apps are for Windows only.
 
+- `resize` requests a display size. Linux may keep the current size. The command
+  reports success only when a picture at the requested size is available. If it
+  can’t confirm the change, take a new screenshot before aiming the pointer.
 - `text` types keys: US keyboard characters only, with that layout selected in Linux.
 - Linux doesn't confirm input. If `guestAsleep: true`, wake it with `key ID shift`
   or a click. `wakeAttempted: true` means the input may have woken Linux or reached
