@@ -232,12 +232,18 @@ final class HvfSecondDisplayTests: XCTestCase {
     /// The Mac's other screen is left of the main one; Windows has its second display right of the first.
     private static let leftScreen = CGRect(x: -1920, y: 0, width: 1920, height: 1055)
 
-    private func enter(_ session: HvfEngineSession, _ root: URL, factory: FakeFactory, second: CGRect?) throws -> HvfAppWindowsController {
+    private func makeController(_ session: HvfEngineSession, _ root: URL, factory: FakeFactory, second: CGRect?) throws -> HvfAppWindowsController {
         let input = root.appendingPathComponent("input.ctl")
         if !FileManager.default.fileExists(atPath: input.path) { try Data().write(to: input) }
         func desktop(_ frame: CGRect) -> HvfAppWindowsDesktop { .init(visibleFrame: frame, backingScale: 1, retina: nil) }
-        let controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop(Self.mainScreen)) { _, hid in hid() }
+        // No VM window or notice panel in these tests.
+        let controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop(Self.mainScreen)) { _, _ in }
         controller.secondDesktop = { second.map(desktop) }
+        return controller
+    }
+
+    private func enter(_ session: HvfEngineSession, _ root: URL, factory: FakeFactory, second: CGRect?) throws -> HvfAppWindowsController {
+        let controller = try makeController(session, root, factory: factory, second: second)
         XCTAssertTrue(controller.enter())
         return controller
     }
@@ -258,6 +264,58 @@ final class HvfSecondDisplayTests: XCTestCase {
 
     private func control(_ session: HvfEngineSession) throws -> [String] {
         try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).split(separator: "\n").map(String.init)
+    }
+
+    func testRememberedAppWindowsAdoptsTheSecondDisplayWhenInputCapsArrives() throws {
+        try withSession(negotiated: false, ready: "") { session, _, root in
+            let factory = FakeFactory()
+            let controller = try makeController(session, root, factory: factory, second: Self.leftScreen)
+            session.secondDisplay.viewResized(to: CGSize(width: 1280, height: 720), settled: true)
+            session.appWindowsPending = controller
+            session.beginOwnedInputBoot()
+            session.poll()
+            defer { controller.leave() }
+            XCTAssertTrue(session.appWindows === controller)
+            XCTAssertNil(controller.second)
+            let command = try XCTUnwrap(control(session).last { $0.hasPrefix("INPUTCAPS ") })
+            let id = try XCTUnwrap(command.split(separator: " ").last)
+            try list(session, root)
+            let notepad = try XCTUnwrap(factory.window("42"))
+            XCTAssertEqual(notepad.window.display, .first)
+            let reply = "BVAGENT CMD \(command) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
+                + "| BVREADY TEST v3-share2 display2 appwindows\nBVAGENT END \(command)\n"
+            try say(reply, session, root)
+            XCTAssertTrue(session.secondDisplay.available)
+            XCTAssertEqual(notepad.window.display.framebuffer, "display2.fb")
+            XCTAssertEqual(notepad.crop, CGRect(x: 100, y: 100, width: 640, height: 480))
+            XCTAssertEqual(notepad.frame, CGRect(x: -1820, y: 475, width: 640, height: 480))
+            XCTAssertEqual(factory.window("43")?.window.display, .first)
+            try say(reply, session, root)
+            XCTAssertEqual(factory.made.count, 2)
+            XCTAssertEqual(notepad.updates, 1)
+            XCTAssertEqual(try control(session).filter { $0.hasPrefix("DISPLAY2 ") }, ["DISPLAY2 1920 1055"])
+            controller.leave()
+            XCTAssertEqual(try control(session).last { $0.hasPrefix("DISPLAY2 ") }, "DISPLAY2 1280 720")
+            XCTAssertNil(session.secondDisplay.place)
+            XCTAssertNil(session.secondDisplay.window)
+        }
+    }
+
+    func testOlderToolsAndLeavingBeforeDisplaySupportArrivesKeepTheVMDisplaySize() throws {
+        try withSession(negotiated: false, ready: "BVAGENT READY host=test appwindows t=1\n") { session, _, root in
+            let size = CGSize(width: 1280, height: 720)
+            session.secondDisplay.viewResized(to: size, settled: true)
+            let controller = try enter(session, root, factory: FakeFactory(), second: Self.leftScreen)
+            try list(session, root)
+            XCTAssertNil(controller.second)
+            XCTAssertFalse(try control(session).contains { $0.hasPrefix("DISPLAY2 ") })
+            controller.leave()
+            try say("BVAGENT re-READY host=test display2 appwindows t=3\n", session, root)
+            XCTAssertTrue(session.secondDisplay.available)
+            XCTAssertNil(session.appWindows)
+            XCTAssertEqual(session.secondDisplay.resize.view?.points, size)
+            XCTAssertEqual(try control(session).filter { $0.hasPrefix("DISPLAY2 ") }, ["DISPLAY2 1280 720"])
+        }
     }
 
     func testAppWindowsPutsEachWindowOnTheMacDisplayOfItsWindowsDisplay() throws {

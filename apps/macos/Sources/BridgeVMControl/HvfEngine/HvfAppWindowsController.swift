@@ -138,12 +138,7 @@ final class HvfAppWindowsController {
         previousView = session.displayResize.view
         if let now = screenDesktop?() { desktop = now } // the screen may have changed while the mode waited
         session.displayViewResized(to: desktop.points, scale: desktop.backingScale, settled: true)
-        if session.secondDisplay.available {
-            second = secondDesktop?() ?? desktop
-            previousSecond = (session.secondDisplay.resize.view, session.secondDisplay.window != nil)
-            session.secondDisplay.close()
-            sizeSecond()
-        }
+        adoptSecondDisplayIfAvailable(session)
         session.sendCtl(shellBar)
         session.sendCtl(GuestWindowWire.watchOn)
         // The panel after the VM window's sheet has closed: made before, its hosting view left an open Settings sheet's
@@ -226,6 +221,17 @@ final class HvfAppWindowsController {
         if let next = screenDesktop?() { useDesktop(next, second: secondDesktop?()) }
     }
 
+    /// On resume, INPUTCAPS can advertise display2 after SERVICE has already brought App Windows back.
+    private func adoptSecondDisplayIfAvailable(_ session: HvfEngineSession) {
+        guard second == nil, session.secondDisplay.available else { return }
+        second = secondDesktop?() ?? desktop
+        previousSecond = (session.secondDisplay.resize.view, session.secondDisplay.window != nil)
+        session.secondDisplay.close()
+        sizeSecond()
+        // A resumed agent may already have listed its display's place. Otherwise BVDISPLAY2 triggers a new list.
+        if session.secondDisplay.place != nil { apply(shown()) }
+    }
+
     private func sizeSecond() {
         guard let second else { return }
         session?.secondDisplay.viewResized(to: second.points, scale: second.backingScale, settled: true)
@@ -305,6 +311,7 @@ final class HvfAppWindowsController {
     /// The session's run.log lines of one poll.
     func consume(_ lines: [String]) {
         guard isActive, let session else { return }
+        adoptSecondDisplayIfAvailable(session)
         if lines.contains(where: GuestWindowWire.agentRestarted) { setUpRestartedAgent(); return }
         if lines.contains(where: GuestWindowWire.watchStarted) { watchSeen = true }
         // A display took its size: Windows may have moved its second display, which only a list tells.
