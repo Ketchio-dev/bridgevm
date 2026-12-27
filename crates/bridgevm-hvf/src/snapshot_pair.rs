@@ -31,6 +31,7 @@ pub mod selected;
 
 pub use create::{
     create_snapshot, export_data_disk, export_saved_snapshot, export_snapshot, import_disk,
+    restore_saving,
 };
 pub use files::{clone_file, stop_copies_on_signals};
 

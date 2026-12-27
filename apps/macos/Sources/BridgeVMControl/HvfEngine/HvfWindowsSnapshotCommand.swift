@@ -109,7 +109,7 @@ enum HvfWindowsSnapshotCommand {
     }
 
     /// A successful operation may carry a non-fatal display-name notice.
-    static func run(_ operation: Operation, plan: Plan, checkAdmission: @escaping @Sendable () async throws -> Void = {}) async throws -> String? {
+    static func run(_ operation: Operation, plan: Plan, savingCurrent: Bool = false, checkAdmission: @escaping @Sendable () async throws -> Void = {}) async throws -> String? {
         try await Task.detached {
             try await checkAdmission()
             if operation == .delete {
@@ -123,8 +123,29 @@ enum HvfWindowsSnapshotCommand {
                 try await checkAdmission()
                 return nameCreated(created)
             }
+            if savingCurrent { return try restoreSavingCurrent(plan: plan) }
             return try restore(plan: plan, arguments: arguments)
         }.value
+    }
+
+    /// The two steps must share a single powered-off media lease. Never substitute two helper calls.
+    private static func restoreSavingCurrent(plan: Plan) throws -> String? {
+        var backup = plan
+        let store = plan.snapshot.deletingLastPathComponent()
+        var occupied = Set(try FileManager.default.contentsOfDirectory(atPath: store.path))
+        occupied.insert(plan.snapshot.lastPathComponent)
+        backup.snapshot = HvfWindowsSnapshotStore.nextURL(bundle: plan.bundle, occupied: occupied)
+        backup.name = "Before restore"
+        backup = try claim(backup)
+        let id = backup.snapshot.lastPathComponent
+        guard let reserved = NativeRuntimeFileIdentity(directoryAt: backup.snapshot.path) else { throw CocoaError(.fileWriteUnknown) }
+        defer {
+            if NativeRuntimeFileIdentity(directoryAt: backup.snapshot.path) == reserved { _ = rmdir(backup.snapshot.path) }
+        }
+        let notice = try restore(plan: plan, arguments: ["restore-saving", plan.snapshot.path, plan.disk.path,
+                                                         plan.vars.path, backup.snapshot.path, plan.vmID])
+        let label = nameCreated(backup) == nil ? "“Before restore” (\(id))" : id
+        return (notice ?? "Snapshot restored.") + " The previous disk and boot settings are in \(label)."
     }
 
     /// Shared by the session and native CLI. The restored Windows may run older Guest Tools than the
@@ -154,7 +175,7 @@ enum HvfWindowsSnapshotCommand {
     /// Shared by the session and native CLI: mkdir claims an empty destination exclusively.
     /// The helper accepts it and publishes with rename; a competing creator must choose a sibling.
     /// `bundle` is the VM's folder when the plan's media are copies elsewhere (HvfLiveSnapshot).
-    static func create(plan: Plan, bundle: URL? = nil, arguments: [String]) throws -> Plan {
+    private static func claim(_ plan: Plan, bundle: URL? = nil) throws -> Plan {
         let parent = plan.snapshot.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         guard canonical(parent), regularDirectory(parent) else {
@@ -168,6 +189,11 @@ enum HvfWindowsSnapshotCommand {
             claimed.snapshot = HvfWindowsSnapshotStore.nextURL(bundle: bundle ?? plan.bundle,
                 now: HvfWindowsSnapshotStore.timestamp(plan.snapshot.lastPathComponent) ?? Date(), occupied: occupied)
         }
+        return claimed
+    }
+
+    static func create(plan: Plan, bundle: URL? = nil, arguments: [String]) throws -> Plan {
+        let claimed = try claim(plan, bundle: bundle)
         // Remove only an empty failed reservation, never a published snapshot or unexpected data.
         defer { _ = rmdir(claimed.snapshot.path) }
         var arguments = arguments

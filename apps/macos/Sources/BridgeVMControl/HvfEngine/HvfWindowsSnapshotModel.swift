@@ -12,6 +12,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         let operation: Operation
         let label: String
         var live = false
+        var mismatch: HvfSavedHardware?
+        var saveFirst: Run?
         let run: Run
 
         var title: String {
@@ -20,11 +22,13 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         func message(hasDataDisks: Bool) -> String {
             guard operation == .restore else { return "You can’t undo this. The VM and its other snapshots stay as they are." }
             let warning = "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change."
+                + (saveFirst == nil ? "" : " To keep the current disk and boot settings in a new snapshot first, choose Save Current and Restore. If saving fails, BridgeVM won’t restore.")
             guard live else { return warning }
+            let resources = mismatch.map { " This session needs \($0.description). Cancel and match those settings before restoring to resume it." } ?? ""
             if hasDataDisks {
-                return warning + " " + HvfLiveSnapshot.dataDiskWarning
+                return warning + resources + " " + HvfLiveSnapshot.dataDiskWarning
             }
-            return warning + " Windows may not resume if the VM’s hardware settings have changed."
+            return warning + (mismatch == nil ? " Windows may not resume if the VM’s hardware settings have changed." : resources)
         }
         var action: String { operation == .restore ? "Restore" : "Delete" }
     }
@@ -52,13 +56,15 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         start(.create, run)
     }
 
-    func confirmation(for operation: Operation, snapshotDate: Date?, label: String? = nil, live: Bool = false, run: @escaping Run) -> Confirmation? {
+    func confirmation(for operation: Operation, snapshotDate: Date?, label: String? = nil, live: Bool = false,
+                      mismatch: HvfSavedHardware? = nil, saveFirst: Run? = nil, run: @escaping Run) -> Confirmation? {
         guard !busy else { return nil }
         guard let snapshotDate else {
             status = Self.noSnapshot; failed = true
             return nil
         }
-        return Confirmation(operation: operation, label: label ?? Self.dateText(snapshotDate), live: live, run: run)
+        return Confirmation(operation: operation, label: label ?? Self.dateText(snapshotDate), live: live, mismatch: mismatch,
+                            saveFirst: operation == .restore ? saveFirst : nil, run: run)
     }
 
     func rename(_ snapshot: URL, to name: String, bundle: URL, session: HvfEngineSession? = nil) {
@@ -174,20 +180,27 @@ final class HvfWindowsSnapshotModel: ObservableObject {
 
     /// The user agreed to `confirmation`, the one the dialog showed.
     @discardableResult
-    func confirm(_ confirmation: Confirmation) -> Task<Void, Never>? {
-        start(confirmation.operation, confirmation.run)
+    func confirm(_ confirmation: Confirmation, savingCurrent: Bool = false) -> Task<Void, Never>? {
+        if savingCurrent {
+            guard let save = confirmation.saveFirst else { return nil }
+            return start(.restore, save, savingCurrent: true)
+        }
+        return start(confirmation.operation, confirmation.run)
     }
 
-    private func start(_ operation: Operation, _ run: @escaping Run) -> Task<Void, Never>? {
+    private func start(_ operation: Operation, _ run: @escaping Run, savingCurrent: Bool = false) -> Task<Void, Never>? {
         guard !busy else { return nil }
         busy = true; failed = false
-        status = operation == .create ? "Creating snapshot…" : operation == .restore ? "Restoring snapshot…" : "Deleting snapshot…"
+        status = savingCurrent ? "Saving the current disk and boot settings, then restoring…"
+            : operation == .create ? "Creating snapshot…" : operation == .restore ? "Restoring snapshot…" : "Deleting snapshot…"
         return Task {
             do {
                 let notice = try await run(operation)
                 status = notice ?? (operation == .create ? "Snapshot created" : operation == .restore ? "Snapshot restored" : "Snapshot deleted")
             } catch {
-                status = Self.message(for: error, operation: operation); failed = true
+                let message = Self.message(for: error, operation: operation)
+                status = savingCurrent ? message + " Check the snapshot list for a new copy before trying again." : message
+                failed = true
                 waitingForFolder = (error as NSError).domain == HvfWindowsSnapshotCommand.errorDomain
                     && (error as NSError).code == HvfWindowsSnapshotCommand.Failure.missingMedia.rawValue
             }

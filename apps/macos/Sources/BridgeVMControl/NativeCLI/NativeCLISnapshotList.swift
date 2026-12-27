@@ -7,6 +7,7 @@ struct NativeCLISnapshotList: Encodable {
         let date: String
         let live: Bool
         let name: String?
+        let savedCPUCount, savedMemoryMiB: Int?
     }
 
     let schema = "bridgevm.app-snapshot-list.v1"
@@ -28,7 +29,8 @@ struct NativeCLISnapshotList: Encodable {
             // With no entries, distinguish a healthy empty library from missing storage as before.
             if entries.isEmpty { _ = try NativeCLISnapshotAdmission.managedBundle(engine) }
             snapshots = entries.map {
-                Snapshot(id: $0.id, date: $0.date.ISO8601Format(), live: $0.live, name: $0.name)
+                Snapshot(id: $0.id, date: $0.date.ISO8601Format(), live: $0.live, name: $0.name,
+                         savedCPUCount: $0.hardware?.cpus, savedMemoryMiB: $0.hardware?.memoryMiB)
             }
             complete = true
         } catch {
@@ -43,7 +45,10 @@ struct NativeCLISnapshotList: Encodable {
         if snapshots.isEmpty { lines.append("No snapshots yet.") }
         for snapshot in snapshots {
             let name = snapshot.name.map { " " + NativeCLITextValue.quoted($0) } ?? ""
-            let live = snapshot.live ? " (with memory)" : ""
+            var live = snapshot.live ? " (with memory)" : ""
+            if let cpus = snapshot.savedCPUCount, let mib = snapshot.savedMemoryMiB {
+                live = " (with memory, \(VMResourceLimits.cpuText(cpus)), \(mib) MiB)"
+            }
             lines.append("\(snapshot.date) \(NativeCLITextValue.escaped(snapshot.id))\(live)\(name)")
         }
         return lines.joined(separator: "\n") + "\n"

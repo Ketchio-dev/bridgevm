@@ -3,8 +3,8 @@
 
 use bridgevm_hvf::media_lease_session::{self, pending_delete};
 use bridgevm_hvf::snapshot_pair::{
-    create_snapshot, export_data_disk, export_saved_snapshot, export_snapshot, restore_snapshot,
-    stop_copies_on_signals, verify_snapshot,
+    create_snapshot, export_data_disk, export_saved_snapshot, export_snapshot, restore_saving,
+    restore_snapshot, stop_copies_on_signals, verify_snapshot,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -26,6 +26,7 @@ fn main() -> ExitCode {
             | "export-saved"
             | "export-data"
             | "restore"
+            | "restore-saving"
             | "import-disk"
             | "convert-to-raw"
     ) {
@@ -78,6 +79,13 @@ fn main() -> ExitCode {
             Path::new(&args[1]),
             Path::new(&args[2]),
             Path::new(&args[3]),
+        ),
+        ("restore-saving", 6) => restore_saving(
+            Path::new(&args[1]),
+            Path::new(&args[2]),
+            Path::new(&args[3]),
+            Path::new(&args[4]),
+            &args[5],
         ),
         _ => return usage(),
     };

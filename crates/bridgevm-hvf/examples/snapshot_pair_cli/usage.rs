@@ -9,6 +9,7 @@ pub(super) fn usage() -> ExitCode {
          snapshot_pair_cli export-saved <snapshot-dir> <dest> <vm-id>\n  \
          snapshot_pair_cli verify <snapshot-dir>\n  \
          snapshot_pair_cli restore <snapshot-dir> <disk> <vars>\n  \
+         snapshot_pair_cli restore-saving <selected-snapshot> <disk> <vars> <fresh-empty-snapshot-folder> <vm-id>\n  \
          snapshot_pair_cli lease <disk> <vars>\n  \
          snapshot_pair_cli lease-pending-delete <disk> <vars>\n  \
          snapshot_pair_cli digest <disk> <vars>\n  \

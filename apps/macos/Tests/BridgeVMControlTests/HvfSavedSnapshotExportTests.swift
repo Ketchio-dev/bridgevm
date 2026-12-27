@@ -3,6 +3,74 @@ import XCTest
 
 @MainActor
 final class HvfSavedSnapshotExportTests: XCTestCase {
+    func testSaveCurrentAndRestoreKeepsThePairThatWasAboutToBeReplaced() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let (library, session, _) = try prepare(fixture)
+        defer { withExtendedLifetime(library) {} }
+        let config = session.config, model = session.snapshotModel
+        let bundle = try XCTUnwrap(HvfDiskGrow.bundle(config: config))
+        let selected = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
+        let disk = URL(fileURLWithPath: config.targetDiskPath), vars = URL(fileURLWithPath: config.uefiVarsPath)
+        try Data([8, 8]).write(to: disk)
+        try Data([9, 9]).write(to: vars)
+        let syntheticTPM = HvfLiveSnapshot.savedTPM(bundle: bundle)
+        try FileManager.default.createDirectory(at: syntheticTPM.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let question = try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: selected.date,
+            label: selected.label, live: true, saveFirst: {
+                try await session.runSnapshot($0, configuration: config, target: selected.url, savingCurrent: true)
+            }) { _ in XCTFail("Never fall back to a plain restore"); return nil })
+        XCTAssertTrue(question.message(hasDataDisks: false).contains("Save Current and Restore"))
+        XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: bundle).count, 1)
+        session.connectionState = .connected(host: "WIN")
+        await model.confirm(question, savingCurrent: true)?.value
+        XCTAssertTrue(model.failed)
+        XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: bundle).count, 1)
+        session.connectionState = .stopped
+        let restore = try XCTUnwrap(model.confirm(question, savingCurrent: true))
+        XCTAssertTrue(model.busy)
+        XCTAssertNil(model.confirm(question))
+        await restore.value
+        XCTAssertFalse(model.failed, model.status ?? "")
+        XCTAssertFalse(session.preparingSnapshot)
+        let saved = HvfWindowsSnapshotStore.list(bundle: bundle)
+        XCTAssertEqual(saved.count, 2)
+        let backup = try XCTUnwrap(saved.first { $0.id != selected.id })
+        XCTAssertEqual(backup.name, "Before restore")
+        XCTAssertTrue(model.status?.contains(backup.id) == true)
+        XCTAssertFalse(backup.live)
+        XCTAssertEqual(try Data(contentsOf: backup.url.appendingPathComponent("disk.raw")), Data([8, 8]))
+        XCTAssertEqual(try Data(contentsOf: backup.url.appendingPathComponent("vars.fd")), Data([9, 9]))
+        XCTAssertEqual(try Data(contentsOf: HvfSuspend.stateURL(bundlePath: bundle.path)), Data([5]))
+        XCTAssertEqual(try Data(contentsOf: syntheticTPM), Data([6]))
+        let helper = try HvfWindowsSnapshotCommand.helper(in: session.repoRoot)
+        let digest = try HvfWindowsSnapshotCommand.invoke(helper, ["digest", disk.path, vars.path])
+        XCTAssertEqual(digest, try HvfWindowsSnapshotCommand.invoke(helper, ["digest",
+            selected.url.appendingPathComponent("disk.raw").path, selected.url.appendingPathComponent("vars.fd").path]))
+    }
+
+    func testSaveFirstWithADamagedRestoreSourceKeepsTheNewSnapshot() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let (library, session, _) = try prepare(fixture)
+        defer { withExtendedLifetime(library) {} }
+        let config = session.config, model = session.snapshotModel
+        let bundle = try XCTUnwrap(HvfDiskGrow.bundle(config: config))
+        let entry = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
+        try Data([0, 0]).write(to: entry.url.appendingPathComponent("disk.raw"))
+        let question = try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: entry.date, saveFirst: {
+            try await session.runSnapshot($0, configuration: config, target: entry.url, savingCurrent: true)
+        }) { _ in XCTFail("Never retry"); return nil })
+        await model.confirm(question, savingCurrent: true)?.value
+        XCTAssertTrue(model.failed)
+        XCTAssertTrue(model.status?.contains("Check the snapshot list") == true)
+        let saved = HvfWindowsSnapshotStore.list(bundle: bundle)
+        XCTAssertEqual(saved.count, 2)
+        let backup = try XCTUnwrap(saved.first { $0.id != entry.id })
+        XCTAssertEqual(try Data(contentsOf: backup.url.appendingPathComponent("disk.raw")), Data([1, 2]))
+        XCTAssertEqual(try Data(contentsOf: backup.url.appendingPathComponent("vars.fd")), Data([3, 4]))
+        XCTAssertFalse(session.isSuspended)
+        XCTAssertFalse(session.preparingSnapshot)
+    }
+
     func testExportsSelectedPairWhileRunningWithoutReplacingAnEarlierExport() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
         let (library, session, folder) = try prepare(fixture)

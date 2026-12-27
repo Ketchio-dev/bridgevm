@@ -359,8 +359,19 @@ Shut down the VM to **Restore…**. This returns the system disk to its size and
 contents at the snapshot, undoing any later expansion. It doesn’t restore shared
 files or data disks. **Before** restoring a live snapshot, check that the hardware
 settings match the saved session. It can’t resume with added data disks attached.
+To keep a way back, choose **Save Current and Restore** in the restore dialog.
+BridgeVM saves the current system disk and boot settings as **Before restore**
+before it restores the selected snapshot. This takes extra space and doesn’t
+back up data disks or TPM state. If the save fails, the restore won’t start.
+**Restore** alone skips this extra copy.
+
 Use the BridgeVM version that made the live snapshot. The v0.1.2 download can
 restore a disk and boot settings, but not a saved session. After restoring, choose **Resume**.
+
+Before restoring, check the CPU count and memory shown with a live snapshot.
+If they differ, match those values in **Settings › Hardware** first. Older or
+damaged memory files may not show these details. Matching them doesn’t guarantee
+that all devices match or that the session can resume.
 
 If the CPU count or memory changed, note the saved values in the refusal message.
 Hardware settings are locked while suspended. First check **Settings → Snapshots**

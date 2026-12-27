@@ -58,11 +58,13 @@ serial and network drivers.
 - The first Windows setup needs internet access on the Mac for signed drivers
   unless you provide them. The optional display driver downloads inside Windows.
 - The download offers powered-off snapshots only. In source builds, the app
-  can also [snapshot a running VM](docs/install.md#snapshots) on APFS without
-  data disks. Live snapshots and [Suspend](docs/install.md#suspend) require 3D
-  off and the Guest Tools drive detached. Shut down before restoring any
-  snapshot or using the CLI to create or export one. A suspended VM must first
-  resume and shut down. Live snapshots and Suspend aren't release-verified.
+  and [`snapshot-live`](docs/cli.md#snapshots) can also [snapshot a running VM](docs/install.md#snapshots)
+  on APFS without data disks. Live snapshots and [Suspend](docs/install.md#suspend)
+  require 3D off and the Guest Tools drive detached. Neither is release-verified.
+  Shut down before `snapshot-create`, restoring a snapshot or exporting the
+  current disk. You can verify or export an existing snapshot by ID while the
+  VM runs or is suspended. An export includes the system disk and boot settings,
+  not the saved session.
 - A moved legacy VM can need its original location to recover older snapshots.
   [Recovery steps](docs/cli.md#recover-a-moved-vm-with-older-snapshots).
 - [Linux support](docs/install.md#install-or-import-linux-experimental) is

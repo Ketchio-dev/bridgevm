@@ -8,6 +8,7 @@ enum HvfWindowsSnapshotStore {
         let name: String?
         /// A nonempty memory file is present. Resume can still fail.
         var live = false
+        var hardware: HvfSavedHardware? = nil
         var id: String { url.lastPathComponent }
         var label: String {
             let dateText = HvfWindowsSnapshotModel.dateText(date)
@@ -47,8 +48,10 @@ enum HvfWindowsSnapshotStore {
             let sidecar = nameFile(url)
             let name = (HvfWindowsSnapshotCommand.regularFile(sidecar)
                 ? try? String(contentsOf: sidecar, encoding: .utf8) : nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let state = HvfLiveSnapshot.stateFile(url)
+            let live = HvfLiveSnapshot.memoryFile(state) == .present
             return Entry(url: url, date: date, name: name?.isEmpty == false ? name : nil,
-                         live: HvfLiveSnapshot.memoryFile(HvfLiveSnapshot.stateFile(url)) == .present)
+                         live: live, hardware: live ? HvfSavedHardware.read(state) : nil)
         }.sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
     }
 

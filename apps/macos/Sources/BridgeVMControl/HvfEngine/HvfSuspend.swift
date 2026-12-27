@@ -51,17 +51,8 @@ enum HvfSuspend {
     }
 
     static func savedResources(_ line: String, current: HvfEngineConfig) -> SavedResources? {
-        let fields = line.dropFirst(savedShape.count).split(separator: " ", maxSplits: 2)
-        guard fields.count >= 2, fields[0].hasPrefix("cpus="), fields[1].hasPrefix("ram="),
-              let cpus = Int(fields[0].dropFirst(5)), HvfEngineConfig.supportedCPURange.contains(cpus),
-              let bytes = Int(fields[1].dropFirst(4)), bytes.isMultiple(of: 1 << 20) else { return nil }
-        let mib = bytes >> 20
-        guard (1024...65_536).contains(mib) else { return nil }
-        var changes: String?
-        if cpus != current.smpCpus || mib != current.ramMiB {
-            let memory = mib.isMultiple(of: 1024) ? VMResourceLimits.memoryText(mib: mib) : "\(mib) MiB"
-            changes = "The saved session used \(VMResourceLimits.cpuText(cpus)) and \(memory) of memory. "
-        }
+        guard let saved = HvfSavedHardware(shape: line.dropFirst(savedShape.count)) else { return nil }
+        let changes = saved.differs(from: current) ? "The saved session used \(saved.description). " : nil
         return SavedResources(changes: changes, withoutInstaller: line.contains(" virtio_boot_media_present: false,"))
     }
 

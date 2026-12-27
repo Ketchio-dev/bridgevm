@@ -169,6 +169,45 @@ final class NativeCLISnapshotTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: fixture.log.path))
     }
 
+    @MainActor
+    func testLiveSnapshotShowsOnlySavedResourcesAndWarnsBeforeARestoreWithDifferentSettings() throws {
+        let f = try Fixture(); defer { f.remove() }
+        let bundle = f.vars.deletingLastPathComponent().deletingLastPathComponent()
+        let snapshot = HvfWindowsSnapshotStore.directory(bundle: bundle).appendingPathComponent("20261112-120000.snapshot")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: snapshot.appendingPathComponent("manifest.json"))
+        let state = HvfLiveSnapshot.stateFile(snapshot)
+        let ram: UInt64 = 2 << 30
+        let shape = Data("cpus=3 ram=2147483648 battery=false data_disks=0 private-device-data".utf8)
+        func le(_ value: UInt64) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        try (Data("BVMSUSP1".utf8) + le(ram) + le(UInt64(shape.count + 8))).write(to: state)
+        let file = try FileHandle(forWritingTo: state); defer { try? file.close() }
+        try file.seek(toOffset: 16384 + ram)
+        try file.write(contentsOf: le(UInt64(shape.count)) + shape)
+        let list = NativeCLISnapshotList(rootURL: f.library, id: f.id)
+        XCTAssertEqual(list.snapshots.first?.savedCPUCount, 3)
+        XCTAssertEqual(list.snapshots.first?.savedMemoryMiB, 2048)
+        XCTAssertTrue(list.text.contains("3 CPUs, 2048 MiB"))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(list), as: UTF8.self).contains("private-device-data"))
+        let saved = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first?.hardware)
+        let vm = try NativeLibraryReader.readConfig(rootURL: f.library, id: f.id)
+        var config = try XCTUnwrap(HvfEngineConfig.libraryVM(vm, rootURL: f.library))
+        XCTAssertTrue(saved.differs(from: config))
+        let model = HvfWindowsSnapshotModel()
+        let prompt = try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: .now, live: true, mismatch: saved) { _ in nil })
+        XCTAssertTrue(prompt.message(hasDataDisks: false).contains("3 CPUs and 2 GB"))
+        XCTAssertTrue(prompt.message(hasDataDisks: true).contains("data disks"))
+        config.smpCpus = 3; config.ramMiB = 2048
+        XCTAssertFalse(saved.differs(from: config))
+        try file.seek(toOffset: 16)
+        try file.write(contentsOf: le(8))
+        try file.truncate(atOffset: 16384 + ram + 8)
+        let damaged = NativeCLISnapshotList(rootURL: f.library, id: f.id)
+        XCTAssertEqual(damaged.snapshots.first?.live, true)
+        XCTAssertNil(damaged.snapshots.first?.savedCPUCount)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.log.path))
+    }
+
     func testListDoesNotReportAnUnsafeOrUnreadableDirectoryAsEmpty() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
