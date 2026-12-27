@@ -383,17 +383,21 @@ folders and compare them with a backup before deleting anything.
 
 ### Data disks
 
-Shut down Windows, open the VM's **Settings**, enter a size beside **New data
-disk** under **Disk** and click **Add Disk**. The next time Windows starts,
-Guest Tools formats the new disk and BridgeVM shows its drive letter. Without
-Guest Tools, set the disk up in Windows' Disk Management.
+Shut down the VM, open **Settings › Disk**, enter a size beside **New data
+disk** and click **Add Disk**.
+
+- **Windows:** On the next start, Guest Tools formats the new disk and BridgeVM
+  shows its drive letter. Without Guest Tools, set it up in Disk Management.
+- **Linux (experimental):** The new disk is blank. After startup, identify it by
+  size in your Linux disk utility, then partition and format it. Don't format
+  the system disk.
 
 A VM can have up to eight data disks. Each is a file in the VM's folder that
-uses Mac storage only as Windows writes to it, so duplicating, moving or
+uses Mac storage only as the guest writes to it, so duplicating, moving or
 deleting the VM includes them. Restoring a snapshot leaves data disks as they are.
 
 **Remove…** lets you move the disk file to the Trash. If the file is missing
-or in use, Windows starts without that disk and BridgeVM tells you. To keep a
+or in use, the VM starts without that disk and BridgeVM tells you. To keep a
 missing disk, restore the file under its original name in the VM’s `disks`
 folder. If you no longer need it, choose **Remove…** and then **Forget Missing
 Disk**. This removes the entry from Settings without moving any files.

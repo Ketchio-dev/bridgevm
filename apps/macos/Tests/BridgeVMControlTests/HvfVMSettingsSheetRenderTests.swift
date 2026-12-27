@@ -7,7 +7,7 @@ import XCTest
 final class HvfVMSettingsSheetRenderTests: XCTestCase {
     func testLinuxSearchMatchesItsOwnDisplayDiskAndSharingControls() {
         typealias Destination = HvfVMSettingsSheet.Destination
-        for query in ["Install Display Driver", "second display", "new data disk", "Print to Mac"] {
+        for query in ["Install Display Driver", "second display", "Print to Mac"] {
             XCTAssertTrue(Destination.matches(query, linux: true).isEmpty, query)
             XCTAssertFalse(Destination.matches(query).isEmpty, query)
         }
@@ -16,6 +16,8 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         XCTAssertTrue(Destination.matches("3D graphics", linux: true).isEmpty)
         XCTAssertEqual(Destination.matches("3D graphics", displayTerms: "3D graphics", linux: true), [.display])
         XCTAssertEqual(Destination.matches("installer ISO", linux: true), [.disk])
+        XCTAssertEqual(Destination.matches("new data disk", linux: true), [.disk])
+        XCTAssertEqual(Destination.matches("add disk"), [.disk])
         XCTAssertEqual(Destination.matches("expand disk", linux: true), [.disk])
         XCTAssertEqual(Destination.matches("New virtual disk size", linux: true), [.disk])
         for query in ["virtiofs", "/media/Mac", "systemd", "read-only"] {

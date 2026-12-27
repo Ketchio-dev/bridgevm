@@ -8,6 +8,25 @@ final class HvfDataDisksTests: XCTestCase {
         return args.indices.filter { args[$0] == "--helper-data-disk" }.map { args[$0 + 1] }
     }
 
+    func testLinuxAddsAnUnformattedDataDiskAndReportsAMissingOne() async throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        var saved = f.config(); saved.bootMode = HvfLinuxGuest.bootMode; f.save(saved)
+        let disks = URL(fileURLWithPath: saved.bundlePath).appendingPathComponent("disks")
+        try FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertNil(session.addDataDisk(gib: 1))
+        let file = disks.appendingPathComponent("data-1.raw")
+        XCTAssertTrue(HvfDataDisks.isUnwritten(file))
+        XCTAssertEqual(diskArguments(session.config), [file.path])
+        session.handle(.unknown("BVDATADISK attached: \(file.path) (NSID 3)"))
+        await session.formatNewDataDisks(runner: { _, _ in XCTFail("Linux must not receive a Windows format request"); return ("", 0) })?.value
+        session.connectionState = .booting
+        XCTAssertTrue(session.addDataDisk(gib: 1)?.contains("Linux") == true)
+        session.handle(.unknown("BVDATADISK off: \(file.path): in use"))
+        XCTAssertTrue(session.dataDiskNotice?.hasPrefix("Linux started without data disk 1") == true)
+    }
+
     func testAnAddedDiskIsSavedLaunchedAndRemovedToTheTrash() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
