@@ -129,7 +129,7 @@ struct CreateVMSheet: View {
                 row("Disk") {
                     Picker("Disk", selection: $draft.diskGiB) {
                         // Windows 11 needs 64 GB.
-                        ForEach((draft.kind == .linux ? [16, 32] : []) + NewVMDraft.windowsDiskSizes, id: \.self) {
+                        ForEach(draft.kind == .linux ? NewVMDraft.linuxDiskSizes : NewVMDraft.windowsDiskSizes, id: \.self) {
                             Text("\($0) GiB").tag($0)
                         }
                     }.labelsHidden().frame(width: 150)

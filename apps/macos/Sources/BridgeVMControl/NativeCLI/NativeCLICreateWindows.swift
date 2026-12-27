@@ -132,7 +132,7 @@ struct NativeCLICreateWindowsOptions: Equatable {
 }
 
 enum NativeCLICreateWindowsParser {
-    private static let commands = ["create-windows", "import-windows", "import-linux"]
+    private static let commands = ["create-windows", "create-linux", "import-windows", "import-linux"]
 
     static func selectsCommand(_ arguments: [String]) -> Bool {
         var skipValue = false
@@ -164,10 +164,10 @@ enum NativeCLICreateWindowsParser {
             case _ where command == nil && commands.contains(argument): command = argument
             case "--disk" where command == "import-windows" || command == "import-linux": diskPath = try value(argument, arguments, index: &index, seen: &seen)
             case "--vars" where command == "import-windows" || command == "import-linux": varsPath = try value(argument, arguments, index: &index, seen: &seen)
-            case "--iso" where command == "create-windows": iso = try value(argument, arguments, index: &index, seen: &seen)
+            case "--iso" where command == "create-windows" || command == "create-linux": iso = try value(argument, arguments, index: &index, seen: &seen)
             case "--edition" where command == "create-windows": edition = try value(argument, arguments, index: &index, seen: &seen)
             case "--edition-index" where command == "create-windows": editionIndex = try integer(argument, arguments, index: &index, seen: &seen)
-            case "--disk-gib" where command == "create-windows": disk = try integer(argument, arguments, index: &index, seen: &seen)
+            case "--disk-gib" where command == "create-windows" || command == "create-linux": disk = try integer(argument, arguments, index: &index, seen: &seen)
             case "--memory-mib": memory = try integer(argument, arguments, index: &index, seen: &seen)
             case "--cpus": cpus = try integer(argument, arguments, index: &index, seen: &seen)
             case "--resolution" where command == "create-windows":
@@ -191,7 +191,7 @@ enum NativeCLICreateWindowsParser {
             }
             index += 1
         }
-        guard let command else { throw NativeCLIError.invalid("Expected create-windows, import-windows or import-linux.") }
+        guard let command else { throw NativeCLIError.invalid("Expected create-windows, create-linux, import-windows or import-linux.") }
         guard let name, VMLibrary.normalizedVMName(name) == name else {
             throw NativeCLIError.invalid("Enter a short VM name without surrounding whitespace or control characters.")
         }
@@ -199,8 +199,10 @@ enum NativeCLICreateWindowsParser {
             guard editionIndex > 0 else { throw NativeCLIError.invalid("--edition-index needs a positive image number from windows-editions.") }
             guard edition == nil else { throw NativeCLIError.invalid("Use either --edition or --edition-index, not both.") }
         }
-        guard NativeCLICreateWindowsOptions.diskChoices.contains(disk) else {
-            let choices = NativeCLICreateWindowsOptions.diskChoices.map(String.init).joined(separator: ", ")
+        let installingLinux = command == "create-linux"
+        let sizes = installingLinux ? NewVMDraft.linuxDiskSizes : NativeCLICreateWindowsOptions.diskChoices
+        guard sizes.contains(disk) else {
+            let choices = sizes.map(String.init).joined(separator: ", ")
             throw NativeCLIError.invalid("Choose a supported --disk-gib value (\(choices)).")
         }
         // Preserve explicit create-windows overrides. New imports use the same choices as New VM.
@@ -213,12 +215,13 @@ enum NativeCLICreateWindowsParser {
             throw NativeCLIError.invalid("--cpus must be between 1 and \(maximumCPUs) on this Mac.")
         }
         if command != "create-windows" {
-            let linux = command == "import-linux"
+            let linux = installingLinux || command == "import-linux"
+            if installingLinux { diskPath = try isoPath(iso, linux: true) }
             guard let diskPath, absolute(diskPath), varsPath.map(absolute) ?? true else {
                 throw NativeCLIError.invalid("Use --disk and optional --vars with absolute paths without '..'.")
             }
             let inputs = FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: varsPath ?? "",
-                vtpmStateDir: nil, memMiB: memory, cpuCount: cpus, linux: linux, expectsInstaller: false,
+                vtpmStateDir: nil, memMiB: memory, cpuCount: cpus, linux: linux, expectsInstaller: installingLinux, diskGiB: disk,
                 networkEnabled: !seen.contains("--no-network"), shareClipboard: !seen.contains("--no-clipboard"),
                 shareFolder: !linux && !seen.contains("--no-shared-folder"))
             return .init(command: .importDisk(inputs), libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
@@ -254,14 +257,15 @@ enum NativeCLICreateWindowsParser {
         path.hasPrefix("/") && !(path as NSString).pathComponents.contains("..")
     }
 
-    static func isoPath(_ iso: String?) throws -> String {
+    static func isoPath(_ iso: String?, linux: Bool = false) throws -> String {
+        let system = linux ? "Linux" : "Windows"
         guard let iso, absolute(iso) else {
-            throw NativeCLIError.invalid("Provide an absolute path to the Windows installer ISO without '..'.")
+            throw NativeCLIError.invalid("Provide an absolute path to the \(system) installer ISO without '..'.")
         }
         var metadata = stat()
         guard lstat(iso, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
               FileManager.default.isReadableFile(atPath: iso) else {
-            throw NativeCLIError.invalid("Choose a readable Windows installer ISO file, not a link.")
+            throw NativeCLIError.invalid("Choose a readable \(system) installer ISO file, not a link.")
         }
         return iso
     }
