@@ -150,6 +150,14 @@ struct HvfWindowsSnapshotCard: View {
                             .font(entry.name == nil ? .body : .caption)
                             .foregroundStyle(entry.name == nil ? .primary : .secondary)
                             .monospacedDigit()
+                        if let saved = entry.hardware {
+                            Text("Saved with \(saved.description).")
+                                .font(.caption).foregroundStyle(saved.differs(from: config) ? Color.orange : Color.secondary)
+                            if saved.differs(from: config) {
+                                Text("Match these settings before restoring to resume your open apps.")
+                                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                         if distinctLabels[entry.id] != nil || !snapshots.query.isEmpty {
                             Text(verbatim: entry.id).font(.caption).foregroundStyle(.secondary)
                         }
@@ -245,7 +253,9 @@ struct HvfWindowsSnapshotCard: View {
     }
 
     private func request(_ operation: HvfWindowsSnapshotCommand.Operation, _ entry: HvfWindowsSnapshotStore.Entry, label: String) {
-        confirmation = model.confirmation(for: operation, snapshotDate: entry.date, label: label, live: entry.live) { [session, config] operation in
+        let mismatch = entry.hardware.flatMap { $0.differs(from: config) ? $0 : nil }
+        confirmation = model.confirmation(for: operation, snapshotDate: entry.date, label: label, live: entry.live,
+                                          mismatch: mismatch) { [session, config] operation in
             try await session.runSnapshot(operation, configuration: config, target: entry.url)
         }
     }

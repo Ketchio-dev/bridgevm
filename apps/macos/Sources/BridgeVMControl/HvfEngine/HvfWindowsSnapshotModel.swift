@@ -12,6 +12,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         let operation: Operation
         let label: String
         var live = false
+        var mismatch: HvfSavedHardware?
         let run: Run
 
         var title: String {
@@ -21,10 +22,11 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             guard operation == .restore else { return "You can’t undo this. The VM and its other snapshots stay as they are." }
             let warning = "Restoring replaces the system disk and boot settings. You’ll lose later changes, including any expansion of the system disk. Data disks and ISO files won’t change."
             guard live else { return warning }
+            let resources = mismatch.map { " This session needs \($0.description). Cancel and match those settings before restoring to resume it." } ?? ""
             if hasDataDisks {
-                return warning + " " + HvfLiveSnapshot.dataDiskWarning
+                return warning + resources + " " + HvfLiveSnapshot.dataDiskWarning
             }
-            return warning + " Windows may not resume if the VM’s hardware settings have changed."
+            return warning + (mismatch == nil ? " Windows may not resume if the VM’s hardware settings have changed." : resources)
         }
         var action: String { operation == .restore ? "Restore" : "Delete" }
     }
@@ -52,13 +54,14 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         start(.create, run)
     }
 
-    func confirmation(for operation: Operation, snapshotDate: Date?, label: String? = nil, live: Bool = false, run: @escaping Run) -> Confirmation? {
+    func confirmation(for operation: Operation, snapshotDate: Date?, label: String? = nil, live: Bool = false,
+                      mismatch: HvfSavedHardware? = nil, run: @escaping Run) -> Confirmation? {
         guard !busy else { return nil }
         guard let snapshotDate else {
             status = Self.noSnapshot; failed = true
             return nil
         }
-        return Confirmation(operation: operation, label: label ?? Self.dateText(snapshotDate), live: live, run: run)
+        return Confirmation(operation: operation, label: label ?? Self.dateText(snapshotDate), live: live, mismatch: mismatch, run: run)
     }
 
     func rename(_ snapshot: URL, to name: String, bundle: URL, session: HvfEngineSession? = nil) {

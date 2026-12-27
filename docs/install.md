@@ -362,6 +362,11 @@ settings match the saved session. It can’t resume with added data disks attach
 Use the BridgeVM version that made the live snapshot. The v0.1.2 download can
 restore a disk and boot settings, but not a saved session. After restoring, choose **Resume**.
 
+Before restoring, check the CPU count and memory shown with a live snapshot.
+If they differ, match those values in **Settings › Hardware** first. Older or
+damaged memory files may not show these details. Matching them doesn’t guarantee
+that all devices match or that the session can resume.
+
 If the CPU count or memory changed, note the saved values in the refusal message.
 Hardware settings are locked while suspended. First check **Settings → Snapshots**
 for the original snapshot marked **Windows running** or **Linux running**.

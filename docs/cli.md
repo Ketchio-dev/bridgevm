@@ -384,7 +384,9 @@ listed, the command won’t restore another snapshot instead. If an older build 
 `--snapshot`, don’t remove it: that restores the newest snapshot. Use a matching app
 and CLI whose `bridgevm app --help` lists `--snapshot`.
 
-Check the hardware settings before restoring a live snapshot. The next `start`
+Check the hardware settings before restoring a live snapshot. When available,
+`snapshot-list --json` reports `savedCPUCount` and `savedMemoryMiB` for each
+saved session. Match those values first. They don’t verify the saved state. The next `start`
 tries to resume the saved session. It can’t resume with added data disks attached.
 
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
