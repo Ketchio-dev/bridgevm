@@ -99,7 +99,9 @@ final class HvfScreenPreviews: ObservableObject {
         guard let controller = session.ownedController, let context = controller.config.libraryContext,
               let file = Self.file(for: context.config, root: context.rootURL), runs[file]?.owner == controller.identity,
               let run = runs.removeValue(forKey: file) else { return }
-        if controller.config.rollback || session.storageRegistrationChanged { images[file] = nil; return }
+        if session.storageRegistrationChanged { images[file] = nil; return }
+        // Discard the temporary screen. Turning rollback off won't change the library's preview URL.
+        if controller.config.rollback { load(file); return }
         guard run.changed, let image = images[file] else { return }
         let data = NSMutableData()
         guard let target = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return }

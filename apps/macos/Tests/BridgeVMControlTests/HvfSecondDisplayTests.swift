@@ -160,6 +160,47 @@ final class HvfSecondDisplayTests: XCTestCase {
         }
     }
 
+    func testClosedSecondDisplayDoesNotSizeTheNextRunBeforeItsFirstFrame() throws {
+        try withSession(negotiated: false) { session, _, root in
+            let display = session.secondDisplay
+            let input = root.appendingPathComponent("input.ctl")
+            if !FileManager.default.fileExists(atPath: input.path) { try Data().write(to: input) }
+            session.config.retinaResolution = true
+            display.viewResized(to: CGSize(width: 900, height: 600), scale: 2, settled: true)
+            display.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            session.poll()
+            XCTAssertEqual(try control(session).last, "DISPLAY2 1800 1200 200", "closing leaves the running desktop alone")
+
+            session.markStopped()
+            try HvfRuntimePreparation.prepare(config: session.config)
+            try "BVAGENT READY host=test display2 t=3\nBVAGENT SERVICE start t=4\n"
+                .write(to: root.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
+            XCTAssertTrue(session.attachToRunningVM())
+            session.poll()
+            XCTAssertFalse(display.drawn)
+            XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "RESIZE2 1280x800\n")
+            XCTAssertEqual(try control(session).filter { $0.hasPrefix("DISPLAY2 ") }, ["DISPLAY2 1280 800 100"])
+
+            try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(HvfGuestDisplay.second.framebuffer))
+            session.poll()
+            XCTAssertTrue(display.drawn)
+            display.viewResized(to: CGSize(width: 900, height: 600), scale: 2, settled: true)
+            XCTAssertEqual(try control(session).last, "DISPLAY2 1800 1200 200", "the reopened view sizes the display again")
+        }
+    }
+
+    func testClosingBeforeToolsAdvertiseStillRequestsTheWindowlessSize() throws {
+        try withSession(negotiated: false, ready: "") { session, _, root in
+            try Data().write(to: root.appendingPathComponent("input.ctl"))
+            let display = session.secondDisplay
+            display.viewResized(to: CGSize(width: 1600, height: 900), settled: true)
+            display.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+            try say("BVAGENT re-READY host=test display2 t=3\n", session, root)
+            session.poll()
+            XCTAssertEqual(try control(session).filter { $0.hasPrefix("DISPLAY2 ") }, ["DISPLAY2 1280 800"])
+        }
+    }
+
     func testClosingItsWindowKeepsTheFirstDisplaysSize() throws {
         try withSession(negotiated: false) { session, _, _ in
             session.displayViewResized(to: CGSize(width: 1280, height: 800), settled: true)
