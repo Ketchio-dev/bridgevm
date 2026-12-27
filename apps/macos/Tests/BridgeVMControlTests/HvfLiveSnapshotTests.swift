@@ -36,6 +36,22 @@ final class HvfLiveSnapshotTests: XCTestCase {
 
         let staging = HvfLiveSnapshot.stagingURL(bundle: bundle)
         let model = session.snapshotModel
+        let display = HvfDisplayWindowState(session: session)
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).takesSnapshot)
+        session.guestToolsDriveAttached = true
+        XCTAssertFalse(HvfVirtualMachineMenuState(session: session).takesSnapshot)
+        display.perform(.takeSnapshot)
+        XCTAssertFalse(model.busy)
+        session.guestToolsDriveAttached = false
+        let stale = try XCTUnwrap(session.takeQuickSnapshot())
+        session.guestBootChanged()
+        session.connectionState = .stopped
+        await stale.value
+        XCTAssertTrue(model.failed)
+        XCTAssertEqual(try Data(contentsOf: input), Data(), "no save request to a stopped guest")
+        XCTAssertTrue(HvfWindowsSnapshotStore.list(bundle: bundle).isEmpty, "no powered-off fallback")
+        session.connectionState = .booting
+        XCTAssertNil(session.quickSnapshotNotice)
         func create(_ reply: String) async throws {
             let work = model.create { try await session.runSnapshot($0, configuration: config, name: "Open work") }
             for _ in 0..<200 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -62,23 +78,40 @@ final class HvfLiveSnapshotTests: XCTestCase {
         XCTAssertFalse(session.preparingSnapshot)
         session.connectionState = .booting
 
+        func finishSave() async throws {
+            for _ in 0..<200 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNotNil(session.liveSaveReply)
+            try files.createDirectory(at: staging, withIntermediateDirectories: true)
+            try files.copyItem(at: disk, to: staging.appendingPathComponent("disk.raw"))
+            try files.copyItem(at: vars, to: staging.appendingPathComponent("vars.fd"))
+            try Data("memory".utf8).write(to: staging.appendingPathComponent("suspend.state"))
+            try Data("pcrs".utf8).write(to: staging.appendingPathComponent("tpm"))
+            // Windows runs on, and a suspend right after `SAVE` writes its own.
+            try Data("later".utf8).write(to: tpm)
+            session.liveSaveReported("BVSAVE saved ms=1 path=\(staging.path)")
+        }
         try files.createDirectory(at: staging, withIntermediateDirectories: true)
+        display.perform(.takeSnapshot)
+        XCTAssertEqual(session.quickSnapshotNotice, "Creating snapshot…")
+        XCTAssertFalse(HvfVirtualMachineMenuState(session: session).takesSnapshot)
+        XCTAssertNil(session.takeQuickSnapshot())
+        try await finishSave()
+        for _ in 0..<500 where model.busy || session.quickSnapshotNotice == "Creating snapshot…" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(session.quickSnapshotNotice, "Snapshot created")
+        let dated = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
+        XCTAssertTrue(dated.live)
+        XCTAssertNil(dated.name, "menu snapshots use the date")
         let work = model.create { try await session.runSnapshot($0, configuration: config, name: "Open work") }
-        for _ in 0..<200 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
-        try files.createDirectory(at: staging, withIntermediateDirectories: true)
-        try files.copyItem(at: disk, to: staging.appendingPathComponent("disk.raw"))
-        try files.copyItem(at: vars, to: staging.appendingPathComponent("vars.fd"))
-        try Data("memory".utf8).write(to: staging.appendingPathComponent("suspend.state"))
-        try Data("pcrs".utf8).write(to: staging.appendingPathComponent("tpm"))
-        // Windows runs on, and a suspend right after `SAVE` writes its own.
-        try Data("later".utf8).write(to: tpm)
-        session.liveSaveReported("BVSAVE saved ms=1 path=\(staging.path)")
+        try await finishSave()
         await work?.value
         XCTAssertEqual(model.status, "Snapshot created", session.events.last?.displayText ?? "")
         XCTAssertEqual(try String(contentsOf: tpm, encoding: .utf8), "later", "Windows runs on with its own TPM state")
         let snapshot = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
         XCTAssertTrue(snapshot.live)
         XCTAssertEqual(snapshot.name, "Open work")
+        XCTAssertNotEqual(dated.id, snapshot.id)
 
         session.connectionState = .stopped
         try Data(repeating: 8, count: 128).write(to: disk)

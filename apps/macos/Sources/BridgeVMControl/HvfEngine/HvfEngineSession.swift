@@ -36,6 +36,7 @@ final class HvfEngineSession: ObservableObject {
     var freeSpace: (URL) -> Int64? = HvfImportSpace.available // what lowSpaceNotice reads; tests inject it
     let bootFailureNotice = HvfBootFailureNotice()
     let snapshotModel = HvfWindowsSnapshotModel()
+    @Published var quickSnapshotNotice: String?
     let agentUpdateNotice = HvfAgentUpdateNotice()
     let fileDrops = HvfFileDropQueue() // Finder drops copied to the guest Desktop
     let clipboardImageNotice = HvfClipboardImageNotice()

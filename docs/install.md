@@ -347,6 +347,11 @@ In **Settings › Snapshots**, give the snapshot an optional name and choose
 **Create Snapshot**. With the VM shut down, this saves the system disk and UEFI
 boot settings. While the VM runs, it also saves memory and open apps. The VM
 pauses during the save, then continues while BridgeVM finishes the snapshot.
+
+For a snapshot named by its date, bring the running VM’s display to the front
+and choose **Virtual Machine › Take Snapshot**. The display shows progress and
+the result. You can rename the snapshot later in **Settings › Snapshots**.
+
 Live snapshots need APFS, 3D off, no data disks and no Guest Tools drive attached. Allow
 up to the VM's memory size in extra space. The saved memory can contain private data.
 

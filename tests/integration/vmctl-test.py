@@ -312,6 +312,7 @@ class NativeCommandTests(unittest.TestCase):
                      ["snapshot-verify", "work", "--snapshot", "20261112-120000.snapshot", "--json"],
                      ["snapshot-export", "work", "/backup", "--snapshot", "20261112-120000.snapshot", "--json"],
                      ["snapshot-create", "work", "--name", "업데이트 전", "--json"],
+                     ["snapshot-live", "work", "--name", "Open apps", "--json"],
                      ["snapshot-rename", "work", "--snapshot", "20261112-120000.snapshot", "--name", "", "--json"],
                      ["create-linux", "Fedora", "--iso", "/media/linux arm64.iso", "--disk-gib", "32", "--json"],
                      ["import-linux", "Fedora", "--disk", "/media/test disk.raw", "--location", "/external/VM files", "--no-clipboard", "--json"],

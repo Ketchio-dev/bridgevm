@@ -150,6 +150,8 @@ struct HvfDisplayNoticeStrips: View {
             HvfTextStrip(id: "bridgevm.storage.data-disk", title: "data disk notice", text: session.dataDiskNotice) {
                 session.dataDiskNotice = nil
             }
+            HvfTextStrip(id: "bridgevm.storage.snapshot", title: "snapshot notice", text: session.quickSnapshotNotice,
+                         warning: session.snapshotModel.failed) { session.quickSnapshotNotice = nil }
             HvfTextStrip(id: "bridgevm.storage.disc", title: "disc notice", text: session.discNotice) { session.discNotice = nil }
             HvfTextStrip(id: "bridgevm.runtime.drag-out", title: "dragged files notice", text: session.dragOutNotice) {
                 session.dragOutNotice = nil

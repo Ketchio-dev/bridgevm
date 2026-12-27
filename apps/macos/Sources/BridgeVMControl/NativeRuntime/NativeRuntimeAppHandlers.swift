@@ -11,6 +11,7 @@ final class NativeRuntimeAppHandlers {
     private var usedStarts: Set<UUID> = []
     /// Each VM's last CLI stop. It outlives the library's record of the run.
     private var stops: [String: HvfOwnedStopOperation] = [:]
+    private var liveSnapshots: [String: NativeLiveSnapshot] = [:]
 
     init(appInstanceID: String, validateOwner: @escaping () throws -> Void, library: @escaping () -> LibraryModel?) {
         self.appInstanceID = appInstanceID; self.validateOwner = validateOwner; self.library = library
@@ -30,6 +31,12 @@ final class NativeRuntimeAppHandlers {
         case let .start(id, operation, app): return start(id, operation, app)
         case let .stop(id, run, force): return stop(id, run, force: force)
         case let .pause(id, run, change): return try pause(id, run, change, admit: admit)
+        case let .liveSnapshot(id, run, name): return liveSnapshot(id, run: run, name: name, admit: admit)
+        case let .liveSnapshotStatus(id, ticket):
+            guard let observation = liveSnapshots[id], observation.ticket == ticket else {
+                return NativeRuntimeReply<NativeLiveSnapshot>(reason: "Check the snapshot list before trying again.")
+            }
+            return NativeRuntimeReply(observation: observation)
         case let .install(id, operation):
             guard let model = library() else {
                 return NativeInstallResponse(disposition: .refused, refusal: .modelUnavailable)
@@ -121,6 +128,34 @@ final class NativeRuntimeAppHandlers {
             }
         } else { refused = .modelUnavailable }
         return .init(reason: refused.reason)
+    }
+
+    private func liveSnapshot(_ id: String, run: NativeRuntimeProcessObservation, name: String?,
+                              admit: @escaping () throws -> Void) -> NativeRuntimeReply<NativeLiveSnapshot> {
+        guard let session = library()?.runningSession(vmID: id, run: run),
+              session.lastOwnedExit?.identity != session.ownedProcessIdentity, session.process?.isRunning == true else {
+            return .init(reason: NativeRuntimeStopRefused.notOwned.reason)
+        }
+        let ticket = UUID()
+        let work = session.takeQuickSnapshot(name: name, admit: { [weak session] in
+            try admit()
+            guard let session, session.ownedProcessIdentity.map(NativeRuntimeProcessObservation.init) == run,
+                  session.process?.isRunning == true else { throw NativeRuntimeStopRefused.notOwned }
+        }) { [weak self] result in
+            guard let self, liveSnapshots[id]?.ticket == ticket else { return }
+            switch result {
+            case let .success(saved):
+                liveSnapshots[id] = NativeLiveSnapshot(ticket: ticket, snapshotID: saved.id, warning: saved.warning)
+            case let .failure(error):
+                liveSnapshots[id] = NativeLiveSnapshot(ticket: ticket, failure: HvfWindowsSnapshotModel.message(for: error, operation: .create))
+            }
+        }
+        guard work != nil else {
+            return .init(reason: "Live snapshot unavailable. Check Take Snapshot in the VM window.")
+        }
+        let started = NativeLiveSnapshot(ticket: ticket)
+        liveSnapshots[id] = started
+        return .init(observation: started)
     }
 
     /// One request on the run's own input channel. Only the probe's later BVPAUSE record confirms the change.
