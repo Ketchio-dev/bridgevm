@@ -17,6 +17,34 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
         }
     }
 
+    func testRetryDoesNotAdoptAnInstallForAReplacedBundle() async throws {
+        let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
+        defer { fixture.clean() }
+        try fixture.save(config)
+        let library = fixture.library(), root = fixture.root, id = config.slug
+        let owner = try NativeRuntimeControlTestSupport.owner(library)
+        defer { owner.close() }
+        func request(_ operation: NativeRuntimeCall.Install) async -> NativeCLIInstallResult {
+            await Task.detached { NativeCLIInstall.run(rootURL: root, id: id, operation: operation) }.value
+        }
+        let session = library.windowsInstallSession(for: config)
+        let start = try XCTUnwrap(session.start())
+        await start.value
+        let bundle = URL(fileURLWithPath: config.bundlePath)
+        try FileManager.default.moveItem(at: bundle, to: root.appendingPathComponent("previous"))
+        try fixture.save(config) // Same registration, same request, different directory.
+        let retry = await request(.install)
+        XCTAssertFalse(retry.complete, retry.text)
+        XCTAssertEqual(retry.disposition, .refused)
+        XCTAssertEqual(retry.unavailableReason, "busy")
+        XCTAssertEqual(fixture.jobs.count, 1)
+        let status = await request(.installStatus)
+        XCTAssertEqual(status.observation?.operationID, session.id.uuidString)
+        let cancel = await request(.installCancel)
+        XCTAssertTrue(cancel.complete, cancel.text)
+        await fixture.finishCancelled(session)
+    }
+
     private func run(_ conflict: String) async throws {
         let f = HvfWindowsInstallStoreFixture()
         defer { f.clean() }
@@ -58,6 +86,9 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
             if conflict == "view-config" {
                 var changed = saved; changed.memMiB = 8192
                 try f.save(changed); library.reload()
+                XCTAssertThrowsError(try library.requestOwnedInstall(vmID: saved.slug, .install)) {
+                    XCTAssertEqual($0 as? NativeInstallRefusal, .busy)
+                }
             }
             gate.release()
         }

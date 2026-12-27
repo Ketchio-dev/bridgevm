@@ -60,6 +60,12 @@ final class HvfWindowsInstallSessionStore {
         return entry.session === session && entry.sourceConfig == config
     }
 
+    /// Status and cancel follow retained work, but a new install request targets the VM on disk.
+    func matchesActiveInstall(_ session: HvfWindowsInstallSession, for config: VMConfig) -> Bool {
+        owns(session, for: config) && session.belongsToBundle(at: config.bundlePath)
+            && HvfWindowsInstallRequest.load(bundlePath: config.bundlePath) == session.plan.request
+    }
+
     func retainedControls(excludingSlugs: Set<String>) -> [LibraryRetainedControlDescriptor] {
         entries.values.compactMap { $0.retainedControl(excludingSlugs: excludingSlugs) }
     }

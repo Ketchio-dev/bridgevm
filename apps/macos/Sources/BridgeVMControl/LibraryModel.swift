@@ -673,7 +673,10 @@ extension LibraryModel {
         guard let saved else { throw NativeInstallRefusal.targetUnavailable }
         guard saved == onDisk else { throw NativeInstallRefusal.configurationChanged }
         guard saved.engineKind == .hvfEngine, saved.installPending == true else { throw NativeInstallRefusal.unsupportedTarget }
-        if let current, current.isRunning { return .init(disposition: .existing, observation: .init(current)) }
+        if let current, current.isRunning {
+            guard windowsInstallSessions.matchesActiveInstall(current, for: saved) else { throw NativeInstallRefusal.busy }
+            return .init(disposition: .existing, observation: .init(current))
+        }
         guard libraryWorkRefusal(slug: vmID, owns: { _, config in config == saved }) == nil else { throw NativeInstallRefusal.busy }
         guard canShowWindowsInstall(for: saved) else {
             let failure = HvfWindowsInstallPlan.missingBundleMessage(saved.bundlePath) ?? Self.unreadableInstallRequest
