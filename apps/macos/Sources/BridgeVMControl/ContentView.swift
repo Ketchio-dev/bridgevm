@@ -9,6 +9,7 @@ struct ContentView: View {
     @ObservedObject private var requests = LibraryWindowRequests.shared
     @State private var libraryQuery = ""
     @State private var showingCompactList = false
+    @State private var paletteSettings: (VMConfig, HvfVMSettingsSheet.Destination)?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -37,10 +38,18 @@ struct ContentView: View {
         .onChange(of: requests.createRequested, initial: true) { requests.take(into: &presentation) }
         // A small window shows the dashboard, where Settings opens, even when this VM was already selected.
         .onChange(of: presentation.settingsRequest) { _, slug in if slug != nil { showingCompactList = false } }
-        .sheet(item: $presentation.sheet) { sheet in
+        .sheet(item: $presentation.sheet, onDismiss: {
+            // Present Settings only after the palette releases the library window.
+            guard let (vm, section) = paletteSettings else { return }
+            paletteSettings = nil
+            guard library.selectedID == vm.slug, library.vms.contains(vm),
+                  library.hasHvfRuntimeDetail(vm), !library.shouldShowWindowsInstall(for: vm) else { return }
+            presentation.settingsRequest = .init(slug: vm.slug, section: section)
+        }) { sheet in
             switch sheet {
             case .palette:
-                CommandPaletteView(library: library, showDashboard: { showingCompactList = false }) {
+                CommandPaletteView(library: library, showDashboard: { showingCompactList = false },
+                                   openSettings: { paletteSettings = ($0, $1) }) {
                     presentation.newVM()
                 }
             case .create:

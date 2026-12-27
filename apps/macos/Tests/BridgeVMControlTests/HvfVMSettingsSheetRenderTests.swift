@@ -94,6 +94,31 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         XCTAssertFalse(snapshotVisible())
     }
 
+    func testOpeningSnapshotsFromThePaletteRevealsTheFieldWithoutFilteringSettings() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let config = fixture.config()
+        fixture.save(config)
+        let library = fixture.library()
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: config))
+        let host = NSHostingView(rootView: HvfVMSettingsSheet(session: session, initialSection: .snapshots))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 720),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        func visible() -> Bool {
+            FirstRunOptionalRecoveryFixture.fields(host).contains {
+                $0.placeholderString == "Snapshot name (optional)" && !$0.visibleRect.isEmpty
+            }
+        }
+        for _ in 0..<100 where !visible() {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertTrue(visible())
+        XCTAssertEqual(FirstRunOptionalRecoveryFixture.fields(host).first { $0.placeholderString == "Search settings" }?.stringValue, "")
+    }
+
     func testSnapshotShortcutRevealsNameFieldInTheNormalSheet() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }

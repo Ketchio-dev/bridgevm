@@ -98,6 +98,36 @@ final class HvfRuntimePaletteTests: XCTestCase {
         XCTAssertEqual(fixture.processLookups, 0)
     }
 
+    func testPaletteOpensSettingsOnlyForTheCurrentVMWithoutStartingIt() throws {
+        let fixture = Fixture(); defer { fixture.clean() }
+        let vm = fixture.config()
+        fixture.save(vm)
+        let library = fixture.library()
+        library.selectedID = vm.slug
+        var opened: [HvfVMSettingsSheet.Destination] = [], dismissed = 0
+        let palette = CommandPaletteView(library: library, openSettings: { target, section in
+            XCTAssertEqual(target, vm)
+            opened.append(section)
+        }, createAction: { XCTFail("Unexpected creation") })
+        func sections() -> [PaletteCommand] {
+            palette.commands(dismiss: { dismissed += 1 }, reveal: { _ in XCTFail("Unexpected reveal") })
+                .filter { $0.id.hasPrefix("settings.") }
+        }
+        XCTAssertEqual(sections().map(\.title), HvfVMSettingsSheet.Destination.allCases.map { "Settings › \($0.title)" })
+        let snapshots = try XCTUnwrap(sections().first { $0.title == "Settings › Snapshots" })
+        snapshots.action()
+        XCTAssertEqual(opened, [.snapshots])
+        library.selectedID = nil
+        snapshots.action()
+        XCTAssertTrue(sections().isEmpty)
+        library.selectedID = vm.slug
+        library.vms = [fixture.config(pending: true)]
+        snapshots.action()
+        XCTAssertTrue(sections().isEmpty)
+        XCTAssertEqual(dismissed, 1)
+        XCTAssertEqual(fixture.creations, [0, 0, 0])
+    }
+
     func testPalettePinsAndRevealsOnlyTheSelectedVMAndOrdersGoToLikeTheSidebar() throws {
         let fixture = Fixture()
         defer { fixture.clean() }

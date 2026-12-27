@@ -17,10 +17,13 @@ struct CommandPaletteView: View {
     @State private var selectedID: String?
     @State private var focusRequest = 0
     private let showDashboard: () -> Void
+    private let openSettings: ((VMConfig, HvfVMSettingsSheet.Destination) -> Void)?
 
-    init(library: LibraryModel, showDashboard: @escaping () -> Void = {}, createAction: @escaping () -> Void) {
+    init(library: LibraryModel, showDashboard: @escaping () -> Void = {},
+         openSettings: ((VMConfig, HvfVMSettingsSheet.Destination) -> Void)? = nil, createAction: @escaping () -> Void) {
         self.library = library
         self.showDashboard = showDashboard
+        self.openSettings = openSettings
         self.createAction = createAction
     }
 
@@ -52,6 +55,16 @@ struct CommandPaletteView: View {
                 dismiss()
                 library.revealBundleInFinder(vm, reveal: reveal)
             })
+            if let openSettings, library.hasHvfRuntimeDetail(vm), !library.shouldShowWindowsInstall(for: vm) {
+                for section in HvfVMSettingsSheet.Destination.allCases {
+                    c.append(.init(id: "settings.\(section.rawValue).\(vm.slug)", title: "Settings › \(section.title)",
+                                   subtitle: target, systemImage: "gearshape") {
+                        guard stillSelected(), library.hasHvfRuntimeDetail(vm), !library.shouldShowWindowsInstall(for: vm) else { return }
+                        openSettings(vm, section)
+                        dismiss()
+                    })
+                }
+            }
         }
         let workspace = LibraryWorkspaceList(library: library, query: .constant(""))
         for vm in workspace.matchingVMs(pinned: pins) {

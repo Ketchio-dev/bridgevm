@@ -314,6 +314,9 @@ In the library, open a VM’s actions menu and choose **Pin to Top**. Pinned VMs
 appear first, including in search results. Choose **Unpin** to return a VM to
 its usual place. Pinning doesn’t change which VMs start when BridgeVM opens.
 With a VM selected, press **Command-K** to pin, unpin or **Show in Finder**.
+To go straight to a section of that VM’s settings, type its name, such as
+**Snapshots** or **Sharing**, and choose **Settings › Snapshots** or
+**Settings › Sharing**. Opening settings doesn’t start the VM.
 
 ### Library previews
 

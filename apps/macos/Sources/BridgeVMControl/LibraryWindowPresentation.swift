@@ -6,7 +6,11 @@ struct LibraryWindowPresentation {
     var cloneSource: VMConfig?
     var deletionTarget: VMConfig?
     /// The VM whose dashboard should open its Settings sheet (Settings… in the VM actions menu).
-    var settingsRequest: String?
+    struct SettingsRequest: Equatable {
+        let slug: String
+        var section: HvfVMSettingsSheet.Destination? = nil
+    }
+    var settingsRequest: SettingsRequest?
     var newVMDraft = NewVMDraft()
     /// Any sheet on the library window: a form, Settings or an alert.
     private(set) var sheetOpen = false
