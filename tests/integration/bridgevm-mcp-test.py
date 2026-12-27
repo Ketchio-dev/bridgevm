@@ -1079,6 +1079,22 @@ sys.exit(0 if report['complete'] else 1)
                 self.assertEqual(data, expected)
         self.assertEqual([args[1] for args in self.fixture.calls], ["snapshot-create"] * 4)
 
+    async def test_named_snapshot_uses_the_claimed_id_and_reports_a_lost_label_without_retrying(self):
+        reply = self.recorded_app()
+        snapshot = "20261226-120002.snapshot"
+        title = "테스트 / Before Update"
+        async with self.client("--vm", self.vm, "--allow", "snapshot") as client:
+            for bad in ["   ", "--help", "a\nb"]:
+                await self.call(client, "snapshot_create", name=bad, error=True)
+            self.assertFalse(self.fixture.calls)
+            reply.write_text(json.dumps(dict(complete=True, snapshotID=snapshot, warning="private /path")))
+            data = await self.call(client, "snapshot_create", name=title)
+            self.assertEqual(data["snapshotId"], snapshot)
+            self.assertTrue(data["complete"])
+            self.assertIn("name", data["warning"])
+            self.assertNotIn("private", str(data))
+            self.assertEqual([args[1:-3] for args in self.fixture.calls], [["snapshot-create", self.vm, "--name", title]])
+
     async def test_unavailable_snapshots_are_not_empty_and_an_uncertain_create_is_not_replayed(self):
         reply = self.refusing_app()
         async with self.client("--vm", self.vm, "--allow", "snapshot") as client:

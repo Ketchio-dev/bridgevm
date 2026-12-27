@@ -155,7 +155,8 @@ TOOLS = {
                  "Check file.folder and file.name for the final location.", {"name": text(255, pattern=r"^[^./\\][^/\\]*$")}, {}),
     "get_file": (("get-file",), "Copy a file from the VM to the user's transfer folder on the Mac. Never overwrites.",
                  {"guestPath": text(1024, pattern=r"^([A-Za-z]:\\(.*\\)?|/(.*/)?)[^./\\][^/\\]*$", description="Full path")}, {}),
-    "snapshot_create": (("snapshot",), "Save the disk of a shut-down VM. Can take minutes.", {}, {}),
+    "snapshot_create": (("snapshot",), "Save the disk of a shut-down VM. Can take minutes. The optional name is a display label, "
+                        "not an ID. Keep snapshotId to identify this copy.", {}, {"name": text(255, minLength=1)}),
 }
 # JSON Schema also calls 1.0 an integer.
 Validator = validators.extend(Draft202012Validator, type_checker=Draft202012Validator.TYPE_CHECKER.redefine(
@@ -447,16 +448,20 @@ async def native(options, command, vm=None, *settings):
         return result(dict(ok=False, requested=None, error=message))
     data = {"ok": code == 0} | summary(command, report, options.vm)
     if command == "snapshot-create" and code == 0 and report.get("complete") is True:
-        # The claimed filename is the list ID. A newer snapshot may already exist.
+        # Older apps only return the claimed path. Never infer the ID from a later listing.
+        name = report.get("snapshotID")
         path = report.get("snapshotPath")
-        if isinstance(path, str) and path.startswith("/"):
+        if name is None and isinstance(path, str) and path.startswith("/"):
             name = path.rpartition("/")[2]
+        if isinstance(name, str):
             pattern = "%Y%m%d-%H%M%S.snapshot"
             try:
                 if datetime.strptime(name, pattern).strftime(pattern) == name:
                     data["snapshotId"] = name
             except ValueError:
                 pass  # An unrecognized ID doesn't invalidate a confirmed copy.
+        if "--name" in settings and report.get("warning"):
+            data["warning"] = "The snapshot was created but its name wasn't saved. Rename it in BridgeVM instead of creating another."
     if code and "error" not in data:
         data["error"] = refusal(command, report.get("unavailableReason") or "", report, settings)
     return result(data)
@@ -574,8 +579,15 @@ async def invoke(options, name, args, frames, changes):
         vm = args.get("vm")
         operands, payload, command = [], None, name.replace("_", "-")
         match name:
-            case "list" | "snapshot_create":
+            case "list":
                 return await native(options, command, vm)
+            case "snapshot_create":
+                if "name" not in args:
+                    return await native(options, command, vm)
+                title = args["name"].strip()
+                if not title or title.startswith("-") or not args["name"].isprintable():
+                    return failure("Use a single-line snapshot name that doesn't start with a dash. Nothing was sent.")
+                return await native(options, command, vm, "--name", title)
             case "status":
                 return await native(options, ABOUT[args.get("about", "running")], vm)
             case "power":
