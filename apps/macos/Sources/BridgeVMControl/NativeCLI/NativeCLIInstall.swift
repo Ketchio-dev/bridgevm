@@ -46,6 +46,8 @@ struct NativeCLIInstallResult: Encodable {
         }
         if let observation {
             lines.append("Status: \(observation.phase.cliStatus)")
+            if let seconds = observation.elapsedSeconds { lines.append("Elapsed: \(seconds) s") }
+            if let activity = observation.sourceActivity { lines.append(NativeCLITextValue.escaped(activity)) }
             if let index = observation.editionIndex {
                 let label = HvfWindowsInstallRequest.editionLabel(index: index, name: observation.editionName)
                 lines.append("Edition: " + NativeCLITextValue.escaped(label))

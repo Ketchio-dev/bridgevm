@@ -714,6 +714,10 @@ private extension NativeInstallObservation {
         self.init(operationID: session.id.uuidString, phase: phase, sessionRunning: session.isRunning,
                   canCancel: session.canCancel, logTail: session.logLines.suffix(64).map { String($0.prefix(1_024)) },
                   failure: failure)
+        if session.isRunning, let start = session.startedAt {
+            elapsedSeconds = max(0, Int(Date().timeIntervalSince(start)))
+        }
+        if phase == .preparingSource { sourceActivity = session.sourceActivity }
         let request = session.plan.request
         if !request.isoPath.isEmpty {
             editionIndex = request.edition ?? 1
