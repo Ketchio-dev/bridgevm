@@ -42,6 +42,28 @@ final class HvfShareRootNoticeTests: XCTestCase {
     }
 
     @MainActor
+    func testRecoveredWindowsCopyClearsOnlyItsOwnLowSpaceWarning() {
+        let session = session()
+        let name = "Work files/doc.bin"
+        feed(session, ["BVAGENT SHARE skip Other/doc.bin low-space 5000000",
+                       "BVAGENT SHARE write-refused \(name) No space left on device (os error 28)",
+                       "BVAGENT SHARE skip \(name) low-space 6000000",
+                       "BVAGENT SHARE del-skipped \(name) mac-changed"])
+        let notice = session.shareRootNotice
+        XCTAssertEqual(notice.lowSpace?.count, 2)
+
+        // A successful recovery saves a sibling and reports the full path only on the skip line.
+        feed(session, ["BVAGENT SHARE conflict kept-mac=doc.bin windows-copy=doc (Windows copy).bin",
+                       "BVAGENT SHARE skip \(name) mac-changed\r"])
+        XCTAssertEqual(notice.lastRecoveredCopy, "doc (Windows copy).bin")
+        XCTAssertEqual(notice.lowSpace?.count, 1)
+        XCTAssertEqual(notice.lowSpace?.last, "Other/doc.bin")
+        feed(session, ["BVAGENT SHARE guest->host Other/doc.bin bytes=5000000 t=12"])
+        XCTAssertNil(session.sharedFolderNotice)
+        XCTAssertNotNil(notice.recoveredCopyNotice)
+    }
+
+    @MainActor
     func testExactMarkersWithOptionalCarriageReturnChangeStateAndVariantsDoNot() {
         let notice = HvfShareRootNotice()
         for variant in [blocked + " ", " " + blocked, blocked + "\r\r", "BVAGENT SHARE root-state BLOCKED",

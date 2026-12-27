@@ -85,6 +85,10 @@ final class HvfShareRootNotice: ObservableObject {
                 if aliased != names { aliased = names }
             } else if let file = BvAgentEvent.shareFile(in: line, after: "BVAGENT SHARE transfer-done guest->host ") {
                 arrived(file.name)
+            } else if line.hasSuffix(" mac-changed"), let kept = line.wholeMatch(of: #/BVAGENT SHARE skip (.+) mac-changed/#) {
+                // A Windows copy saved beside the Mac original reports this instead of guest->host.
+                // The conflict line has only the leaf; this line names the full relative path.
+                arrived(String(kept.1))
             }
         }
     }
