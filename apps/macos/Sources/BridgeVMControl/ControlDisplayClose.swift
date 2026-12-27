@@ -12,9 +12,6 @@ enum ControlDisplayCloseChoice: String, CaseIterable {
         case .cancel: return "Cancel"
         }
     }
-    /// Shut down keeps the window open: an app with unsaved work holds the shutdown on Windows' own
-    /// screen, and the window then says that Windows has shut down.
-    var closesWindow: Bool { self != .shutdown }
 }
 
 enum ControlDisplayClosePlan: Equatable {
@@ -66,29 +63,29 @@ enum ControlDisplayClose {
     static func remember(_ choice: ControlDisplayCloseChoice?, defaults: UserDefaults = .standard) {
         defaults.set(choice == .cancel ? nil : choice?.rawValue, forKey: preferenceKey)
     }
-    /// Whether the choice took effect. Cancel never does. Only refusals are reported, a stop refusal with
-    /// the ordinary Shut Down action's message: after Shut Down Windows the window shows Windows shutting down.
-    /// The question can stay open while Windows shuts itself down or the dashboard stops it: when a new close would
-    /// no longer ask, the answer only closes the window, where Pause and Shut Down refused before.
-    static func apply(_ choice: ControlDisplayCloseChoice, session: HvfEngineSession, report: (String) -> Void) -> Bool {
+    /// Keep a newly requested shutdown visible so the user can respond to unsaved work in Windows.
+    enum Outcome { case notApplied, close, shutdownRequested }
+
+    static func apply(_ choice: ControlDisplayCloseChoice, session: HvfEngineSession, report: (String) -> Void) -> Outcome {
+        // Windows or the dashboard may already have stopped the VM while the question was open.
         if choice != .cancel, ControlDisplayClosePlan.make(session: session, quitting: quitting, remembered: nil) == .close {
-            return true
+            return .close
         }
         switch choice {
-        case .cancel: return false
-        case .background: return true
+        case .cancel: return .notApplied
+        case .background: return .close
         case .pause:
-            if let message = session.requestPause().message { report(message); return false }
-            return true
+            if let message = session.requestPause().message { report(message); return .notApplied }
+            return .close
         case .suspend:
-            if let message = session.requestSuspend().message { report(message); return false }
-            return true
+            if let message = session.requestSuspend().message { report(message); return .notApplied }
+            return .close
         case .shutdown:
             var message = ""
             let accepted = HvfRuntimeStopAction.perform(session: session,
                 requestStop: { $0.stopOwned(expectedToken: $1.token) }, report: { message = $0 }, refresh: { session.poll() })
-            if !accepted { report(message) }
-            return accepted
+            guard accepted else { report(message); return .notApplied }
+            return .shutdownRequested
         }
     }
 }
