@@ -139,6 +139,11 @@ struct HvfDisplayNoticeStrips: View {
             HvfTextStrip(id: "bridgevm.display.input-stopped", title: "keyboard and mouse notice",
                          text: session.inputStopped ? Self.inputStopped : nil, warning: true) { session.inputStopped = false }
             HvfGuestToolsStrip(session: session)
+            HvfObserving(session.audioNotice) { audio in
+                HvfTextStrip(id: "bridgevm.display.sound", title: "sound notice", text: audio.muteFailure) {
+                    audio.muteFailure = nil
+                }
+            }
             HvfDisplayDriverNoticeView(session: session)
             HvfTextStrip(id: "bridgevm.display.graphics-3d", title: "3D graphics notice", text: session.graphics3DNotice) {
                 session.graphics3DNoticeDismissedRun = session.ownedController?.identity.token
