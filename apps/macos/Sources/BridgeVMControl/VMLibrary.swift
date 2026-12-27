@@ -4,10 +4,14 @@ struct VMLibraryIssue: Identifiable, Equatable, Sendable {
     let path: String
     let entry: URL
     let message: String
+    private let unfinishedCopy: URL?
     var id: String { path }
+    var revealURL: URL { unfinishedCopy ?? entry }
+    var displayPath: String { unfinishedCopy?.path ?? path }
 
-    init(_ entry: URL, file: URL? = nil, message: String) {
+    init(_ entry: URL, file: URL? = nil, unfinishedCopy: URL? = nil, message: String) {
         self.entry = entry
+        self.unfinishedCopy = unfinishedCopy
         self.path = (file ?? entry).path
         self.message = message
     }
@@ -119,8 +123,8 @@ enum VMLibrary {
         for (slug, candidates) in Dictionary(grouping: decoded, by: { $0.config.slug }) {
             if !moving.contains(slug), candidates.contains(where: { VMRelocationJournal.isPending($0.config, rootURL: rootURL) }) {
                 if recoverMoves, candidates.count == 1, let candidate = candidates.first,
-                   let message = VMRelocationJournal.recoverCopy(candidate.config, rootURL: rootURL) {
-                    issues.append(VMLibraryIssue(candidate.directory, message: message))
+                   let recovery = VMRelocationJournal.recoverCopy(candidate.config, rootURL: rootURL) {
+                    issues.append(VMLibraryIssue(candidate.directory, unfinishedCopy: recovery.copy, message: recovery.message))
                     out.append(candidate.config)
                     continue
                 }
