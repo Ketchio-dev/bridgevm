@@ -30,6 +30,12 @@ pub fn run_prepared_vm(
     }
     let mut generation = 0;
     while !cancelled() {
+        // The VM runs without a data disk that is missing at its start.
+        let surfaces = launch.surfaces.iter();
+        let data_disks: Vec<&Path> = surfaces
+            .flat_map(|surfaces| surfaces.data_disks.iter().map(|disk| disk.as_path()))
+            .filter(|disk| disk.exists())
+            .collect();
         let child =
             spawn_helper(prepared.manifest(), launch, generation).map_err(io("spawn VM helper"))?;
         let mut child = OwnedChild::helper(child);
@@ -39,7 +45,7 @@ pub fn run_prepared_vm(
         observe(HelperEvent::Reaped);
         let reset = status.code() == Some(RESET_EXIT_CODE);
         if stopped || !(reset || status.success()) {
-            sync_after_unclean_exit(prepared, launch);
+            sync_after_unclean_exit(prepared, launch, &data_disks);
         }
         if stopped {
             break;
@@ -61,9 +67,12 @@ pub fn run_prepared_vm(
 /// A helper that did not end by itself through its own stop save (it was
 /// cancelled, failed or was killed) may have acknowledged a guest FLUSH after
 /// F_BARRIERFSYNC and died before the F_FULLFSYNC it owed. A failure is
-/// reported as the helper reports a failed final save.
-fn sync_after_unclean_exit(prepared: &PreparedVm, launch: &HelperLaunch) {
-    if sync_media(prepared).is_err() {
+/// reported as the helper reports a failed final save. Between two helpers of a
+/// restart, the first has already synced its data disks at its stop.
+fn sync_after_unclean_exit(prepared: &PreparedVm, launch: &HelperLaunch, data_disks: &[&Path]) {
+    let media = sync_media(prepared);
+    let data = sync_files(data_disks);
+    if media.is_err() || data.is_err() {
         report_final_save_failed(launch);
     }
 }
@@ -89,6 +98,10 @@ fn sync_media(prepared: &PreparedVm) -> std::io::Result<()> {
             logical
         }
     };
+    sync_files(&paths)
+}
+
+fn sync_files(paths: &[&Path]) -> std::io::Result<()> {
     let mut result = Ok(());
     for path in paths {
         if let Err(error) = File::open(path).and_then(|file| file.sync_all()) {
