@@ -51,6 +51,34 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
         }
     }
 
+    func testDelayedReceiptClearsOnlyAnUneditedDraft() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            let draft = session.keyboardDraft
+            for retyped in [false, true] {
+                draft.text = "café"
+                draft.submit(to: session)
+                let commands = try fixture.commands()
+                let command = try XCTUnwrap(commands.last)
+                XCTAssertTrue(command.hasPrefix("TEXTINPUT "))
+                let id = try XCTUnwrap(command.split(separator: " ").dropFirst().first)
+                if retyped { draft.text = "" }
+                draft.text = "café" // A repeated field notification alone is not an edit.
+                XCTAssertNotNil(session.submittedKeyboardDraft)
+                draft.submit(to: session) // Editing must not allow a second send while pending.
+                try fixture.appendLog("BVAGENT CMD TEXTINPUT \(id) exit=0\nBVINPUT_INSERTED \(id) 8\nBVAGENT END TEXTINPUT \(id)\n")
+                session.poll()
+                XCTAssertNil(session.submittedKeyboardDraft)
+                XCTAssertNil(draft.deliveryNotice)
+                XCTAssertEqual(draft.text, retyped ? "café" : "")
+                XCTAssertEqual(try fixture.commands(), commands)
+                XCTAssertNil(try fixture.bytes(fixture.input))
+            }
+        }
+    }
+
     func testRefusalAndUnconfirmedDeliveryBelongToTheSessionDraft() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
@@ -71,6 +99,18 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
             XCTAssertNotNil(session.keyboardDraft.unconfirmed)
             XCTAssertTrue(try XCTUnwrap(draft.deliveryNotice).contains("Check what appeared"))
             XCTAssertEqual(session.keyboardDraft.text, "첫째 줄\n둘째 줄!")
+
+            let commands = try fixture.commands()
+            session.markStopped()
+            XCTAssertNotNil(draft.unconfirmed, "Stopping does not confirm an unchanged draft")
+            draft.text = "new draft"
+            XCTAssertNil(draft.deliveryNotice)
+            draft.submit(to: session)
+            XCTAssertTrue(draft.submissionRefused)
+            XCTAssertNil(draft.unconfirmed)
+            XCTAssertTrue(try XCTUnwrap(draft.deliveryNotice).contains("Your draft is still here"))
+            XCTAssertEqual(draft.text, "new draft")
+            XCTAssertEqual(try fixture.commands(), commands)
             XCTAssertNil(try fixture.bytes(fixture.input))
         }
     }
