@@ -10,6 +10,9 @@ extension NativeCLI {
       settings ID          Saved settings, not what a running VM uses.
       readiness ID         What would stop the VM from starting.
       snapshot-list ID     Saved snapshots, newest first.
+      snapshot-verify ID --snapshot SNAPSHOT_ID
+                           Check the saved system disk and boot settings against their
+                           manifest without restoring. Does not check saved memory or TPM state.
 
     Run. BridgeVM must be open; no window opens.
       status ID            VM state and guest service startup, not a live guest check.

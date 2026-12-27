@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, windowsEditions(String), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String, name: String? = nil), snapshotRestore(String, snapshot: String? = nil), snapshotRename(String, snapshot: String, name: String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions), importDisk(FirstRunImport.Inputs) }
+    enum Command: Equatable { case list, windowsEditions(String), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotVerify(String, snapshot: String), snapshotCreate(String, name: String? = nil), snapshotRestore(String, snapshot: String? = nil), snapshotRename(String, snapshot: String, name: String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions), importDisk(FirstRunImport.Inputs) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -35,7 +35,7 @@ struct NativeCLIOptions: Equatable {
                 }
                 index += 1
                 snapshotName = arguments[index]
-            case "--snapshot" where positionals.first == "snapshot-restore" || positionals.first == "snapshot-rename":
+            case "--snapshot" where ["snapshot-restore", "snapshot-rename", "snapshot-verify"].contains(positionals.first ?? ""):
                 guard snapshot == nil, index + 1 < arguments.count, !arguments[index + 1].hasPrefix("-") else {
                     throw NativeCLIError.invalid("Use --snapshot once with an ID from snapshot-list.")
                 }
@@ -63,7 +63,7 @@ extension NativeCLIOptions.Command {
             guard positionals.count == 2 else { throw NativeCLIError.invalid("Expected windows-editions ABSOLUTE_ISO_PATH.") }
             return .windowsEditions(try NativeCLICreateWindowsParser.isoPath(positionals[1]))
         }
-        guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-create", "snapshot-restore", "snapshot-rename", "snapshot-export"].contains(verb) else {
+        guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-verify", "snapshot-create", "snapshot-restore", "snapshot-rename", "snapshot-export"].contains(verb) else {
             throw NativeCLIError.invalid("Unknown command. Run `bridgevm app --help`.")
         }
         guard positionals.count > 1 else {
@@ -88,6 +88,11 @@ extension NativeCLIOptions.Command {
         case "settings": return .settings(id)
         case "readiness": return .readiness(id)
         case "snapshot-list": return .snapshotList(id)
+        case "snapshot-verify":
+            guard let snapshot, !snapshot.isEmpty else {
+                throw NativeCLIError.invalid("Use snapshot-verify ID --snapshot SNAPSHOT_ID with an ID from snapshot-list.")
+            }
+            return .snapshotVerify(id, snapshot: snapshot)
         case "snapshot-create": return .snapshotCreate(id, name: snapshotName)
         case "snapshot-restore": return .snapshotRestore(id, snapshot: snapshot)
         case "snapshot-rename":

@@ -83,8 +83,8 @@ final class HvfEngineSession: ObservableObject {
     /// Windows reads the rate once, when its display driver starts.
     var screenRefreshRate: @MainActor () -> Int? = { NSScreen.main?.maximumFramesPerSecond }
     var mutationReservation: HvfRuntimeMutationReservation?
-    /// Snapshot work that needs no reservation: a delete, and a create while Windows runs (HvfLiveSnapshot).
-    var snapshotDeletions = 0
+    /// Snapshot work outside a mutation reservation: verify, delete, or create while the VM runs.
+    var unreservedSnapshotOperations = 0
     /// When `SUSPEND` was sent, until the probe says anything about it.
     var suspendSentAt: TimeInterval?
     /// False from a Windows restart, or the start of a suspended VM, until the new VM process reads input.ctl:

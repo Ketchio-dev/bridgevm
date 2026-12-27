@@ -100,10 +100,10 @@ extension HvfEngineSession {
         let plan = try Command.plan(config: configuration, repoRoot: repoRoot, operation: .create, name: name)
         if config.virtioGpu3d { throw Command.failure(HvfLiveSnapshot.failedText("3D graphics"), .live) }
         if !config.dataDisks.isEmpty { throw Command.failure(HvfLiveSnapshot.failedText("data disks"), .live) }
-        snapshotDeletions += 1
+        unreservedSnapshotOperations += 1
         var succeeded = false
         defer {
-            snapshotDeletions -= 1
+            unreservedSnapshotOperations -= 1
             library?.finishVMPreparation(succeeded: succeeded)
         }
         let staging = HvfLiveSnapshot.stagingURL(bundle: plan.bundle)

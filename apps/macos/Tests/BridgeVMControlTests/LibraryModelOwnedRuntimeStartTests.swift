@@ -247,6 +247,6 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
         XCTAssertEqual(f.access.processLookups, 0); XCTAssertEqual(f.access.keyRequests, 0)
         // Delete, Duplicate and Move say what is going on instead of "The VM is running…".
         XCTAssertEqual(model.libraryActionRefusal(for: config),
-            "A snapshot of this VM is being created, restored or deleted. Try again when it finishes.")
+            "A snapshot operation is in progress. Try again when it finishes.")
     }
 }

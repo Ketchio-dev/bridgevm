@@ -75,11 +75,7 @@ enum HvfWindowsSnapshotCommand {
         guard regularFile(disk), regularFile(vars) else {
             throw failure("the managed disk or boot settings are unavailable", .unavailablePair)
         }
-        let executable = repoRoot.appendingPathComponent("target/release/examples/snapshot_pair_cli")
-        guard canonical(executable), regularFile(executable),
-              fileManager.isExecutableFile(atPath: executable.path) else {
-            throw failure("the bundled snapshot helper is missing or unsafe", .helperMissing)
-        }
+        let executable = try helper(in: repoRoot, fileManager: fileManager)
         if operation != .delete, HvfSuspend.isSuspended(bundlePath: bundle.path) {
             throw failure("The VM is suspended", .suspended)
         }
@@ -190,6 +186,15 @@ enum HvfWindowsSnapshotCommand {
             }
         }
         return nil
+    }
+
+    static func helper(in repoRoot: URL, fileManager: FileManager = .default) throws -> URL {
+        let executable = repoRoot.appendingPathComponent("target/release/examples/snapshot_pair_cli")
+        guard canonical(executable), regularFile(executable),
+              fileManager.isExecutableFile(atPath: executable.path) else {
+            throw failure("the bundled snapshot helper is missing or unsafe", .helperMissing)
+        }
+        return executable
     }
 
     static func invoke(_ executable: URL, _ arguments: [String]) throws -> String {
