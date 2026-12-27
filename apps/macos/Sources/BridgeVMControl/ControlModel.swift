@@ -14,6 +14,9 @@ final class ControlModel: ObservableObject {
     var timer: Timer?
     var refreshGeneration: UInt64 = 0
     var tick = 0
+    private var idleCheckDue = false
+    /// Whether anyone can see the rows. No window yet counts as seen.
+    var libraryVisible: () -> Bool = { ControlLibraryWindow.window?.occlusionState.contains(.visible) ?? true }
 
     init(config: VMConfig, backend: VMBackend? = nil, startsAutomatically: Bool = true) {
         self.config = config
@@ -37,10 +40,14 @@ extension ControlModel {
 
     /// Running VMs refresh every 3s; idle VMs every ~12s. Idle VMs rarely change
     /// except via in-app actions, which refresh on their own — polling them
-    /// hard just spins `pgrep` subprocesses and drains battery for nothing.
+    /// hard just spins `pgrep` subprocesses and drains battery for nothing. While the
+    /// library is closed, minimized or covered they wait until it is seen again.
     func pollTick() {
         tick &+= 1
-        if running || tick % 4 == 0 { refreshStatus() }
+        if tick % 4 == 0 { idleCheckDue = true }
+        guard running || idleCheckDue && libraryVisible() else { return }
+        idleCheckDue = false
+        refreshStatus()
     }
 
     func refreshStatus() {

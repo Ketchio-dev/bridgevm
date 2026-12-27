@@ -135,7 +135,7 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
             (try helper("No space left on device; free space on your Mac and try again."), .restore,
              "Free up space on the drive that holds the VM before restoring the snapshot."),
             (try helper("disk.raw does not match the hash recorded in the manifest"), .restore,
-             "This snapshot is damaged, so create a new snapshot."),
+             "This snapshot is damaged, so choose another snapshot to restore."),
             (try helper("unusable snapshot manifest: unknown format_version 9"), .create,
              "The new snapshot failed verification, so create it again."),
             (try helper("/Volumes/USB/vm/bundle.vmbridge/disks/.bridgevm-pair-v2-0a1b/current was left unchanged, "
@@ -235,7 +235,7 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
         let corruptRestore = try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: date, run: restoreFirst))
         await model.confirm(corruptRestore)?.value
         XCTAssertEqual(ran, [.create, .restore, .restore])
-        XCTAssertEqual(model.status, "This snapshot is damaged, so create a new snapshot.")
+        XCTAssertEqual(model.status, "This snapshot is damaged, so choose another snapshot to restore.")
         XCTAssertTrue(model.failed)
         let feed = session.events.last?.displayText ?? ""
         XCTAssertTrue(feed.hasPrefix("powered-off snapshot restore failed (BridgeVM.HvfWindowsSnapshot 1): "), feed)

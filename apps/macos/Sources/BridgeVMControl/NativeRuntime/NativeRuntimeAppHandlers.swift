@@ -157,11 +157,12 @@ final class NativeRuntimeAppHandlers {
             case let .success(saved):
                 liveSnapshots[id] = NativeLiveSnapshot(ticket: ticket, snapshotID: saved.id, warning: saved.warning)
             case let .failure(error):
-                liveSnapshots[id] = NativeLiveSnapshot(ticket: ticket, failure: HvfWindowsSnapshotModel.message(for: error, operation: .create))
+                liveSnapshots[id] = NativeLiveSnapshot(ticket: ticket, failure: session.guestText(HvfWindowsSnapshotModel.message(for: error, operation: .create)))
             }
         }
         guard work != nil else {
-            return .init(reason: "Live snapshot unavailable. Check Take Snapshot in the VM window.")
+            return .init(reason: session.guestText(session.liveSnapshotBlocker
+                ?? "The VM isn’t ready for a snapshot. Wait until it is running and other operations finish, then try again."))
         }
         let started = NativeLiveSnapshot(ticket: ticket)
         liveSnapshots[id] = started

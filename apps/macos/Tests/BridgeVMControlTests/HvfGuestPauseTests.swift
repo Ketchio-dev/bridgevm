@@ -101,6 +101,45 @@ final class HvfGuestPauseTests: XCTestCase {
         XCTAssertNotNil(try stop(force: true)?.observation)
     }
 
+    func testTheCLISaysWhyARunningLinuxVMCannotBeSavedInASnapshot() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.config.linuxGuest = true
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        let model = LibraryModel(rootURL: f.base.root, migrateLegacy: false,
+            runtimeSessionFactory: { _ in session }, startsModelsAutomatically: false)
+        let config = VMConfig(id: "work", name: "work", displayName: "Work", backendKind: "hvf-engine",
+            bootMode: "windows-hvf", bundlePath: f.base.root.appendingPathComponent("work").path,
+            runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
+            guestName: "work", displayWidth: 1280, displayHeight: 720, installPending: false)
+        XCTAssertTrue(model.hvfRuntimeSessions.session(for: config, libraryRoot: f.base.root) === session)
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { model })
+        f.controller.receive(.ready)
+        func refusal() throws -> String? {
+            let reply = try handlers.answer(.liveSnapshot(vmID: config.slug, run: .init(f.controller.identity), name: nil),
+                                            expires: .infinity)
+            return (reply as? NativeRuntimeReply<NativeLiveSnapshot>)?.reason
+        }
+        XCTAssertEqual(try refusal(),
+            "The VM isn’t ready for a snapshot. Wait until it is running and other operations finish, then try again.")
+        session.config.dataDisks = ["data-1.raw"]
+        XCTAssertEqual(try refusal(), "Snapshots don’t include data disks, so shut down Linux before creating one.")
+    }
+
+    func testTheMicrophoneNoticeWarnsWhenItsShutdownDiscardsChanges() throws {
+        struct Allowed: HvfMicrophonePermission {
+            let status = HvfMicrophoneStatus.authorized
+            func requestAccess(_ completion: @escaping @MainActor (Bool) -> Void) { XCTFail("already allowed") }
+        }
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.config.microphoneEnabled = true
+        XCTAssertEqual(session.microphoneNotice(Allowed()), HvfMicrophoneNotice.restart)
+        session.config.rollback = true
+        XCTAssertEqual(session.microphoneNotice(Allowed()), HvfMicrophoneNotice.restart + " " + HvfRollback.shutdownWarning)
+    }
+
     func testTheCLIRefusesPauseAfterTheHelperExitsButBeforeItsRunnerDoes() throws {
         let f = try Owned(inputFile: true); defer { f.clean() }
         let session = bind(f)

@@ -100,7 +100,14 @@ extension HvfEngineSession {
 
     var quickSnapshotAvailable: Bool {
         liveSnapshotAvailable && !snapshotModel.busy && pauseAvailable && restartRequest == nil
-            && !config.virtioGpu3d && config.dataDisks.isEmpty && !guestToolsDriveAttached
+            && liveSnapshotBlocker == nil
+    }
+
+    /// What this run has that a snapshot of the running VM can't include, as a sentence.
+    var liveSnapshotBlocker: String? {
+        if config.virtioGpu3d { return HvfLiveSnapshot.failedText("3D graphics") }
+        if !config.dataDisks.isEmpty { return HvfLiveSnapshot.failedText("data disks") }
+        return guestToolsDriveAttached ? HvfLiveSnapshot.failedText("Guest Tools drive") : nil
     }
 
     /// Save this run from the display or CLI. Never fall back to a cold snapshot if the

@@ -98,6 +98,11 @@ final class HvfMicrophoneTests: XCTestCase {
         XCTAssertNil(HvfMicrophoneNotice.text(.denied, runHasMicrophone: true), "Windows has its microphone this run")
         XCTAssertEqual(HvfMicrophoneNotice.text(.denied, runHasMicrophone: nil), HvfMicrophoneNotice.denied)
         XCTAssertNil(HvfMicrophoneNotice.text(.authorized, runHasMicrophone: nil))
+        // Virtual Machine > Restart keeps the runner, and with it a run without a microphone.
+        for text in [HvfMicrophoneNotice.restart, HvfMicrophoneNotice.denied] {
+            XCTAssertTrue(text.contains("start it again"), text)
+            XCTAssertFalse(text.lowercased().contains("restart the vm"), text)
+        }
     }
 
     /// macOS forgets its answer after a reset, a re-signed build or on another Mac. A start with
