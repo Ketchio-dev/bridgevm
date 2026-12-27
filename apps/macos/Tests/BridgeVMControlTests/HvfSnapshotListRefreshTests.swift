@@ -5,6 +5,44 @@ import XCTest
 
 @MainActor
 final class HvfSnapshotListRefreshTests: XCTestCase {
+    func testSearchMatchesNamesAndIDsWithoutRetargetingCollidingRows() {
+        let date = Date(timeIntervalSince1970: 0)
+        let newest = HvfWindowsSnapshotStore.Entry(url: URL(fileURLWithPath: "/latest.snapshot"), date: date, name: "Café")
+        let older = HvfWindowsSnapshotStore.Entry(url: URL(fileURLWithPath: "/19700101-000000.snapshot"), date: date, name: "Café", live: true)
+        let unnamed = HvfWindowsSnapshotStore.Entry(url: URL(fileURLWithPath: "/legacy.snapshot"), date: date, name: nil)
+        let entries = [newest, older, unnamed]
+        var list = HvfWindowsSnapshotCard.SnapshotList()
+        list.refresh(entries)
+        list.query = "  CAFE "
+        XCTAssertEqual(list.matches, [newest, older])
+        list.query = "0101-000"
+        XCTAssertEqual(list.matches, [older])
+        XCTAssertEqual(list.identifier("restore", older), "bridgevm.runtime.snapshot.restore.\(older.id)")
+        XCTAssertEqual(list.identifier("delete", older), "bridgevm.runtime.snapshot.delete.\(older.id)")
+        let labels = HvfWindowsSnapshotCard.labelsForCollisions(in: list.entries ?? [])
+        XCTAssertEqual(labels[older.id], "\(older.label) · \(older.id)")
+        list.query = unnamed.id.uppercased()
+        XCTAssertEqual(list.matches, [unnamed])
+        list.query = "missing"
+        XCTAssertTrue(list.matches.isEmpty)
+        list.query = ""
+        XCTAssertEqual(list.matches, entries)
+        XCTAssertEqual(list.identifier("restore", newest), "bridgevm.runtime.snapshot.restore")
+    }
+
+    func testRefreshKeepsSearchUntilANewSnapshotAppears() {
+        let existing = HvfWindowsSnapshotStore.Entry(url: URL(fileURLWithPath: "/latest.snapshot"), date: .now, name: "Before")
+        let added = HvfWindowsSnapshotStore.Entry(url: URL(fileURLWithPath: "/20261112-120000.snapshot"), date: .now, name: "After")
+        var list = HvfWindowsSnapshotCard.SnapshotList()
+        list.refresh([existing])
+        list.query = "Before"
+        list.refresh([existing])
+        XCTAssertEqual(list.query, "Before")
+        list.refresh([added, existing])
+        XCTAssertEqual(list.query, "")
+        XCTAssertEqual(list.matches, [added, existing])
+    }
+
     func testIdleGuidanceTracksRuntimeStateAndKeepsOperationFeedback() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
