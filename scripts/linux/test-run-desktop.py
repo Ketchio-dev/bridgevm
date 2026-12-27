@@ -336,6 +336,14 @@ class Control(unittest.TestCase):
             self.publish(sequence)
             self.assertEqual(self.send(console, "screenshot")["error"], "frame-unavailable")
 
+    def test_resize_rejects_a_reset_display_even_if_the_size_matches(self):
+        console = self.console("resize")
+        shot = self.send(console, "screenshot")
+        self.publish(0)
+        answer = self.send(console, "resize", sessionId="session", frameId=shot["frameId"], mode="1440x900")
+        self.assertEqual(answer.get("error"), "frame-unavailable")
+        self.assertEqual(self.written(), [])
+
     def test_each_action_needs_its_own_grant(self):
         actions = {"key": dict(key="enter"), "text": dict(text="ls"), "click": dict(x=0, y=0),
                    "drag": dict(x=0, y=0, toX=1, toY=0), "scroll": dict(x=0, y=0, direction="up"),

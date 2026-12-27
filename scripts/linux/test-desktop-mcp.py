@@ -24,6 +24,8 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
         root = Path(scratch.name)
         self.path, self.control = root / "control.sock", root / "input.ctl"
         console = Console(root / "display.fb", self.control, ("input", "click"))
+        self.addCleanup(console.display.close)
+        self.addCleanup(console.control.close)
         header = struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2)
         (root / "display.fb").write_bytes(header + bytes(range(8)))
         peer = patch("desktop_control.same_user", return_value=True)  # CI runs this on Linux; the check is Darwin's.
