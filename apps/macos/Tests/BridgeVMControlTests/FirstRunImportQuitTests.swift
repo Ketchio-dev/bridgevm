@@ -40,6 +40,35 @@ final class FirstRunImportQuitTests: XCTestCase {
         XCTAssertEqual(retries, 1)
     }
 
+    /// AppKit waits inside the retried quit when a file is still being saved, and saving ends on the main queue.
+    func testTheRetriedQuitLeavesTheMainQueueRunning() async throws {
+        let library = LibraryModel(rootURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), migrateLegacy: false)
+        library.preparingNewVM = true
+        _ = NSApplication.shared // makes the modal mode, where AppKit waits, a common one
+        let retried = expectation(description: "retried")
+        var drained = false, drainedWhileWaiting = false
+        let termination = ControlAppTermination(sessions: { [] },
+            presenter: .init(confirmQuit: { _ in false }, decideAtDeadline: { _, _, _ in .cancelQuit },
+                confirmAfterPreparation: {
+                    library.preparingNewVM = false
+                    library.finishVMPreparation(succeeded: true)
+                    return true
+                }), reply: { _ in }, preparationLibrary: { library },
+            retryQuit: {
+                DispatchQueue.main.async { drained = true }
+                let keepsRunning = Timer(timeInterval: 0.01, repeats: true) { _ in }
+                RunLoop.main.add(keepsRunning, forMode: .modalPanel)
+                let deadline = Date().addingTimeInterval(1)
+                while !drained, Date() < deadline { _ = RunLoop.main.run(mode: .modalPanel, before: Date().addingTimeInterval(0.02)) }
+                drainedWhileWaiting = drained
+                keepsRunning.invalidate()
+                retried.fulfill()
+            })
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        await fulfillment(of: [retried], timeout: 5)
+        XCTAssertTrue(drainedWhileWaiting)
+    }
+
     private func checkQuit(cancel: Bool = false, fail: Bool = false) async throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
