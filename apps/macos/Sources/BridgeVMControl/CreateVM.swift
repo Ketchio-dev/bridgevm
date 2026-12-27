@@ -32,6 +32,7 @@ extension VMLibrary {
         let fm = FileManager.default
         let targetURL = URL(fileURLWithPath: targetDiskPath).resolvingSymlinksInPath().standardizedFileURL
         let varsURL = URL(fileURLWithPath: varsPath).resolvingSymlinksInPath().standardizedFileURL
+        if let backup = HvfBackupFolder(targetURL.path) { return backup.problem(extraVars: varsPath) }
         if HvfParallelsDisk.hasSeveralDisks(targetURL.path) { return HvfParallelsDisk.severalDisks }
         let parallels = HvfParallelsDisk.folder(at: targetURL.path)
         guard parallels != nil || isReadableRegularFile(targetURL.path) else {

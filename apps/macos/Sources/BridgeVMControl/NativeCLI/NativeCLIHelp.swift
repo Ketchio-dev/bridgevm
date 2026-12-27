@@ -51,6 +51,7 @@ extension NativeCLI {
                            Start the VM and finish installing Linux in its window.
       import-linux NAME --disk ABSOLUTE_PATH [--vars ABSOLUTE_PATH]
                            Copy an installed ARM64 UEFI disk. Shut down the source VM first.
+                           For a BridgeVM export, pass the folder as --disk and omit --vars.
       Both commands accept --cpus, --memory-mib, --no-network and --no-clipboard.
       Neither starts the VM or sets up a shared folder.
 
@@ -72,6 +73,7 @@ extension NativeCLI {
           --no-shared-folder   Don’t share a writable Mac folder with Windows.
       import-windows NAME --disk ABSOLUTE_PATH [--vars ABSOLUTE_PATH]
                            Copy an installed Windows disk and optional matching UEFI variables.
+                           For a BridgeVM export, pass the folder as --disk and omit --vars.
                            Does not start the VM or transfer TPM state. Have your BitLocker key ready.
                            Accepts --cpus, --memory-mib, --no-network, --no-clipboard and
                            --no-shared-folder. Use memory sizes offered by New VM on this Mac.

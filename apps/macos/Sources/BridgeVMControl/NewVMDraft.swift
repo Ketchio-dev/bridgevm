@@ -270,6 +270,7 @@ extension NewVMDraft.Kind {
     @MainActor
     func droppedFile(_ urls: [URL]) -> URL? {
         guard let url = FileSelection.singleLocalURL(urls) else { return nil }
+        if HvfBackupFolder(url.path) != nil { return self == .installWindows ? nil : url }
         if HvfParallelsDisk.isNamed(by: url.path) { return self == .importDisk ? url : nil }
         guard VMLibrary.isReadableRegularFile(url.path) else { return nil }
         if self == .linux { return url }
