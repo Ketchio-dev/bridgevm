@@ -3,6 +3,15 @@ import Foundation
 /// Copy the native selector's current pair while it owns the source. Once the
 /// helper exits successfully, all remaining work uses only the verified copy.
 enum HvfMediaImport {
+    /// The helper's whole sentence (SOURCE_CHANGED in snapshot_pair/files.rs) when another app wrote to the
+    /// source during the copy, which would otherwise mix old and new blocks.
+    static let sourceChanged = "The source disk changed during the import, so shut down its VM and try again."
+
+    static func isSourceChanged(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == "BridgeVM.MediaImport" && error.localizedDescription == sourceChanged
+    }
+
     /// `converting` sees the format and the percent converted for a disk container.
     static func copy(
         disk: String, vars: String, toDisk: URL, toVars: URL,
@@ -32,11 +41,14 @@ enum HvfMediaImport {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: workspace.path)
         let copiedDisk = workspace.appendingPathComponent("disk.raw")
         let copiedVars = workspace.appendingPathComponent("vars.fd")
+        func invoke(_ arguments: [String], progress: ((Int) -> Void)? = nil) throws {
+            do { try HvfMediaImportHelper.invoke(helper, arguments: arguments, progress: progress) } catch where isSourceChanged(error) {
+                throw FirstRunImport.ValidationError.media(sourceChanged)
+            }
+        }
         func convert(_ format: HvfImportedDiskFormat, source: String) throws {
             converting(format, 0)
-            try HvfMediaImportHelper.invoke(helper, arguments: ["convert-to-raw", source, copiedDisk.path]) {
-                converting(format, $0)
-            }
+            try invoke(["convert-to-raw", source, copiedDisk.path]) { converting(format, $0) }
         }
 
         if let backup {
@@ -56,7 +68,7 @@ enum HvfMediaImport {
             let selected = workspace.appendingPathComponent("selected.snapshot", isDirectory: true)
             let arguments = vars.isEmpty ? ["import-disk", disk, selected.path]
                 : ["create", disk, vars, selected.path, "import"]
-            try HvfMediaImportHelper.invoke(helper, arguments: arguments)
+            try invoke(arguments)
             let selectedDisk = selected.appendingPathComponent("disk.raw")
             if let format = HvfImportedDiskFormat.detect(path: selectedDisk.path), format == .vhd || format == .nonFixedVHD {
                 try convert(format, source: selectedDisk.path)

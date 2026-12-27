@@ -615,3 +615,120 @@ fn the_cli_reports_progress_size_and_refusals() {
     assert_eq!(command(&args), ExitCode::FAILURE);
     assert_eq!(command(&args[..1]), ExitCode::from(2));
 }
+
+const CHANGED: &str =
+    "The source disk changed during the import, so shut down its VM and try again.";
+
+/// Start the source's VM, in effect: write over a byte of `file` as another app would.
+fn write_to(file: &Path) {
+    let file = fs::OpenOptions::new().write(true).open(file).unwrap();
+    file.write_all_at(&[0x5a], file.metadata().unwrap().len() / 2)
+        .unwrap();
+}
+
+/// Convert `src` in `s`, running `during` at the first progress, and require
+/// that the changed source is named and nothing but the source is left.
+fn refuses_change(s: &Scratch, src: &Path, during: impl Fn()) {
+    let names = || {
+        let entries = fs::read_dir(&s.0).unwrap();
+        let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let before = names();
+    let mut seen = Vec::new();
+    let result = convert_to_raw(src, &s.path("out.raw"), |percent| {
+        if seen.is_empty() {
+            during();
+        }
+        seen.push(percent);
+    });
+    assert!(seen[0] < 100, "the change came after the copy");
+    assert_eq!(result.map_err(|e| e.to_string()), Err(CHANGED.into()));
+    assert_eq!(names(), before);
+}
+
+/// The source's VM was started in its own app during the copy: the import mixed old and new
+/// blocks and was reported as ready.
+#[test]
+fn a_source_written_during_the_conversion_is_refused() {
+    let s = Scratch::new("source-changed");
+    let src = s.write("src.img", &sample_qcow2(3, 9).0);
+    refuses_change(&s, &src, || write_to(&src));
+    // Its metadata can also stop making sense halfway; the disk is not damaged.
+    let src = s.write("src.img", &sample_qcow2(3, 9).0);
+    refuses_change(&s, &src, || {
+        let file = fs::OpenOptions::new().write(true).open(&src).unwrap();
+        file.set_len(100).unwrap();
+    });
+}
+
+/// A 24 MiB Parallels disk in two plain files.
+fn split_parallels(s: &Scratch) -> (std::path::PathBuf, Vec<u8>) {
+    let folder = s.path("split.hdd");
+    fs::create_dir(&folder).unwrap();
+    let raw = pattern(24 * MIB, 3);
+    let (guid, none) = (
+        parallels::TOP_GUID,
+        "{00000000-0000-0000-0000-000000000000}",
+    );
+    let mut storages = String::new();
+    for (index, half) in raw.chunks(12 * MIB).enumerate() {
+        fs::write(folder.join(format!("{index}.hds")), half).unwrap();
+        let (start, end) = (index * 24576, (index + 1) * 24576);
+        storages += &format!("<Storage><Start>{start}</Start><End>{end}</End><Image><GUID>{guid}</GUID><Type>Plain</Type><File>{index}.hds</File></Image></Storage>");
+    }
+    let xml = format!("<Disk_Parameters><Disk_size>49152</Disk_size></Disk_Parameters><StorageData>{storages}</StorageData><Snapshots><Shot><GUID>{guid}</GUID><ParentGUID>{none}</ParentGUID></Shot></Snapshots>");
+    fs::write(folder.join(parallels::DESCRIPTOR), xml).unwrap();
+    (folder, raw)
+}
+
+#[test]
+fn a_change_to_any_file_of_a_parallels_disk_is_refused() {
+    let s = Scratch::new("parallels-changed");
+    let (folder, raw) = split_parallels(&s);
+    for name in ["0.hds", "1.hds", parallels::DESCRIPTOR] {
+        refuses_change(&s, &folder, || write_to(&folder.join(name)));
+    }
+    let _ = fs::remove_dir_all(&folder);
+    let (folder, _) = split_parallels(&s);
+    convert_to_raw(&folder, &s.path("out.raw"), |_| {}).unwrap();
+    assert!(fs::read(s.path("out.raw")).unwrap() == raw);
+}
+
+/// Reading a disk can update its access time, and exFAT and network drives keep coarse times.
+#[test]
+fn reading_a_source_or_changing_its_attributes_is_not_a_change() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, UNIX_EPOCH};
+    let s = Scratch::new("source-unchanged");
+    let (image, raw) = sample_qcow2(3, 9);
+    let src = s.write("src.img", &image);
+    let file = File::open(&src).unwrap();
+    let whole_seconds = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    file.set_modified(whole_seconds).unwrap();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o400)).unwrap();
+    let dst = s.path("out.raw");
+    convert_to_raw(&src, &dst, |_| {
+        file.set_times(fs::FileTimes::new().set_accessed(std::time::SystemTime::now()))
+            .unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o440)).unwrap();
+    })
+    .unwrap();
+    assert!(fs::read(&dst).unwrap() == raw);
+}
+
+#[test]
+fn cancel_is_still_a_cancel_when_the_source_changed() {
+    use crate::snapshot_pair::files::stop_for_test;
+    let s = Scratch::new("changed-cancel");
+    let src = s.write("src.img", &sample_qcow2(3, 9).0);
+    let dst = s.path("out.raw");
+    let result = convert_to_raw(&src, &dst, |_| {
+        write_to(&src);
+        stop_for_test::set(true);
+    });
+    stop_for_test::set(false);
+    assert!(matches!(result, Err(ConvertError::Io(_))), "{result:?}");
+    assert!(!dst.exists());
+}

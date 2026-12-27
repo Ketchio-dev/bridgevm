@@ -32,7 +32,11 @@ private enum DataDiskImport {
         }
         let staging = try Staging(in: folder)
         let selected = staging.selected
-        try HvfMediaImportHelper.invoke(Media.helper(in: repo), arguments: ["import-disk", source.path, selected.path])
+        do {
+            try HvfMediaImportHelper.invoke(Media.helper(in: repo), arguments: ["import-disk", source.path, selected.path])
+        } catch where HvfMediaImport.isSourceChanged(error) {
+            throw Refusal(HvfMediaImport.sourceChanged)
+        }
         let disk = staging.disk
         guard staging.owned,
               !FileManager.default.fileExists(atPath: selected.appendingPathComponent("vars.fd").path),

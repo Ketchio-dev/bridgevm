@@ -9,6 +9,7 @@
 //! both the image and the file become one large read, and only non-zero 4 KiB
 //! blocks are written, so unallocated, zero and all-zero clusters stay holes.
 
+use crate::snapshot_pair::files::{stop_requested, SourceState, SOURCE_CHANGED};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Write};
@@ -92,6 +93,8 @@ pub enum Refusal {
     Unsupported(String),
     /// A structure that is out of range or inconsistent.
     Damaged(&'static str),
+    /// The source was written while it was read, so the copy mixes old and new blocks.
+    SourceChanged,
     NoSpace,
 }
 
@@ -115,6 +118,7 @@ impl fmt::Display for Refusal {
             Refusal::TooLarge => write!(f, "Choose a disk with a virtual size of 16 TiB or less."),
             Refusal::Unsupported(what) => write!(f, "This disk uses an unsupported feature ({what}). Export it as RAW from the original VM app and import the copy."),
             Refusal::Damaged(what) => write!(f, "The disk image is damaged ({what}). Check it in the original VM app and try again."),
+            Refusal::SourceChanged => f.write_str(SOURCE_CHANGED),
             Refusal::NoSpace => write!(f, "No space left on device. Free space on the destination volume and try again."),
         }
     }
@@ -219,6 +223,21 @@ impl Image {
         }
     }
 
+    /// Whether a file of the image was written since it was opened.
+    fn changed(&self, file: &File, opened: SourceState) -> io::Result<bool> {
+        if SourceState::of(file)? != opened {
+            return Ok(true);
+        }
+        if let Image::Parallels(image) = self {
+            for (file, opened) in image.files.iter().zip(&image.opened) {
+                if SourceState::of(file)? != *opened {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn walk(&self, file: &File, sink: &mut dyn FnMut(Run) -> Result<()>) -> Result<()> {
         match self {
             Image::Qcow2(image) => image.walk(file, sink),
@@ -243,16 +262,44 @@ pub fn convert_to_raw(src: &Path, dst: &Path, mut progress: impl FnMut(u8)) -> R
     if !file.metadata()?.is_file() {
         return Err(Refusal::NotAnImage.into());
     }
+    let opened = SourceState::of(&file)?;
     let image = match &bundle {
         Some(folder) => Image::Parallels(parallels::Parallels::open_bundle(folder, &file)?),
         None => Image::open(&file)?,
     };
+    let copied = copy(&image, &file, dst, &mut progress);
+    // Also after a refusal: metadata that changed underfoot reads as a damaged disk. A cancel and
+    // a full drive keep their own reasons.
+    let explained = match &copied {
+        Ok(_) => false,
+        Err(ConvertError::Refused(Refusal::NoSpace)) => true,
+        Err(_) => stop_requested().is_err(),
+    };
+    if !explained {
+        match image.changed(&file, opened) {
+            Ok(true) => return Err(Refusal::SourceChanged.into()),
+            Err(error) if copied.is_ok() => return Err(error.into()),
+            _ => {}
+        }
+    }
+    copied?.publish()?;
+    progress(100);
+    Ok(image.virtual_size())
+}
+
+/// Both passes over the image. The result is not published yet; dropping it removes it.
+fn copy(
+    image: &Image,
+    file: &File,
+    dst: &Path,
+    progress: &mut dyn FnMut(u8),
+) -> Result<output::RawOutput> {
     let size = image.virtual_size();
 
     // Pass 1: every L2 table or BAT entry is read and checked, and the data
     // to copy is counted, before anything exists at the destination.
     let mut data_bytes = 0u64;
-    image.walk(&file, &mut |run| {
+    image.walk(file, &mut |run| {
         if run.source != RunSource::Hole {
             data_bytes += run.len;
         }
@@ -263,20 +310,18 @@ pub fn convert_to_raw(src: &Path, dst: &Path, mut progress: impl FnMut(u8)) -> R
     // Pass 2: copy.
     let out = output::RawOutput::create(dst, size)?;
     let mut copier = Copier {
-        files: image.files(&file),
+        files: image.files(file),
         out: &out,
         buf: vec![0; CHUNK_BYTES],
         pending: None,
         done: 0,
         total: data_bytes,
         percent: 0,
-        progress: &mut progress,
+        progress,
     };
-    image.walk(&file, &mut |run| copier.add(run))?;
+    image.walk(file, &mut |run| copier.add(run))?;
     copier.flush()?;
-    out.publish()?;
-    progress(100);
-    Ok(size)
+    Ok(out)
 }
 
 /// Coalesces data runs into large reads and writes their non-zero blocks.
@@ -295,7 +340,7 @@ struct Copier<'a> {
 impl Copier<'_> {
     fn add(&mut self, run: Run) -> Result<()> {
         // Cancel's SIGTERM: the error drops `out`, which removes the partial image.
-        crate::snapshot_pair::files::stop_requested()?;
+        stop_requested()?;
         let (file, mut host) = match run.source {
             RunSource::Hole => return self.flush(),
             RunSource::Data(offset) => (0, offset),
@@ -331,7 +376,7 @@ impl Copier<'_> {
             return Ok(());
         };
         // Also between the chunks of one long run: a fixed VHD is a single run of the whole disk.
-        crate::snapshot_pair::files::stop_requested()?;
+        stop_requested()?;
         let buf = &mut self.buf[..len as usize];
         read_padded(self.files[file], buf, host)?;
         write_nonzero(self.out, buf, virt)?;

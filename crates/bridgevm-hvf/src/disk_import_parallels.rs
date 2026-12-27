@@ -6,6 +6,7 @@
 //! QEMU's docs/interop/parallels.rst and prl-xml.rst describe both.
 
 use super::{le32, le64, within, Refusal, Result, Run, RunSource, MAX_VIRTUAL_BYTES};
+use crate::snapshot_pair::files::SourceState;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
@@ -29,6 +30,8 @@ const TABLE_BATCH: u64 = 64 * 1024;
 pub(super) struct Parallels {
     pub(super) size: u64,
     pub(super) files: Vec<File>,
+    /// Each file as it was before any of it was read.
+    pub(super) opened: Vec<SourceState>,
     parts: Vec<Part>,
 }
 
@@ -81,6 +84,7 @@ impl Parallels {
         Ok(Parallels {
             size,
             files: vec![file.try_clone()?],
+            opened: vec![SourceState::of(file)?],
             parts: vec![Part {
                 start: 0,
                 len: size,
@@ -120,6 +124,7 @@ impl Parallels {
 
         let chain = snapshot_chain(&xml)?;
         let mut files = Vec::new();
+        let mut opened = Vec::new();
         let mut parts = Vec::new();
         for storage in elements(required(&xml, "StorageData")?, "Storage") {
             let (start, end) = (bytes(storage, "Start")?, bytes(storage, "End")?);
@@ -137,6 +142,7 @@ impl Parallels {
                     .get(id)
                     .ok_or(Refusal::Damaged("a Parallels snapshot is missing"))?;
                 let file = open_member(folder, required(image, "File")?)?;
+                opened.push(SourceState::of(&file)?);
                 let table = match required(image, "Type")?.trim() {
                     "Compressed" => Some(Table::open(&file)?.0),
                     "Plain" => None,
@@ -175,7 +181,12 @@ impl Parallels {
         if end != Some(size) {
             return Err(Refusal::Damaged("the parts do not cover the Parallels disk").into());
         }
-        Ok(Parallels { size, files, parts })
+        Ok(Parallels {
+            size,
+            files,
+            opened,
+            parts,
+        })
     }
 
     pub(super) fn walk(&self, sink: &mut dyn FnMut(Run) -> Result<()>) -> Result<()> {
