@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, windowsEditions(String), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String, snapshot: String? = nil), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions), importWindows(FirstRunImport.Inputs) }
+    enum Command: Equatable { case list, windowsEditions(String), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String, name: String? = nil), snapshotRestore(String, snapshot: String? = nil), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions), importWindows(FirstRunImport.Inputs) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -14,7 +14,7 @@ struct NativeCLIOptions: Equatable {
         if NativeCLICreateWindowsParser.selectsCommand(arguments) { return try NativeCLICreateWindowsParser.parse(arguments: arguments, defaultLibrary: defaultLibrary) }
         var positionals: [String] = []
         var library: URL?
-        var snapshot: String?
+        var snapshot: String?, snapshotName: String?
         var json = false, force = false
         var index = 0
         while index < arguments.count {
@@ -29,6 +29,12 @@ struct NativeCLIOptions: Equatable {
             case "--json":
                 guard !json else { throw NativeCLIError.invalid("--json may appear only once.") }
                 json = true
+            case "--name" where positionals.first == "snapshot-create":
+                guard snapshotName == nil, index + 1 < arguments.count, !arguments[index + 1].hasPrefix("-") else {
+                    throw NativeCLIError.invalid("Use --name once with a snapshot title.")
+                }
+                index += 1
+                snapshotName = arguments[index]
             case "--snapshot" where positionals.first == "snapshot-restore":
                 guard snapshot == nil, index + 1 < arguments.count, !arguments[index + 1].hasPrefix("-") else {
                     throw NativeCLIError.invalid("Use --snapshot once with an ID from snapshot-list.")
@@ -44,13 +50,13 @@ struct NativeCLIOptions: Equatable {
             }
             index += 1
         }
-        return Self(command: try Command.parse(positionals: positionals, force: force, snapshot: snapshot),
+        return Self(command: try Command.parse(positionals: positionals, force: force, snapshot: snapshot, snapshotName: snapshotName),
                     libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
     }
 }
 
 extension NativeCLIOptions.Command {
-    static func parse(positionals: [String], force: Bool = false, snapshot: String? = nil) throws -> Self {
+    static func parse(positionals: [String], force: Bool = false, snapshot: String? = nil, snapshotName: String? = nil) throws -> Self {
         guard !force || positionals.first == "stop" else { throw NativeCLIError.invalid("--force is only for stop.") }
         if positionals == ["list"] { return .list }
         if positionals.first == "windows-editions" {
@@ -82,7 +88,7 @@ extension NativeCLIOptions.Command {
         case "settings": return .settings(id)
         case "readiness": return .readiness(id)
         case "snapshot-list": return .snapshotList(id)
-        case "snapshot-create": return .snapshotCreate(id)
+        case "snapshot-create": return .snapshotCreate(id, name: snapshotName)
         case "snapshot-restore": return .snapshotRestore(id, snapshot: snapshot)
         case "install": return .install(id)
         case "install-status": return .installStatus(id)

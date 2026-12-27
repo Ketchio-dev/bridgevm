@@ -10,7 +10,9 @@ struct NativeCLISnapshotResult: Encodable {
     let unavailableReason: String?
     /// The helper's own error text, when the reason above is the app's sentence for it.
     var detail: String? = nil
-    /// A committed disk restore may still have lost the running session.
+    /// The claimed snapshot's ID on successful creation.
+    var snapshotID: String? = nil
+    /// A successful disk operation may still have lost the name or running session.
     var warning: String? = nil
     /// The SIGINT or SIGTERM that cancelled the helper; the exit status is 128 plus it.
     var cancelSignal: Int32? = nil
@@ -59,6 +61,7 @@ enum NativeCLISnapshot {
         id: String,
         operation: HvfWindowsSnapshotCommand.Operation,
         snapshotID: String? = nil,
+        name: String? = nil,
         repoRoot: URL = HvfEngineSession.defaultRepoRoot()
     ) -> NativeCLISnapshotResult {
         let command: String
@@ -91,12 +94,13 @@ enum NativeCLISnapshot {
                 config: engine,
                 repoRoot: repoRoot,
                 operation: operation,
-                target: target
+                target: target,
+                name: name
             )
             var warning: String?
             if operation == .create {
                 plan = try HvfWindowsSnapshotCommand.create(plan: plan, arguments: plan.arguments(for: .create))
-                _ = HvfWindowsSnapshotCommand.nameCreated(plan)
+                warning = HvfWindowsSnapshotCommand.nameCreated(plan)
             } else if operation == .delete {
                 try HvfWindowsSnapshotStore.delete(plan.snapshot, bundle: plan.bundle)
             } else {
@@ -109,6 +113,7 @@ enum NativeCLISnapshot {
                 snapshotPath: plan.snapshot.path,
                 complete: true,
                 unavailableReason: nil,
+                snapshotID: operation == .create ? plan.snapshot.lastPathComponent : nil,
                 warning: warning.map { HvfLinuxGuest.text($0, linux: config.isLinux) }
             )
         } catch let cancel as HvfHelperProcess.Cancelled {
