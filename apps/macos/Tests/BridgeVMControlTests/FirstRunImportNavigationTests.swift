@@ -96,6 +96,56 @@ final class FirstRunImportNavigationTests: XCTestCase {
         XCTAssertEqual(library.selectedID, saved.slug)
     }
 
+    func testWorkspaceKeepsImportStatusReachableAfterSelectingAnotherVM() throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let other = fixture.config("other")
+        XCTAssertTrue(VMLibrary.save(other, rootURL: fixture.root))
+        let library = LibraryModel(rootURL: fixture.root, migrateLegacy: false, startsModelsAutomatically: false)
+        var showingList = true
+        let compact = LibraryWorkspaceList(library: library, query: .constant("no matches"), didSelect: { showingList = false })
+        let list = LibraryWorkspaceList(library: library, query: .constant(""))
+        let draft = NewVMDraft(kind: .importDisk, windowsDisk: "Original.raw")
+        func hasImportButton(_ list: LibraryWorkspaceList) -> Bool {
+            values(Button<Text>.self, in: list.body).contains {
+                values(Text.self, in: $0).contains(Text("Show Import Status"))
+            }
+        }
+        XCTAssertFalse(hasImportButton(list))
+        library.selectedID = importSelection
+        let operation = library.firstRunImport.begin(draft: draft)
+        library.firstRunImport.advance(.copying, operation: operation)
+        let handle = try XCTUnwrap(library.firstRunImport.cancelHandle)
+        library.selectedID = other.slug
+        XCTAssertTrue(hasImportButton(compact), "Return to the active copy even with no search results")
+        compact.showImportStatus()
+        XCTAssertFalse(showingList)
+        XCTAssertEqual(library.selectedID, importSelection)
+        XCTAssertEqual(library.firstRunImport.operationID, operation)
+        XCTAssertTrue(library.firstRunImport.cancelHandle === handle)
+        XCTAssertFalse(handle.isCancelled)
+
+        func returnAfter(_ result: FirstRunImportResult) {
+            _ = library.finishFirstRunImport(result, adopt: { _ in false })
+            library.selectedID = other.slug
+            XCTAssertTrue(hasImportButton(list), "Return to the import after \(result)")
+            list.showImportStatus()
+            XCTAssertEqual(library.selectedID, importSelection)
+            XCTAssertFalse(library.firstRunImportBusy)
+        }
+        returnAfter(.cancelled)
+        XCTAssertEqual(library.firstRunImport.cancelledDraft?.importInputs, draft.importInputs)
+        _ = library.firstRunImport.begin(draft: draft)
+        returnAfter(.failed("Copy interrupted"))
+        XCTAssertEqual(library.firstRunImport.retryDraft?.importInputs, draft.importInputs)
+        _ = library.firstRunImport.begin(draft: draft)
+        let saved = fixture.config("saved")
+        returnAfter(.committed(saved))
+        XCTAssertEqual(library.firstRunImport.publishedConfig, saved)
+        library.firstRunImport.finish(error: nil)
+        XCTAssertFalse(hasImportButton(list))
+    }
+
     private func values<T>(_ type: T.Type, in value: Any) -> [T] {
         if let typed = value as? T { return [typed] }
         let mirror = Mirror(reflecting: value)

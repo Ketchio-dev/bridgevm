@@ -76,11 +76,21 @@ struct LibraryWorkspaceList: View {
                 headerRow(compact: false)
                 headerRow(compact: true)
             }
+            let progress = library.firstRunImport
+            if progress.isBusy || progress.error != nil || progress.cancelledDraft != nil || progress.publishedConfig != nil {
+                Button("Show Import Status", action: showImportStatus)
+                    .accessibilityIdentifier("bridgevm.library.overview.import-status")
+            }
             if !library.libraryIssues.isEmpty {
                 LibraryIssuesSection(issues: library.libraryIssues)
             }
         }
         .padding(22)
+    }
+
+    func showImportStatus() {
+        library.selectedID = LibraryModel.firstRunImportSelectionID
+        didSelect?()
     }
 
     private func headerRow(compact: Bool) -> some View {
