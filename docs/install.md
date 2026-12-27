@@ -160,6 +160,9 @@ position. Choose **New VM…** to use a different installer or edition.
    the **whole export folder** instead. BridgeVM checks the copied disk and boot settings
    against the manifest. The export does not include TPM state. Have your BitLocker
    recovery key ready if needed.
+   A TPM recovery package from **Advanced Controls › Export Package…** keeps working
+   after Windows runs again. After an import or **Reset TPM Identity…**, export a new
+   package from that VM; the old one can’t restore its key.
    If you change the disk path, choose the matching boot and TPM files again.
 3. To keep the VM on another drive, open **Advanced settings** and choose a
    **Location**. Choose **Create**. Select the saved VM in the library and choose **Start** to

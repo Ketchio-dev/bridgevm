@@ -102,7 +102,8 @@ pub struct ShareSync {
     host_files_scratch: HashMap<String, HostFileStat>,
     put_rejected: HashMap<String, share_put_outcome::RefusedPut>,
     /// Names whose PUT may replace no Windows file: absent from Windows at their first PUT (a retry
-    /// may see them listed), or listed first with a version the Mac never had (share_synced.rs).
+    /// may see them listed), or listed with a version the Mac never had (share_synced.rs,
+    /// share_sync_host.rs prepare_put).
     new_puts: HashSet<String>,
     host_unseen: HashSet<String>,
     /// Directory rows with size 1: the guest listed but did not enter a reparse point.
@@ -289,6 +290,11 @@ impl ShareSync {
         self.guest_file_entries_scratch = files;
         self.alias_guest_renames();
         if !self.host_away {
+            if self.listings == 0 {
+                // Noted while the Mac folder was away, never fetched: this listing decides them.
+                let records = &self.records;
+                self.pending_guest_mtime.retain(|name, _| records.contains_key(name));
+            }
             self.prefer_changed_guest_copies();
             if std::mem::take(&mut self.host_was_away) {
                 self.keep_unsynced_guest_copies();
@@ -452,9 +458,13 @@ impl ShareSync {
         self.guest_changed.remove(&name);
         self.recovery_copies.remove(&name);
         // Both sides now hold this version (the Mac copy keeps the guest's time).
+        // exFAT and FAT round that time, so each side's own is noted.
         let size = record.size;
-        if let Some(mtime_ms) = mtime_ms {
-            self.note_synced(name, share_synced::SyncedVersion { size, mtime_ms });
+        let guest_ms = record.guest_mtime.as_deref().and_then(share_mtime::guest_mtime_ms);
+        if let Some(mac_ms) = mtime_ms {
+            let mtime_ms = guest_ms.unwrap_or(mac_ms);
+            self.note_synced(name.clone(), share_synced::SyncedVersion { size, mtime_ms });
+            self.note_same_bytes(name);
         }
     }
 

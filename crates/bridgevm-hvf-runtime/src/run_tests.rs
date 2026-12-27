@@ -72,6 +72,30 @@ fn failed_or_cancelled_helper_still_syncs_its_selected_media() {
     }
 }
 
+/// The data disks owe the same F_FULLFSYNC. One that was missing at the start is not reported.
+#[test]
+fn a_failed_helper_still_syncs_its_data_disks() {
+    for (readable, failures) in [(true, 0), (false, 1)] {
+        let fixture = Fixture::new();
+        let data = fixture.root.join("data-1.raw");
+        fs::write(&data, b"data").unwrap();
+        if !readable {
+            fs::set_permissions(&data, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let mut launch = fixture.launch(fixture.script("helper.sh", "exit 1"));
+        let evidence = fixture.root.join("evidence");
+        fs::create_dir(&evidence).unwrap();
+        let mut surfaces = logged_surfaces(evidence.clone());
+        surfaces.data_disks = vec![fixture.root.join("unplugged.raw"), data];
+        launch.surfaces = Some(surfaces);
+        let prepared = prepare(fixture.manifest(), "data disk sync fixture").unwrap();
+        run_prepared_vm(&prepared, &launch, &|| false, &|_| ()).unwrap_err();
+        let log = fs::read_to_string(evidence.join("run.log")).unwrap_or_default();
+        let reported = log.lines().filter(|l| *l == "BVSTORAGE final-save-failed");
+        assert_eq!(reported.count(), failures, "readable={readable}: {log:?}");
+    }
+}
+
 /// A guest reset hands the media to the next helper: the runtime syncs the
 /// files this one used, the restored generation here, before it starts.
 #[test]

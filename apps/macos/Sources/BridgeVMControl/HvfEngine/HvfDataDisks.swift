@@ -39,15 +39,18 @@ enum HvfDataDisks {
         guard fd >= 0 else { throw DurableFile.posixError() }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
-        var info = stat()
-        guard fstat(fd, &info) == 0 else { throw DurableFile.posixError() }
-        let created = Removal.trash(info.st_dev, info.st_ino)
+        // Asked again after sizing: an empty file on exFAT has a placeholder inode until it gets space.
+        func identity() throws -> Removal {
+            var info = stat()
+            guard fstat(fd, &info) == 0 else { throw DurableFile.posixError() }
+            return .trash(info.st_dev, info.st_ino)
+        }
         do {
             try file.truncate(atOffset: UInt64(gib) << 30)
             try file.synchronize()
-            return created
+            return try identity()
         } catch {
-            if removal(at: url) == created { unlink(url.path) }
+            if let created = try? identity(), removal(at: url) == created { unlink(url.path) }
             throw error
         }
     }

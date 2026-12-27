@@ -142,33 +142,10 @@ struct VTPMIdentityLifecycle {
                 package: package.stableVMID
             )
         }
-        guard try stateFingerprint(at: stateDirectory) == package.stateFingerprint else {
+        guard var stateKey = try packagedKey(package, secret: secret, stateDirectory: stateDirectory) else {
             throw VTPMIdentityLifecycleError.stateFingerprintMismatch
         }
-        guard let nonceData = Data(base64Encoded: package.nonce),
-              let ciphertext = Data(base64Encoded: package.ciphertext),
-              let tag = Data(base64Encoded: package.tag),
-              let nonce = try? AES.GCM.Nonce(data: nonceData),
-              let box = try? AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
-        else { throw VTPMIdentityLifecycleError.invalidRecoveryPackage }
-        let aad = Self.associatedData(
-            stableVMID: package.stableVMID,
-            createdAt: package.createdAt,
-            stateFingerprint: package.stateFingerprint
-        )
-        let stateKey: Data
-        do {
-            stateKey = try AES.GCM.open(
-                box,
-                using: SymmetricKey(data: secret),
-                authenticating: aad
-            )
-        } catch {
-            throw VTPMIdentityLifecycleError.invalidRecoveryPackage
-        }
-        guard stateKey.count == KeychainVTPMStateKeyStore.keyLength else {
-            throw VTPMIdentityLifecycleError.invalidRecoveryPackage
-        }
+        defer { stateKey.resetBytes(in: stateKey.indices) }
         try keyStore.replaceStateKey(stateKey, for: stableVMID)
     }
 

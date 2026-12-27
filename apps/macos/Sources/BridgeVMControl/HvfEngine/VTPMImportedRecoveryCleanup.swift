@@ -8,8 +8,9 @@ enum VTPMImportedRecoveryCleanupError: LocalizedError {
 extension VTPMIdentityLifecycle {
     func removeImportedRecovery(destinationStableVMID: String, stateDirectory: URL,
         packageURL: URL, recoveryCode: String) throws {
+        // Deleting a key stays strict: only for the very state the package was made from.
         var expected = try importedRecoveryKey(stateDirectory: stateDirectory,
-            packageURL: packageURL, recoveryCode: recoveryCode)
+            packageURL: packageURL, recoveryCode: recoveryCode, acceptingNewerState: false)
         defer { expected.resetBytes(in: expected.indices) }
         var existing = try keyStore.stateKey(for: destinationStableVMID, allowCreation: false)
         defer { existing.resetBytes(in: existing.indices) }

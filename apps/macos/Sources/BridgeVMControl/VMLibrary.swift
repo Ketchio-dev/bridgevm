@@ -123,9 +123,9 @@ enum VMLibrary {
         for (slug, candidates) in Dictionary(grouping: decoded, by: { $0.config.slug }) {
             if !moving.contains(slug), candidates.contains(where: { VMRelocationJournal.isPending($0.config, rootURL: rootURL) }) {
                 if recoverMoves, candidates.count == 1, let candidate = candidates.first,
-                   let recovery = VMRelocationJournal.recoverCopy(candidate.config, rootURL: rootURL) {
-                    issues.append(VMLibraryIssue(candidate.directory, unfinishedCopy: recovery.copy, message: recovery.message))
-                    out.append(candidate.config)
+                   let recovery = VMRelocationJournal.recover(candidate.config, rootURL: rootURL) {
+                    issues.append(VMLibraryIssue(candidate.directory, unfinishedCopy: recovery.leftover, message: recovery.message))
+                    out.append(recovery.config)
                     continue
                 }
                 for candidate in candidates {
@@ -196,12 +196,15 @@ extension VMLibrary {
 
 extension VMLibrary {
     static func recoverWindowsHVFMove(original: VMConfig, moved: VMConfig, pending: URL,
-                                     rootURL: URL, fileManager: FileManager, acrossVolumes: Bool?) {
+                                     rootURL: URL, fileManager: FileManager, acrossVolumes: Bool, copyID: UUID) {
         let source = URL(fileURLWithPath: original.bundlePath, isDirectory: true)
         let destination = URL(fileURLWithPath: moved.bundlePath, isDirectory: true)
         do {
             try relocateItem(at: destination, to: source, fileManager: fileManager,
-                             acrossVolumes: acrossVolumes, registration: pending.deletingLastPathComponent())
+                             acrossVolumes: acrossVolumes, copyID: copyID,
+                             registration: pending.deletingLastPathComponent()) {
+                try VMRelocationJournal.markWhole(.original, at: source, in: pending)
+            }
         } catch MoveFailure.uncertain {
             // The only visible folder may be the one rollback was partway through removing.
             return
@@ -222,8 +225,10 @@ extension VMLibrary {
     /// once the copy is on the drive itself: a drive
     /// pulled or a power loss just after the move left neither the source nor a whole copy.
     /// The copy has its own name until it is whole: while that name exists, the source was not touched.
+    /// `beforeRemoval` runs once the copy is whole at `destination`; if it throws, the source stays.
     static func relocateItem(at source: URL, to destination: URL, fileManager fm: FileManager,
-                             acrossVolumes: Bool? = nil, copyID: UUID = UUID(), registration: URL? = nil) throws {
+                             acrossVolumes: Bool? = nil, copyID: UUID = UUID(), registration: URL? = nil,
+                             beforeRemoval: () throws -> Void = {}) throws {
         let across = acrossVolumes ?? isOnAnotherVolume(source, than: destination.deletingLastPathComponent())
         guard across else { return try moveWithoutReplacing(source, to: destination, fileManager: fm, registration: registration) }
         let copy = VMRelocationJournal.unfinishedCopy(of: destination.path, id: copyID)
@@ -241,6 +246,7 @@ extension VMLibrary {
         }
         do {
             try DurableFile.sync(destination.deletingLastPathComponent())
+            try beforeRemoval()
             try fm.removeItem(at: source)
         } catch {
             // The new drive may already have disappeared. Absence now says nothing about publication.
@@ -408,12 +414,17 @@ extension VMLibrary {
         guard let fd = VMRelocationJournal.lock(config, rootURL: rootURL) else { return nil }
         defer { close(fd) }
         let copyID = UUID()
-        guard let pending = try? VMRelocationJournal.begin(original: config, moved: moved, rootURL: rootURL, copyID: copyID) else {
+        // Decided once: the record says whether this move, and its undo, copies or renames.
+        let across = acrossVolumes ?? isOnAnotherVolume(source, than: destinationParent)
+        guard let pending = try? VMRelocationJournal.begin(original: config, moved: moved, rootURL: rootURL,
+                                                           copyID: copyID, copying: across) else {
             return nil
         }
         do {
-            try relocateItem(at: source, to: destination, fileManager: fm, acrossVolumes: acrossVolumes,
-                             copyID: copyID, registration: pending.deletingLastPathComponent())
+            try relocateItem(at: source, to: destination, fileManager: fm, acrossVolumes: across,
+                             copyID: copyID, registration: pending.deletingLastPathComponent()) {
+                try VMRelocationJournal.markWhole(.destination, at: destination, in: pending)
+            }
         } catch MoveFailure.uncertain {
             return nil
         } catch MoveFailure.occupied {
@@ -445,7 +456,7 @@ extension VMLibrary {
             return moved
         } catch {
             recoverWindowsHVFMove(original: config, moved: moved, pending: pending,
-                                  rootURL: rootURL, fileManager: fm, acrossVolumes: acrossVolumes)
+                                  rootURL: rootURL, fileManager: fm, acrossVolumes: across, copyID: copyID)
             return nil
         }
     }

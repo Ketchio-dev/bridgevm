@@ -113,6 +113,10 @@ administrator rights.
   a free name. You can cancel while the Windows files are being copied.
 - An import stops if the source disk changes while it is copied. A file copied
   from Windows gets its name only when it is complete.
+- **Add Disk** works for a VM on an exFAT drive.
+- If moving a VM to another drive is interrupted, BridgeVM finds the complete
+  copy again when it can prove which one that is.
+- A saved TPM recovery package keeps working after Windows runs again.
 - A Windows duplicate can start after restoring a snapshot taken while Windows
   ran. The duplicate restores the disk, not the apps that were open.
 - A port forward opens by itself once its Mac port is free. If the Mac's first

@@ -236,6 +236,8 @@ impl AgentConsoleHarness {
             return false;
         }
         if std::fs::symlink_metadata(share.host_dir.join(name)).is_ok() {
+            // An undo: the request is dropped, and the next scan plans from the file there now.
+            share.forget_host_walk();
             println!("BVAGENT SHARE del-skipped {name} mac-copy-returned");
             return false;
         }

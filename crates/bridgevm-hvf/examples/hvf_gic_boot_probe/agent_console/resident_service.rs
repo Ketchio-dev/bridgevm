@@ -250,15 +250,15 @@ impl AgentConsoleHarness {
             return;
         };
         if !self.write_service_req_line(&req, now) {
-            if self.share.is_some()
-                && matches!(
-                    &req,
-                    ServiceReq::ShareDel {
-                        direction: ShareDelDirection::HostToGuest,
-                        ..
-                    }
-                )
-            {
+            // A deletion waits for an unplugged drive, not for a Mac file that is back.
+            let deletes_guest = matches!(
+                &req,
+                ServiceReq::ShareDel {
+                    direction: ShareDelDirection::HostToGuest,
+                    ..
+                }
+            );
+            if deletes_guest && self.share.as_mut().is_some_and(|share| !share.root_matches()) {
                 self.queue.push_front(req);
             } else if !self.queue.is_empty() {
                 // Done on the Mac alone (a deletion made in Windows): no reply will wake the service
@@ -289,6 +289,11 @@ impl AgentConsoleHarness {
             ServiceReq::FileOut(out) => self.abort_file_out(Some(out), "stalled"),
             ServiceReq::PrintRange => self.fail_print_job("stalled"),
             req => {
+                if let ServiceReq::ShareDel { name, direction: ShareDelDirection::HostToGuest } = &req {
+                    if let Some(share) = self.share.as_mut() {
+                        share.engine.on_guest_delete_unanswered(name);
+                    }
+                }
                 let req = rewind_agent_update_put(rewind_share_put_for_retransmit(req));
                 self.queue.push_front(rewind_clip_image_push(req));
                 return "retransmit";

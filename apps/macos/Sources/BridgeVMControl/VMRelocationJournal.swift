@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
 
-/// A pending record is recovery evidence, never proof that either copy is complete.
+/// A pending record alone never proves that either copy is complete; only its `whole` folder does,
+/// and only while that folder is still the one at its path.
 enum VMRelocationJournal {
     struct Record: Codable {
         let schema: String
@@ -9,6 +10,20 @@ enum VMRelocationJournal {
         let destination: VMConfig
         let copyID: UUID?
         let source: Folder?
+        /// Missing in records from older versions, and when nothing can be proved.
+        var whole: Whole?
+    }
+
+    /// The folder nothing has been removed from. Replaced on disk before a move, or its undo, starts
+    /// removing the other one.
+    struct Whole: Codable {
+        enum Place: String, Codable {
+            case original, destination
+            /// Within one volume the folder itself is renamed, so it is whole wherever it is.
+            case either
+        }
+        let place: Place
+        let folder: Folder
     }
 
     struct Folder: Codable, Equatable {
@@ -51,7 +66,9 @@ enum VMRelocationJournal {
         return fd
     }
 
-    static func begin(original: VMConfig, moved: VMConfig, rootURL: URL, copyID: UUID = UUID()) throws -> URL {
+    /// `copying`: whether the move copies and then removes, or renames. Nil records no proof.
+    static func begin(original: VMConfig, moved: VMConfig, rootURL: URL, copyID: UUID = UUID(),
+                      copying: Bool? = nil) throws -> URL {
         let recordURL = url(original, rootURL: rootURL)
         let directory = recordURL.deletingLastPathComponent()
         let fm = FileManager.default
@@ -61,14 +78,39 @@ enum VMRelocationJournal {
               try fm.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let record = Record(schema: "bridgevm.relocation-pending.v1", original: original, destination: moved,
-                            copyID: copyID, source: Folder(original.bundlePath))
+        let source = Folder(original.bundlePath)
+        var record = Record(schema: "bridgevm.relocation-pending.v1", original: original, destination: moved,
+                            copyID: copyID, source: source)
+        if let copying, let source {
+            let parent = URL(fileURLWithPath: moved.bundlePath).deletingLastPathComponent().resolvingSymlinksInPath()
+            if copying {
+                record.whole = Whole(place: .original, folder: source)
+            } else if Folder(parent.path)?.volume == source.volume {
+                // Otherwise FileManager may copy and remove instead of renaming.
+                record.whole = Whole(place: .either, folder: source)
+            }
+        }
         try VMRelocationRecordWriter.write(JSONEncoder().encode(record), to: recordURL)
         return recordURL
+    }
+
+    /// Call once the folder at `place` is on its drive and before anything is removed from the other one.
+    static func markWhole(_ place: Whole.Place, at bundle: URL, in recordURL: URL) throws {
+        var record = try JSONDecoder().decode(Record.self, from: DurableFile.read(recordURL))
+        record.whole = Folder(bundle.path).map { Whole(place: place, folder: $0) }
+        try DurableFile.write(JSONEncoder().encode(record), to: recordURL)
+        _ = chmod(recordURL.path, 0o600)
     }
 }
 
 extension VMRelocationJournal {
+    struct Recovery {
+        let config: VMConfig
+        /// What the move left behind, if it can be seen.
+        let leftover: URL?
+        let message: String
+    }
+
     static func recoveryIssue(_ config: VMConfig, rootURL: URL) -> String {
         let fallback = "BridgeVM couldn’t confirm the move. Reconnect both drives, then press Command-K and choose Refresh Library. If this warning remains, keep both folders and check them in Finder against a backup."
         guard let record = record(slug: config.slug, rootURL: rootURL) else { return fallback }
@@ -80,12 +122,45 @@ extension VMRelocationJournal {
         URL(fileURLWithPath: destination + (id.map { "." + $0.uuidString } ?? "") + ".unfinished", isDirectory: true)
     }
 
-    /// Only this move’s staging name proves that the final rename and source removal haven’t happened.
-    /// Leave the staging folder alone: it may now contain other files.
-    static func recoverCopy(_ config: VMConfig, rootURL: URL) -> (copy: URL, message: String)? {
+    /// Lists the folder the record proves whole and leaves every other folder alone: it may be the only
+    /// other copy, or now contain other files.
+    static func recover(_ config: VMConfig, rootURL: URL) -> Recovery? {
         guard let fd = lock(config, rootURL: rootURL) else { return nil }
         defer { close(fd) }
-        guard let record = record(slug: config.slug, rootURL: rootURL), record.original == config,
+        guard let record = record(slug: config.slug, rootURL: rootURL) else { return nil }
+        guard let whole = record.whole else { return recoverCopy(config, record: record, rootURL: rootURL) }
+        let moved: Bool
+        if whole.place != .destination, Folder(record.original.bundlePath) == whole.folder {
+            moved = false
+        } else if whole.place != .original, Folder(record.destination.bundlePath) == whole.folder {
+            moved = true
+        } else { return nil }
+        var registered = record.destination
+        registered.id = config.slug
+        var chosen = moved ? record.destination : record.original
+        chosen.id = config.slug
+        // vm.json names either folder, depending on how far the move got. Anything else is a later change.
+        guard config == record.original || config == registered,
+              VMLibrary.isCurrentRegistration(config, rootURL: rootURL),
+              VMRelocationReferences.permits(chosen, rootURL: rootURL),
+              chosen == config || VMLibrary.save(chosen, rootURL: rootURL),
+              unlink(url(config, rootURL: rootURL).path) == 0 else { return nil }
+        let other = moved ? record.original.bundlePath : record.destination.bundlePath
+        let leftovers = [record.copyID.map { unfinishedCopy(of: other, id: $0) }, URL(fileURLWithPath: other)]
+            .compactMap { $0 }.filter { !VMRelocationRecovery.isAbsent($0.path) }
+        var message = moved
+            ? "BridgeVM was interrupted while moving “\(config.displayName)”. The VM is complete in its new folder: \(chosen.bundlePath)"
+            : "Moving “\(config.displayName)” didn’t finish. It’s still in its original folder. You can move it again."
+        for leftover in leftovers {
+            message += "\nBridgeVM didn’t remove this folder, which may be incomplete: \(leftover.path)"
+        }
+        return Recovery(config: chosen, leftover: leftovers.first, message: message)
+    }
+
+    /// Records without proof: only this move’s staging name shows that the final rename and source removal
+    /// haven’t happened.
+    private static func recoverCopy(_ config: VMConfig, record: Record, rootURL: URL) -> Recovery? {
+        guard record.original == config,
               let source = record.source, source == Folder(config.bundlePath), let id = record.copyID,
               VMRelocationRecovery.isAbsent(record.destination.bundlePath) else { return nil }
         let copy = unfinishedCopy(of: record.destination.bundlePath, id: id)
@@ -95,7 +170,7 @@ extension VMRelocationJournal {
               VMRelocationReferences.permits(config, rootURL: rootURL),
               unlink(url(config, rootURL: rootURL).path) == 0 else { return nil }
         let message = "Moving “\(config.displayName)” didn’t finish. It’s still in its original folder. You can move it again.\nBridgeVM left the unfinished copy here: \(copy.path)"
-        return (copy, message)
+        return Recovery(config: config, leftover: copy, message: message)
     }
 
     private static func record(slug: String, rootURL: URL) -> Record? {

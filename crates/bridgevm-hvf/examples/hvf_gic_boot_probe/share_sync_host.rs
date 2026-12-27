@@ -118,7 +118,7 @@ impl ShareSync {
             return None;
         }
         self.pending_host_changed.remove(&name);
-        self.pending_guest_mtime.remove(&name);
+        let not_fetched = self.pending_guest_mtime.remove(&name).is_some();
         let hash = fnv1a64(&bytes);
         if let Some(record) = self.records.get_mut(&name) {
             if record.hash == Some(hash) && !record.put_unconfirmed {
@@ -130,7 +130,7 @@ impl ShareSync {
             // The guest truncates before writing: its copy is unknown until PUTOK.
             record.put_unconfirmed = true;
         }
-        self.prepare_put(&name);
+        self.prepare_put(&name, not_fetched);
         Some(PushGuest { bytes, hash })
     }
 
@@ -145,20 +145,37 @@ impl ShareSync {
             return false;
         }
         self.pending_host_changed.remove(&name);
-        self.pending_guest_mtime.remove(&name);
+        let not_fetched = self.pending_guest_mtime.remove(&name).is_some();
         if let Some(record) = self.records.get_mut(&name) {
             record.put_unconfirmed = true;
         }
-        self.prepare_put(&name);
+        self.prepare_put(&name, not_fetched);
         true
     }
 
-    fn prepare_put(&mut self, name: &str) {
-        if !self.records.contains_key(name) && !self.present_scratch.contains(name) {
+    /// A listed Windows file never reached the Mac when its fetch failed (`not_fetched`) or it is
+    /// over the size cap: the agent keeps it beside the Mac file.
+    fn prepare_put(&mut self, name: &str, not_fetched: bool) {
+        let over_cap = |entry: &GuestFileStat| entry.size > self.max_bytes;
+        let keep_guest = not_fetched
+            || !self.present_scratch.contains(name)
+            || self.fetched_over_cap.contains_key(name)
+            || self.guest_file_entries_scratch.get(name).is_some_and(over_cap);
+        if keep_guest && !self.records.contains_key(name) {
             self.new_puts.insert(name.to_string());
         }
         // A failed upload may have changed the listed copy: never adopt it (share_adopt.rs).
         self.guest_file_entries_scratch.remove(name);
+    }
+
+    /// A deletion sent to Windows got no reply: its copy may be gone, which is no deletion made
+    /// there. A Mac file that is back is sent again, over the synced Windows version only.
+    pub fn on_guest_delete_unanswered(&mut self, name: &str) {
+        let name = normalize_rel(name);
+        if let Some(record) = self.records.get_mut(&name) {
+            record.put_unconfirmed = true;
+            self.pending_host_changed.insert(name);
+        }
     }
 
     pub fn put_expects_absent(&self, name: &str) -> bool {
