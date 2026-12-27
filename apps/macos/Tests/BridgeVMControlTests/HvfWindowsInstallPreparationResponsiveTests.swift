@@ -27,10 +27,13 @@ final class HvfWindowsInstallPreparationResponsiveTests: XCTestCase {
                 try FileManager.default.createDirectory(atPath: plan.stagingDirectory, withIntermediateDirectories: true)
                 try Data("prepared".utf8).write(to: URL(fileURLWithPath: plan.stagingVarsPath))
             }, finalize: { _ in XCTFail("refused preparation must not finalize") })
-        let session = HvfWindowsInstallSession(plan: plan, execution: execution)
-        session.attemptActive = true
+        let queue = HvfWindowsInstallPipelineQueue()
+        let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue, execution: execution)
         session.continuationAdmission = { "VM 등록 정보가 변경되었습니다." }
-        await session.run()
+        let start = try XCTUnwrap(session.start())
+        await start.value
+        let work = try XCTUnwrap(queue.jobs.popLast())
+        await work()
         XCTAssertEqual(session.stage, .failed("VM 등록 정보가 변경되었습니다."))
         XCTAssertEqual(process.requests, 1, "the setup disk, not the install")
         XCTAssertFalse(FileManager.default.fileExists(atPath: plan.stagingVarsPath))
@@ -45,9 +48,12 @@ final class HvfWindowsInstallPreparationResponsiveTests: XCTestCase {
         let processGate = HvfWindowsInstallCancellationGate()
         let process = HvfWindowsInstallCancellationProcess(gate: processGate, heldRequest: 0)
         let execution = HvfWindowsInstallExecution(process: process, prepareMedia: { plan in try await Task.detached { try gate.prepare(plan) }.value }, finalize: { _ in XCTFail("cancelled preparation must not finalize") })
-        let session = HvfWindowsInstallSession(plan: plan, execution: execution)
-        session.attemptActive = true
-        let work = Task { await session.run() }
+        let queue = HvfWindowsInstallPipelineQueue()
+        let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue, execution: execution)
+        let start = try XCTUnwrap(session.start())
+        await start.value
+        let prepare = try XCTUnwrap(queue.jobs.popLast())
+        let work = Task { await prepare() }
         let entered = await waitOffCooperativePool(gate.entered, seconds: 3)
         XCTAssertTrue(entered)
         XCTAssertEqual(gate.completed.wait(timeout: .now()), .timedOut, "preparation must yield the main actor")
