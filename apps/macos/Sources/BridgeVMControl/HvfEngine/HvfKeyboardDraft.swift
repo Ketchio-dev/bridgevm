@@ -5,7 +5,12 @@ import Foundation
 @MainActor
 final class HvfKeyboardDraft: ObservableObject {
     @Published var text = "" {
-        didSet { if submissionRefused { submissionRefused = false } }
+        didSet {
+            // Editing starts a new draft, even if the user later retypes the submitted text.
+            guard submissionRefused || unconfirmed != nil, !text.utf8.elementsEqual(oldValue.utf8) else { return }
+            if submissionRefused { submissionRefused = false }
+            if unconfirmed != nil { unconfirmed = nil }
+        }
     }
     @Published private(set) var submissionRefused = false
     @Published private(set) var unconfirmed: UUID?
@@ -22,13 +27,12 @@ final class HvfKeyboardDraft: ObservableObject {
     func submit(to session: HvfEngineSession) {
         guard session.keyboardDraft === self, !text.isEmpty, session.submittedKeyboardDraft == nil else { return }
         // A late receipt belongs to this attempt, even if the editor has been recreated.
-        let submitted = text, previous = unconfirmed, attempt = UUID()
+        let previous = unconfirmed, attempt = UUID()
         unconfirmed = attempt
-        var value = submitted
+        var value = text
         let result = Self.submit(&value, to: session) { [weak self] in
             guard let self, unconfirmed == attempt else { return }
-            if text.utf8.elementsEqual(submitted.utf8) { text = "" }
-            unconfirmed = nil
+            text = ""
         }
         submissionRefused = result == .refused
         if result == .legacyAttempted { text = value }

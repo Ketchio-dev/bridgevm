@@ -139,8 +139,11 @@ final class HvfGuestPrintNotice: ObservableObject {
     enum Kind: Equatable { case printerFailed, notRemoved, tooLarge, notReceived, notSaved, notOpened }
 
     @Published private(set) var shown: Kind?
+    // The same refusal can happen again while an earlier panel is open.
+    private(set) var revision = 0
 
     func show(_ kind: Kind?) {
+        revision += 1
         if shown != kind { shown = kind }
     }
 
@@ -178,9 +181,14 @@ extension HvfEngineSession {
             presentNextPrintJob()
         } else if printToMacSetting == false {
             if !printOffSent { printOffSent = sendCtl(HvfGuestPrint.offCommand) }
-            printQueue.removeAll()
-            HvfGuestPrint.leftovers(in: printDirectory).map(\.url).filter { $0 != printShowing }.forEach(removePrintJob)
+            discardWaitingPrintJobs()
         }
+    }
+
+    private func discardWaitingPrintJobs() {
+        // Invalidate verification first: only a panel already on screen still needs its file.
+        resetPendingPrintJobs()
+        HvfGuestPrint.leftovers(in: printDirectory).map(\.url).filter { $0 != printShowing }.forEach(removePrintJob)
     }
 
     /// The agent's PRINTWATCH output: a printer it could not make is one notice per run, until a
@@ -211,7 +219,8 @@ extension HvfEngineSession {
     func printLineReported(_ line: String) {
         guard printToMacWanted else {
             // A job that came over just before the printer went: not printed, not kept.
-            if printToMacSetting == false, let job = HvfGuestPrint.job(from: line, directory: printDirectory) {
+            if printToMacSetting == false, let job = HvfGuestPrint.job(from: line, directory: printDirectory),
+               job.url != printShowing {
                 removePrintJob(job.url)
             }
             return
@@ -238,6 +247,7 @@ extension HvfEngineSession {
         guard printShowing == nil, !printQueue.isEmpty else { return }
         let job = printQueue.removeFirst()
         let generation = printGeneration
+        let noticeRevision = printNotice.revision
         let verify = printVerifier
         // Reserve this exact job before yielding, including duplicate lines during verification.
         printShowing = job.url
@@ -255,7 +265,7 @@ extension HvfEngineSession {
             // Once presented, the panel owns its completion even across a runtime reset.
             self.printPanelPresented = true
             let shown = self.printPresenter.present(job.url) { [weak self] in
-                self?.printJobFinished(job.url, generation: generation)
+                self?.printJobFinished(job.url, generation: generation, noticeRevision: noticeRevision)
             }
             if !shown, self.printShowing == job.url {
                 self.printPanelPresented = false
@@ -276,12 +286,14 @@ extension HvfEngineSession {
         printQueue = [] // Files stay for the next agent start.
     }
 
-    private func printJobFinished(_ url: URL, generation: UUID) {
+    private func printJobFinished(_ url: URL, generation: UUID, noticeRevision: Int) {
         removePrintJob(url)
         guard printShowing == url, printPanelPresented else { return }
         printPanelPresented = false
         printShowing = nil
-        if printNotice.shown != .printerFailed { printNotice.show(nil) }
+        if printNotice.revision == noticeRevision, printNotice.shown != .printerFailed, printNotice.shown != .notRemoved {
+            printNotice.show(nil)
+        }
         // A stopped run has no work to present; a new agent may have queued jobs
         // behind this old panel while it was still open.
         if printGeneration == generation || serviceStarted { presentNextPrintJob() }
@@ -299,6 +311,10 @@ extension HvfEngineSession {
         // printer now, and vm.json follows at the stop.
         let message = saveHostSetting("Printing", publish: publish, live: applyPrintSetting) {
             $0.printToMac = enabled ? ($0.printToMac == nil ? nil : true) : false
+        }
+        // During a guest restart the agent command waits for SERVICE, but Mac panels must stop now.
+        if !serviceStarted, printToMacSetting == false, printShowing != nil {
+            discardWaitingPrintJobs()
         }
         return (printToMacWanted, message)
     }

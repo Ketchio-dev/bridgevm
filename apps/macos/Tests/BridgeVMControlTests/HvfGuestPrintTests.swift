@@ -85,6 +85,73 @@ final class HvfGuestPrintTests: XCTestCase {
         XCTAssertTrue(presenter.shown.isEmpty, "a stopped session must not present its pending job")
     }
 
+    func testTurningPrintingOffDiscardsVerifyingAndQueuedJobsBeforeReenabling() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let (session, presenter, library, _) = try session(fixture)
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        let (first, line) = try job(session, 1, pdf("verifying"))
+        let (second, nextLine) = try job(session, 2, pdf("queued"))
+        session.handle(.unknown(line))
+        session.handle(.unknown(nextLine))
+        // Stay on the main actor until both toggles have landed, before verification can present.
+        let pending = try XCTUnwrap(session.printVerificationTask)
+        XCTAssertTrue(session.applyPrintToggle(false) == (false, nil))
+        XCTAssertFalse(exists(first) || exists(second))
+        XCTAssertTrue(session.applyPrintToggle(true) == (true, nil))
+        let (fresh, freshLine) = try job(session, 3, pdf("fresh"))
+        session.handle(.unknown(freshLine))
+        await pending.value
+        await finishVerification(session)
+        XCTAssertEqual(presenter.shown, [fresh])
+        XCTAssertNil(session.printNotice.shown)
+        presenter.finish()
+        session.markStopped()
+        XCTAssertNil(library.operationError)
+    }
+
+    func testTurningPrintingOffDuringGuestRestartStopsPendingPanel() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let (session, presenter, library, _) = try session(fixture)
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        let (url, line) = try job(session, 1, pdf("pending"))
+        session.handle(.unknown(line))
+        let pending = try XCTUnwrap(session.printVerificationTask)
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        XCTAssertFalse(session.serviceStarted)
+        XCTAssertTrue(session.applyPrintToggle(false) == (false, nil))
+        await pending.value
+        XCTAssertTrue(presenter.shown.isEmpty)
+        session.handle(.serviceStart(tMs: 2))
+        XCTAssertFalse(exists(url))
+        session.markStopped()
+        XCTAssertNil(library.operationError)
+    }
+
+    func testTurningPrintingOffKeepsOpenPanelUntilCancelledAndPreservesRemovalFailure() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let (session, presenter, library, _) = try session(fixture)
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        let (open, line) = try job(session, 1, pdf("open"))
+        session.handle(.unknown(line))
+        await finishVerification(session)
+        XCTAssertEqual(presenter.shown, [open])
+        XCTAssertTrue(session.applyPrintToggle(false) == (false, nil))
+        session.handle(.unknown(line)) // replay while the panel still owns the file
+        XCTAssertTrue(exists(open))
+        session.handle(.commandOutput(label: "PRINTWATCH off", body: "BVPRINT printer=remove-failed detail=x"))
+        presenter.finish()
+        XCTAssertFalse(exists(open))
+        XCTAssertEqual(session.printNotice.shown, .notRemoved)
+        session.markStopped()
+        XCTAssertNil(library.operationError)
+    }
+
     func testPendingVerificationKeepsIdentityAndDoesNotPresentDuplicate() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
@@ -147,7 +214,9 @@ final class HvfGuestPrintTests: XCTestCase {
         await finishVerification(session)
         XCTAssertEqual(presenter.shown, [old], "old panel must retain the single presentation slot across runs")
         XCTAssertEqual(session.printShowing, old)
+        session.handle(.unknown("BVPRINT refused reason=too-large bytes=300000000"))
         presenter.finish()
+        XCTAssertEqual(session.printNotice.shown, .tooLarge, "the old panel cannot clear the new run’s warning")
         await finishVerification(session)
         XCTAssertFalse(exists(old))
         XCTAssertEqual(presenter.shown, [old, next], "new job must be presented once, only after old panel ends")
@@ -240,7 +309,9 @@ final class HvfGuestPrintTests: XCTestCase {
         await finishVerification(session)
         XCTAssertEqual(presenter.shown, [first], "one panel at a time")
         XCTAssertTrue(exists(first) && exists(second))
+        session.handle(.unknown("BVPRINT refused reason=write-error bytes=3000"))
         presenter.finish()
+        XCTAssertEqual(session.printNotice.shown, .notSaved, "closing the first panel must not hide a later refusal")
         XCTAssertFalse(exists(first), "deleted after its panel")
         await finishVerification(session)
         XCTAssertEqual(presenter.shown, [first, second])
