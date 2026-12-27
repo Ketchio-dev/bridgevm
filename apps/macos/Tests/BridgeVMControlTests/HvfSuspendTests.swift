@@ -286,11 +286,16 @@ final class HvfSuspendTests: XCTestCase {
         replacement.displayName = "Another VM"
         fixture.save(replacement)
         try Data("another session".utf8).write(to: state, options: .atomic)
+        let temporaryDisk = HvfRollback.directory(bundlePath: saved.bundlePath).appendingPathComponent("disk.raw")
+        try FileManager.default.createDirectory(at: temporaryDisk.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("temporary".utf8).write(to: temporaryDisk)
         XCTAssertNotNil(library.discardSuspendedState(saved))
         XCTAssertEqual(try Data(contentsOf: state), Data("another session".utf8))
+        XCTAssertEqual(try Data(contentsOf: temporaryDisk), Data("temporary".utf8), "the saved memory still needs it")
         library.reload()
         XCTAssertNil(library.discardSuspendedState(replacement))
         XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporaryDisk.path))
     }
 
     func testDiscardingTheSuspendedStateAppliesTheWaitingDisplayDriver() throws {
