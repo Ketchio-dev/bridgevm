@@ -17,14 +17,15 @@ struct LibraryWorkspaceList: View {
     var focusesSearchOnAppear = false
     var didSelect: (() -> Void)?
 
-    private var matchingVMs: [VMConfig] {
+    func matchingVMs(pinned: Set<String>) -> [VMConfig] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return library.vms }
-        return library.vms.filter {
+        let matches = term.isEmpty ? library.vms : library.vms.filter {
             $0.name.localizedStandardContains(term)
                 || $0.displayName.localizedStandardContains(term)
                 || $0.slug.localizedStandardContains(term)
         }
+        guard !pinned.isEmpty else { return matches }
+        return matches.filter { pinned.contains($0.slug) } + matches.filter { !pinned.contains($0.slug) }
     }
 
     var body: some View {
@@ -36,7 +37,8 @@ struct LibraryWorkspaceList: View {
             } else {
                 LibrarySearchField(query: $query, focusesOnAppear: focusesSearchOnAppear)
                     .padding(.horizontal, 22).padding(.vertical, 16)
-                let results = matchingVMs
+                let pinned = library.pinnedSlugs
+                let results = matchingVMs(pinned: pinned)
                 let nameCounts = library.vmNameCounts
                 ScrollView {
                     LazyVStack(spacing: 12) {
@@ -47,7 +49,8 @@ struct LibraryWorkspaceList: View {
                                 model: library.model(for: config),
                                 selected: library.selectedID == config.slug,
                                 didSelect: didSelect,
-                                registrationID: nameCounts[config.name, default: 0] > 1 ? config.slug : nil
+                                registrationID: nameCounts[config.name, default: 0] > 1 ? config.slug : nil,
+                                pinned: pinned.contains(config.slug)
                             )
                         }
                     }
@@ -130,6 +133,7 @@ struct LibraryWorkspaceRow: View {
     var didSelect: (() -> Void)?
     var runtimeState: LibraryDashboardRuntimeState? = nil
     var registrationID: String? = nil
+    var pinned = false
 
     private var accessibleName: String {
         registrationID.map { "\(config.name), VM ID \($0)" } ?? config.name
@@ -161,7 +165,13 @@ struct LibraryWorkspaceRow: View {
             HStack(spacing: 16) {
                 LibraryVMScreen(config: config, root: library.rootURL)
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(config.name).font(.title3.weight(.semibold)).lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(config.name).font(.title3.weight(.semibold)).lineLimit(1)
+                        if pinned {
+                            Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     if let registrationID {
                         Text("VM ID: \(registrationID)")
                             .font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -181,7 +191,7 @@ struct LibraryWorkspaceRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(accessibleName), \(status.text), \(resourceText)")
+        .accessibilityLabel("\(accessibleName)\(pinned ? ", Pinned" : ""), \(status.text), \(resourceText)")
         .accessibilityHint("Show VM details")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
