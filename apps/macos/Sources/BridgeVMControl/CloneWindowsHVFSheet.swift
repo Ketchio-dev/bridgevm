@@ -5,6 +5,7 @@ struct CloneWindowsHVFSheet: View {
     let config: VMConfig
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
+    @State private var storageDir: URL?
 
     init(library: LibraryModel, config: VMConfig) {
         self.library = library
@@ -42,6 +43,10 @@ struct CloneWindowsHVFSheet: View {
                         .font(.caption).foregroundStyle(.red)
                 }
             }
+            HStack {
+                Text("Location").font(.callout.weight(.medium))
+                VMStorageLocation(folder: $storageDir)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text(config.isLinux
                     ? "The duplicate gets its own disk, boot settings and copies of any snapshots. The original VM doesn’t change."
@@ -66,7 +71,7 @@ struct CloneWindowsHVFSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Duplicate") {
-                    library.cloneWindowsHVF(config, name: name)
+                    library.cloneWindowsHVF(config, name: name, storageDir: storageDir)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

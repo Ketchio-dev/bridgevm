@@ -118,8 +118,8 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    func cloneWindowsHVF(_ cfg: VMConfig, name: String,
-                         operation: @escaping LibraryCloneOperation = { HvfProtectedTransfers.clone(name: $0, template: $1, libraryRoot: $2) },
+    func cloneWindowsHVF(_ cfg: VMConfig, name: String, storageDir: URL? = nil,
+                         operation: LibraryCloneOperation? = nil,
                          available: @escaping @Sendable (URL) -> Int64? = { HvfImportSpace.available($0) }) {
         guard admitLibraryAction(cfg, action: .clone), !cloningSlugs.contains(cfg.slug) else { return }
         let backend = modelCache[cfg.slug]?.backend ?? cfg.makeBackend(libraryRoot: self.libraryRoot)
@@ -130,12 +130,16 @@ final class LibraryModel: ObservableObject {
         if backend.diskHelperIsRunning() { cloneError = VMDiskHelper.busy; return }
         cloningConfigurations[cfg.slug] = cfg
         let libraryRoot = self.libraryRoot
+        let copy: LibraryCloneOperation = operation ?? {
+            HvfProtectedTransfers.clone(name: $0, template: $1, libraryRoot: $2, storageDir: storageDir)
+        }
         let selectionAtAdmission = selectedID
         actionScheduler {
-            let refusal = HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
-                                                 into: libraryRoot, moving: false, available: available)
+            let refusal = Self.cloneDestinationRefusal(storageDir, libraryRoot: libraryRoot)
+                ?? HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
+                                          into: storageDir ?? libraryRoot, moving: false, available: available)
             let clone = refusal == nil && VMLibrary.isCurrentRegistration(cfg, rootURL: libraryRoot)
-                ? operation(name, cfg, libraryRoot) : nil
+                ? copy(name, cfg, libraryRoot) : nil
             await MainActor.run {
                 self.cloningConfigurations[cfg.slug] = nil
                 if let clone {
@@ -154,6 +158,25 @@ final class LibraryModel: ObservableObject {
                 self.finishVMPreparation(succeeded: clone != nil)
             }
         }
+    }
+
+    /// A copy inside another VM would move with it. Its library entry can also be deleted recursively.
+    nonisolated private static func cloneDestinationRefusal(_ folder: URL?, libraryRoot: URL) -> String? {
+        guard let folder else { return nil }
+        guard VMLibrary.isReadableDirectory(folder.path) else {
+            return "The folder for the duplicate isn’t available. Reconnect the drive or choose another folder."
+        }
+        let selected = folder.resolvingSymlinksInPath().standardizedFileURL
+        if selected.path == libraryRoot.resolvingSymlinksInPath().standardizedFileURL.path { return nil }
+        guard let saved = try? NativeLibraryReader.snapshot(rootURL: libraryRoot) else {
+            return "Couldn’t read the VM library. Reconnect its drive and try again."
+        }
+        if VMLibrary.isSameOrDescendant(selected, of: libraryRoot) || saved.records.contains(where: {
+            !$0.bundlePath.isEmpty && VMLibrary.isSameOrDescendant(selected, of: URL(fileURLWithPath: $0.bundlePath))
+        }) {
+            return "Choose the VM library or a folder outside the library and other VMs for the duplicate."
+        }
+        return nil
     }
 
     /// The bundle keeps its folder name (every VM's is bundle.vmbridge), so a folder that already holds

@@ -7,6 +7,57 @@ import XCTest
 /// if the VM had broken.
 @MainActor
 final class LibraryCopySpaceTests: XCTestCase {
+    func testDuplicateDoesNotRecreateADisconnectedFolderOrNestCopiesInsideAnotherVM() async throws {
+        let f = try LibraryMoveSelectionFixture()
+        let missing = f.assets.destinationParent
+        let calls = LibraryCopySpaceCalls()
+        // A second registration added after the library was opened, with a bundle on another path.
+        var external = f.other
+        external.id = "external"
+        let bundle = f.assets.root.appendingPathComponent("external.vmbridge")
+        external.bundlePath = bundle.path
+        XCTAssertTrue(VMLibrary.save(external, rootURL: f.assets.libraryRoot))
+        let logs = bundle.appendingPathComponent("logs/hvf/ramfb")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let alias = f.assets.root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: logs)
+        for folder in [missing, f.assets.libraryRoot.appendingPathComponent(f.other.slug), alias] {
+            f.library.cloneError = nil
+            f.library.cloneWindowsHVF(f.source, name: "copy", storageDir: folder, operation: { _, _, _ in
+                calls.count += 1; return nil
+            })
+            try await f.finish()
+            XCTAssertTrue(f.library.cloneError?.contains("folder") == true)
+        }
+        XCTAssertEqual(calls.count, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+        try f.assets.assertReadable(f.source)
+    }
+
+    func testDuplicateRegistersAnIndependentCopyOnTheChosenDrive() async throws {
+        let drive = try LibraryCopySpaceDrive()
+        defer { drive.detach() }
+        let f = try LibraryMoveSelectionFixture()
+        let keys = VTPMDeletionTestKeyStore()
+        let folder = drive.mount
+        f.library.cloneWindowsHVF(f.source, name: "copy", storageDir: folder, operation: { name, source, library in
+            HvfProtectedTransfers.clone(name: name, template: source, libraryRoot: library, storageDir: folder, keyStore: keys)
+        }, available: { _ in 1 << 40 })
+        try await f.finish()
+        XCTAssertNil(f.library.cloneError)
+        XCTAssertEqual(f.library.selectedID, "copy")
+        let copy = try NativeLibraryReader.readConfig(rootURL: f.assets.libraryRoot, id: "copy")
+        let bundle = folder.appendingPathComponent("copy/bundle.vmbridge")
+        XCTAssertEqual(copy.bundlePath, bundle.path)
+        let disk = URL(fileURLWithPath: try XCTUnwrap(copy.diskPath))
+        XCTAssertEqual(disk.path, bundle.appendingPathComponent("disks/hvf-target.raw").path)
+        XCTAssertEqual(try Data(contentsOf: disk), f.assets.diskBytes)
+        XCTAssertEqual(try Data(contentsOf: bundle.appendingPathComponent("metadata/hvf-vars.fd")), f.assets.varsBytes)
+        XCTAssertEqual(keys.calls, ["read copy", "delete copy"])
+        try Data("changed".utf8).write(to: disk)
+        try f.assets.assertReadable(f.source)
+    }
+
     func testMoveAndDuplicateAcrossDrivesSayTheDriveIsFullBeforeCopying() async throws {
         let drive = try LibraryCopySpaceDrive()
         defer { drive.detach() }
@@ -14,6 +65,15 @@ final class LibraryCopySpaceTests: XCTestCase {
         let none: @Sendable (URL) -> Int64? = { _ in 0 }
         let plenty: @Sendable (URL) -> Int64? = { _ in 1 << 40 }
         let onDrive = drive.mount.appendingPathComponent("bundle.vmbridge")
+
+        // A duplicate can go directly to the other drive, even if the library would allow an APFS clone.
+        let calls = LibraryCopySpaceCalls()
+        let operation: LibraryCloneOperation = { _, _, _ in calls.count += 1; return nil }
+        f.library.cloneWindowsHVF(f.source, name: "copy", storageDir: drive.mount, operation: operation, available: none)
+        try await f.finish()
+        XCTAssertEqual(calls.count, 0)
+        XCTAssertTrue(f.library.cloneError?.contains(LibraryCopySpaceDrive.name) == true)
+        f.library.cloneError = nil
 
         f.library.moveWindowsHVFBundle(f.source, to: drive.mount, available: none)
         try await f.finish()
@@ -30,9 +90,7 @@ final class LibraryCopySpaceTests: XCTestCase {
         XCTAssertEqual(moved.bundlePath, onDrive.path)
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.source.bundlePath))
 
-        // Duplicate copies it back to the library's drive. Never copy media or touch keys here.
-        let calls = LibraryCopySpaceCalls()
-        let operation: LibraryCloneOperation = { _, _, _ in calls.count += 1; return nil }
+        // With no custom folder, Duplicate copies back to the library's drive.
         f.library.cloneWindowsHVF(moved, name: "copy", operation: operation, available: none)
         try await f.finish()
         let library = try XCTUnwrap(f.assets.libraryRoot.resourceValues(forKeys: [.volumeNameKey]).volumeName)

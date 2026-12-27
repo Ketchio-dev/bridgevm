@@ -9,6 +9,7 @@ extension VMLibrary {
         template: VMConfig,
         storageDir: URL? = nil,
         libraryRoot: URL = root,
+        keyStore: VTPMStateKeyManaging = KeychainVTPMStateKeyStore(),
         beforeCopy: () -> Bool = { true },
         afterCopy: () -> Bool = { true }
     ) -> VMConfig? {
@@ -28,13 +29,33 @@ extension VMLibrary {
               ) else { return nil }
         let slug = reserved.slug
         let destinationRoot = reserved.root
+        // When the files go elsewhere, reserve the name in the library too. Another creator
+        // must not take it while we copy. Only clean up directories we still own.
+        let entry = libraryRoot.appendingPathComponent(slug, isDirectory: true)
+        guard let storageID = NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) else { return nil }
+        if NativeRuntimeFileIdentity(directoryAt: entry.path) != storageID, mkdir(entry.path, S_IRWXU) != 0 {
+            if NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) == storageID { rmdir(destinationRoot.path) }
+            return nil
+        }
+        guard let entryID = NativeRuntimeFileIdentity(directoryAt: entry.path) else { return nil }
+        func stillReserved() -> Bool {
+            NativeRuntimeFileIdentity(directoryAt: entry.path) == entryID
+                && NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) == storageID
+        }
         var succeeded = false
-        defer { if !succeeded { VMCreationDestinationCleanup.removeIfUnpublished(destinationRoot, libraryRoot: libraryRoot) } }
+        defer {
+            if !succeeded, stillReserved() {
+                VMCreationDestinationCleanup.removeIfUnpublished(destinationRoot, libraryRoot: libraryRoot)
+            } else if !succeeded, entryID != storageID, NativeRuntimeFileIdentity(directoryAt: entry.path) == entryID {
+                rmdir(entry.path) // a disconnected drive or renamed destination; release only the empty library entry
+            }
+        }
         let bundle = destinationRoot.appendingPathComponent("bundle.vmbridge", isDirectory: true)
-        guard beforeCopy(), cloneOrCopyDirectory(from: template.bundlePath, to: bundle.path) else { return nil }
-        guard afterCopy() else { return nil }
+        guard beforeCopy(), stillReserved(), cloneOrCopyDirectory(from: template.bundlePath, to: bundle.path) else { return nil }
+        guard afterCopy(), stillReserved(), !FileManager.default.fileExists(atPath: entry.appendingPathComponent("vm.json").path)
+        else { return nil }
 
-        let lifecycle = VTPMIdentityLifecycle(keyStore: KeychainVTPMStateKeyStore())
+        let lifecycle = VTPMIdentityLifecycle(keyStore: keyStore)
         let copiedState = bundle.appendingPathComponent("metadata/vtpm", isDirectory: true)
         do {
             _ = try lifecycle.prepareClonedIdentity(

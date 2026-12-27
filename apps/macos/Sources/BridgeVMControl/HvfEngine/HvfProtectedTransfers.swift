@@ -3,13 +3,14 @@ import Foundation
 /// UI entry points only. A failed session does not prove the operation rolled
 /// back; callers must not report restoration of the original location.
 enum HvfProtectedTransfers {
-    static func clone(name: String, template: VMConfig, libraryRoot: URL) -> VMConfig? {
+    static func clone(name: String, template: VMConfig, libraryRoot: URL, storageDir: URL? = nil,
+                      keyStore: VTPMStateKeyManaging = KeychainVTPMStateKeyStore()) -> VMConfig? {
         HvfMediaLeaseSession.withCopyOwnership(config: template) { afterCopy in
             // The lease covers the media, not vm.json. A data disk added during the copy would
             // otherwise be missing from the duplicate’s settings. Stop before key custody.
             let current = { VMLibrary.isCurrentRegistration(template, rootURL: libraryRoot) }
-            return VMLibrary.cloneWindowsHVF(name: name, template: template, libraryRoot: libraryRoot,
-                beforeCopy: current, afterCopy: { afterCopy() && current() })
+            return VMLibrary.cloneWindowsHVF(name: name, template: template, storageDir: storageDir, libraryRoot: libraryRoot,
+                keyStore: keyStore, beforeCopy: current, afterCopy: { afterCopy() && current() })
         }
     }
 
