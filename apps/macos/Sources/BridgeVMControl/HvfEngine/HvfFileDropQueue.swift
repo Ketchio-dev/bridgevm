@@ -44,23 +44,32 @@ final class HvfFileDropQueue: ObservableObject {
     private var earlierIssue: (message: String, count: Int, linuxPaths: [String])?
     private var jobs: [Job] = []
     private var noticeDismissal: Task<Void, Never>?
+    private var refusedDrop: String?
 
     func isPending(_ id: String) -> Bool { jobs.contains { $0.id == id } }
 
-    func refuse(_ text: String) {
+    func refuse(_ text: String, itemName: String? = nil) {
+        // A receipt for a copy already in flight must not look like success for this drop.
+        if !jobs.isEmpty {
+            refusedDrop = itemName.map { "“\($0)” wasn’t copied. Drop it again." }
+                ?? "The other files weren’t copied. Drop them again."
+        }
         notice = Notice(text: text, failed: true)
     }
 
     /// The close button on a failed notice. A finished drop's notice goes by itself.
     func dismiss() {
         guard notice?.failed == true else { return }
-        notice = nil
+        refusedDrop = nil
+        if jobs.isEmpty { notice = nil } else { show() }
     }
 
     /// A new job and its staging folder below `root`. With no other job in flight, whatever an
     /// earlier run left in `root` goes first.
     func begin(in root: URL, open: Bool = false, itemName: String? = nil,
                at: HvfGuestPixel? = nil) -> (id: String, staging: URL) {
+        // A fresh drop replaces a refusal, including when the user retries before the queue drains.
+        refusedDrop = nil
         if jobs.isEmpty {
             earlierIssue = nil
             Self.discard(root, root: root)
@@ -214,6 +223,7 @@ final class HvfFileDropQueue: ObservableObject {
     func reset() {
         for job in jobs { Self.discard(job.staging) }
         jobs = []
+        refusedDrop = nil
         earlierIssue = nil
         if notice != nil { notice = nil }
     }
@@ -300,14 +310,22 @@ final class HvfFileDropQueue: ObservableObject {
         }
     }
 
-    private func noteEarlierIssue(_ job: Job, _ result: Notice) {
+    private func noteEarlierIssue(_ job: Job?, _ result: Notice) {
         if earlierIssue != nil { earlierIssue?.count += 1; return }
-        let context = job.itemName.map { "The earlier transfer of “\($0)” needs attention." }
+        let context = job?.itemName.map { "The earlier transfer of “\($0)” needs attention." }
             ?? "An earlier transfer needs attention."
         earlierIssue = ("\(context) \(result.text)", 1, result.linuxPaths)
     }
 
     private func withEarlierIssue(_ result: Notice) -> Notice {
+        if let refusedDrop {
+            self.refusedDrop = nil
+            if earlierIssue != nil {
+                earlierIssue?.message += "\n" + refusedDrop
+            } else {
+                noteEarlierIssue(nil, Notice(text: refusedDrop, failed: true))
+            }
+        }
         guard let issue = earlierIssue else { return result }
         earlierIssue = nil
         let others = issue.count > 1 ? " Review \(Self.quantity(issue.count - 1, "other transfer")) as well." : ""

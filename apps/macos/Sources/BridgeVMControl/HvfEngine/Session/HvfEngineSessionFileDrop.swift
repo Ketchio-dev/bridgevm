@@ -22,11 +22,11 @@ extension HvfEngineSession {
             return nil
         }
         let linux = isLinuxGuest
-        if linux, let linuxDropRefusal { fileDrops.refuse(linuxDropRefusal); return nil }
+        let itemName = items.count == 1 ? items[0].lastPathComponent : nil
+        if linux, let linuxDropRefusal { fileDrops.refuse(linuxDropRefusal, itemName: itemName); return nil }
         fileDrops.linux = linux
         let root = URL(fileURLWithPath: (config.ctlFilePath as NSString).deletingLastPathComponent)
             .appendingPathComponent("drops", isDirectory: true)
-        let itemName = items.count == 1 ? items[0].lastPathComponent : nil
         let (id, staging) = fileDrops.begin(in: root, open: open, itemName: itemName, at: at)
         return Task { [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) {

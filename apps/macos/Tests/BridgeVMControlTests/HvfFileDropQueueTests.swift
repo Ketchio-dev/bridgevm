@@ -242,6 +242,50 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(try lastLine().last, "open")
     }
 
+    func testEarlierCopyFinishingDoesNotHideARefusedLinuxDrop() async throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = session(root: root)
+        session.config.linuxGuest = true
+        session.connectionState = .connected(host: "Linux")
+        session.handle(.unknown("BVQGA ready"))
+        let first = root.appendingPathComponent("first.txt")
+        let second = root.appendingPathComponent("second.txt")
+        try Data().write(to: first)
+        try Data().write(to: second)
+        let copy = try XCTUnwrap(session.copySelectedFiles([first], boot: session.guestBoot))
+        await copy.value
+        let ctl = try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8)
+        let line = try XCTUnwrap(ctl.split(separator: "\n").last)
+        let id = try XCTUnwrap(line.split(separator: " ").dropFirst(2).first)
+
+        session.handle(.unknown("BVQGA lost"))
+        XCTAssertNil(session.copyDroppedFiles([second]))
+        XCTAssertEqual(session.fileDrops.notice?.failed, true)
+        session.handle(.unknown("BVQGA ready"))
+        session.handle(.unknown("BVQGA progress \(id)-files bytes=10240"))
+        session.handle(.commandOutput(label: "BVQGA \(id)", body: "drop=0"))
+        let notice = try XCTUnwrap(session.fileDrops.notice)
+        XCTAssertTrue(notice.failed, notice.text)
+        XCTAssertTrue(notice.text.contains("Copied to the Linux desktop"), notice.text)
+        XCTAssertTrue(notice.text.contains("“second.txt” wasn’t copied"), notice.text)
+        XCTAssertEqual(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8), ctl)
+    }
+
+    func testDismissingARefusedDropRestoresTheRunningCopy() {
+        let queue = HvfFileDropQueue()
+        queue.linux = true
+        let job = queue.begin(in: scratch())
+        queue.staged(job.id, summary(files: 1, bytes: 0), sent: true)
+        let progress = queue.notice
+        queue.refuse(HvfLinuxFileDrop.noAgent, itemName: "refused.txt")
+        queue.dismiss()
+        XCTAssertEqual(queue.notice, progress)
+        queue.consume(.commandOutput(label: "BVQGA \(job.id)", body: "drop=0"))
+        XCTAssertEqual(queue.notice, .init(text: "Copied to the Linux desktop (1 file, 0 B).", failed: false))
+    }
+
     func testQueuedLinuxCopiesKeepEachFallbackFolder() throws {
         let queue = HvfFileDropQueue(), root = scratch().appendingPathComponent("staging")
         queue.linux = true
