@@ -94,7 +94,7 @@ extension HvfVirtualMachineMenuState {
         discardChanges = session.config.rollback
         let running = session.vmmControlAvailable && !session.runtimeStartupWorkerPending
         sendsKeys = running && !session.pause.holdsInput && !session.controlAltDeleteWouldOnlyWake
-        copiesFiles = session.canCopyFilesFromMac
+        copiesFiles = session.canCopyFilesFromMac || session.copyFilesRefusal != nil // choosing it says why
         copiesFromWindows = session.canCopyFromWindows
         paused = session.pause.showsResume
         canMute = session.canMuteSound

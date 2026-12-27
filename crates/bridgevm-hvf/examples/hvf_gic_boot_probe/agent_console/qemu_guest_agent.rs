@@ -15,6 +15,7 @@
 //!   one file to a new path (qemu_guest_copy.rs): `BVQGA done <id> bytes=<n>`
 //!   or `BVQGA failed <id>: <reason>`, and `BVQGA progress <id> bytes=<n>` until then.
 //! - `BVCLIPSYNC on` and `BVCLIPSYNC off` are for spice_clipboard.rs.
+//! - `BVNETFORWARD <HOST:GUEST,...>` is for the NAT; Linux takes no part in it.
 //! - `BVQGA shutdown` asks Linux to power off, if the agent can be asked soon.
 //!
 //! Linux has no other source for its clock after a suspend, a pause or a Mac
@@ -22,9 +23,11 @@
 //! app, which tells the user.
 
 use super::qemu_guest_copy::{close_request, GuestCopy};
+use super::resident_service::net_forward_spec;
 use super::service_thread::HostService;
 use super::*;
 use crate::guest_text::escape_guest_text;
+use bridgevm_hvf::net_nat::{parse_forwards, request_forwards, PortForward};
 use bridgevm_hvf::virtio_console::AGENT_PORT_CLOSED;
 use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -71,6 +74,8 @@ pub struct QemuGuestAgent {
     ctl_path: String,
     ctl_offset: u64,
     ctl_framer: LineFramer,
+    /// Hands port forwards to the NAT. Its slot is one per process, so tests pass their own.
+    forward: fn(Vec<PortForward>),
     replies: LineFramer,
     lines: Vec<String>,
     /// While syncing: the first sync ID since it began, and when to send another.
@@ -95,10 +100,10 @@ impl QemuGuestAgent {
     /// `resumed`: this boot continues a suspended VM.
     pub fn from_env(resumed: bool) -> Option<Self> {
         let path = std::env::var(CTL_ENV).ok().filter(|path| !path.is_empty())?;
-        Some(Self::new(path, resumed))
+        Some(Self::new(path, resumed, request_forwards))
     }
 
-    fn new(ctl_path: String, resumed: bool) -> Self {
+    fn new(ctl_path: String, resumed: bool, forward: fn(Vec<PortForward>)) -> Self {
         // The app has nothing to write for Linux, and vmctl.py only appends.
         use std::os::unix::fs::OpenOptionsExt;
         let _ = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&ctl_path);
@@ -106,11 +111,19 @@ impl QemuGuestAgent {
         let first = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(1, |now| now.as_micros() as i64);
+        // Lines for an earlier boot are not run again.
+        let ctl_offset = std::fs::metadata(&ctl_path).map_or(0, |file| file.len());
+        // Except the port forwards: the app empties the file at each start, so they are
+        // newer than the launch options, which a restart of Linux uses again.
+        let ctl = std::fs::read(&ctl_path).unwrap_or_default();
+        if let Some(spec) = String::from_utf8_lossy(&ctl).lines().rev().find_map(net_forward_spec) {
+            forward(parse_forwards(spec));
+        }
         Self {
-            // Lines for an earlier boot are not run again.
-            ctl_offset: std::fs::metadata(&ctl_path).map_or(0, |file| file.len()),
+            ctl_offset,
             ctl_path,
             ctl_framer: LineFramer::new(),
+            forward,
             replies: LineFramer::new(),
             lines: Vec::new(),
             syncing: Some((first, None)),
@@ -153,6 +166,10 @@ impl QemuGuestAgent {
         self.ctl_offset += bytes.len() as u64;
         self.ctl_framer.push_bounded_into(&bytes, &mut lines, MAX_CTL_COMMAND_BYTES);
         for line in lines {
+            if let Some(spec) = net_forward_spec(&line) {
+                (self.forward)(parse_forwards(spec));
+                continue;
+            }
             let words: Vec<_> = line.split_whitespace().collect();
             match words[..] {
                 ["BVCLIPSYNC", "on"] => super::spice_clipboard::switch(true),
