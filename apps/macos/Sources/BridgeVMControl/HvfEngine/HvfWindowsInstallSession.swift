@@ -178,7 +178,7 @@ extension HvfWindowsInstallSession {
             schedule {
                 guard !self.acknowledgeCancellation() else { return }
                 self.appendLog("Recovering the previous Windows installation.")
-                await self.save(as: .recovering, failure: WindowsFileFailureFeedback.recovery)
+                await self.save(as: .recovering)
             }
             return
         }
@@ -241,17 +241,20 @@ extension HvfWindowsInstallSession {
             return
         }
         guard !acknowledgeCancellation(cleanup: true) else { return }
-        await save(as: .finalizing, failure: WindowsFileFailureFeedback.finalization)
+        await save(as: .finalizing)
     }
 
     /// The save has no rollback: from here a cancellation waits for it.
-    private func save(as saving: HvfWindowsInstallStage, failure: String) async {
+    private func save(as saving: HvfWindowsInstallStage) async {
         commitStarted = true
         stage = saving
         do {
             try await execution.finalize(plan)
         } catch {
             appendLog(WindowsFileFailureFeedback.diagnostic("\(saving)", error))
+            // Try Again skips Setup only after the staged pair has its recovery marker.
+            let failure = saving == .recovering ? WindowsFileFailureFeedback.recovery
+                : plan.files.isInterrupted ? WindowsFileFailureFeedback.finalization : WindowsFileFailureFeedback.setupMustRestart
             finish(.failed(failure))
             return
         }
