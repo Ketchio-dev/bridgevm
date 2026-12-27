@@ -47,8 +47,12 @@ extension HvfEngineSession {
     }
 
     var sharedFolderNotice: (text: String, help: String)? {
-        guard isLinuxGuest, let path = config.shareHostDir,
-              shareRootNotice.missingFolder != nil || shareRootNotice.isBlocked else { return shareRootNotice.displayed }
+        guard isLinuxGuest, let path = config.shareHostDir else { return shareRootNotice.displayed }
+        if shareRootNotice.missingFolder == nil, !shareRootNotice.isBlocked {
+            guard shareRootNotice.needsReopen else { return shareRootNotice.displayed }
+            return ("Close and reopen affected shared files in Linux.",
+                    "Some files in \(HvfLinuxGuest.sharedFolderPath) were unavailable or changed while the VM was suspended.")
+        }
         let name = URL(fileURLWithPath: path).lastPathComponent
         return ("Linux can’t read the shared folder “\(name)”.",
                 "Reconnect its drive or put the folder back in its original location on your Mac. Then reopen \(HvfLinuxGuest.sharedFolderPath) in Linux. " +

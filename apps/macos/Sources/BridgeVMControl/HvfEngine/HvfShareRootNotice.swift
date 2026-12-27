@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class HvfShareRootNotice: ObservableObject {
     @Published private(set) var isBlocked = false
+    @Published private(set) var needsReopen = false
     @Published private(set) var launchUnavailable = false
     @Published private(set) var stopped: HvfShareStop?
     /// The runtime holds every change while the guest folder's listing is over its limit.
@@ -55,6 +56,8 @@ final class HvfShareRootNotice: ObservableObject {
             let offForThisStart = launchUnavailable
             reset()
             if offForThisStart { launchUnavailable = true }
+        case "BVAGENT SHARE open-files stale": needsReopen = true
+        case "BVAGENT SHARE open-files closed": needsReopen = false
         case "BVAGENT SHARE root-state blocked": update(true)
         case "BVAGENT SHARE root-state ready":
             update(false)
@@ -137,6 +140,7 @@ final class HvfShareRootNotice: ObservableObject {
 
     /// A new run or boot generation; at Start, `missingFolder` names a shared folder missing then.
     func reset(missingFolder folder: String? = nil) {
+        if needsReopen { needsReopen = false }
         if launchUnavailable { launchUnavailable = false }
         if missingFolder != folder { missingFolder = folder }
         update(false)

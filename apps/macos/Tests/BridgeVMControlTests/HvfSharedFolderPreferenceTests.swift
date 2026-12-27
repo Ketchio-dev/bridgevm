@@ -181,6 +181,19 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         XCTAssertTrue(help.contains("close and reopen it"))
         session.append(.unknown("BVAGENT SHARE root-state ready"))
         XCTAssertNil(session.sharedFolderNotice)
+
+        // An open file can still return ESTALE after the root comes back.
+        func report(_ state: String) {
+            for event in BvAgentEvent.parse(lines: ["BVAGENT SHARE open-files " + state]) { session.handle(event) }
+        }
+        report("stale")
+        XCTAssertTrue(try XCTUnwrap(session.sharedFolderNotice).text.contains("reopen"))
+        session.append(.unknown("BVAGENT SHARE root-state blocked"))
+        XCTAssertEqual(session.sharedFolderNotice?.text, missing)
+        session.append(.unknown("BVAGENT SHARE root-state ready"))
+        XCTAssertTrue(try XCTUnwrap(session.sharedFolderNotice).text.contains("reopen"))
+        report("closed")
+        XCTAssertNil(session.sharedFolderNotice)
     }
 
     /// A relaunched app shares the saved folder. One that has since gone (an unplugged drive) no longer
