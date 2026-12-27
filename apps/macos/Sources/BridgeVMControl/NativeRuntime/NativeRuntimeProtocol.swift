@@ -15,6 +15,9 @@ enum NativeRuntimeCall: Codable, Sendable {
     case stop(vmID: String, run: NativeRuntimeProcessObservation, force: Bool)
     /// Never repeated. Answered with `NativeRuntimeReply<Bool>`.
     case pause(vmID: String, run: NativeRuntimeProcessObservation, Pause)
+    /// Submit once; only a separate read can follow the ticket returned by this owner.
+    case liveSnapshot(vmID: String, run: NativeRuntimeProcessObservation, name: String?)
+    case liveSnapshotStatus(vmID: String, ticket: UUID)
     /// Answered with `NativeInstallResponse`.
     case install(vmID: String, Install)
     /// Answered with `NativeRuntimeSettingOutcome`. The app refuses if the configuration the CLI read has changed since.
@@ -24,9 +27,16 @@ enum NativeRuntimeCall: Codable, Sendable {
     var vmID: String {
         switch self {
         case let .status(id, _), let .start(id, _, _), let .stop(id, _, _), let .pause(id, _, _), let .install(id, _),
-             let .set(id, _, _): return id
+             let .liveSnapshot(id, _, _), let .liveSnapshotStatus(id, _), let .set(id, _, _): return id
         }
     }
+}
+
+struct NativeLiveSnapshot: Codable, Sendable {
+    let ticket: UUID
+    var snapshotID: String?
+    var warning: String?
+    var failure: String?
 }
 
 struct NativeRuntimeSavedConfiguration: Codable, Equatable, Sendable {

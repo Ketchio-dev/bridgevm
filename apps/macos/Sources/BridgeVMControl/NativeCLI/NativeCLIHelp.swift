@@ -21,6 +21,9 @@ extension NativeCLI {
       pause ID             Keep the VM in memory.
       resume ID
       suspend ID           Save the VM to disk. start continues it.
+      snapshot-live ID [--name TITLE]
+                           Save a running VM with memory, then keep running.
+                           If interrupted, check snapshot-list before trying again.
       stop ID              Resume if paused, then ask the VM to shut down. After up to 3 minutes,
                            exit code 3 means it still runs. Another stop can ask again.
                            With Discard changes at shutdown on, copy files outside the VM first.

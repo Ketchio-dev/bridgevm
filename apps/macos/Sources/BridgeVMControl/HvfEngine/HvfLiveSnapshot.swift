@@ -32,8 +32,13 @@ enum HvfLiveSnapshot {
         return "Windows couldn’t be saved while running. Try again, or shut it down before creating a snapshot."
     }
 
-    /// Makes the snapshot from what `SAVE` left in the staging folder, and removes that folder.
-    static func publish(plan: HvfWindowsSnapshotCommand.Plan, hasTPM: Bool) throws -> String? {
+    struct Saved {
+        let id: String
+        let warning: String?
+    }
+
+    /// Return the ID actually published, which can differ from the plan after a name collision.
+    static func publish(plan: HvfWindowsSnapshotCommand.Plan, hasTPM: Bool) throws -> Saved {
         let files = FileManager.default, staging = stagingURL(bundle: plan.bundle)
         defer { try? files.removeItem(at: staging) }
         let tpm = staging.appendingPathComponent("tpm")
@@ -49,7 +54,7 @@ enum HvfLiveSnapshot {
             try? HvfWindowsSnapshotStore.delete(created.snapshot, bundle: plan.bundle)
             throw error
         }
-        return HvfWindowsSnapshotCommand.nameCreated(created)
+        return Saved(id: created.snapshot.lastPathComponent, warning: HvfWindowsSnapshotCommand.nameCreated(created))
     }
 
     static let dataDiskWarning = "Windows can’t resume with the added data disks attached. To start without saved memory, choose Discard Suspended State, then Start. This loses unsaved work, like a power loss."
@@ -98,18 +103,28 @@ extension HvfEngineSession {
             && !config.virtioGpu3d && config.dataDisks.isEmpty && !guestToolsDriveAttached
     }
 
-    /// From the display window, save this run under its date. Never fall back to a cold
-    /// snapshot if the guest shuts down between the click and the main actor task.
+    /// Save this run from the display or CLI. Never fall back to a cold snapshot if the
+    /// guest shuts down before the main actor task starts.
     @discardableResult
-    func takeQuickSnapshot() -> Task<Void, Never>? {
+    func takeQuickSnapshot(name: String? = nil, admit: @escaping () throws -> Void = {},
+                           completion: ((Result<HvfLiveSnapshot.Saved, Error>) -> Void)? = nil) -> Task<Void, Never>? {
         guard quickSnapshotAvailable else { return nil }
         let boot = guestBoot, configuration = config
-        guard let work = snapshotModel.create(run: { [self] operation in
-            guard guestBoot == boot, liveSnapshotAvailable, pauseAvailable, restartRequest == nil,
-                  !guestToolsDriveAttached, config == configuration else {
-                throw HvfWindowsSnapshotCommand.failure("The VM changed before the snapshot started. Check the VM and try again.", .live)
+        guard let work = snapshotModel.create(run: { [self] _ in
+            do {
+                try admit()
+                guard guestBoot == boot, liveSnapshotAvailable, pauseAvailable, restartRequest == nil,
+                      !guestToolsDriveAttached, config == configuration else {
+                    throw HvfWindowsSnapshotCommand.failure("The VM changed before the snapshot started. Check the VM and try again.", .live)
+                }
+                try checkSnapshotRegistration(configuration)
+                let saved = try await createLiveSnapshot(name: name)
+                completion?(.success(saved))
+                return saved.warning
+            } catch {
+                completion?(.failure(error))
+                throw error
             }
-            return try await runSnapshot(operation, configuration: configuration)
         }) else { return nil }
         quickSnapshotNotice = snapshotModel.status
         return Task {
@@ -119,7 +134,7 @@ extension HvfEngineSession {
     }
 
     /// Creates a snapshot while Windows runs; a Quit waits for it as for a delete.
-    func createLiveSnapshot(name: String?) async throws -> String? {
+    func createLiveSnapshot(name: String?) async throws -> HvfLiveSnapshot.Saved {
         typealias Command = HvfWindowsSnapshotCommand
         let configuration = config
         let plan = try Command.plan(config: configuration, repoRoot: repoRoot, operation: .create, name: name)

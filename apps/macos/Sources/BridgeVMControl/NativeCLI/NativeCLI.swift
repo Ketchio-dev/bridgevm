@@ -86,6 +86,9 @@ extension NativeCLI {
         case .installStatus(let id): return try install(id, .installStatus)
         case .installCancel(let id): return try install(id, .installCancel)
         case .snapshotCreate(let id, let name): return try snapshot(id, .create, name: name)
+        case .snapshotLive(let id, let name):
+            let result = NativeCLILiveSnapshot.run(rootURL: root, id: id, name: name)
+            return try report(result, result.text, result.complete ? 0 : 1)
         case .snapshotRestore(let id, let snapshotID): return try snapshot(id, .restore, snapshotID: snapshotID)
         case .snapshotRename(let id, let snapshotID, let name):
             let result = NativeCLISnapshot.rename(rootURL: root, id: id, snapshotID: snapshotID, name: name)

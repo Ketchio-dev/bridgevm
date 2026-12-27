@@ -323,10 +323,16 @@ shutting down. A snapshot or export made afterward won't include the discarded c
 `snapshot-list` shows saved snapshots, newest first. If the VM’s current disk or
 boot settings are missing but a saved snapshot is still accessible, you can list,
 verify and export that snapshot by ID. Shut down before using
-`snapshot-create`, `snapshot-restore` or exporting the current disk. The CLI saves the system disk
-and UEFI settings, not memory, data disks or TPM state. Only the app can [take a live
-snapshot](install.md#snapshots). Restore replaces the system disk and boot settings,
+`snapshot-create`, `snapshot-restore` or exporting the current disk. A powered-off
+snapshot saves the system disk and UEFI settings, not memory, data disks or TPM state.
+Restore replaces the system disk and boot settings,
 undoing any later disk expansion. By default it restores the newest snapshot.
+
+For a VM running in BridgeVM, use `vmctl snapshot-live dev-vm --name "Open work" --json`.
+This [live snapshot](install.md#snapshots) includes memory. The VM pauses briefly
+while it saves, then continues running. The command waits for publication and reports
+the exact `snapshotID`. It never falls back to a powered-off save. If interrupted,
+BridgeVM can finish the save: check `snapshot-list` before trying again.
 
 To give a new snapshot a display name, use
 `vmctl snapshot-create dev-vm --name "Before Windows Update" --json`. The returned
