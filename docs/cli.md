@@ -105,9 +105,18 @@ to a minute for confirmation.
 Save your work before using `vmctl restart dev-vm`. It asks a running VM to restart
 once, without resetting it. Windows needs Guest Tools. On Linux, BridgeVM presses
 the power button and restarts the VM if Linux shuts down within three minutes.
-Answer any prompts in the VM. A successful request doesn’t confirm a reboot:
-check the display or compare `guestBoot` for the same run in `status --json`.
-If the reply is lost, check the VM before sending another request.
+Answer any prompts in the VM. A successful request doesn’t confirm a reboot, and until the
+VM restarts, plain `wait-guest` can still report the old boot as ready. To wait for the new boot,
+pass on the `guestBoot` that `restart` returned:
+
+```sh
+vmctl restart dev-vm --json                             # Prints guestBoot, for example 4
+vmctl wait-guest dev-vm --after-boot 4 --timeout 300    # Waits until a newer boot is ready
+```
+
+The number is only valid while the VM keeps running in the same open BridgeVM app. If you stopped
+and started the VM or reopened the app, use plain `wait-guest`. If the wait times out, check the VM
+for prompts before sending another request. Do the same if the reply to `restart` is lost.
 
 `pause` keeps the VM in memory; `resume` unpauses it. `suspend` saves it to disk;
 use `start`, not `resume`, to continue it. When `status` reports **Suspended**
@@ -191,7 +200,8 @@ or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance
 
 `exec` reads a script from standard input or `--file` and returns its output and exit code. In
 Windows it is PowerShell, up to about 2,990 characters, as the user Guest Tools runs as. Copy a longer
-one with `put-file` and run it from there. A timeout doesn't stop the script.
+one with `put-file` and run it from there. A timeout doesn't stop the script. Save scripts as UTF-8.
+In Linux, Windows line endings (CRLF) work only from standard input, not with `--file`.
 
 In Windows, `put-file` copies one file to the desktop without replacing existing files.
 If a successful copy doesn’t report its final name, look for a renamed copy there rather than sending it again.

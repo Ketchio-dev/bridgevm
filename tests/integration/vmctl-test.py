@@ -370,6 +370,26 @@ class SessionTests(Run):
         self.assertIn("service started", self.result("wait-guest")["output"])
         self.assertEqual((self.statuses, self.ctl.read_text()), (3, ""))
 
+    def test_wait_guest_after_boot_ignores_the_still_ready_boot_before_the_restart(self):
+        states = [dict(guestBoot=4, guestServiceStarted=True), dict(guestServiceStarted=True),  # No boot between helpers.
+                  dict(guestBoot=5, guestServiceStarted=False), dict(guestBoot=5, guestServiceStarted=True)]
+        original = self.session
+        self.on_status = lambda count: setattr(self, "session", original | states[min(count, len(states)) - 1])
+        for guest, message in (("windows", "service started"), ("linux", "qemu-guest-agent ready")):
+            record = dict(backendKind="hvf-engine", guestOS=guest, bundlePath=str(self.root))
+            with self.subTest(guest=guest), patch.object(vmctl, "saved_record", return_value=record):
+                self.statuses = 0
+                self.assertIn(message, self.result("wait-guest", "--after-boot", 4)["output"])
+                self.assertEqual(self.statuses, 4)
+                self.statuses = 0
+                self.assertIn(message, self.result("wait-guest")["output"])
+                self.assertEqual(self.statuses, 1)
+        self.on_status = lambda count: setattr(self, "session", original | states[0])
+        self.assertIn("restart isn't confirmed", self.result("wait-guest", "--after-boot", 4, status=1)["error"])
+        self.on_status = lambda count: setattr(self, "session", original | states[2])
+        self.assertIn("Guest Tools hasn't started", self.result("wait-guest", "--after-boot", 4, status=1)["error"])
+        self.assertEqual(self.ctl.read_text(), "")
+
     def test_wait_guest_stops_on_replacement_pause_exit_or_loss_of_ownership(self):
         process = dict(self.session["ownedProcess"])
         original = dict(self.session, guestServiceStarted=False)
@@ -446,12 +466,30 @@ class ReplyTests(Run):
         path.write_bytes(source.encode("utf-8-sig"))
         for code, status in [(0, 0), (17, 17), (-1, 1)]:
             self.answer = lambda command: (code, '한🙂\r\n{"ok":true}\n')
-            self.assertEqual(self.result("exec", "--file", path, status=status), {"output": '한🙂\r\n{"ok":true}\n'})
+            for given in (("--file", path), ()):
+                self.assertEqual(self.result("exec", *given, status=status, stdin=b"" if given else path.read_bytes()),
+                                 {"output": '한🙂\r\n{"ok":true}\n'})
         payloads = [base64.b64decode(c.rsplit(" ", 1)[1]).decode("utf-16-le").split("\n", 1) for c in self.sent]
-        self.assertEqual([body for _, body in payloads], [source] * 3)
-        self.assertEqual(len({comment for comment, _ in payloads}), 3)
+        self.assertEqual([body for _, body in payloads], [source] * 6)
+        self.assertEqual(len({comment for comment, _ in payloads}), 6)
         self.assertIn("cmd.exe limit", self.result("exec", status=1, stdin=b"x" * 5000)["error"])
-        self.assertEqual(len(self.ctl.read_text().splitlines()), 3)
+        self.assertEqual(len(self.ctl.read_text().splitlines()), 6)
+
+    def test_linux_exec_from_standard_input_drops_carriage_returns(self):
+        def answer(command):
+            _, _, request, _, script = command.split()
+            scripts.append(base64.b64decode(script).decode())
+            self.write(f"BVAGENT CMD BVQGA {request} exit=0\nBVAGENT END BVQGA {request}\n")
+
+        scripts, self.answer = [], answer
+        source = b"if true; then\r\n  echo ok\r\nfi\r\n"
+        path = self.root / "script.sh"
+        path.write_bytes(source)
+        record = dict(backendKind="hvf-engine", guestOS="linux", bundlePath=str(self.root))
+        with patch.object(vmctl, "saved_record", return_value=record):
+            self.result("exec", stdin=source)
+            self.result("exec", "--file", path)  # A file stays as it is.
+        self.assertEqual(scripts, ["if true; then\n  echo ok\nfi\n", source.decode()])
 
     def test_exec_keeps_windows_codes_that_do_not_fit_the_shell_status(self):
         for code in (3010, -1073741819):
