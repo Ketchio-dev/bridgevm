@@ -442,6 +442,13 @@ class ReplyTests(Run):
         self.assertIn("cmd.exe limit", self.result("exec", status=1, stdin=b"x" * 5000)["error"])
         self.assertEqual(len(self.ctl.read_text().splitlines()), 3)
 
+    def test_exec_keeps_windows_codes_that_do_not_fit_the_shell_status(self):
+        for code in (3010, -1073741819):
+            with self.subTest(code=code):
+                self.answer = lambda command: (code, "done")
+                result = self.result("exec", stdin=f"exit {code}".encode(), status=1)
+                self.assertEqual(result, {"output": "done", "guestExitCode": code})
+
     def test_exec_drops_powershell_progress_and_keeps_its_errors(self):
         # As a VM answered (2026-12-25), and an error record.
         objs = '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">{}</Objs>'
