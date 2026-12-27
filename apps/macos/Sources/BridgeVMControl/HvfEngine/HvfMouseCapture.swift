@@ -126,22 +126,25 @@ private struct HvfMouseCaptureMenuItem: View {
     }
 }
 
-/// Shown over Windows for as long as the mouse is captured, on the display that captured it.
+/// Shown over the VM window's display for as long as it has the mouse. HvfSecondDisplay shows the text over its own.
 struct HvfMouseCaptureNotice: View {
     @ObservedObject var session: HvfEngineSession
-    var display = HvfGuestDisplay.first
 
     var body: some View {
         // The owner is set before `mouseCaptured` is published (captureMouse).
-        if session.mouseCaptured, session.mouseCaptureOwner?.display == display {
-            Text("Mouse captured. Press ⌃⌘M to release it.")
-                .font(.callout)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.regularMaterial, in: Capsule())
-                .padding(12)
-                .allowsHitTesting(false)
-                .accessibilityIdentifier("bridgevm.runtime.mouseCaptured")
-        }
+        if session.mouseCaptured, session.mouseCaptureOwner?.display == .first { HvfMouseCaptureText() }
+    }
+}
+
+struct HvfMouseCaptureText: View {
+    var body: some View {
+        Text("Mouse captured. Press ⌃⌘M to release it.")
+            .font(.callout)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .padding(12)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("bridgevm.runtime.mouseCaptured")
     }
 }
 #endif

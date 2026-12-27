@@ -637,9 +637,9 @@ final class HvfPointerModifierInputTests: XCTestCase {
                 let primary = NSHostingView(rootView: HvfMouseCaptureNotice(session: session))
                 capture(first, session)
                 settle()
-                let notice = try XCTUnwrap(second.subviews.first { $0 is NSHostingView<HvfMouseCaptureNotice> })
+                func shownNotice() -> NSView? { second.subviews.first { $0 is NSHostingView<HvfMouseCaptureText> } }
                 XCTAssertGreaterThan(primary.fittingSize.height, 0)
-                XCTAssertEqual(notice.fittingSize.height, 0)
+                XCTAssertNil(shownNotice())
                 first.releaseMouse()
                 var held: [Bool] = []
                 capture(second, session) { held.append($0) }
@@ -648,6 +648,7 @@ final class HvfPointerModifierInputTests: XCTestCase {
                 settle()
                 XCTAssertTrue(session.mouseCaptured)
                 XCTAssertEqual(primary.fittingSize.height, 0, "the other display has the pointer")
+                let notice = try XCTUnwrap(shownNotice())
                 second.layoutSubtreeIfNeeded()
                 XCTAssertGreaterThan(notice.frame.height, 0)
                 XCTAssertEqual(notice.frame.minY, 0)
@@ -655,9 +656,14 @@ final class HvfPointerModifierInputTests: XCTestCase {
                 XCTAssertEqual(window.frame.size, first.frame.size, "the notice never resizes the window")
                 XCTAssertTrue(second.hitTest(CGPoint(x: notice.frame.midX, y: notice.frame.midY)) === second)
                 XCTAssertTrue(window.firstResponder === second)
+                second.releaseMouse()
+                XCTAssertNil(shownNotice())
+                second.windowIsKey = { true }
+                capture(second, session) { held.append($0) }
+                XCTAssertNotNil(shownNotice())
                 display.close()
-                XCTAssertEqual(held, [true, false])
-                XCTAssertNil(notice.superview)
+                XCTAssertEqual(held, [true, false, true, false])
+                XCTAssertNil(shownNotice())
                 XCTAssertFalse(session.mouseCaptured)
             }
         }

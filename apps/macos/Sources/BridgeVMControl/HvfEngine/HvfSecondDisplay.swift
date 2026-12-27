@@ -14,7 +14,7 @@ enum HvfGuestDisplay: CaseIterable {
 }
 
 /// The VM window's capture notice at the top of the second display. Every click goes on to Windows.
-private final class HvfSecondDisplayCaptureNotice: NSHostingView<HvfMouseCaptureNotice> {
+private final class HvfSecondDisplayCaptureNotice: NSHostingView<HvfMouseCaptureText> {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
@@ -36,7 +36,9 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     var place: CGRect?
     /// Windows has drawn on the display in this run. Once is enough: a window the user closed stays closed.
     private(set) var drawn = false
+    /// The VM window's capture notice, while this display has the mouse.
     private var captureNotice: NSView?
+    private var captureObservation: AnyCancellable?
     /// The VM window's paused overlay, while the VM is paused.
     private var pausedOverlay: NSView?
     private var pauseObservation: AnyCancellable?
@@ -78,7 +80,12 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         let window = makeWindow(view)
         self.window = window
         window.delegate = self
-        showCaptureNotice(over: view)
+        // The owner is set before `mouseCaptured` is published (captureMouse).
+        captureObservation = session.$mouseCaptured.sink { [weak self, weak view] captured in
+            MainActor.assumeIsolated {
+                if let self, let view { self.showCaptured(captured && self.session.mouseCaptureOwner === view, over: view) }
+            }
+        }
         pauseObservation = session.$pause.map(\.holdsInput).removeDuplicates().sink { [weak self, weak view] paused in
             MainActor.assumeIsolated {
                 if let self, let view { self.showPaused(paused, over: view) }
@@ -87,8 +94,12 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         return window
     }
 
-    private func showCaptureNotice(over view: FBLayerView) {
-        let notice = HvfSecondDisplayCaptureNotice(rootView: HvfMouseCaptureNotice(session: session, display: .second))
+    /// Made when it is needed: on macOS 15 a hosting view that began empty keeps its zero size.
+    private func showCaptured(_ captured: Bool, over view: FBLayerView) {
+        captureNotice?.removeFromSuperview()
+        captureNotice = nil
+        guard captured else { return }
+        let notice = HvfSecondDisplayCaptureNotice(rootView: HvfMouseCaptureText())
         notice.sizingOptions = .intrinsicContentSize
         notice.translatesAutoresizingMaskIntoConstraints = false
         // In a narrow window the notice gives way, not the window.
@@ -212,6 +223,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         pauseObservation = nil
         pausedOverlay?.removeFromSuperview()
         pausedOverlay = nil
+        captureObservation = nil
         captureNotice?.removeFromSuperview()
         captureNotice = nil
         window?.delegate = nil
