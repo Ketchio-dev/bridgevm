@@ -12,11 +12,15 @@ enum NativeCLIInstall {
         do {
             let target = try NativeCLITarget(rootURL: rootURL, id: id)
             libraryPath = target.library.identity.canonicalPath
-            // A mistyped ID: the app would only say it isn't installing that VM.
-            if target.saved.state == .missing { return result(nil, unavailable: NativeLibraryConfigLoader.unknownID(id)) }
-            appInstanceID = try target.status().appInstanceID
+            // The app retains an active installation even if its registration disappears.
+            let missing = target.saved.state == .missing
+            func unknownID() -> NativeCLIInstallResult { result(nil, unavailable: NativeLibraryConfigLoader.unknownID(id)) }
+            if missing && operation == .install { return unknownID() }
+            do { appInstanceID = try target.status().appInstanceID }
+            catch NativeRuntimeError.ownerUnavailable where missing { return unknownID() }
             let response = try NativeRuntimeClient.query(library: target.library, .install(vmID: id, operation),
                                                          as: NativeInstallResponse.self)
+            if missing && response.refusal == .targetUnavailable { return unknownID() }
             return result(response, unavailable: response.refusal?.rawValue)
         } catch { return result(nil, unavailable: NativeCLITarget.reason(error)) }
     }

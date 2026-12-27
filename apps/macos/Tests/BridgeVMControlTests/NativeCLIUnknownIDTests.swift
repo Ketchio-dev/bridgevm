@@ -20,6 +20,11 @@ final class NativeCLIUnknownIDTests: XCTestCase {
         let install = NativeCLIInstall.run(rootURL: root, id: "dev-mv", operation: .install)
         XCTAssertFalse(install.complete)
         XCTAssertEqual(install.text, "Windows installation: dev-mv\n" + NativeLibraryConfigLoader.unknownID("dev-mv") + "\n")
+        for operation in [NativeRuntimeCall.Install.installStatus, .installCancel] {
+            let missing = NativeCLIInstall.run(rootURL: root, id: "dev-mv", operation: operation)
+            XCTAssertEqual(missing.text, install.text)
+            XCTAssertFalse(missing.complete)
+        }
         // A display name where the ID goes.
         XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: ["start", "Dev VM"])) { error in
             guard case NativeCLIError.invalid = error else { return XCTFail("\(error) exits 2") }

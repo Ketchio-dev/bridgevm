@@ -225,8 +225,9 @@ Installation runs in the app and continues if you close the terminal.
 `install-status` shows elapsed time while the attempt is active. During media
 preparation a percentage refers only to copying the Windows image. With `--json`,
 look for `observation.elapsedSeconds` and `observation.sourceActivity` when available.
-When installation is done, start the
-VM from the library and finish setup in its window. If you used `vmctl start`, choose
+If the VM disappears from the library during setup, you can still use its original ID
+with `install-status` or `install-cancel` while the app is running that installation.
+When installation is done, start the VM from the library and finish setup in its window. If you used `vmctl start`, choose
 **Open Display** in the library.
 
 ## Import an installed Windows disk
