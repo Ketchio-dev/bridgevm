@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import Combine
 import SwiftUI
 
 /// The guest's displays. The second is a virtio-gpu of its own (`--helper-second-display`), drawn to display2.fb.
@@ -10,6 +11,11 @@ enum HvfGuestDisplay: CaseIterable {
     /// Before a pointer action's place, for the agent (bvagent-pointer-input.cs). The VMM's USB mouse reaches only
     /// Windows' primary display, so the second display takes no pointer without the agent.
     var place: String { self == .first ? "" : "2/" }
+}
+
+/// The VM window's capture notice at the top of the second display. Every click goes on to Windows.
+private final class HvfSecondDisplayCaptureNotice: NSHostingView<HvfMouseCaptureNotice> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The second display of one session: its frames, its size and its window. The window opens beside the VM window once
@@ -30,6 +36,10 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     var place: CGRect?
     /// Windows has drawn on the display in this run. Once is enough: a window the user closed stays closed.
     private(set) var drawn = false
+    private var captureNotice: NSView?
+    /// The VM window's paused overlay, while the VM is paused.
+    private var pausedOverlay: NSView?
+    private var pauseObservation: AnyCancellable?
 
     init(session: HvfEngineSession) { self.session = session }
 
@@ -57,10 +67,62 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        guard drawn, session.appWindows == nil else { return } // App Windows shows its windows on their own
-        let window = window ?? makeWindow()
+        windowToShow(makeWindow: makeWindow)?.orderFront(nil)
+    }
+
+    /// The open window, or a new one from `makeWindow` around the display's view; tests pass one that never shows.
+    func windowToShow(makeWindow: (FBLayerView) -> NSWindow) -> NSWindow? {
+        guard drawn, session.appWindows == nil else { return nil } // App Windows shows its windows on their own
+        if let window { return window }
+        let view = FBLayerView(session: session, display: .second)
+        let window = makeWindow(view)
         self.window = window
-        window.orderFront(nil)
+        window.delegate = self
+        showCaptureNotice(over: view)
+        pauseObservation = session.$pause.map(\.holdsInput).removeDuplicates().sink { [weak self, weak view] paused in
+            MainActor.assumeIsolated {
+                if let self, let view { self.showPaused(paused, over: view) }
+            }
+        }
+        return window
+    }
+
+    private func showCaptureNotice(over view: FBLayerView) {
+        let notice = HvfSecondDisplayCaptureNotice(rootView: HvfMouseCaptureNotice(session: session, display: .second))
+        notice.sizingOptions = .intrinsicContentSize
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        // In a narrow window the notice gives way, not the window.
+        notice.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        add(notice, over: view)
+        NSLayoutConstraint.activate([notice.topAnchor.constraint(equalTo: view.topAnchor),
+                                     notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                                     notice.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor)])
+        captureNotice = notice
+    }
+
+    private func showPaused(_ paused: Bool, over view: FBLayerView) {
+        guard paused else {
+            guard let overlay = pausedOverlay else { return }
+            // Resume pressed from the keyboard had the focus: typing goes to Windows again.
+            let focused = (view.window?.firstResponder as? NSView)?.isDescendant(of: overlay) == true
+            overlay.removeFromSuperview()
+            pausedOverlay = nil
+            if focused { view.window?.makeFirstResponder(view) }
+            return
+        }
+        guard pausedOverlay == nil else { return }
+        let overlay = NSHostingView(rootView: HvfPausedDisplayOverlay(session: session, announces: false))
+        overlay.frame = view.bounds
+        overlay.autoresizingMask = [.width, .height]
+        add(overlay, over: view)
+        pausedOverlay = overlay
+    }
+
+    /// Above Windows' pointer too, a sublayer of the view's own layer (HvfGuestCursorPresenter.spriteClip).
+    private func add(_ overlay: NSView, over view: FBLayerView) {
+        overlay.wantsLayer = true
+        view.addSubview(overlay)
+        overlay.layer?.zPosition = view.guestCursor.spriteClip.zPosition + 1
     }
 
     func close() { window?.close() }
@@ -105,14 +167,14 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
 
     private var frameName: String { HvfDisplayWindowPlacement(config: session.config).secondFrameName }
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow(_ view: FBLayerView) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.windowSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = session.displayTitle + " – Display 2"
         window.isReleasedWhenClosed = false
         window.backgroundColor = .black
         window.collectionBehavior.insert(.fullScreenPrimary)
-        window.contentView = FBLayerView(session: session, display: .second)
+        window.contentView = view
         // The Mac's other screen when there is one, else down and right of the VM window, which it would hide;
         // afterwards where the user left it.
         let first = session.frameSource.wholeView?.window
@@ -126,7 +188,6 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         }
         window.setFrameUsingName(frameName)
         window.setFrameAutosaveName(frameName)
-        window.delegate = self
         return window
     }
 
@@ -148,6 +209,11 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         // SERVICE can precede display2 support on resume. Keep the first windowless request due.
         if resize.sent == nil { resize.deviceRestarted() }
         (window?.contentView as? FBLayerView)?.teardown()
+        pauseObservation = nil
+        pausedOverlay?.removeFromSuperview()
+        pausedOverlay = nil
+        captureNotice?.removeFromSuperview()
+        captureNotice = nil
         window?.delegate = nil
         window = nil
     }

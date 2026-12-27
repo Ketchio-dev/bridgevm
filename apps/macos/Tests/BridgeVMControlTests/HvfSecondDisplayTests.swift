@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import SwiftUI
 import XCTest
 @testable import BridgeVMControl
 
@@ -12,6 +13,9 @@ final class HvfSecondDisplayTests: XCTestCase {
     /// A session whose agent route is ready, as in HvfPointerPressOutcomeTests; `sent` lists the pointer actions.
     private func withSession(negotiated: Bool = true, ready: String = "BVAGENT READY host=test display2 appwindows t=1\n", caps: String = "",
                              _ body: @MainActor (HvfEngineSession, () throws -> [String], URL) throws -> Void) throws {
+        let active = HvfAppWindowsNoticePanel.appIsActive
+        HvfAppWindowsNoticePanel.appIsActive = { false }
+        defer { HvfAppWindowsNoticePanel.appIsActive = active }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -210,10 +214,59 @@ final class HvfSecondDisplayTests: XCTestCase {
         }
     }
 
+    private func offscreenWindow(_ view: FBLayerView) -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [],
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        return window
+    }
+
+    func testPauseCoversOnlyWhileInputIsHeldAndReopensPaused() throws {
+        try withSession { session, _, root in
+            let display = session.secondDisplay
+            try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(HvfGuestDisplay.second.framebuffer))
+            display.poll()
+            let window = try XCTUnwrap(display.windowToShow(makeWindow: offscreenWindow))
+            defer { display.close() }
+            let view = try XCTUnwrap(window.contentView as? FBLayerView)
+            view.stopDisplayLink()
+            XCTAssertTrue(window.firstResponder === view)
+            XCTAssertTrue(display.frameSource.wholeView === view)
+            let center = CGPoint(x: 400, y: 300)
+            XCTAssertTrue(view.hitTest(center) === view)
+            XCTAssertEqual(session.requestPause(), .requested)
+            session.pauseReported("BVPAUSE paused")
+            let overlay = try XCTUnwrap(view.subviews.first { $0 is NSHostingView<HvfPausedDisplayOverlay> })
+            overlay.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(overlay.fittingSize.height, 0)
+            XCTAssertFalse(view.hitTest(center) === view)
+            XCTAssertGreaterThan(try XCTUnwrap(overlay.layer).zPosition, view.guestCursor.spriteClip.zPosition, "over Windows' pointer")
+            XCTAssertTrue(window.firstResponder === view)
+            window.setContentSize(CGSize(width: 900, height: 700))
+            XCTAssertEqual(overlay.frame, view.bounds)
+            display.close()
+            XCTAssertNil(overlay.superview)
+            XCTAssertNil(display.frameSource.wholeView)
+
+            let reopened = try XCTUnwrap(display.windowToShow(makeWindow: offscreenWindow))
+            let next = try XCTUnwrap(reopened.contentView as? FBLayerView)
+            next.stopDisplayLink()
+            let resume = try XCTUnwrap(next.subviews.first { $0 is NSHostingView<HvfPausedDisplayOverlay> })
+            XCTAssertTrue(reopened.makeFirstResponder(resume), "the keyboard on Resume")
+            XCTAssertEqual(session.requestResume(), .requested)
+            XCTAssertTrue(resume.superview === next, "wait for the guest's acknowledgement")
+            session.pauseReported("BVPAUSE resumed")
+            XCTAssertNil(resume.superview)
+            XCTAssertTrue(next.hitTest(center) === next)
+            XCTAssertTrue(reopened.firstResponder === next)
+        }
+    }
+
     func testItsWindowNeedsAPictureAndNotTheAgent() throws {
         try withSession(negotiated: false) { session, _, root in
             session.serviceStarted = false // the sign-in screen: Guest Tools start after it
-            session.secondDisplay.show()
+            XCTAssertNil(session.secondDisplay.windowToShow(makeWindow: offscreenWindow))
             XCTAssertNil(session.secondDisplay.window)
             let frames = root.appendingPathComponent(HvfGuestDisplay.second.framebuffer)
             try HvfFramebufferAvailabilityFixture.writeFrame(frames, sequence: 0)
@@ -222,7 +275,7 @@ final class HvfSecondDisplayTests: XCTestCase {
             try HvfFramebufferAvailabilityFixture.writeFrame(frames)
             session.secondDisplay.poll()
             XCTAssertTrue(session.secondDisplay.drawn)
-            session.secondDisplay.show()
+            XCTAssertNotNil(session.secondDisplay.windowToShow(makeWindow: offscreenWindow))
             XCTAssertNotNil(session.secondDisplay.window)
             session.secondDisplay.windowsStopped()
             XCTAssertNil(session.secondDisplay.window)
