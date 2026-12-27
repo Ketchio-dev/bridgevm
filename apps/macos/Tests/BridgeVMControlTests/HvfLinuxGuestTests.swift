@@ -540,6 +540,17 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertEqual(resize.take(at: 11), size)
     }
 
+    func testLinuxStorageAndSnapshotNoticesKeepTheNamesTheUserChose() {
+        let volume = "Windows SSD"
+        let message = HvfLinuxGuest.text(HvfEngineSession.fullDriveNotice(volume), linux: true)
+        XCTAssertTrue(message.hasPrefix("Linux is paused because “Windows SSD”"), message)
+        let low = HvfLinuxGuest.text(HvfLowSpaceNotice.text(free: 42, drive: volume), linux: true)
+        XCTAssertTrue(low.contains("“Windows SSD”. Linux pauses"), low)
+        let label = "Before Windows update — Linux keys"
+        let progress = "Checking the saved disk and boot settings for “\(label)”…"
+        XCTAssertEqual(HvfLinuxGuest.text(progress, linux: true), progress)
+    }
+
     func testLinuxWordingPreservesTheWindowsKeyName() {
         XCTAssertEqual(HvfLinuxGuest.text("Windows waits. The Windows key opens it.", linux: true),
                        "Linux waits. The Windows key opens it.")
