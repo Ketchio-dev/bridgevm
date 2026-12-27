@@ -336,6 +336,11 @@ shutting down, then turn that setting off and start Windows. Install Guest Tools
 on the permanent disk, shut down Windows and start the VM again to detach the
 drive. Restarting inside Windows keeps the drive attached.
 
+If Linux was suspended while its installer ISO was unavailable, reconnecting the
+ISO can change the devices Linux sees. If BridgeVM reports this mismatch, keep
+the drives connected and temporarily rename only the ISO in Finder. Choose
+**Resume**, then restore the filename after Linux shuts down.
+
 Resume and shut down before changing hardware, creating or restoring snapshots,
 duplicating, moving or expanding the disk, or updating BridgeVM. **Discard
 Suspended State…** loses unsaved work; the next start is like one after a power loss.

@@ -161,6 +161,54 @@ final class HvfSuspendTests: XCTestCase {
         }
     }
 
+    func testLinuxResumeExplainsAnInstallerThatWasSkippedButIsNowReadable() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            session.config.linuxGuest = true
+            let iso = fixture.root.appendingPathComponent("Windows Projects - Fedora.iso")
+            session.config.installerISO = iso.path
+            let shape = "cpus=4 ram=6442450944 battery=false data_disks=0 VirtPlatformDeviceConfig { xhci_present: true, hda_present: false, virtio_boot_media_present: "
+            let saved = "BVSUSPEND shape saved: \(shape)false, virtio_net_present: false }"
+            let now = "BVSUSPEND shape now:   \(shape)true, virtio_net_present: false }"
+            let changed = "BVSUSPEND refused: the VM's settings changed since it was suspended"
+            try Data("readable placeholder".utf8).write(to: iso)
+            session.handle(.unknown(saved))
+            session.handle(.unknown(now))
+            session.handle(.unknown(changed))
+            let message = try XCTUnwrap(session.runtimeFailureText)
+            XCTAssertTrue(message.contains("without the installer ISO"), message)
+            XCTAssertTrue(message.contains(iso.path))
+            XCTAssertTrue(message.contains("rename") && message.contains("Resume"))
+            XCTAssertTrue(message.contains("Keep all drives connected"))
+            XCTAssertFalse(message.contains("virtio_") || message.contains("Discard"))
+
+            session.handle(.unknown(changed))
+            XCTAssertFalse(try XCTUnwrap(session.runtimeFailureText).contains(iso.path), "Only advise renaming for this refusal")
+            session.handle(.unknown(saved.replacingOccurrences(of: "media_present: false", with: "media_present: true")))
+            session.handle(.unknown(changed))
+            XCTAssertFalse(try XCTUnwrap(session.runtimeFailureText).contains(iso.path), "The ISO was already attached")
+
+            let smaller = saved.replacingOccurrences(of: "cpus=4 ram=6442450944", with: "cpus=2 ram=4294967296")
+            session.handle(.unknown(smaller))
+            session.handle(.unknown(now))
+            session.handle(.unknown(changed))
+            let combined = try XCTUnwrap(session.runtimeFailureText)
+            XCTAssertTrue(combined.contains("2 CPUs and 4 GB") && combined.contains("without the installer ISO"))
+            XCTAssertTrue(combined.contains("Hardware settings are locked while suspended"), combined)
+            XCTAssertTrue(combined.contains("Renaming the ISO alone won’t let Linux resume"))
+            XCTAssertFalse(combined.contains("temporarily rename") || combined.contains("Resume"))
+
+            try FileManager.default.removeItem(at: iso)
+            session.config.dataDisks = [fixture.root.appendingPathComponent("missing-data").path]
+            session.handle(.unknown(saved))
+            session.handle(.unknown(changed))
+            let missing = try XCTUnwrap(session.runtimeFailureText)
+            XCTAssertTrue(missing.contains("missing-data"))
+            XCTAssertFalse(missing.contains(iso.path), "The skipped ISO is not a missing disk")
+        }
+    }
+
     func testLinuxResumeKeepsTheExactMissingInstallerPath() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }

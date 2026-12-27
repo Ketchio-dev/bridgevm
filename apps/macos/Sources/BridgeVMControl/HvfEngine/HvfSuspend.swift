@@ -44,31 +44,51 @@ enum HvfSuspend {
     static let savedShape = "BVSUSPEND shape saved: "
 
     /// The probe prints the saved machine before refusing a shape mismatch (suspend.rs).
-    /// Show only the numeric settings that can help recover a live snapshot, not the device dump.
-    static func changedResources(_ line: String, current: HvfEngineConfig) -> String? {
+    /// Keep only recovery details, not the device dump. A skipped ISO has no boot media slot.
+    struct SavedResources {
+        let changes: String?
+        let withoutInstaller: Bool
+    }
+
+    static func savedResources(_ line: String, current: HvfEngineConfig) -> SavedResources? {
         let fields = line.dropFirst(savedShape.count).split(separator: " ", maxSplits: 2)
         guard fields.count >= 2, fields[0].hasPrefix("cpus="), fields[1].hasPrefix("ram="),
               let cpus = Int(fields[0].dropFirst(5)), HvfEngineConfig.supportedCPURange.contains(cpus),
               let bytes = Int(fields[1].dropFirst(4)), bytes.isMultiple(of: 1 << 20) else { return nil }
         let mib = bytes >> 20
-        guard (1024...65_536).contains(mib), cpus != current.smpCpus || mib != current.ramMiB else { return nil }
-        let memory = mib.isMultiple(of: 1024) ? VMResourceLimits.memoryText(mib: mib) : "\(mib) MiB"
-        return "The saved session used \(VMResourceLimits.cpuText(cpus)) and \(memory) of memory. "
+        guard (1024...65_536).contains(mib) else { return nil }
+        var changes: String?
+        if cpus != current.smpCpus || mib != current.ramMiB {
+            let memory = mib.isMultiple(of: 1024) ? VMResourceLimits.memoryText(mib: mib) : "\(mib) MiB"
+            changes = "The saved session used \(VMResourceLimits.cpuText(cpus)) and \(memory) of memory. "
+        }
+        return SavedResources(changes: changes, withoutInstaller: line.contains(" virtio_boot_media_present: false,"))
     }
 
     /// `BVSUSPEND refused: <reason>`: nothing ran, and the saved state is still there.
     /// The runtime skips missing media (changed settings) and counts a replaced installer ISO as a changed disk.
     static func refusedText(_ reason: String, files: [String] = [], installerISO: String? = nil, linux: Bool = false,
-                            resources: String? = nil) -> String {
+                            resources: SavedResources? = nil) -> String {
         var missing = reason.split(separator: "is missing: ", maxSplits: 1).dropFirst().first.map(String.init)
-        if missing == nil, reason.contains("settings changed") {
-            missing = ([installerISO].compactMap(\.self) + files).first { !FileManager.default.isReadableFile(atPath: $0) }
-        }
         let guest = linux ? "Linux" : "Windows"
-        if reason.contains("settings changed"), missing == nil || resources != nil {
+        if reason.contains("settings changed") {
+            let skipped = linux && resources?.withoutInstaller == true
+            let expected = skipped ? files : [installerISO].compactMap(\.self) + files
+            missing = missing ?? expected.first { !FileManager.default.isReadableFile(atPath: $0) }
             let media = missing.map { "Put the missing file back: \($0). " } ?? ""
-            return "\(guest) couldn’t continue because the VM’s settings changed. " + (resources ?? "") + media
-                + "Hardware settings are locked while suspended. To start without saved memory, choose Discard Suspended State, then Start. You’ll lose unsaved work."
+            var details = (resources?.changes ?? "") + media
+            if skipped, let installerISO, VMLibrary.isReadableRegularFile(installerISO) {
+                details += "Linux was suspended without the installer ISO. "
+                if resources?.changes == nil {
+                    return details + "Keep all drives connected. Check that this file is your installer ISO: \(installerISO). "
+                        + "If so, temporarily rename only that file in Finder and choose Resume. Restore its name after Linux shuts down."
+                }
+                details += "Renaming the ISO alone won’t let Linux resume. "
+            }
+            if missing == nil || resources?.changes != nil {
+                return "\(guest) couldn’t continue because the VM’s settings changed. " + details
+                    + "Hardware settings are locked while suspended. To start without saved memory, choose Discard Suspended State, then Start. You’ll lose unsaved work."
+            }
         }
         let cause = if let missing { "because it was using a file that is missing: \(missing). Put that file back" }
             else if installerISO != nil, reason.contains("disk changed") { "because the VM’s disk or installer ISO changed while it was suspended. Put the original file back" }
@@ -111,7 +131,7 @@ extension HvfEngineSession {
     /// A `BVSUSPEND` line from run.log.
     func suspendReported(_ line: String) {
         if line.hasPrefix(HvfSuspend.savedShape) {
-            savedResumeResources = HvfSuspend.changedResources(line, current: config)
+            savedResumeResources = HvfSuspend.savedResources(line, current: config)
             return
         }
         suspendSentAt = nil // the probe has the request
