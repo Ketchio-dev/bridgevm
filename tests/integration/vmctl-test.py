@@ -2,6 +2,7 @@
 """Exercise CLI correlation, failed-run protection and real framebuffer bytes."""
 import io
 import base64
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -18,6 +19,8 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import vmctl
 from vmctl_frame import CropError, NoChange, capture
+
+QUERY = vmctl.query  # Run replaces it.
 
 
 def frame(sequence=2, width=2, stride=12):
@@ -403,6 +406,55 @@ class SessionTests(Run):
             self.on_status = lambda count: setattr(self, "session", original if count == 1 else dict(original, **change))
             with self.subTest(change=change):
                 self.assertIn(message, self.result("wait-guest", status=1)["error"])
+
+    def native_status(self, *replies):
+        """Answer the real query: a session, a failure's reason, or None for no answer in time. The last one repeats."""
+        def run(args, *, timeout, **_):
+            if "inspect" in args:
+                record = dict(backendKind="hvf-engine", bundlePath=str(self.root))
+                return SimpleNamespace(returncode=0, stdout=json.dumps(dict(records=[record])), stderr="")
+            if "--json" not in args:
+                return SimpleNamespace(returncode=1, stdout="BridgeVM didn’t answer.\n", stderr="")
+            reply = replies[min(self.statuses, len(replies) - 1)]
+            self.statuses += 1
+            if reply is None:
+                self.now += timeout
+                raise vmctl.subprocess.TimeoutExpired(args, timeout)
+            failed = isinstance(reply, str)
+            report = dict(complete=False, unavailableReason=reply, sessions=[]) if failed else dict(
+                appInstanceID="app", sessions=[reply])
+            return SimpleNamespace(returncode=int(failed), stdout=json.dumps(report), stderr="")
+
+        self.statuses = self.now = 0
+        stack = ExitStack()
+        stack.enter_context(patch.object(vmctl, "query", QUERY))
+        stack.enter_context(patch.object(vmctl.subprocess, "run", run))
+        return stack
+
+    def test_wait_guest_keeps_waiting_while_the_app_is_too_busy_to_answer(self):
+        for reason in ("transportFailure", "timedOut"):
+            with self.subTest(reason=reason), self.native_status(reason, self.session):
+                self.assertIn("service started", self.result("wait-guest")["output"])
+                self.assertEqual(self.statuses, 2)
+        with self.native_status("timedOut", self.session), patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(vmctl.main(["wait-guest", "work"]), 0)
+            self.assertIn("service started", out.getvalue())
+
+    def test_wait_guest_ends_with_its_own_advice_when_the_last_status_is_cut_short(self):
+        starting = dict(self.session, guestServiceStarted=False, guestBoot=4)
+        for args, message in (((), "Guest Tools hasn't started"), (("--after-boot", 4), "restart isn't confirmed")):
+            with self.subTest(args=args), self.native_status(starting, None):
+                error = self.result("wait-guest", *args, status=1)["error"]
+                self.assertIn(message, error)
+                self.assertIn("safe to wait again", error)
+
+    def test_only_a_wait_retries_status_and_only_while_the_app_is_busy(self):
+        for command, reason, retried in ((("wait-guest",), "ownerUnavailable", False), (("key", "enter"), "timedOut", False),
+                                         (("wait-guest",), "timedOut", True)):
+            with self.subTest(command=command, reason=reason), self.native_status(reason):
+                self.assertIn("BridgeVM status failed", self.result(*command, status=1)["error"])
+                self.assertEqual(self.statuses > 1, retried)
+        self.assertEqual(self.ctl.read_text(), "")
 
     def test_a_pending_start_does_not_suggest_starting_the_vm_again(self):
         self.session = dict(ownership="not-observed", configurationMatch="same", pendingStart=True)
