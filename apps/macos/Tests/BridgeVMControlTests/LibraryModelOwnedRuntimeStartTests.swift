@@ -40,9 +40,19 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
             return XCTFail("An interrupted save must block startup")
         }
         XCTAssertEqual(reason, summary)
+        XCTAssertEqual(try f.snapshot(), before)
+
+        try FileManager.default.removeItem(at: files.pendingRequest)
+        let withoutRequest = try f.snapshot()
+        XCTAssertFalse(model.canShowWindowsInstall(for: config))
+        guard case let .refused(missing) = model.requestCLIStart(vmID: config.slug) else {
+            return XCTFail("A missing request cannot start Windows")
+        }
+        XCTAssertTrue(missing.contains("Check Again"), missing)
+        XCTAssertFalse(missing.contains("Finish Saving"), missing)
         XCTAssertEqual(f.runtimeCreations, 0)
         XCTAssertEqual(f.installCreations, 0)
-        XCTAssertEqual(try f.snapshot(), before)
+        XCTAssertEqual(try f.snapshot(), withoutRequest)
     }
 
     /// The app starts what is saved, not a digest of the vm.json the CLI read, so a file

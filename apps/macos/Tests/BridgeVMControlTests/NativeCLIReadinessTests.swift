@@ -155,6 +155,11 @@ final class NativeCLIReadinessTests: XCTestCase {
 
         try FileManager.default.removeItem(at: files.installed)
         try Data().write(to: files.installed)
+        let missing = try NativeCLIReadiness.snapshot(rootURL: root, id: config.slug, repoRoot: root)
+        let guidance = try XCTUnwrap(missing.launchBlockers.first?.summary)
+        XCTAssertTrue(guidance.contains("Check Again"), guidance)
+        XCTAssertFalse(guidance.contains("Finish Saving"), guidance)
+        XCTAssertTrue(HvfWindowsInstallRequest(isoPath: files.iso.path, diskGiB: 64).save(bundlePath: config.bundlePath))
         let before = try contents(root)
         let result = try NativeCLIReadiness.snapshot(rootURL: root, id: config.slug, repoRoot: root)
         XCTAssertFalse(result.launchReady)

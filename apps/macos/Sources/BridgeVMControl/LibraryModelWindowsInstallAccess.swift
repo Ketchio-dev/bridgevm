@@ -1,7 +1,7 @@
 import Foundation
 
 extension LibraryModel {
-    static let unreadableInstallRequest =
+    nonisolated static let unreadableInstallRequest =
         "Couldn’t read this VM’s installation settings. Check its files and storage, then choose Check Again."
 
     func canShowWindowsInstall(for config: VMConfig) -> Bool {
