@@ -93,6 +93,31 @@ extension HvfEngineSession {
             && !preparingSnapshot
     }
 
+    var quickSnapshotAvailable: Bool {
+        liveSnapshotAvailable && !snapshotModel.busy && pauseAvailable && restartRequest == nil
+            && !config.virtioGpu3d && config.dataDisks.isEmpty && !guestToolsDriveAttached
+    }
+
+    /// From the display window, save this run under its date. Never fall back to a cold
+    /// snapshot if the guest shuts down between the click and the main actor task.
+    @discardableResult
+    func takeQuickSnapshot() -> Task<Void, Never>? {
+        guard quickSnapshotAvailable else { return nil }
+        let boot = guestBoot, configuration = config
+        guard let work = snapshotModel.create(run: { [self] operation in
+            guard guestBoot == boot, liveSnapshotAvailable, pauseAvailable, restartRequest == nil,
+                  !guestToolsDriveAttached, config == configuration else {
+                throw HvfWindowsSnapshotCommand.failure("The VM changed before the snapshot started. Check the VM and try again.", .live)
+            }
+            return try await runSnapshot(operation, configuration: configuration)
+        }) else { return nil }
+        quickSnapshotNotice = snapshotModel.status
+        return Task {
+            await work.value
+            if guestBoot == boot { quickSnapshotNotice = snapshotModel.status }
+        }
+    }
+
     /// Creates a snapshot while Windows runs; a Quit waits for it as for a delete.
     func createLiveSnapshot(name: String?) async throws -> String? {
         typealias Command = HvfWindowsSnapshotCommand

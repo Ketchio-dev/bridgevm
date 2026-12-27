@@ -62,6 +62,7 @@ final class HvfVirtualMachineMenuTarget: ObservableObject {
 struct HvfVirtualMachineMenuState: Equatable {
     var sendsKeys = false
     var savesScreen = false
+    var takesSnapshot = false
     var pauses = false
     var paused = false
     var suspends = false
@@ -103,6 +104,7 @@ extension HvfVirtualMachineMenuState {
         secondDisplay = session.config.usesSecondDisplay
         secondDisplayAvailable = session.secondDisplay.drawn && session.appWindows == nil
         appWindowsOn = session.appWindows != nil || session.appWindowsPending != nil
+        takesSnapshot = session.quickSnapshotAvailable
         savesScreen = !appWindowsOn && !session.config.virtioGpu3d && session.canSaveScreen
         appWindowsAvailable = appWindowsOn
             || (HvfAppWindowsController.makeFactory != nil && HvfAppWindowsController.canEnter(session))
@@ -127,7 +129,7 @@ extension EnvironmentValues {
 enum HvfVirtualMachineMenuAction {
     case ctrlAltDelete, screenCapture, saveScreenshot, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
-    case sendKey(String)
+    case sendKey(String), takeSnapshot
 }
 
 extension HvfDisplayWindowState {
@@ -141,6 +143,8 @@ extension HvfDisplayWindowState {
             if !session.sendToolbarKey("ctrl+alt+delete") { tell(session.guestText("Couldn’t send Ctrl+Alt+Delete to Windows. Try again in a moment.")) }
         case .saveScreenshot:
             saveScreenshot()
+        case .takeSnapshot:
+            session.takeQuickSnapshot()
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
@@ -328,6 +332,7 @@ private struct HvfVirtualMachineSessionMenuItems: View {
         HvfVirtualMachineMenuItems(state: HvfVirtualMachineMenuState(session: session), startApps: display.startApps) {
             if case .startApp = $0, session.guestBoot != boot { return }
             if case .sendKey = $0, session.guestBoot != boot { return }
+            if case .takeSnapshot = $0, session.guestBoot != boot { return }
             display.perform($0)
         }
     }
@@ -367,6 +372,8 @@ struct HvfVirtualMachineMenuItems: View {
         Divider()
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
         Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
+        Button("Take Snapshot") { perform(.takeSnapshot) }.disabled(!state.takesSnapshot)
+            .accessibilityIdentifier("runtime.takeSnapshot")
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
         Button(state.discardChanges ? "Shut Down and Discard Changes" : "Shut Down") { perform(.stop) }.disabled(!state.stops)
         if !state.linux { windowsItems }
