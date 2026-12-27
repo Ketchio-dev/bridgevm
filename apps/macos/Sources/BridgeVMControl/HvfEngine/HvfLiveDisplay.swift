@@ -13,6 +13,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
     private let subtitleObservation: AnyCancellable
     private let runObservation: AnyCancellable
     private var closeQuestionOpen = false
+    private var minimized = HvfMinimizePause()
     let placement: HvfDisplayWindowPlacement
 
     /// A new display window for the session, not shown yet: where this VM's window was last
@@ -138,6 +139,12 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
     func windowDidResignMain(_ notification: Notification) {
         if state.session.appWindows == nil { HvfVirtualMachineMenuTarget.shared.resigned(state) }
     }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        minimized.minimize(state.session, enabled: UserDefaults.standard.bool(forKey: HvfMinimizePause.preferenceKey))
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) { minimized.restore(state.session) }
 
     func windowDidMove(_ notification: Notification) { if let window { placement.frameChanged(window) } }
 
