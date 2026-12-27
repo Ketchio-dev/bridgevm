@@ -101,6 +101,11 @@ enum HvfWindowsInstallFinalization {
         try? DurableFile.rename(files.evidence.appendingPathComponent("run.log"), to: files.log)
         let saved = libraryRoot.appendingPathComponent(slug).appendingPathComponent("vm.json")
         var config = try JSONDecoder().decode(VMConfig.self, from: DurableFile.read(saved))
+        // A slug can be reused during Setup. Only publish against the same bundle, keeping its latest settings.
+        guard let bundle = NativeRuntimeFileIdentity(directoryAt: files.bundle.path),
+              NativeRuntimeFileIdentity(directoryAt: config.bundlePath) == bundle else {
+            throw HvfWindowsInstallStaging.Failure("The library entry changed during setup. Restore the original VM entry and try again.")
+        }
         config.id = slug
         config.installPending = false
         try DurableFile.write(config.vmJSON(keepingUnknownKeysOf: saved), to: saved)

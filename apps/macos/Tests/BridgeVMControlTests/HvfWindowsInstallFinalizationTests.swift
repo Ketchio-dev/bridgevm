@@ -50,6 +50,60 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
         try assertSaved(f, "no crash")
     }
 
+    func testReusedSlugCannotPublishAnInstallForAnotherBundle() throws {
+        let a = try installed(), b = try installed()
+        let original = try Data(contentsOf: a.configURL)
+        let stale = try JSONDecoder().decode(VMConfig.self, from: original)
+        var replacement = try JSONDecoder().decode(VMConfig.self, from: Data(contentsOf: b.configURL))
+        replacement.id = a.plan.slug
+        let pendingB = try JSONEncoder().encode(replacement)
+        let filesB = b.plan.files
+        let requestB = try Data(contentsOf: filesB.pendingRequest)
+
+        // Replace the registration after A's disk is in place but before vm.json is published.
+        var replaced = false
+        XCTAssertThrowsError(try HvfWindowsInstallFinalization.finalize(plan: a.plan, secureBootSeeder: Fixture.seeder) {
+            if !replaced, Fixture.status(a.finalDisk) != nil {
+                try pendingB.write(to: a.configURL, options: .atomic)
+                replaced = true
+            }
+        })
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(try Data(contentsOf: a.configURL), pendingB)
+        XCTAssertTrue(a.plan.files.isInterrupted)
+        let retry = HvfWindowsInstallFinalization.reconcile(config: stale, libraryRoot: a.library,
+                                                            secureBootSeeder: Fixture.seeder)
+        XCTAssertNotNil(retry.issue)
+        XCTAssertEqual(try a.reconcile().config.installPending, true)
+        XCTAssertEqual(try Data(contentsOf: a.configURL), pendingB)
+        XCTAssertEqual(try Data(contentsOf: filesB.pendingRequest), requestB)
+        XCTAssertEqual(try Data(contentsOf: filesB.iso), Data("iso".utf8))
+        XCTAssertNotNil(Fixture.status(filesB.stagedDisk))
+        XCTAssertNil(Fixture.status(filesB.disk))
+
+        try original.write(to: a.configURL, options: .atomic)
+        let recovered = try a.reconcile()
+        XCTAssertNil(recovered.issue)
+        XCTAssertEqual(recovered.config.installPending, false)
+        try assertSaved(a)
+    }
+
+    func testInFlightSettingsAndEquivalentBundleSpellingSurviveTheSave() throws {
+        let f = try installed()
+        let alias = f.root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: f.root)
+        var updated = try JSONDecoder().decode(VMConfig.self, from: Data(contentsOf: f.configURL))
+        updated.bundlePath = alias.path + "/./" + f.bundle.lastPathComponent + "/"
+        updated.displayName = "Updated during setup"
+        try HvfWindowsInstallFinalization.finalize(plan: f.plan, secureBootSeeder: { vars, disk in
+            try JSONEncoder().encode(updated).write(to: f.configURL, options: .atomic)
+            return try Fixture.seeder(vars, disk)
+        })
+        updated.installPending = false
+        XCTAssertEqual(try f.reconcile().config, updated)
+        try assertSaved(f)
+    }
+
     func testASeedingFailureKeepsTheInstallationForTheNextScan() throws {
         let f = try installed()
         XCTAssertThrowsError(try HvfWindowsInstallFinalization.finalize(plan: f.plan, secureBootSeeder: { vars, _ in
