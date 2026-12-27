@@ -52,16 +52,39 @@ enum HvfSavedSnapshotExport {
         }
     }
 
-    /// Both exports publish only a completed copy under a new name on the selected drive.
+    /// Export the powered-off pair directly. The native helper selects the current generation
+    /// under the same lease as snapshot creation; no local snapshot is created or replaced.
+    static func copyCurrent(_ plan: HvfWindowsSnapshotCommand.Plan, to folder: URL,
+                            context: HvfLibraryLaunchContext, reservation: HvfRuntimeMutationReservation) throws -> URL {
+        func check() throws {
+            try reservation.checkEffect()
+            guard !VMRelocationJournal.isPending(context.config, rootURL: context.rootURL),
+                  VMLibrary.isCurrentRegistration(context.config, rootURL: context.rootURL) else {
+                throw Refusal(message: HvfEngineSession.refreshStorage)
+            }
+        }
+        return try publish(plan.disk, to: folder, context: context, current: true) { copy in
+            try check()
+            _ = try HvfWindowsSnapshotCommand.invoke(plan.executable, ["export", plan.disk.path, plan.vars.path, copy.path, plan.vmID])
+            try check()
+            return copy
+        }
+    }
+
+    /// Publish only a completed copy under a new name on the selected drive.
     private static func publish(_ source: URL, to folder: URL, context: HvfLibraryLaunchContext,
-                                prepare: (URL) throws -> URL) throws -> URL {
+                                current: Bool = false, prepare: (URL) throws -> URL) throws -> URL {
         let files = FileManager.default
         let parent = folder.resolvingSymlinksInPath().standardizedFileURL
         guard folder.isFileURL, HvfWindowsSnapshotCommand.regularDirectory(parent) else {
             throw Refusal(message: "Choose an existing folder on a connected drive, then export again.")
         }
         if let reason = destinationRefusal(parent, context: context) { throw Refusal(message: reason) }
-        if source.hasDirectoryPath {
+        if current {
+            if HvfImportSpace.tooLittleForSystemExport(context.config, into: parent) {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        } else if source.hasDirectoryPath {
             if let reason = HvfImportSpace.refusal(copying: source, into: parent, moving: false, available: HvfImportSpace.available) {
                 throw Refusal(message: reason)
             }
@@ -82,7 +105,8 @@ enum HvfSavedSnapshotExport {
 
         // Use the stable folder ID, not the editable display name. Number repeat exports like Finder;
         // moveItem refuses a destination that appears between choosing the name and publication.
-        let output = HvfGuestFiles.freeURL("\(id)-\(source.lastPathComponent)", in: parent)
+        let name = current ? "\(id)-backup" : "\(id)-\(source.lastPathComponent)"
+        let output = HvfGuestFiles.freeURL(name, in: parent)
         try files.moveItem(at: copy, to: output)
         do { try VMRegistrationWriter.syncParentDirectory(parent) } catch {
             throw Refusal(message: "“\(output.lastPathComponent)” was created, but the drive couldn’t confirm the save. Check the backup before relying on it.")
@@ -90,16 +114,21 @@ enum HvfSavedSnapshotExport {
         return output
     }
 
-    static func message(for error: Error, dataDisk: Bool = false) -> String {
+    static func message(for error: Error, dataDisk: Bool = false, current: Bool = false) -> String {
         if let refusal = error as? Refusal { return refusal.message }
         let detail = error.localizedDescription
-        if detail.contains("does not match the hash") || detail.contains("unusable snapshot manifest") {
+        if !current, detail.contains("does not match the hash") || detail.contains("unusable snapshot manifest") {
             return "The saved snapshot failed verification. Choose another snapshot to export."
         }
         if detail.contains("No space left on device") || (error as? CocoaError)?.code == .fileWriteOutOfSpace {
             return "Free up space on the drive you’re exporting to or choose another drive."
         }
         if dataDisk { return "Couldn’t export the data disk. Check that it isn’t in use and choose a writable folder with enough free space." }
+        if current {
+            return HvfWindowsSnapshotModel.knownMessage(for: error, operation: .create)?
+                .replacingOccurrences(of: "creating a snapshot", with: "exporting the system disk")
+                ?? "Couldn’t export the system disk. Check the VM’s drive and choose a writable destination with enough free space."
+        }
         return "Couldn’t export this snapshot. Verify it and choose a writable folder with enough free space."
     }
 }
