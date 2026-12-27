@@ -291,7 +291,8 @@ bridgevm app create-linux "Linux test" --iso "/absolute/path/linux-arm64.iso" \
 This creates a VM with an empty disk and fresh UEFI settings. It doesn’t install or
 start Linux. Keep the ISO in place: the VM reads it there. Use `start` with the
 returned ID, not the Windows `install` command. Follow the installer in the VM
-window, then [remove the ISO](install.md#install-or-import-linux-experimental).
+window, then [remove the ISO](install.md#install-or-import-linux-experimental)
+or shut down Linux and run `vmctl set linux-lab installer-iso=none` with the VM’s ID.
 
 Disk sizes are 16, 32, 64 (default), 96, 128, 256, 512, 1024 or 2048 GiB.
 CPU and memory choices follow **New VM**. Networking and clipboard sharing are
@@ -321,6 +322,23 @@ Read `complete` and `id` before using `start`. If the import was interrupted, ch
 port forwards (`dataDiskCount`, `portForwardCount`) and, for Linux, whether an
 installer ISO is configured (`installerISOConfigured`). It doesn’t open the
 media or check which ports are listening. Turning networking off keeps the rules.
+
+To replace **all** TCP port forwards on a stopped VM, close its Settings, keep
+BridgeVM open and run `vmctl set dev-vm port-forwards=8080:80,2222:22`. Each
+pair is a Mac port on `127.0.0.1` and a guest port. Use each Mac port only once,
+from 1024 up. Use `port-forwards=none` to clear all rules. Saving rules doesn’t
+turn networking on or reserve any ports. Check **Settings › Network** for the
+saved list and the VM window for any ports that couldn’t open at startup.
+
+To rename the VM in the library, keep BridgeVM open, shut down the VM and close
+Settings. Run `vmctl set dev-vm 'name=Development VM'`. The name changes immediately;
+the VM ID, disk location and guest computer name stay the same. Check the new name
+with `vmctl list`. Continue to use `dev-vm` for commands.
+
+For a stopped Linux VM, `vmctl set linux-lab 'installer-iso=/absolute/path/Linux Arm.iso'`
+attaches an ARM64 installer in place. Keep it there while attached. Use
+`installer-iso=none` to detach it, even if the drive is offline. Neither command
+changes the ISO file. Keep BridgeVM open and close the VM’s Settings first.
 
 `bridgevm app set dev-vm network=off` saves one setting for the next start; `cpus` and
 `memory-mib` go together. Shut down the VM and close Settings; suspension is not enough. `settings` shows what is

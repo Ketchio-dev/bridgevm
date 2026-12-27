@@ -70,7 +70,7 @@ final class HvfVMSettingsDraft: ObservableObject {
         refreshName()
         guard !matchesSavedName(name) else { renameNeedsConfirmation = false; nameMessage = nil; return true }
         guard let trimmed = VMLibrary.normalizedDisplayName(name) else {
-            nameMessage = "Enter a VM name with 1 to \(VMLibrary.maximumVMNameCharacters) characters and no control characters."
+            nameMessage = HvfEngineSession.invalidVMName
             return false
         }
         if let current = session.config.libraryContext?.config.name, !current.utf8.elementsEqual(trimmed.utf8),
@@ -81,10 +81,7 @@ final class HvfVMSettingsDraft: ObservableObject {
             nameMessage = "Another window saved the name “\(current)”. Click Done again to use your edit."
             return false
         }
-        nameMessage = session.saveLibraryPreference("VM name", publish: { VMRegistrationWriter.commit($0, to: $1) }) { saved in
-            saved.name = trimmed
-            saved.displayName = trimmed
-        }
+        nameMessage = session.saveVMName(trimmed, publish: { VMRegistrationWriter.commit($0, to: $1) })
         if session.config.libraryContext?.config.name.utf8.elementsEqual(trimmed.utf8) == true {
             name = trimmed
             savedName = trimmed

@@ -38,9 +38,19 @@ struct NativeCLISetPreference: Encodable {
             _ = try target.status()
         } catch { return result(NativeCLITarget.reason(error)) }
         guard let digest = target.saved.digest else { return result("configurationUnavailable") }
+        // As in create-linux, inspect the disc here, not on the app’s main actor or under the socket timeout.
+        var request = setting
+        if case let .installerISO(path?, _) = setting {
+            guard target.config?.isLinux == true else { return result("unsupportedTarget") }
+            guard let file = NativeRuntimeSetting.InstallerFile(path), VMLibrary.isInstallerISO(path),
+                  HvfWindowsInstallISOCheck.inspect(isoPath: path, linux: true).problem == nil else {
+                return result("invalidInstallerISO")
+            }
+            request = .installerISO(path, inspected: file)
+        }
         // Never replay the mutation: after a lost response the owner may already have saved it.
         guard let outcome = try? NativeRuntimeClient.query(library: target.library,
-            .set(vmID: id, savedDigest: digest, setting: setting), as: NativeRuntimeSettingOutcome.self) else {
+            .set(vmID: id, savedDigest: digest, setting: request), as: NativeRuntimeSettingOutcome.self) else {
             return result("unconfirmed", changed: nil)
         }
         switch outcome {
@@ -55,6 +65,7 @@ struct NativeCLISetPreference: Encodable {
         guard let reason = unavailableReason else {
             let id = NativeCLITextValue.escaped(vmID)
             guard changed == true else { return "\(id): already set. Nothing changed.\n" }
+            if case .name = setting { return "Renamed the VM. Its ID is still \(id).\n" }
             if case .toggle(.hardwareCursor, _) = setting {
                 return "\(id): saved for the next start. Then restart Windows once more for it to take effect.\n"
             }
@@ -65,6 +76,8 @@ struct NativeCLISetPreference: Encodable {
             let choices = CreateVMMemoryOptions.current.choicesMiB.map(String.init).joined(separator: ", ")
             return "Keep the saved value or choose 1–\(NativeRuntimeSetting.cpuLimit) CPUs and memory in MiB from: \(choices).\n"
         case ("configurationUnavailable", _): return "Check the VM ID and its saved settings in BridgeVM.\n"
+        case ("unsupportedTarget", .installerISO): return "Choose a Linux VM that uses the BridgeVM engine.\n"
+        case ("invalidInstallerISO", _): return "Choose a readable ARM64 Linux installer ISO, not a Windows or Intel/AMD installer.\n"
         case ("unsupportedTarget", .toggle(.hardwareCursor, _)):
             return "Choose an installed BridgeVM Windows VM with the VirtIO display driver.\n"
         case ("unsupportedTarget", .toggle(.retina, _)):
@@ -90,15 +103,31 @@ extension NativeRuntimeSetting {
     static func parse(_ arguments: some Sequence<String>) throws -> Self {
         var values: [String: String] = [:]
         for argument in arguments {
-            let pair = argument.split(separator: "=", maxSplits: 1).map(String.init)
-            guard pair.count == 2, values.updateValue(pair[1], forKey: pair[0]) == nil else {
-                throw NativeCLIError.invalid("Expected NAME=VALUE once per setting, not \(argument). Settings:\n\(usage)")
+            let pair = argument.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard pair.count == 2, !pair[1].isEmpty, values.updateValue(pair[1], forKey: pair[0]) == nil else {
+                throw NativeCLIError.invalid("Expected NAME=VALUE once per setting. Settings:\n\(usage)")
             }
         }
         if values.count == 2, let cpus = values["cpus"].flatMap(Int.init), let memory = values["memory-mib"].flatMap(Int.init) {
             return .resources(cpuCount: cpus, memoryMiB: memory)
         }
         if values.count == 1, let (name, value) = values.first {
+            if name == "name" {
+                guard let trimmed = VMLibrary.normalizedDisplayName(value) else { throw NativeCLIError.invalid(HvfEngineSession.invalidVMName) }
+                return .name(trimmed)
+            }
+            if name == "port-forwards" {
+                if value == "none" { return .portForwards(nil) }
+                guard let rules = HvfPortForwards.parse(value), !rules.isEmpty,
+                      !HvfPortForwards.repeatsMacPort(rules), rules.allSatisfy({ $0.host >= HvfPortForwards.firstOpenMacPort }) else {
+                    throw NativeCLIError.invalid("Use Mac:guest TCP ports such as 8080:80,2222:22, each Mac port once from 1024 up, or none to clear all rules.")
+                }
+                return .portForwards(HvfPortForwards.text(rules))
+            }
+            if name == "installer-iso" {
+                if value == "none" { return .installerISO(nil) }
+                return .installerISO(try NativeCLICreateWindowsParser.isoPath(value, linux: true))
+            }
             if let toggle = Toggle(rawValue: name), ["on", "off"].contains(value) { return .toggle(toggle, value == "on") }
             if name == "resolution", resolutionChoices.contains(value) { return .resolution(value) }
             if name == "command-key", HvfCommandKeyMode(rawValue: value) != nil { return .commandKey(value) }
@@ -107,8 +136,15 @@ extension NativeRuntimeSetting {
     }
 
     static let usage = """
+          name=NAME                  Rename the VM without changing its ID or files.
           cpus=N memory-mib=N        Always together.
           network=on|off
+          port-forwards=8080:80,2222:22
+                                     Replace all TCP rules (127.0.0.1 only).
+          port-forwards=none         Clear all rules. Does not change network=on|off.
+          installer-iso=/absolute/path.iso
+                                     Linux only. Keep the ARM64 installer ISO in place.
+          installer-iso=none         Detach the Linux installer without deleting it.
           resolution=MODE            At startup: \(resolutionChoices.prefix(5).joined(separator: ", ")),
                                      \(resolutionChoices.dropFirst(5).joined(separator: ", ")).
           retina=on|off              Experimental: native pixels at 200%. Off later sets 100%.

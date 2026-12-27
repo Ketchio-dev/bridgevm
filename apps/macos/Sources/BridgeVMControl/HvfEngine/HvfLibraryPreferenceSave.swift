@@ -30,6 +30,16 @@ extension HvfEngineSession {
         }
     }
 
+    nonisolated static let invalidVMName = "Enter a VM name with 1 to \(VMLibrary.maximumVMNameCharacters) characters and no control characters."
+
+    func saveVMName(_ name: String, publish: RegistrationPublish) -> String? {
+        guard let trimmed = VMLibrary.normalizedDisplayName(name) else { return Self.invalidVMName }
+        return saveLibraryPreference("VM name", publish: publish) { saved in
+            saved.name = trimmed
+            saved.displayName = trimmed
+        }
+    }
+
     /// Returns nil once vm.json holds `change` (or already did), otherwise the refusal or warning.
     /// Only the keys `change` sets differ from the saved registration; nothing else is migrated.
     /// `machine`: the change waits while Windows is suspended (`machineSettingsEditable`).
