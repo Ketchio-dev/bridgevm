@@ -54,8 +54,16 @@ extension VMLibrary {
         }
         let slug = reserved.slug
         let destinationRoot = reserved.root
+        // A copy can outlast a drive disconnect or a Finder rename. Never roll back a replacement folder.
+        guard let reservedID = NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) else {
+            return .refused(CreateFailure.folder(storageBase))
+        }
         var preserveDestination = false
-        defer { if !preserveDestination { VMCreationDestinationCleanup.removeIfUnpublished(destinationRoot, libraryRoot: libraryRoot) } }
+        defer {
+            if !preserveDestination, NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) == reservedID {
+                VMCreationDestinationCleanup.removeIfUnpublished(destinationRoot, libraryRoot: libraryRoot)
+            }
+        }
         let bundle = destinationRoot.appendingPathComponent("bundle.vmbridge", isDirectory: true)
         do {
             for sub in ["disks", "metadata", "logs/hvf"] {
@@ -93,6 +101,9 @@ extension VMLibrary {
         VMLibrary.windowsShareRegistrationLock.lock()
         defer { VMLibrary.windowsShareRegistrationLock.unlock() }
         if shareFolder { cfg.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs) }
+        guard NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) == reservedID else {
+            return .refused(CreateFailure.folder(storageBase))
+        }
         guard let outcome = HVFCreationOutcome.publish(cfg, libraryRoot: libraryRoot,
             persist: persist, preserving: { preserveDestination = true }, using: publish) else { return nil }
         preserveDestination = true
