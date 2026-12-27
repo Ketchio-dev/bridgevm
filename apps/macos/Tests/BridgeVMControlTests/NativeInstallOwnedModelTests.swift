@@ -116,6 +116,33 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         XCTAssertFalse(try status().text.contains("Elapsed:"))
     }
 
+    func testRetryWhileCancellationIsPendingDoesNotReportSuccess() async throws {
+        let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
+        defer { fixture.clean() }
+        try fixture.save(config)
+        let library = fixture.library(), root = fixture.root, id = config.slug
+        let owner = try NativeRuntimeControlTestSupport.owner(library)
+        defer { owner.close() }
+        func request(_ operation: NativeRuntimeCall.Install) async -> NativeCLIInstallResult {
+            await Task.detached { NativeCLIInstall.run(rootURL: root, id: id, operation: operation) }.value
+        }
+        let session = library.windowsInstallSession(for: config)
+        let start = try XCTUnwrap(session.start())
+        await start.value
+        let cancel = await request(.installCancel)
+        XCTAssertTrue(cancel.complete, cancel.text)
+        let retry = await request(.install)
+        XCTAssertFalse(retry.complete, retry.text)
+        XCTAssertEqual(retry.observation?.phase, .cancelling)
+        XCTAssertFalse(retry.text.contains("already running"))
+        XCTAssertTrue(retry.text.contains("install-status") && retry.text.contains("retry"), retry.text)
+        XCTAssertEqual(fixture.jobs.count, 1)
+        await fixture.finishCancelled(session)
+        let stopped = await request(.installStatus)
+        XCTAssertTrue(stopped.complete)
+        XCTAssertEqual(stopped.observation?.phase, .cancelled)
+    }
+
     func testAcceptedInstallStartsOneRetainedSessionAndCanBeCancelled() async throws {
         let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
         defer { fixture.clean() }
