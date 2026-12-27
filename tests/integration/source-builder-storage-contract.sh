@@ -33,6 +33,7 @@ case "$1" in
     if [[ -n "$mountpoint" && "$readonly" == 1 ]]; then
       mkdir -p "$mountpoint/sources" "$mountpoint/efi/boot"
       : > "$mountpoint/sources/install.wim"
+      if [[ -n "${BRIDGEVM_COPY_CASE:-}" ]]; then printf '12345678' > "$mountpoint/sources/install.wim"; fi
       : > "$mountpoint/sources/boot.wim"
       echo theirs > "$mountpoint/autounattend.xml"; chmod 444 "$mountpoint/autounattend.xml"
       : > "$mountpoint/efi/boot/boot${BRIDGEVM_ISO_ARCH:-aa64}.efi"
@@ -66,7 +67,27 @@ cp "$FAKE/newfs_msdos" "$FAKE/newfs_exfat"
 cat > "$FAKE/cp" <<'MOCK'
 #!/usr/bin/env bash
 [[ -z "${BRIDGEVM_SLOW_COPY:-}" || "$1" != */install.wim ]] || { echo "$PPID $$" > "$BRIDGEVM_SLOW_COPY"; exec sleep 30; }
+if [[ "$1" == */install.wim && -n "${BRIDGEVM_COPY_CASE:-}" ]]; then
+  # Hold the copy at half size, or simulate a late failure with all bytes present.
+  case "$BRIDGEVM_COPY_CASE" in
+    half) printf '1234' > "$2" ;;
+    fail) /bin/cp "$@" || exit 1 ;;
+  esac
+  for _ in {1..100}; do
+    grep -qF '[build-src] copied ' "$BRIDGEVM_HDIUTIL_LOG.stdout" && break
+    sleep 0.1
+  done
+  [[ "$BRIDGEVM_COPY_CASE" != fail ]] || exit 42
+fi
 exec /bin/cp "$@"
+MOCK
+cat > "$FAKE/dd" <<'MOCK'
+#!/usr/bin/env bash
+cat >/dev/null
+MOCK
+cat > "$FAKE/sync" <<'MOCK'
+#!/usr/bin/env bash
+echo '[mock] sync'
 MOCK
 cat > "$FAKE/mkfile" <<'MOCK'
 #!/usr/bin/env bash
@@ -85,10 +106,25 @@ BRIDGEVM_TEST_OUTPUT="$TMP/output" BRIDGEVM_HDIUTIL_LOG="$TMP/$1.log" BRIDGEVM_F
 ISO="$TMP/windows.iso" ASSETS="$TMP/assets" OUT="$TMP/output/source.raw" \
 WINDOWS_GUEST_PAYLOAD_DIR="$TMP/payload" WINDOWS_GUEST_PAYLOAD_MANIFEST="$TMP/payload.tsv" WINDOWS_GUEST_PAYLOAD_CATALOG_VERIFIER="$CATALOG_VERIFIER" \
 TMPDIR="$TMP" PATH="$FAKE:/usr/bin:/bin:/usr/sbin:/sbin" \
-  "$ROOT/scripts/build-hvf-windows-scripted-source.sh" >/dev/null
+  "$ROOT/scripts/build-hvf-windows-scripted-source.sh" >"$TMP/$1.log.stdout"
 }
 build_source hdiutil 0
 build_source hdiutil 0
+# The original empty fixture skips percentage reporting, but still finishes.
+if grep -qF '[build-src] copied ' "$TMP/hdiutil.log.stdout"; then exit 1; fi
+grep -Fxq '[build-src] finishing installation media' "$TMP/hdiutil.log.stdout"
+BRIDGEVM_COPY_CASE=half build_source half 0
+grep -Fxq '[build-src] copied 50% of the Windows image' "$TMP/half.log.stdout"
+grep -FxA1 '[build-src] finishing installation media' "$TMP/half.log.stdout" | grep -Fxq '[mock] sync'
+if BRIDGEVM_COPY_CASE=fail build_source copy-failed 0; then
+  echo 'expected the Windows image copy to fail' >&2; exit 1
+else
+  [[ $? == 42 ]]
+fi
+grep -Fxq '[build-src] copied 99% of the Windows image' "$TMP/copy-failed.log.stdout"
+if grep -Eq '100%|finishing installation media|\[mock\] sync|DONE:' "$TMP/copy-failed.log.stdout"; then
+  echo 'failed copy reported completion' >&2; exit 1
+fi
 # A FAT32 volume big enough for install.wim can take macOS 27 more than its 20 seconds to open.
 grep -q -- '-F 16 .*/dev/disk-destinations1$' "$TMP/hdiutil.log.newfs"
 if build_source failed 1; then echo "expected forced ISO attach failure" >&2; exit 1; fi
