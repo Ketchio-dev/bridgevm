@@ -390,6 +390,19 @@ If you’ve set VM windows to **Shut Down** when closed, BridgeVM still asks bef
 shutting down a VM that discards changes. Choose **Suspend** to keep your work
 without leaving the VM running.
 
+### Duplicate a VM
+
+Shut down the VM and choose **Duplicate…** in its library menu. Give the copy a
+name. Current source builds let you choose **Location › Choose Folder…** to put
+its files directly on another drive. The default is the VM library. Choose a
+folder outside other VMs and keep the drive connected until the copy finishes.
+
+The duplicate gets its own disks, boot settings and copies of the snapshots.
+It doesn’t inherit the shared Mac folder, port forwards or automatic startup.
+For Windows, have your password and any BitLocker recovery key ready: the copy
+has a different TPM identity. For Linux, the copied system has the same host
+name, machine ID and SSH keys until you change them.
+
 ### Move a VM to another folder
 
 Shut down the VM, Control-click it in the library and choose **Move to Another

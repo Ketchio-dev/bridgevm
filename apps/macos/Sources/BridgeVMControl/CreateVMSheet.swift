@@ -108,14 +108,7 @@ struct CreateVMSheet: View {
     private var advanced: some View {
         VStack(alignment: .leading, spacing: 10) {
             row("Location") {
-                Button("Choose Folder…") { FileSelection.choose(directories: true) { draft.storageDir = $0 } }
-                Text(draft.storageDir?.path ?? "VM library (default)")
-                    .font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
-                if draft.storageDir != nil {
-                    Button { draft.storageDir = nil } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Reset storage location to the VM library")
-                }
+                VMStorageLocation(folder: $draft.storageDir)
             }
             row("Memory") {
                 Picker("Memory", selection: $draft.memMiB) {
@@ -159,6 +152,22 @@ struct CreateVMSheet: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("bridgevm.create.resource-summary")
+    }
+}
+
+struct VMStorageLocation: View {
+    @Binding var folder: URL?
+
+    var body: some View {
+        Button("Choose Folder…") { FileSelection.choose(directories: true) { folder = $0 } }
+        Text(folder?.path ?? "VM library (default)")
+            .font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+            .help(folder?.path ?? "VM library (default)")
+        if folder != nil {
+            Button { folder = nil } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Reset storage location to the VM library")
+        }
     }
 }
 

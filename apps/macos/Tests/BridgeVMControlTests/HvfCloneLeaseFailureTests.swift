@@ -42,6 +42,28 @@ final class HvfCloneLeaseFailureTests: XCTestCase {
         }
     }
 
+    func testCustomFolderGetsAnIndependentCopyAndOnlyThatCopyIsRemovedOnFailure() throws {
+        let f = try Fixture()
+        let storage = f.root.appendingPathComponent("VM copies")
+        let occupied = storage.appendingPathComponent("copy")
+        try FileManager.default.createDirectory(at: occupied, withIntermediateDirectories: true)
+        let copied = storage.appendingPathComponent("copy-2/bundle.vmbridge")
+        var reachedCopy = false
+        let result = VMLibrary.cloneWindowsHVF(name: "Copy", template: f.config, storageDir: storage,
+                                               libraryRoot: f.library, afterCopy: {
+            reachedCopy = true
+            let disk = copied.appendingPathComponent("disks/hvf-target.raw")
+            XCTAssertEqual(try? Data(contentsOf: disk), Data("source-disk".utf8))
+            XCTAssertEqual(try? Data(contentsOf: copied.appendingPathComponent("metadata/hvf-vars.fd")), Data("source-vars".utf8))
+            try? Data("independent".utf8).write(to: disk)
+            return false // stop before key custody
+        })
+        XCTAssertTrue(reachedCopy)
+        XCTAssertNil(result)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.path), ["copy"])
+        try f.assertOnlySourceRemains()
+    }
+
     func testReleaseFailureRemovesCopiedCloneBeforePublication() throws {
         try assertFailedSessionCleansCopy(abortBeforeValidation: false)
     }

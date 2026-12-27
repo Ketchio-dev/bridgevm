@@ -32,6 +32,28 @@ final class VMCloneDestinationTests: XCTestCase {
         }
     }
 
+    func testExternalDuplicateReservesItsLibraryNameAndLeavesAReplacementFolderAlone() throws {
+        let f = try VMCloneDestinationFixture()
+        let storage = f.root.appendingPathComponent("copies")
+        let copy = storage.appendingPathComponent("copy")
+        let saved = storage.appendingPathComponent("renamed")
+        let note = copy.appendingPathComponent("note")
+        let result = VMLibrary.cloneWindowsHVF(name: "Copy", template: f.config(windows: true),
+            storageDir: storage, libraryRoot: f.library, beforeCopy: {
+                let next = VMLibrary.reserveDestination("Copy", storageBase: f.library, libraryRoot: f.library)
+                XCTAssertEqual(next?.slug, "copy-2")
+                do {
+                    try f.fm.moveItem(at: copy, to: saved)
+                    try f.fm.createDirectory(at: copy, withIntermediateDirectories: false)
+                    try Data("keep".utf8).write(to: note)
+                } catch { XCTFail("\(error)") }
+                return false
+            })
+        XCTAssertNil(result)
+        XCTAssertEqual(try Data(contentsOf: note), Data("keep".utf8))
+        XCTAssertFalse(f.fm.fileExists(atPath: f.library.appendingPathComponent("copy").path))
+    }
+
     func testExistingSiblingStorageIsAllowed() throws {
         try checkDestination(allowed: true) { fixture in
             let storage = fixture.root.appendingPathComponent("storage")
