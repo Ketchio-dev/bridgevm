@@ -29,6 +29,74 @@ pub fn create_snapshot(
     create_using(disk, vars, dest, vm_id, copy_and_sync)
 }
 
+/// Save the pair that would boot now, then restore without releasing its writer or pair leases.
+/// The app reserves a new, empty sibling of the snapshot it selected.
+pub fn restore_saving(
+    source: &Path,
+    disk: &Path,
+    vars: &Path,
+    dest: &Path,
+    vm_id: &str,
+) -> Result<SnapshotManifest, SnapshotError> {
+    let mut owner = powered_off(disk, vars, "restore")?;
+    let (disk, vars) = owner.pair.paths()?;
+    let source = fs::canonicalize(source)?;
+    save_reserved(&source, dest, |staging| {
+        fill([&disk, &vars], staging, vm_id, copy_and_sync)
+    })?;
+    stop_requested()?;
+    owner.pair.restore(&source)
+}
+
+fn save_reserved(
+    source: &Path,
+    dest: &Path,
+    stage: impl FnOnce(&Path) -> Result<SnapshotManifest, SnapshotError>,
+) -> Result<(), SnapshotError> {
+    let mut directory = fs::File::options();
+    directory
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+    let same_directory = |path: &Path, opened: &fs::File| -> io::Result<bool> {
+        let before = opened.metadata()?;
+        let now = fs::symlink_metadata(path)?;
+        Ok((before.dev(), before.ino()) == (now.dev(), now.ino()))
+    };
+    let reserved = directory.open(dest)?;
+    let dest = fs::canonicalize(dest)?;
+    let parent = dest
+        .parent()
+        .filter(|dir| dir.ends_with("metadata/snapshots") && source.parent() == Some(*dir))
+        .ok_or_else(|| {
+            io::Error::other("Save beside the selected snapshot in metadata/snapshots.")
+        })?;
+    if same_directory(source, &reserved)? || fs::read_dir(&dest)?.next().is_some() {
+        return Err(io::Error::other("Save Current requires a new, empty snapshot folder.").into());
+    }
+
+    // Never reuse staging. Only clean it up once we own its members, and while it is still ours.
+    let staging = staging_path(&dest);
+    let mut lease = MediaLease::acquire([])?;
+    own_members(&mut lease, &dest)?;
+    fs::create_dir(&staging)?;
+    let scratch = directory.open(&staging)?;
+    own_members(&mut lease, &staging)?;
+    let result = stage(&staging).and_then(|_| {
+        scratch.sync_all()?;
+        if !same_directory(&staging, &scratch)? || !same_directory(&dest, &reserved)? {
+            return Err(io::Error::other("The snapshot folder changed. Try again.").into());
+        }
+        // Plain rename refuses a nonempty destination; publish() would swap it out instead.
+        fs::rename(&staging, &dest)?;
+        Ok(())
+    });
+    if result.is_err() && same_directory(&staging, &scratch).unwrap_or(false) {
+        let _ = clear(&staging).and_then(|()| fs::remove_dir(&staging));
+    }
+    result?;
+    Ok(sync_dir(parent)?)
+}
+
 /// A user-selected backup folder can be reused for that VM ID, not for another one.
 pub fn export_snapshot(
     disk: &Path,

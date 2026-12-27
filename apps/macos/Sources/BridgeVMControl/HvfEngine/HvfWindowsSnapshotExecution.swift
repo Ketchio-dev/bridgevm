@@ -30,14 +30,15 @@ extension HvfEngineSession {
     /// to the event feed; the card shows HvfWindowsSnapshotModel.message for it.
     @discardableResult
     func runSnapshot(_ operation: HvfWindowsSnapshotCommand.Operation, configuration: HvfEngineConfig,
-                     target: URL? = nil, name: String? = nil) async throws -> String? {
+                     target: URL? = nil, name: String? = nil, savingCurrent: Bool = false) async throws -> String? {
         do {
             try checkSnapshotRegistration(configuration)
             if operation == .delete { return try await deleteSnapshot(configuration: configuration, target: target) }
             if operation == .create, liveSnapshotAvailable, configuration == config {
                 return try await createLiveSnapshot(name: name).warning
             }
-            return try await snapshotUnderReservation(operation, configuration: configuration, target: target, name: name)
+            return try await snapshotUnderReservation(operation, configuration: configuration, target: target, name: name,
+                                                      savingCurrent: savingCurrent)
         } catch {
             let detail = error as NSError
             append(.unknown("powered-off snapshot \(operation) failed (\(detail.domain) \(detail.code)): "
@@ -61,7 +62,8 @@ extension HvfEngineSession {
     }
 
     private func snapshotUnderReservation(_ operation: HvfWindowsSnapshotCommand.Operation,
-                                          configuration: HvfEngineConfig, target: URL?, name: String?) async throws -> String? {
+                                          configuration: HvfEngineConfig, target: URL?, name: String?,
+                                          savingCurrent: Bool) async throws -> String? {
         typealias Command = HvfWindowsSnapshotCommand
         guard configuration == config else {
             throw Command.failure("settings edited on this page are not saved yet", .settingsUnsaved)
@@ -78,7 +80,7 @@ extension HvfEngineSession {
         guard validateRuntimeMutation(reservation) else { throw Command.notStopped() }
         let plan = try Command.plan(config: reservation.configuration, repoRoot: repoRoot, operation: operation,
                                     target: target, name: name)
-        let notice = try await Command.run(operation, plan: plan) {
+        let notice = try await Command.run(operation, plan: plan, savingCurrent: savingCurrent) {
             guard await self.validateRuntimeMutation(reservation) else { throw Command.notStopped() }
             try await self.checkSnapshotRegistration(configuration)
             try reservation.checkEffect()

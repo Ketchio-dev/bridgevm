@@ -26,6 +26,121 @@ fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     found
 }
 
+#[test]
+fn restore_saving_captures_the_selected_pair_and_returns_the_restored_manifest() {
+    let s = Scratch::new("restore-saving-selected");
+    let (disk, vars) = (s.write("disk", b"then"), s.write("vars", b"boot"));
+    let source = s.path("metadata/snapshots/then.snapshot");
+    let dest = source.with_file_name("now.snapshot");
+    let original = create_snapshot(&disk, &vars, &source, "original").unwrap();
+    restore_snapshot(&source, &disk, &vars).unwrap();
+    {
+        let current = LockedPair::open(&disk, &vars).unwrap();
+        let (d, v) = current.paths().unwrap();
+        fs::write(d, b"now").unwrap();
+        fs::write(v, b"new boot").unwrap();
+    }
+    fs::create_dir(&dest).unwrap();
+    let restored = restore_saving(&source, &disk, &vars, &dest, "duplicate").unwrap();
+    assert_eq!(restored, original);
+    assert_eq!(verify_snapshot(&dest).unwrap().vm_id, "duplicate");
+    assert_eq!(fs::read(dest.join(DISK_NAME)).unwrap(), b"now");
+    assert_eq!(fs::read(dest.join(VARS_NAME)).unwrap(), b"new boot");
+    let pair = LockedPair::open(&disk, &vars).unwrap();
+    let (d, v) = pair.paths().unwrap();
+    assert_eq!(fs::read(d).unwrap(), b"then");
+    assert_eq!(fs::read(v).unwrap(), b"boot");
+}
+
+#[test]
+fn restore_saving_never_reuses_a_snapshot_or_restores_after_a_failed_save() {
+    let s = Scratch::new("restore-saving-refused");
+    let (disk, vars) = (s.write("disk", b"then"), s.write("vars", b"boot"));
+    let source = s.path("metadata/snapshots/then.snapshot");
+    let old = source.with_file_name("old.snapshot");
+    let dest = source.with_file_name("now.snapshot");
+    let original = create_snapshot(&disk, &vars, &source, "vm").unwrap();
+    create_snapshot(&disk, &vars, &old, "vm").unwrap();
+    fs::write(&disk, b"now").unwrap();
+    let save = |dest| restore_saving(&source, &disk, &vars, dest, "vm");
+    assert!(save(&dest).is_err()); // not reserved
+    assert!(save(&old).is_err());
+    assert!(save(&source).is_err());
+    fs::create_dir(&dest).unwrap();
+    let alias = dest.with_file_name("alias.snapshot");
+    std::os::unix::fs::symlink(&dest, &alias).unwrap();
+    assert!(restore_saving(&alias, &disk, &vars, &dest, "vm").is_err());
+    assert!(save(&alias).is_err());
+    stop_for_test::set(true);
+    let cancelled = save(&dest);
+    stop_for_test::set(false);
+    assert!(cancelled.is_err());
+    let staging = staging_path(&dest);
+    assert!(!staging.exists());
+    put(&staging, &[DISK_NAME]);
+    assert!(save(&dest).is_err());
+    assert_eq!(fs::read(staging.join(DISK_NAME)).unwrap(), b"left");
+    assert!(fs::read_dir(&dest).unwrap().next().is_none());
+    assert_eq!(verify_snapshot(&source).unwrap(), original);
+    assert_eq!(verify_snapshot(&old).unwrap(), original);
+    let pair = LockedPair::open(&disk, &vars).unwrap();
+    assert_eq!(pair.paths().unwrap(), (disk, vars));
+}
+
+#[test]
+fn restore_saving_keeps_a_verified_save_when_restore_fails() {
+    let s = Scratch::new("restore-saving-corrupt");
+    let (disk, vars) = (s.write("disk", b"then"), s.write("vars", b"boot"));
+    let source = s.path("metadata/snapshots/then.snapshot");
+    let dest = source.with_file_name("now.snapshot");
+    create_snapshot(&disk, &vars, &source, "vm").unwrap();
+    fs::write(source.join(VARS_NAME), b"oops").unwrap();
+    fs::write(&disk, b"now").unwrap();
+    fs::create_dir(&dest).unwrap();
+    assert!(matches!(
+        restore_saving(&source, &disk, &vars, &dest, "vm"),
+        Err(SnapshotError::HashMismatch { .. })
+    ));
+    verify_snapshot(&dest).unwrap();
+    assert_eq!(fs::read(dest.join(DISK_NAME)).unwrap(), b"now");
+    let pair = LockedPair::open(&disk, &vars).unwrap();
+    assert_eq!(pair.paths().unwrap(), (disk, vars));
+}
+
+#[test]
+fn save_reserved_does_not_publish_over_or_clear_a_replacement_directory() {
+    let s = Scratch::new("restore-saving-replaced");
+    let (disk, vars) = (s.write("disk", b"then"), s.write("vars", b"boot"));
+    let source = s.path("metadata/snapshots/then.snapshot");
+    create_snapshot(&disk, &vars, &source, "vm").unwrap();
+    let source = fs::canonicalize(source).unwrap();
+    for name in ["empty", "occupied", "staging"] {
+        let dest = source.with_file_name(name);
+        fs::create_dir(&dest).unwrap();
+        let staging = staging_path(&dest);
+        let replaced = if name == "staging" { &staging } else { &dest };
+        let mut identity = None;
+        let result = save_reserved(&source, &dest, |stage| {
+            let manifest = fill([&disk, &vars], stage, "vm", copy_and_sync)?;
+            if name != "occupied" {
+                fs::rename(replaced, s.path(name))?;
+                fs::create_dir(replaced)?;
+            }
+            if name != "empty" {
+                fs::write(replaced.join(DISK_NAME), b"keep")?;
+            }
+            identity = Some(fs::metadata(replaced)?.ino());
+            Ok(manifest)
+        });
+        assert!(result.is_err());
+        assert_eq!(identity.unwrap(), fs::metadata(replaced).unwrap().ino());
+        if name != "empty" {
+            assert_eq!(fs::read(replaced.join(DISK_NAME)).unwrap(), b"keep");
+        }
+        assert_eq!(staging.exists(), name == "staging");
+    }
+}
+
 /// A crash can stop a create after any of its steps, and leave the replaced snapshot in staging.
 #[test]
 fn the_next_create_clears_what_an_interrupted_one_left() {
@@ -464,6 +579,10 @@ mod runtime_exclusion {
             let size = selected_size(&disk, &vars).expect_err("create sizing admitted");
             assert!(size.to_string().contains(IN_USE), "{size}");
             refused(restore_snapshot(&snapshot, &disk, &vars), "hvf-runner held");
+            refused(
+                restore_saving(&snapshot, &disk, &vars, &output, "vm"),
+                "hvf-runner held",
+            );
             let (selected, _) = managed::LockedPair::open(&disk, &vars)
                 .unwrap()
                 .paths()

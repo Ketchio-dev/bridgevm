@@ -217,6 +217,10 @@ struct HvfWindowsSnapshotCard: View {
         .confirmationDialog(confirmation?.title ?? "", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), titleVisibility: .visible, presenting: confirmation) { confirmation in
+            if confirmation.saveFirst != nil {
+                Button("Save Current and Restore") { model.confirm(confirmation, savingCurrent: true) }
+                    .accessibilityIdentifier("bridgevm.runtime.snapshot.saveAndRestore")
+            }
             Button(confirmation.action, role: .destructive) { model.confirm(confirmation) }
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.confirm")
             Button("Cancel", role: .cancel) {}
@@ -255,7 +259,9 @@ struct HvfWindowsSnapshotCard: View {
     private func request(_ operation: HvfWindowsSnapshotCommand.Operation, _ entry: HvfWindowsSnapshotStore.Entry, label: String) {
         let mismatch = entry.hardware.flatMap { $0.differs(from: config) ? $0 : nil }
         confirmation = model.confirmation(for: operation, snapshotDate: entry.date, label: label, live: entry.live,
-                                          mismatch: mismatch) { [session, config] operation in
+                                          mismatch: mismatch, saveFirst: { [session, config] operation in
+            try await session.runSnapshot(operation, configuration: config, target: entry.url, savingCurrent: true)
+        }) { [session, config] operation in
             try await session.runSnapshot(operation, configuration: config, target: entry.url)
         }
     }
