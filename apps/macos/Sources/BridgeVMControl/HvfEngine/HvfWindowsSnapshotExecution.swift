@@ -1,9 +1,9 @@
 import Foundation
 
 extension HvfEngineSession {
-    var preparingSnapshot: Bool { mutationReservation?.kind == .snapshot || snapshotDeletions > 0 }
+    var preparingSnapshot: Bool { mutationReservation?.kind == .snapshot || unreservedSnapshotOperations > 0 }
 
-    static let snapshotBusy = "A snapshot of this VM is being created, restored or deleted. Try again when it finishes."
+    static let snapshotBusy = "A snapshot operation is in progress. Try again when it finishes."
 
     /// Why a setting can't change now. During a snapshot Windows is already off, so not `stopFirst`.
     func settingsWait(_ stopFirst: String) -> String { mutationReservation?.kind == .snapshot ? Self.snapshotBusy : stopFirst }
@@ -50,9 +50,9 @@ extension HvfEngineSession {
     /// disk, or a restored copy elsewhere in the bundle), so Windows may be running. A Quit waits for it.
     private func deleteSnapshot(configuration: HvfEngineConfig, target: URL?) async throws -> String? {
         let plan = try HvfWindowsSnapshotCommand.plan(config: configuration, repoRoot: repoRoot, operation: .delete, target: target)
-        snapshotDeletions += 1
+        unreservedSnapshotOperations += 1
         defer {
-            snapshotDeletions -= 1
+            unreservedSnapshotOperations -= 1
             library?.finishVMPreparation(succeeded: true)
         }
         return try await HvfWindowsSnapshotCommand.run(.delete, plan: plan) {

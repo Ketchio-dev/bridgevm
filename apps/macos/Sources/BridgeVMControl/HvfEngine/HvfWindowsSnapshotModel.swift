@@ -30,6 +30,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
     }
 
     @Published private(set) var busy = false
+    @Published private(set) var checkHandle: HvfHelperProcess.CancelHandle?
+
     @Published private(set) var status: String? {
         didSet { waitingForFolder = false }
     }
@@ -80,6 +82,51 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         }
         requestListRefresh()
     }
+
+    /// Only the snapshot’s disk and boot settings are read; the VM can keep running.
+    @discardableResult
+    func verify(_ entry: HvfWindowsSnapshotStore.Entry, session: HvfEngineSession,
+                configuration: HvfEngineConfig) -> Task<Void, Never>? {
+        guard !busy else { return nil }
+        let handle = HvfHelperProcess.CancelHandle()
+        checkHandle = handle
+
+        session.unreservedSnapshotOperations += 1
+        busy = true; failed = false
+        status = "Checking the saved disk and boot settings for “\(entry.label)”…"
+        return Task {
+            defer {
+                checkHandle = nil; busy = false
+                requestListRefresh()
+                session.unreservedSnapshotOperations -= 1
+                session.library?.finishVMPreparation(succeeded: true)
+            }
+            do {
+                if handle.isCancelled { throw HvfHelperProcess.Cancelled(signal: SIGTERM) }
+                try session.checkSnapshotRegistration(configuration)
+                guard let bundle = HvfDiskGrow.bundle(config: configuration) else {
+                    throw HvfWindowsSnapshotCommand.failure("No VM folder", .notLibraryVM)
+                }
+                let repo = session.repoRoot
+                try await Task.detached(priority: .utility) {
+                    let target = try HvfWindowsSnapshotStore.validatedTarget(entry.url, bundle: bundle)
+                    let helper = try HvfWindowsSnapshotCommand.helper(in: repo)
+                    _ = try HvfHelperProcess.$cancelHandle.withValue(handle) {
+                        try HvfWindowsSnapshotCommand.invoke(helper, ["verify", target.path])
+                    }
+                }.value
+                status = "The saved disk and boot settings for “\(entry.label)” match the manifest. Memory and TPM state weren’t checked."
+            } catch is HvfHelperProcess.Cancelled {
+                status = "Snapshot check canceled."
+            } catch {
+                failed = true
+                status = session.storageRegistrationChanged ? HvfEngineSession.refreshStorage
+                    : "Couldn’t verify “\(entry.label)”. Check the VM’s drive or choose another snapshot before restoring."
+            }
+        }
+    }
+
+    func cancelCheck() { checkHandle?.cancel() }
 
     func clearResult() {
         guard !busy else { return }

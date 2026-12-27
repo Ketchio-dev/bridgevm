@@ -65,7 +65,7 @@ final class HvfSuspendTests: XCTestCase {
         session.expireUnansweredPause()
         XCTAssertEqual(session.pause, .running)
 
-        session.snapshotDeletions = 1
+        session.unreservedSnapshotOperations = 1
         XCTAssertFalse(session.suspendAvailable, "a snapshot of the running VM is being made")
     }
 
@@ -86,7 +86,7 @@ final class HvfSuspendTests: XCTestCase {
         let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
         try FileManager.default.removeItem(at: state)
         XCTAssertNil(library.libraryActionRefusal(for: saved))
-        session.snapshotDeletions = 1
+        session.unreservedSnapshotOperations = 1
         XCTAssertEqual(library.libraryActionRefusal(for: saved), HvfEngineSession.snapshotBusy)
     }
 

@@ -157,7 +157,7 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         XCTAssertNil(sheet.runningNoticeText)
         // While a snapshot runs Windows is already off: the notice says what to wait for.
         let snapshot = try XCTUnwrap(session.reserveRuntimeMutation(kind: .snapshot))
-        XCTAssertEqual(sheet.runningNoticeText, "A snapshot of this VM is being created, restored or deleted. Try again when it finishes.")
+        XCTAssertEqual(sheet.runningNoticeText, "A snapshot operation is in progress. Try again when it finishes.")
         session.finishRuntimeMutation(snapshot)
         session.connectionState = .booting
         defer { session.connectionState = .stopped }

@@ -89,6 +89,10 @@ struct HvfWindowsSnapshotCard: View {
                 .font(.caption)
                 .foregroundColor(model.failed ? .red : .secondary)
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.status")
+            if model.checkHandle != nil {
+                Button("Cancel Check") { model.cancelCheck() }
+                    .accessibilityIdentifier("bridgevm.runtime.snapshot.cancel-check")
+            }
             if listUnavailable {
                 Text("Can’t list snapshots. Check the VM’s drive and snapshots folder, then reopen Settings.")
                     .font(.callout).foregroundStyle(.orange)
@@ -119,6 +123,10 @@ struct HvfWindowsSnapshotCard: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(identifier("date", entry, entries))
                     Spacer()
+                    Button("Verify") { model.verify(entry, session: session, configuration: config) }
+                        .help("Check the saved disk and boot settings without restoring the snapshot.")
+                        .accessibilityLabel("Verify \(label)")
+                        .accessibilityIdentifier(identifier("verify", entry, entries))
                     Button("Rename…") { newName = entry.name ?? ""; renaming = entry }
                         .accessibilityLabel("Rename \(label)")
                         .accessibilityIdentifier(identifier("rename", entry, entries))

@@ -326,7 +326,13 @@ Only if you still have that snapshot on APFS and this Mac supports the saved val
 set the original values in **Settings**, then restore that same snapshot again **before**
 starting. Restoring replaces the system disk again. Discarding loses open work
 but doesn’t delete the named snapshot. Without a separate snapshot, you can’t
-get that work back. You can rename or delete snapshots while the VM runs.
+get that work back. You can rename, verify or delete snapshots while the VM runs.
+
+Choose **Verify** next to a snapshot to check its saved system disk and boot
+settings against the manifest before restoring. This reads the entire copy
+and can take several minutes. **Cancel Check** stops the check without changing
+the snapshot. Verification doesn’t check saved memory, TPM state or whether the
+VM will boot.
 
 ### Suspend
 
