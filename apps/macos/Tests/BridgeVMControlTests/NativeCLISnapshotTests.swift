@@ -73,6 +73,34 @@ final class NativeCLISnapshotTests: XCTestCase {
         XCTAssertNil(NativeCLISnapshotList(rootURL: f.library, id: f.id).snapshots.first?.name)
     }
 
+    func testRenameChangesOnlyTheSelectedLabelWithoutRunningTheHelper() throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let folder = f.vars.deletingLastPathComponent().appendingPathComponent("snapshots")
+        let older = "20261112-100000.snapshot", newer = "20261112-110000.snapshot"
+        for id in [older, newer] {
+            let url = folder.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: url.appendingPathComponent("manifest.json"))
+            try Data("작업".utf8).write(to: HvfWindowsSnapshotStore.nameFile(url))
+        }
+        let args = ["snapshot-rename", f.id, "--library", f.library.path]
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args + ["--name", "New"]))
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args + ["--snapshot", older]))
+        func rename(_ id: String, _ name: String) throws -> Int32 {
+            let options = try NativeCLIOptions.parse(arguments: args + ["--name", name, "--snapshot", id, "--json"])
+            return try NativeCLI.execute(options)
+        }
+        func names() -> [String?] { NativeCLISnapshotList(rootURL: f.library, id: f.id).snapshots.map(\.name) }
+        XCTAssertEqual(try rename(older, "  업데이트 / 전  "), 0)
+        XCTAssertEqual(names(), ["작업", "업데이트 / 전"])
+        XCTAssertEqual(try rename("작업", "Wrong"), 1)
+        XCTAssertEqual(try rename("../" + newer, "Wrong"), 1)
+        XCTAssertEqual(try rename(older, ""), 0)
+        XCTAssertEqual(names(), ["작업", nil])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.log.path))
+    }
+
     func testRestoreSelectsTheListedIDNotItsNameOrANewerSnapshot() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

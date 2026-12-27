@@ -23,7 +23,9 @@ final class NativeCLISnapshotRelocationAdmissionTests: XCTestCase {
 
         let export = f.root.appendingPathComponent("exports/out.snapshot", isDirectory: true)
         let before = try f.tree()
-        for result in [f.run(.restore), f.run(.create), f.export(to: export)] {
+        let rename = NativeCLISnapshot.rename(rootURL: f.library, id: f.id,
+                                              snapshotID: try XCTUnwrap(baseline.snapshotID), name: "Moved")
+        for result in [f.run(.restore), f.run(.create), f.export(to: export), rename] {
             let reason = result.unavailableReason ?? ""
             XCTAssertFalse(result.complete, "\(result.command) admitted during an unresolved relocation")
             XCTAssertNil(result.snapshotPath)

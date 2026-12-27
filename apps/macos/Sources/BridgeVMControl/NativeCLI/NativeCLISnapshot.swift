@@ -10,7 +10,7 @@ struct NativeCLISnapshotResult: Encodable {
     let unavailableReason: String?
     /// The helper's own error text, when the reason above is the app's sentence for it.
     var detail: String? = nil
-    /// The claimed snapshot's ID on successful creation.
+    /// The snapshot's ID on successful creation or rename.
     var snapshotID: String? = nil
     /// A successful disk operation may still have lost the name or running session.
     var warning: String? = nil
@@ -21,7 +21,7 @@ struct NativeCLISnapshotResult: Encodable {
 
     var text: String {
         var lines = [
-            "Powered-off snapshot \(command): \(vmID)",
+            command == "rename" ? "Snapshot rename: \(vmID)" : "Powered-off snapshot \(command): \(vmID)",
             "Result: \(complete ? "complete" : cancelSignal == nil ? "refused" : "canceled")",
         ]
         if let snapshotPath { lines.append("Snapshot: \(snapshotPath)") }
@@ -56,6 +56,30 @@ struct NativeCLISnapshotResult: Encodable {
 }
 
 enum NativeCLISnapshot {
+    /// Like the app, update only the display name. No helper or guest shutdown is needed.
+    static func rename(rootURL: URL, id: String, snapshotID: String, name: String) -> NativeCLISnapshotResult {
+        do {
+            let config = try NativeLibraryReader.readConfig(rootURL: rootURL, id: id)
+            let engine = try NativeCLISnapshotAdmission.engine(config, rootURL: rootURL)
+            let bundle = try NativeCLISnapshotAdmission.managedBundle(engine)
+            let target = try selected(snapshotID, in: bundle)
+            try HvfWindowsSnapshotStore.rename(target, to: name, bundle: bundle)
+            return .init(command: "rename", vmID: id, libraryPath: rootURL.path, snapshotPath: target.path,
+                         complete: true, unavailableReason: nil, snapshotID: snapshotID)
+        } catch {
+            return .init(command: "rename", vmID: id, libraryPath: rootURL.path, snapshotPath: nil,
+                         complete: false, unavailableReason: error.localizedDescription)
+        }
+    }
+
+    // Only use a listed entry. Never build a path from user input or fall back to newest.
+    private static func selected(_ id: String, in bundle: URL?) throws -> URL {
+        guard let bundle, let entry = HvfWindowsSnapshotStore.list(bundle: bundle).first(where: { $0.id.utf8.elementsEqual(id.utf8) }) else {
+            throw NativeCLIError.unavailable("No matching snapshot is available. Check the VM’s drive and use an ID from snapshot-list.")
+        }
+        return entry.url
+    }
+
     static func run(
         rootURL: URL,
         id: String,
@@ -81,15 +105,7 @@ enum NativeCLISnapshot {
                 throw NativeCLIError.unavailable("Windows installation must finish before snapshot operations.")
             }
             let engine = try NativeCLISnapshotAdmission.engine(config, rootURL: rootURL)
-            var target: URL?
-            if let snapshotID {
-                // Only use a listed entry. Never build a path from user input or fall back to newest.
-                guard let bundle = HvfDiskGrow.bundle(config: engine),
-                      let entry = HvfWindowsSnapshotStore.list(bundle: bundle).first(where: { $0.id.utf8.elementsEqual(snapshotID.utf8) }) else {
-                    throw NativeCLIError.unavailable("No matching snapshot is available. Check the VM’s drive and use an ID from snapshot-list.")
-                }
-                target = entry.url
-            }
+            let target = try snapshotID.map { try selected($0, in: HvfDiskGrow.bundle(config: engine)) }
             var plan = try HvfWindowsSnapshotCommand.plan(
                 config: engine,
                 repoRoot: repoRoot,
@@ -130,6 +146,16 @@ enum NativeCLISnapshot {
 /// load a VM with a relocation record (VMLibrary.scan), so no app snapshot can
 /// reach it; refuse here too, before any directory, lease or helper work.
 enum NativeCLISnapshotAdmission {
+    /// Same managed pair as create/restore, but metadata operations need no helper or shutdown.
+    static func managedBundle(_ engine: HvfEngineConfig) throws -> URL {
+        guard let bundle = HvfDiskGrow.bundle(config: engine),
+              [engine.targetDiskPath, engine.uefiVarsPath].allSatisfy({ path in
+                  let url = URL(fileURLWithPath: path)
+                  return HvfWindowsSnapshotCommand.canonical(url) && HvfWindowsSnapshotCommand.regularFile(url)
+              }) else { throw NativeCLIError.unavailable("Missing or unsafe VM disk or boot settings.") }
+        return bundle
+    }
+
     static func engine(_ config: VMConfig, rootURL: URL) throws -> HvfEngineConfig {
         guard !VMRelocationJournal.isPending(config, rootURL: rootURL) else {
             throw NativeCLIError.unavailable(

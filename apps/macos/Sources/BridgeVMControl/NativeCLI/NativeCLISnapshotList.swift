@@ -20,12 +20,7 @@ struct NativeCLISnapshotList: Encodable {
         do {
             let saved = try NativeLibraryReader.readConfig(rootURL: rootURL, id: id)
             let engine = try NativeCLISnapshotAdmission.engine(saved, rootURL: rootURL)
-            // Same managed pair as create/restore, but listing needs no helper, lease or shutdown.
-            guard let bundle = HvfDiskGrow.bundle(config: engine),
-                  [engine.targetDiskPath, engine.uefiVarsPath].allSatisfy({ path in
-                      let url = URL(fileURLWithPath: path)
-                      return HvfWindowsSnapshotCommand.canonical(url) && HvfWindowsSnapshotCommand.regularFile(url)
-                  }) else { throw NativeCLIError.unavailable("Missing or unsafe VM disk or boot settings.") }
+            let bundle = try NativeCLISnapshotAdmission.managedBundle(engine)
             snapshots = try HvfWindowsSnapshotStore.inventory(bundle: bundle).map {
                 Snapshot(id: $0.id, date: $0.date.ISO8601Format(), live: $0.live, name: $0.name)
             }
