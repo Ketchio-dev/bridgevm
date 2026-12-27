@@ -30,10 +30,10 @@ enum FileSelection {
     /// A synchronous runModal leaves the AXPress request on the stack until
     /// the chooser closes. The automation client cannot then supply its path.
     /// Return to the accessibility caller while the user chooses asynchronously.
-    static func present(_ panel: FileSelectionPanel, directories: Bool,
+    static func present(_ panel: FileSelectionPanel, directories: Bool, alsoFolders: Bool = false,
                         extensions: [String]? = nil, selection: @escaping (URL) -> Void) {
         panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = directories
+        panel.canChooseDirectories = directories || alsoFolders
         panel.canChooseFiles = !directories
         // Another VM app may keep its disk and UEFI variables inside a bundle macOS shows as one file.
         panel.treatsFilePackagesAsDirectories = !directories

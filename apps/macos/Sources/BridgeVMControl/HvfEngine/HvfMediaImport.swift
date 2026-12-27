@@ -11,9 +11,12 @@ enum HvfMediaImport {
         linux: Bool = false,
         converting: @escaping (HvfImportedDiskFormat, Int) -> Void = { _, _ in }
     ) throws {
-        let parallels = HvfParallelsDisk.folder(at: disk)
-        let disk = parallels?.path ?? disk
-        let sources = parallels.map { HvfParallelsDisk.files(in: $0).map(\.path) } ?? [disk]
+        let backup = HvfBackupFolder(disk)
+        if let problem = backup?.problem(extraVars: vars) { throw FirstRunImport.ValidationError.media(problem) }
+        let parallels = backup == nil ? HvfParallelsDisk.folder(at: disk) : nil
+        let disk = backup?.disk.path ?? parallels?.path ?? disk
+        let sources = backup.map { [$0.disk.path, $0.vars.path] }
+            ?? parallels.map { HvfParallelsDisk.files(in: $0).map(\.path) } ?? [disk]
         if sources.contains(where: HvfMediaSourceHolder.othersHaveOpen) { throw HvfMediaSourceHolder.InUse() }
         let directory = toDisk.deletingLastPathComponent()
         let source = URL(fileURLWithPath: disk).resolvingSymlinksInPath()
@@ -36,7 +39,12 @@ enum HvfMediaImport {
             }
         }
 
-        if let format = HvfImportedDiskFormat.detect(path: disk), format != .vhd {
+        if let backup {
+            let selected = workspace.appendingPathComponent("selected.snapshot", isDirectory: true)
+            try HvfMediaImportHelper.invoke(helper, arguments: ["export-saved", backup.root.path, selected.path, "import"])
+            try fileManager.moveItem(at: selected.appendingPathComponent("disk.raw"), to: copiedDisk)
+            try fileManager.moveItem(at: selected.appendingPathComponent("vars.fd"), to: copiedVars)
+        } else if let format = HvfImportedDiskFormat.detect(path: disk), format != .vhd {
             try convert(format, source: disk)
             if !vars.isEmpty {
                 // copyItem would preserve a symlink into the original VM.

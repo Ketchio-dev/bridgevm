@@ -17,10 +17,10 @@ struct NewVMImportFields: View {
     var body: some View {
         if draft.kind == .linux {
             LibraryFileField(title: "Linux installer ISO or disk",
-                detail: "Choose an ARM64 (aarch64) Linux installer ISO or a UEFI boot disk (RAW, QCOW2, VDI, VHD or single-file growable VMDK). For an installed disk, you need its user name and password.",
-                accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.selectedLinuxMedia,
+                detail: "Choose an ARM64 (aarch64) Linux installer ISO or a UEFI boot disk (RAW, QCOW2, VDI, VHD or single-file growable VMDK). For an installed disk, you need an account on it. Choose a BridgeVM export folder to verify and import its disk and boot settings together.",
+                accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.selectedLinuxMedia, acceptsBackup: true,
                 typing: $draft.linuxMedia, finishTyping: { draft.finishTypingLinuxMedia() })
-            if draft.importsLinuxDisk {
+            if draft.importsLinuxDisk, HvfBackupFolder(draft.diskPath) == nil || !draft.linuxVarsPath.isEmpty {
                 LibraryFileField(title: "UEFI variables file (optional)",
                     detail: "Some disks need a saved boot entry. Choose the matching 64 MiB file (vars.fd in a BridgeVM export) to keep the disk’s boot settings.",
                     accessibilityIdentifier: "bridgevm.first-run.linux-vars", path: $draft.linuxVarsPath)
@@ -31,8 +31,8 @@ struct NewVMImportFields: View {
             }
         } else {
             LibraryFileField(title: "Windows disk",
-                detail: "Choose a Windows 11 Arm disk (RAW, QCOW2, VDI, VHD, VHDX or single-file growable VMDK) or drop a Parallels .pvm or .hdd. BridgeVM makes a RAW copy. For a BridgeVM export, choose disk.raw here and vars.fd from the same export under “Keep BitLocker and boot settings”.",
-                accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.selectedWindowsDisk, acceptsParallelsDisk: true,
+                detail: "Choose a Windows 11 Arm disk (RAW, QCOW2, VDI, VHD, VHDX or single-file growable VMDK) or drop a Parallels .pvm or .hdd. BridgeVM makes a RAW copy. Choose a BridgeVM export folder to verify and import its disk and boot settings together.",
+                accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.selectedWindowsDisk, acceptsParallelsDisk: true, acceptsBackup: true,
                 typing: $draft.typedWindowsDisk, finishTyping: {
                     if let typed = draft.editingWindowsDisk { draft.chooseWindowsDisk(typed) }
                 })
@@ -46,8 +46,10 @@ struct NewVMImportFields: View {
             // group through its labelled button first (A9ImportFormEntry).
             DisclosureGroup(isExpanded: $draft.showsOriginalVMFiles) {
                 VStack(alignment: .leading, spacing: 16) {
-                    LibraryFileField(title: "UEFI variables file (optional)",
-                        detail: HvfWindowsImportNotice.varsHelp, accessibilityIdentifier: "bridgevm.first-run.vars", path: originalFile(\.varsPath))
+                    if HvfBackupFolder(draft.typedWindowsDisk) == nil || !draft.varsPath.isEmpty {
+                        LibraryFileField(title: "UEFI variables file (optional)",
+                            detail: HvfWindowsImportNotice.varsHelp, accessibilityIdentifier: "bridgevm.first-run.vars", path: originalFile(\.varsPath))
+                    }
                     LibraryFileField(title: "TPM data folder (optional)",
                         detail: "To keep the original BridgeVM TPM, choose its data folder, then its recovery package and code file; otherwise, have your BitLocker recovery key ready.",
                         accessibilityIdentifier: "bridgevm.first-run.vtpm", path: originalFile(\.vtpmPath), chooseDirectory: true)

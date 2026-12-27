@@ -242,14 +242,16 @@ When installation is done, start the VM from the library and finish setup in its
 Shut down the source VM first. In a current source build, `import-windows` copies
 or converts an [installed Windows 11 Arm disk](install.md#import-an-installed-windows-disk)
 into a new VM in your library. It doesn't boot the VM or change the source disk.
-For a BridgeVM export, use the matching files from the same folder:
+For a BridgeVM export, pass the whole folder. BridgeVM checks the copied disk and
+boot settings against its manifest before adding the VM:
 
 ```sh
-bridgevm app import-windows "Imported VM" --disk "/absolute/path/disk.raw" \
-  --vars "/absolute/path/vars.fd" --no-network --no-clipboard --no-shared-folder --json
+bridgevm app import-windows "Imported VM" --disk "/absolute/path/backup" \
+  --no-network --no-clipboard --no-shared-folder --json
 ```
 
-Omit `--vars` if you don't have a matching UEFI variables file. This command
+For a disk file instead of an export folder, you can pass `--vars /absolute/path/vars.fd`
+with matching UEFI settings. Selecting files separately skips the manifest check. This command
 doesn't transfer TPM state. Have your BitLocker recovery key ready, or use **New VM**
 in the app if you have [TPM recovery files](install.md#import-an-installed-windows-disk).
 Use `--cpus` and `--memory-mib` to change the defaults. Memory choices are
@@ -286,13 +288,13 @@ Shut down the source VM first. Use an [ARM64 Linux disk that boots with UEFI](in
 in RAW, QCOW2, VDI, VHD or single-file growable VMDK format, with an account you can sign in to. For a BridgeVM export:
 
 ```sh
-bridgevm app import-linux "Linux test" --disk "/absolute/path/disk.raw" \
-  --vars "/absolute/path/vars.fd" --no-network --no-clipboard --json
+bridgevm app import-linux "Linux test" --disk "/absolute/path/backup" \
+  --no-network --no-clipboard --json
 ```
 
-This copies the disk into a new VM without booting it. Supply the matching 64 MiB
-UEFI variables file if the disk needs a saved boot entry. Otherwise you can omit
-`--vars`. Network and clipboard sharing are on unless you turn them off as above.
+This checks the copied disk and boot settings against the export’s manifest and
+creates a VM without booting it. For a disk file instead, use `--vars` with its matching
+64 MiB UEFI variables file if it needs a saved boot entry. Network and clipboard sharing are on unless you turn them off as above.
 No Mac folder is shared. As for Windows, you can choose `--cpus` and `--memory-mib`.
 Read `complete` and `id` before using `start`. If the import was interrupted, check
 `list` before trying again. For an ISO, use `create-linux` instead.

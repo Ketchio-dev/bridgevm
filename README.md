@@ -83,7 +83,7 @@ In a **source build**, choose a card in the empty library or open **New VM**:
   BitLocker. If offered **Install Guest Tools**, follow the prompts, then run
   **install.cmd** on the **BVTOOLS** drive in Windows.
 - **Linux (Experimental)**: choose an ARM64 installer ISO or installed disk. For a
-  BridgeVM export, select both `disk.raw` and its `vars.fd` to keep the boot settings.
+  BridgeVM export, select the folder to verify and import both the disk and boot settings.
   Choose **Create**, then **Start**. [Linux setup and limitations](docs/install.md#install-or-import-linux-experimental).
 
 Before **Create**, you can turn off **Share clipboard** and, for Windows,

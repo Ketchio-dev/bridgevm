@@ -60,6 +60,8 @@ enum WindowsFileFailureFeedback {
         let detail = ns.localizedDescription
         switch detail {
         case helperOutOfSpace: return importingOutOfSpace
+        case _ where detail.contains("does not match the hash recorded in the manifest") || detail.contains("unusable snapshot manifest"):
+            return "The backup’s disk or boot settings failed verification. Choose an intact BridgeVM export folder."
         // These converter sentences contain fixed guidance. Match the entire sentence
         // before using it in the app, since other helper output can contain file paths.
         case "Choose a QCOW2, VDI, VHD, VHDX, VMDK, or Parallels disk to convert.",
