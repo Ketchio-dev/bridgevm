@@ -38,14 +38,17 @@ enum HvfOpenFiles {
 enum HvfOpenFilesAtLaunch {
     private(set) static var libraryStarted = false
     private static var waiting: [URL] = []
-    /// The app's own handling (ControlAppDelegate), set at launch.
-    static var deliver: ([URL]) -> Void = { _ in }
+    private static var deliver: (([URL], [HvfEngineSession]) -> Void)?
 
-    /// True when `urls` wait for the library's startup.
-    static func hold(_ urls: [URL]) -> Bool {
-        guard !libraryStarted else { return false }
+    /// Auto-start presents each VM in turn. A Windows VM already in front can take the files now,
+    /// even while it boots; a later window must not take its place.
+    static func receive(_ urls: [URL], frontToBack: [HvfEngineSession],
+                        deliver: @escaping ([URL], [HvfEngineSession]) -> Void) {
+        if libraryStarted || frontToBack.first?.runsWindows == true {
+            return deliver(urls, frontToBack)
+        }
         waiting += urls
-        return true
+        self.deliver = deliver
     }
 
     /// The library has loaded and auto-start has run: the files that waited go now.
@@ -54,16 +57,17 @@ enum HvfOpenFilesAtLaunch {
         libraryStarted = true
         let urls = waiting
         waiting = []
-        if !urls.isEmpty { deliver(urls) }
+        // Without a front Windows VM at open time, use the sole Windows VM or ask which one.
+        if !urls.isEmpty { deliver?(urls, []) }
+        deliver = nil
     }
 
     /// Tests start from a fresh launch. Not DEBUG-only: the release check also builds the tests.
-    static func resetForTests() { libraryStarted = false; waiting = [] }
+    static func resetForTests() { libraryStarted = false; waiting = []; deliver = nil }
 }
 
 extension HvfEngineSession {
-    /// Booting or running: files opened now go to this VM (while it boots, its window says the
-    /// guest agent is not ready yet).
+    /// A booting Windows VM can stage files now and send them when Guest Tools starts.
     var runsWindows: Bool {
         switch connectionState {
         case .booting, .connected: return !isLinuxGuest
