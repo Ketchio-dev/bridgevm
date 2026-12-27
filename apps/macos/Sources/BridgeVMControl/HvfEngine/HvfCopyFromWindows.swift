@@ -39,11 +39,17 @@ extension HvfEngineSession {
         }
         let progress = "Copying a file from Windows to Downloads…"
         dragOutNotice = progress
+        // Said even after its progress was closed or replaced, but not once Windows stopped or restarted
+        // (abandonDragOuts clears guestDragOut before it ends what was coming).
+        let report = { [weak self] (result: String) in
+            guard let self, guestDragOut || dragOutNotice == progress else { return }
+            dragOutNotice = result
+        }
         askDragOut(path: path) { [weak self] offer in
             guard let self else { return }
             guard let offer, offer.items.count == 1, let item = offer.items.first, !item.isFolder else {
                 if let offer { cancelDragOut(offer) }
-                if dragOutNotice == progress { dragOutNotice = "Windows couldn’t send that file. Check its path and try again." }
+                report("Windows couldn’t send that file. Check its path and try again.")
                 return
             }
             let output = HvfGuestFiles.freeURL(item.name, in: guestFilesFolder, taken: guestFilesComing)
@@ -51,9 +57,9 @@ extension HvfEngineSession {
             offer.deliver(item, to: output) { [weak self] error in
                 guard let self else { return }
                 guestFilesComing.remove(output.path)
-                guard guestBoot == boot, dragOutNotice == progress else { return }
-                dragOutNotice = error == nil ? "Copied “\(output.lastPathComponent)” to Downloads on your Mac."
-                    : "Couldn’t save the file in Downloads. Check the folder and free space on your Mac, then try again."
+                guard guestBoot == boot else { return }
+                report(error == nil ? "Copied “\(output.lastPathComponent)” to Downloads on your Mac."
+                    : "Couldn’t save the file in Downloads. Check the folder and free space on your Mac, then try again.")
             }
         }
         return nil

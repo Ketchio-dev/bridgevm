@@ -128,10 +128,31 @@ final class HvfGuestFilesTests: XCTestCase {
         for _ in 0..<100 where opener.opened.count < 3 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(Set(opener.opened.dropFirst().map(\.lastPathComponent)), ["b.txt", "B 2.txt"])
 
-        session.handle(.unknown(line(#"C:\d\gone.txt"#, at: Date())))
-        session.dragOutNotice = nil
-        session.dragOutReported("BVAGENT DRAGOUT none \(try XCTUnwrap(session.dragOutAsked).id)")
+        // A later failure replaces the notice of a file that did come.
+        let copied = "“a.txt” is a copy in your Downloads folder."
+        func ask(_ name: String, offered: Bool = false) throws -> String {
+            session.dragOutNotice = copied
+            session.handle(.unknown(line("C:\\d\\\(name)", at: Date())))
+            let asked = try XCTUnwrap(session.dragOutAsked)
+            if offered {
+                try files.createDirectory(at: asked.folder, withIntermediateDirectories: true)
+                try "f 0/\(name)\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+                session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=3")
+                XCTAssertEqual(session.dragOutNotice, copied, "still coming")
+            }
+            return asked.id
+        }
+        session.dragOutReported("BVAGENT DRAGOUT none \(try ask("gone.txt"))")
         XCTAssertEqual(session.dragOutNotice, Files.failed("gone.txt"))
+        // Offered and reported done, but it can't be moved to Downloads: its file is missing here.
+        session.dragOutReported("BVAGENT DRAGOUT done \(try ask("lost.txt", offered: true)) files=1 bytes=3 t=1")
+        for _ in 0..<100 where !session.guestFilesComing.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(session.dragOutNotice, Files.failed("lost.txt"))
+        // The reason Windows gave wins over the general sentence, before and after the offer.
+        for offered in [false, true] {
+            session.dragOutReported("BVAGENT DRAGOUT failed \(try ask("full.txt", offered: offered)) low-space")
+            XCTAssertEqual(session.dragOutNotice, HvfDragOut.failedText("low-space"), "offered: \(offered)")
+        }
         session.markStopped()
         XCTAssertEqual(library.latestConfiguration(for: saved).openGuestFilesOnMac, true)
     }

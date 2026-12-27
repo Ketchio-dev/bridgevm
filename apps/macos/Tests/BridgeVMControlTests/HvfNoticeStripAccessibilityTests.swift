@@ -130,6 +130,38 @@ final class HvfNoticeStripAccessibilityTests: XCTestCase {
         XCTAssertEqual(spoken.lines.count, 2)
     }
 
+    /// A failed print job or link was said only on the library's dashboard, away from the VM window.
+    func testAFailedPrintJobOrLinkIsSaidOnceOverTheDisplayAndCloses() async throws {
+        let (spoken, restore) = listening()
+        defer { restore() }
+        enhanced(true)
+        defer { enhanced(false) }
+        let session = session()
+        let host = await hosted(HvfDisplayNoticeStrips(session: session).environment(\.hvfAnnouncesNotices, true))
+        defer { host.window?.contentView = nil }
+
+        func check(_ id: String, _ text: () -> String?, _ show: [() -> Void]) async throws {
+            spoken.lines = []
+            var expected: [String] = []
+            for show in show {
+                show(); await settle(host)
+                expected.append(try XCTUnwrap(text()))
+                XCTAssertNotNil(element(id, in: host), id)
+                session.objectWillChange.send(); await settle(host)
+                XCTAssertEqual(spoken.lines, expected, "each sentence once")
+            }
+            let close = try XCTUnwrap(element(id + ".close", in: host), id)
+            _ = close.perform(NSSelectorFromString("accessibilityPerformPress")); await settle(host)
+            XCTAssertNil(element(id, in: host), "closed")
+            XCTAssertNil(text())
+        }
+        try await check("bridgevm.display.print-to-mac", { session.printNotice.text },
+                        [{ session.printNotice.show(.tooLarge) }, { session.printNotice.show(.notSaved) }])
+        try await check("bridgevm.display.guest-links", { session.guestLinkNotice.text },
+                        [{ session.guestLinkNotice.show(.tooFrequent(host: "example.org")) },
+                         { session.guestLinkNotice.show(.failed(host: "example.net")) }])
+    }
+
     private func session() -> HvfEngineSession {
         let config = HvfEngineConfig(targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: "/none", watchdogMs: nil,
             ramMiB: 6144, smpCpus: 4, clipboardSync: true, shareHostDir: nil, shareGuestDir: nil, virtioNet: true,

@@ -107,6 +107,82 @@ final class HvfAppWindowsNoticePanelTests: XCTestCase {
         XCTAssertNil(controller.notices)
     }
 
+    /// Copy Files to VM and Open With showed nothing in App Windows: only a drop on an app window had a notice. One
+    /// place shows it at a time. No window is shown here: the panel stays off screen while BridgeVM is inactive.
+    func testACopyShowsItsNoticeOnceInThePanelOrInTheAppWindowItWasDroppedOn() throws {
+        _ = NSApplication.shared
+        let wasActive = HvfAppWindowsNoticePanel.appIsActive
+        HvfAppWindowsNoticePanel.appIsActive = { false }
+        defer { HvfAppWindowsNoticePanel.appIsActive = wasActive }
+        // The app windows come to the front as they are made.
+        let front = try XCTUnwrap(class_getInstanceMethod(NSWindow.self, #selector(NSWindow.orderFront(_:))))
+        let nothing: @convention(block) (NSWindow, Any?) -> Void = { _, _ in }
+        let original = method_setImplementation(front, imp_implementationWithBlock(nothing))
+        defer { method_setImplementation(front, original) }
+
+        let rig = try HvfAppWindowsRig.Rig(); defer { rig.clean() }
+        rig.session.timer?.invalidate()
+        let drops = rig.session.fileDrops
+        let notices = HvfAppWindowsNoticePanel(session: rig.session, visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
+        defer { notices.close() }
+        func inPanel() -> Bool {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            notices.panel.contentView?.layoutSubtreeIfNeeded()
+            return (notices.panel.contentView?.fittingSize.height ?? 0) > 0
+        }
+        func appWindow(_ id: String) -> HvfAppMacNSWindow {
+            let frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+            return HvfAppMacNSWindow(session: rig.session, window: HvfAppWindow(id: id, guestFrame: frame, title: id),
+                                     frame: frame, crop: frame, parent: nil) { _ in }
+        }
+        let first = appWindow("1"), second = appWindow("2")
+        var open = [first, second]
+        defer { open.forEach { $0.close() } }
+        let file = rig.root.appendingPathComponent("example.txt")
+        try Data("x".utf8).write(to: file)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertTrue(pasteboard.writeObjects([file as NSURL]))
+        XCTAssertFalse(inPanel(), "nothing to say")
+
+        XCTAssertNotNil(rig.session.copyDroppedFiles([file], open: true)) // Open With; Copy Files to VM ends here too
+        XCTAssertTrue(inPanel(), "progress")
+        drops.reset()
+        XCTAssertFalse(inPanel())
+        drops.refuse("The files weren’t copied.")
+        XCTAssertTrue(inPanel(), "a failure")
+
+        // A drop shows it in that window alone, also for a copy started elsewhere meanwhile.
+        let view = try XCTUnwrap(first.view), other = try XCTUnwrap(second.view)
+        XCTAssertTrue(view.acceptFileDrop(from: pasteboard))
+        XCTAssertNotNil(rig.session.copyDroppedFiles([file]))
+        XCTAssertNotNil(first.dropNotice)
+        XCTAssertFalse(inPanel())
+        XCTAssertTrue(other.acceptFileDrop(from: pasteboard))
+        XCTAssertNil(first.dropNotice, "the window of the last drop has it")
+        XCTAssertNotNil(second.dropNotice)
+        XCTAssertFalse(inPanel())
+
+        // Closing a window without it changes nothing; closing or minimizing the one with it hands it to the panel.
+        first.close()
+        open = [second]
+        XCTAssertNotNil(second.dropNotice)
+        XCTAssertFalse(inPanel())
+        second.windowDidMiniaturize(Notification(name: NSWindow.didMiniaturizeNotification))
+        XCTAssertNil(second.dropNotice)
+        XCTAssertTrue(inPanel(), "minimized")
+        XCTAssertTrue(other.acceptFileDrop(from: pasteboard))
+        XCTAssertFalse(inPanel())
+        second.close()
+        open = []
+        XCTAssertTrue(inPanel(), "closed")
+
+        drops.reset()
+        XCTAssertFalse(inPanel(), "gone with the notice")
+        drops.refuse("The files weren’t copied.")
+        XCTAssertTrue(inPanel(), "the next copy starts in the panel")
+    }
+
     /// The SwiftUI accessibility node whose identifier `id` accepts, and its frame on screen.
     private static func element(in root: Any?, id: (String) -> Bool) -> NSRect? {
         func get(_ object: NSObject, _ name: String) -> Any? {

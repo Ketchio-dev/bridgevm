@@ -159,10 +159,12 @@ extension HvfEngineSession {
         guard sendCtl("BVDRAGOUT \(id) \(Data(folder.path.utf8).base64EncodedString())" + file) else { return answerDragOut(nil) }
     }
 
-    private func answerDragOut(_ offer: HvfDragOutOffer?) {
+    /// `failure`, the reason Windows gave, replaces the general sentence `answer` sets.
+    private func answerDragOut(_ offer: HvfDragOutOffer?, failure: String? = nil) {
         let asked = dragOutAsked
         dragOutAsked = nil
         asked?.answer(offer)
+        if let failure { dragOutNotice = failure }
         fetchNextGuestFile()
     }
 
@@ -176,14 +178,13 @@ extension HvfEngineSession {
                 dragOuts[id] = offer
                 answerDragOut(offer)
             } else {
-                if what == "failed" { dragOutNotice = HvfDragOut.failedText(rest) }
-                answerDragOut(nil)
+                answerDragOut(nil, failure: what == "failed" ? HvfDragOut.failedText(rest) : nil)
             }
             return
         }
         guard what == "done" || what == "failed", let offer = dragOuts.removeValue(forKey: id) else { return }
-        if what == "failed" { dragOutNotice = HvfDragOut.failedText(rest) }
         offer.finish(what == "done" ? .success(()) : .failure(.init(errorDescription: HvfDragOut.failedText(rest))))
+        if what == "failed" { dragOutNotice = HvfDragOut.failedText(rest) } // over the general sentence finish() may set
     }
 
     /// The Mac drag ended without a drop, or never began.

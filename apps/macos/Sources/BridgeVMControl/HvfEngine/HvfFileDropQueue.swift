@@ -15,7 +15,11 @@ final class HvfFileDropQueue: ObservableObject {
     static let notRunningText = "Windows isn’t running, so the files weren’t copied."
     static let noGuestToolsText = "The files weren’t copied because Windows doesn’t have Guest Tools. Install Guest Tools, then copy the files again."
 
-    @Published private(set) var notice: Notice?
+    @Published private(set) var notice: Notice? {
+        didSet { if notice == nil, noticeWindow != nil { noticeWindow = nil } }
+    }
+    /// The app window that shows the notice, the last one files were dropped on. While nil, App Windows' notice panel does.
+    @Published var noticeWindow: ObjectIdentifier?
     /// How long a finished drop's notice stays up.
     var finishedNoticeSeconds: TimeInterval = 8
 

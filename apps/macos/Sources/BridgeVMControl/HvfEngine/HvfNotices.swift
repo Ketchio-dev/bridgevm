@@ -171,6 +171,15 @@ struct HvfDisplayNoticeStrips: View {
             HvfTextStrip(id: "bridgevm.runtime.drag-out", title: "dragged files notice", text: session.dragOutNotice) {
                 session.dragOutNotice = nil
             }
+            // A new sentence is a new strip, said again.
+            HvfObserving(session.printNotice) { notice in
+                HvfTextStrip(id: "bridgevm.display.print-to-mac", title: "printing notice", text: notice.text) { notice.show(nil) }
+                    .id(notice.text)
+            }
+            HvfObserving(session.guestLinkNotice) { notice in
+                HvfTextStrip(id: "bridgevm.display.guest-links", title: "link notice", text: notice.text) { notice.show(nil) }
+                    .id(notice.text)
+            }
         }
     }
 }

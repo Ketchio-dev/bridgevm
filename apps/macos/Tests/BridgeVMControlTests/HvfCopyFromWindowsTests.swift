@@ -60,4 +60,58 @@ final class HvfCopyFromWindowsTests: XCTestCase {
         session.dragOutReported("BVAGENT DRAGOUT failed \(try XCTUnwrap(session.dragOutAsked).id) low-space")
         XCTAssertEqual(session.dragOutNotice, HvfDragOut.failedText("low-space"))
     }
+
+    /// The result went unsaid once “Copying…” was closed or an Open on Mac notice had replaced it.
+    func testTheResultIsSaidAfterItsProgressWasClosedOrReplacedUnlessWindowsRestarted() async throws {
+        let f = try HvfRuntimeSessionStoreFixture(), files = FileManager.default
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        for url in [URL(fileURLWithPath: session.config.ctlFilePath), session.config.runLogURL] {
+            try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+        }
+        session.guestFilesFolder = f.root
+        session.guestLinkOpener = Opener()
+        session.connectionState = .connected(host: "WIN")
+        defer { session.markStopped() }
+
+        /// Asks for the file, offered when `offered`; then its progress notice gives way to `notice`.
+        func ask(offered: Bool, arrives: Bool = false, then notice: String?) throws -> String {
+            session.serviceStarted = true
+            session.guestDragOut = true
+            XCTAssertNil(session.copyFromWindows(#"C:\d\a.txt"#, boot: session.guestBoot))
+            let asked = try XCTUnwrap(session.dragOutAsked)
+            if offered {
+                try files.createDirectory(at: asked.folder.appendingPathComponent("0"), withIntermediateDirectories: true)
+                if arrives { try Data("new".utf8).write(to: asked.folder.appendingPathComponent("0/a.txt")) }
+                try "f 0/a.txt\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+                session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=3")
+            }
+            XCTAssertTrue(session.dragOutNotice?.hasPrefix("Copying") == true)
+            session.dragOutNotice = notice
+            return asked.id
+        }
+        func moved() async throws {
+            for _ in 0..<200 where !session.guestFilesComing.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        for notice in [nil, "“b.txt” is a copy in your Downloads folder."] as [String?] {
+            session.dragOutReported("BVAGENT DRAGOUT none \(try ask(offered: false, then: notice))")
+            XCTAssertTrue(session.dragOutNotice?.contains("Check its path") == true, "never sent")
+            session.dragOutReported("BVAGENT DRAGOUT done \(try ask(offered: true, arrives: true, then: notice)) files=1 bytes=3 t=1")
+            try await moved()
+            XCTAssertTrue(session.dragOutNotice?.hasPrefix("Copied “a") == true, "copied")
+            session.dragOutReported("BVAGENT DRAGOUT done \(try ask(offered: true, then: notice)) files=1 bytes=3 t=1")
+            try await moved()
+            XCTAssertTrue(session.dragOutNotice?.hasPrefix("Couldn’t save") == true, "not moved")
+            for offered in [false, true] {
+                session.dragOutReported("BVAGENT DRAGOUT failed \(try ask(offered: offered, then: notice)) low-space")
+                XCTAssertEqual(session.dragOutNotice, HvfDragOut.failedText("low-space"), "the reason wins")
+                _ = try ask(offered: offered, then: notice)
+                session.guestBootChanged()
+                XCTAssertEqual(session.dragOutNotice, notice, "Windows restarted")
+            }
+        }
+    }
 }

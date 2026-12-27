@@ -166,7 +166,7 @@ extension HvfEngineSession {
         askDragOut(path: path) { [weak self] offer in
             guard let self, self.guestFilesGeneration == generation, self.guestBoot == boot, self.guestFilesWanted else { return }
             guard let offer, let item = offer.items.first, !item.isFolder else {
-                if self.dragOutNotice == nil { self.dragOutNotice = HvfGuestFiles.failed(name) }
+                self.dragOutNotice = HvfGuestFiles.failed(name)
                 return
             }
             let destination = HvfGuestFiles.freeURL(item.name, in: self.guestFilesFolder, taken: self.guestFilesComing)
@@ -175,7 +175,7 @@ extension HvfEngineSession {
                 self.guestFilesComing.remove(destination.path)
                 guard self.guestFilesGeneration == generation, self.guestBoot == boot, self.guestFilesWanted else { return }
                 if error == nil { self.openGuestFile(destination, copied: true) }
-                else if self.dragOutNotice == nil { self.dragOutNotice = HvfGuestFiles.failed(name) }
+                else { self.dragOutNotice = HvfGuestFiles.failed(name) }
             }
         }
     }

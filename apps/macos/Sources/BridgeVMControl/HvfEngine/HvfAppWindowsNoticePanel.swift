@@ -137,6 +137,10 @@ final class HvfAppWindowsNoticePanel {
                 }
                 HvfDisplayNoticeStrips(session: session)
                 if empty.shown && !empty.dismissed { EmptyStrip(session: session, empty: empty) }
+                // Copy Files to VM and Open With. A drop on an app window shows its notice there.
+                HvfObserving(session.fileDrops) { drops in
+                    if drops.noticeWindow == nil { HvfFileDropNoticeView(drops: drops, margin: 8) }
+                }
             }
             .frame(width: HvfAppWindowsNoticePanel.width)
             .environment(\.hvfAnnouncesNotices, true)
