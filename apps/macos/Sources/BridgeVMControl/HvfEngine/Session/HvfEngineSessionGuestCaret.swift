@@ -82,7 +82,8 @@ extension HvfEngineSession {
         let now = hostNow()
         guard let answer = query.request?.consume(lines: lines, now: now) else { return }
         // Asked again meanwhile: an answer may predate input sent since, so ask once more (not after a timeout).
-        if query.again, let deadline = query.request?.deadline, now < deadline {
+        if query.again {
+            guard let deadline = query.request?.deadline, now < deadline else { return finishGuestCaret(nil) }
             query.again = false
             query.request = nil
             query.asked = now
