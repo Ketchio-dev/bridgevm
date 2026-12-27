@@ -61,6 +61,17 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
         XCTAssertEqual(HvfImportedDiskFormat.detect(path: fixture.disk.path), .vhd)
     }
 
+    func testDynamicVHDMissingItsTrailingFooterIsNotCopiedAsRaw() throws {
+        // A dynamic VHD carries another footer at byte zero, even if a copy was interrupted.
+        var image = Data(count: 4096)
+        image.replaceSubrange(0..<8, with: "conectix".utf8)
+        image.replaceSubrange(12..<16, with: [0, 1, 0, 0])
+        image[22] = 2 // dynamic header at 512
+        image[63] = 3
+        image.replaceSubrange(512..<520, with: "cxsparse".utf8)
+        try assertRefused(image, sentence: "The disk image is damaged.")
+    }
+
     func testABackingFileIsRefusedWithTheConvertersSentence() throws {
         try assertRefused(HvfQCOW2TestImage.make(backingFile: true).image,
                           sentence: "This disk depends on a backing file. Export a standalone disk from the original VM app and import the copy.")
@@ -106,7 +117,7 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
             try (header + Data(count: 4096)).write(to: image)
             let message = try XCTUnwrap(VMLibrary.windowsHVFImportError(targetDiskPath: image.path, varsPath: fixture.vars.path),
                                         "\(format) was taken for a RAW disk")
-            XCTAssertEqual(message, "To import a \(format) disk, convert it to RAW, QCOW2, fixed-size VHD, or VHDX, for example with qemu-img convert -O qcow2 in Terminal, then choose the converted file.")
+            XCTAssertEqual(message, "To import a \(format) disk, convert it to RAW, QCOW2, VDI, VHD, or VHDX, for example with qemu-img convert -O qcow2 in Terminal, then choose the converted file.")
         }
     }
 
@@ -141,7 +152,7 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
             }
             guard case let .failed(message) = result else { return XCTFail("registered a \(format) container as RAW") }
             XCTAssertTrue(message.contains(format.uppercased()))
-            XCTAssertTrue(message.contains("RAW, QCOW2, fixed-size VHD, or VHDX"))
+            XCTAssertTrue(message.contains("RAW, QCOW2, VDI, VHD, or VHDX"))
             XCTAssertEqual(VMLibrary.windowsHVFImportError(targetDiskPath: image.path, varsPath: fixture.vars.path), message)
             XCTAssertTrue(VMLibrary.list(rootURL: fixture.library).isEmpty)
             try FileManager.default.removeItem(at: image)

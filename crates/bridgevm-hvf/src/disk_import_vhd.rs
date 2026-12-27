@@ -33,6 +33,10 @@ impl Vhd {
         let end = file_len.checked_sub(SECTOR).ok_or(Refusal::NotAnImage)?;
         file.read_exact_at(&mut footer, end)?;
         if &footer[..8] != b"conectix" {
+            file.read_exact_at(&mut footer, 0)?;
+            if &footer[..8] == b"conectix" && matches!(be32(&footer, 60), 3 | 4) {
+                return Err(Refusal::Damaged("missing VHD footer").into());
+            }
             return Err(Refusal::NotAnImage.into());
         }
         if !checksum_ok(&mut footer, 64) {

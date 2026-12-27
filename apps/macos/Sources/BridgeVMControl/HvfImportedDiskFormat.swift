@@ -36,6 +36,11 @@ enum HvfImportedDiskFormat: String {
         if header.starts(with: "WithoutFreeSpace".utf8) || header.starts(with: "WithouFreSpacExt".utf8) { return .parallels }
         // The converter checks the version after the VDI signature; never import another version as RAW.
         if header.dropFirst(64).starts(with: [0x7f, 0x10, 0xda, 0xbe]) { return .vdi }
+        // Dynamic and differencing VHDs also have a leading footer. If the final one was
+        // lost in an interrupted copy, let the converter report damage instead of copying as RAW.
+        if header.count >= 64, header.starts(with: "conectix".utf8),
+           header[12..<16].elementsEqual([0, 1, 0, 0]),
+           header[60..<63].allSatisfy({ $0 == 0 }), header[63] == 3 || header[63] == 4 { return .nonFixedVHD }
         // Fixed VHD has no leading signature. The version-1 footer identifies it
         // independently of the filename; the native converter checks its checksum and layout.
         guard let end = try? handle.seekToEnd(), end >= 512,

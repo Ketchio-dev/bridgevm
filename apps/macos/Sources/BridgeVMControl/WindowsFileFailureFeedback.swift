@@ -71,7 +71,7 @@ enum WindowsFileFailureFeedback {
              "This QCOW2 is still in use or was closed unexpectedly. Shut down the source VM cleanly and try again.",
              "This QCOW2 is marked as corrupt. Run qemu-img check on a duplicate and import the repaired disk.",
              "This VHDX has pending changes. Attach it in Windows, detach it cleanly, then try again.",
-             "This disk depends on a parent disk. Keep the parent next to it and convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk.",
+             "This disk depends on a parent disk. Export a standalone copy from the original VM app, then import that copy.",
              "Windows on this disk expects 4 KB disk sectors, which BridgeVM can’t provide yet, so choose a different disk.",
              "This Parallels disk is still in use or was closed unexpectedly. Shut down Windows in Parallels Desktop and try again.",
              "This Parallels disk is encrypted. Turn off encryption for the VM in Parallels Desktop and import it again.",

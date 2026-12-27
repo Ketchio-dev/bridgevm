@@ -102,7 +102,7 @@ impl fmt::Display for Refusal {
             Refusal::Dirty => write!(f, "This QCOW2 is still in use or was closed unexpectedly. Shut down the source VM cleanly and try again."),
             Refusal::Corrupt => write!(f, "This QCOW2 is marked as corrupt. Run qemu-img check on a duplicate and import the repaired disk."),
             Refusal::VhdxLog => write!(f, "This VHDX has pending changes. Attach it in Windows, detach it cleanly, then try again."),
-            Refusal::Differencing => write!(f, "This disk depends on a parent disk. Keep the parent next to it and convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk."),
+            Refusal::Differencing => write!(f, "This disk depends on a parent disk. Export a standalone copy from the original VM app, then import that copy."),
             Refusal::Sector4K => write!(f, "Windows on this disk expects 4 KB disk sectors, which BridgeVM can’t provide yet, so choose a different disk."),
             Refusal::ParallelsInUse => write!(f, "This Parallels disk is still in use or was closed unexpectedly. Shut down Windows in Parallels Desktop and try again."),
             Refusal::ParallelsEncrypted => write!(f, "This Parallels disk is encrypted. Turn off encryption for the VM in Parallels Desktop and import it again."),

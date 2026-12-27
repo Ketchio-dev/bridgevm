@@ -37,7 +37,9 @@ fn dynamic_vhd() -> Vec<u8> {
     patch_be(&mut image, BAT + 4, u32::MAX.into(), 4);
     patch_be(&mut image, BAT + 8, 4, 4);
 
-    image.extend_from_slice(&[0xff; 512]);
+    let mut tail_bitmap = [0; 512];
+    tail_bitmap[0] = 0x40; // only the second of the two final sectors is present
+    image.extend_from_slice(&tail_bitmap);
     image.extend_from_slice(&pattern(BLOCK, 1));
     let mut bitmap = [0; 512];
     bitmap[..2].copy_from_slice(&[0x81, 0xc0]); // Sectors 0, 7, 8 and 9.
@@ -57,7 +59,7 @@ fn dynamic_vhd_masks_stale_sectors_and_clips_the_last_block() {
     let first = pattern(BLOCK, 3);
     raw[..512].copy_from_slice(&first[..512]);
     raw[7 * 512..10 * 512].copy_from_slice(&first[7 * 512..10 * 512]);
-    raw[2 * BLOCK..].copy_from_slice(&pattern(1024, 1));
+    raw[2 * BLOCK + 512..].copy_from_slice(&pattern(1024, 1)[512..]);
     assert_eq!(convert_to_raw(&src, &dst, |_| {}).unwrap(), SIZE as u64);
     assert!(std::fs::read(dst).unwrap() == raw);
     assert!(std::fs::read(src).unwrap() == image);
