@@ -182,11 +182,11 @@ final class HvfCopyWorkFolder: Sendable {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: String(cString: path))) ?? []
         where name.hasPrefix(kind.rawValue) {
             let id = String(name.dropFirst(kind.rawValue.count))
-            if UUID(uuidString: id)?.uuidString == id { removeIfAbandoned(name, in: parent) }
+            if UUID(uuidString: id)?.uuidString == id { removeIfAbandoned(name, in: parent, path: String(cString: path)) }
         }
     }
 
-    private static func removeIfAbandoned(_ name: String, in parent: Int32) {
+    private static func removeIfAbandoned(_ name: String, in parent: Int32, path: String) {
         let fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return }
         defer { close(fd) }
@@ -198,6 +198,6 @@ final class HvfCopyWorkFolder: Sendable {
               fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
               current.st_dev == opened.st_dev, current.st_ino == opened.st_ino else { return }
         // Removes links themselves, never what they point at.
-        _ = removefileat(parent, name, nil, removefile_flags_t(REMOVEFILE_RECURSIVE))
+        try? FileManager.default.removeItem(atPath: path + "/" + name)
     }
 }
