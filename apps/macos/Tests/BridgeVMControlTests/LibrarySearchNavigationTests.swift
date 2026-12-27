@@ -15,6 +15,30 @@ final class LibrarySearchNavigationTests: XCTestCase {
         }
     }
 
+    func testGuestSearchFindsRenamedVMsAlongsideOrdinaryMatches() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let library = f.library()
+        var linux = f.config("build-01"), imported = f.config("work-02"), legacy = f.config("old")
+        linux.bootMode = HvfLinuxGuest.bootMode
+        linux.name = "Compiler"; linux.displayName = linux.name
+        imported.bootMode = nil // Windows disk imports omit the boot mode.
+        imported.name = "Office"; imported.displayName = imported.name
+        legacy.backendKind = "fast-vz"
+        legacy.bootMode = "linux"
+        var windows = f.config("tools")
+        windows.name = "Linux Tools"; windows.displayName = windows.name
+        library.vms = [windows, legacy, imported, linux]
+
+        func matches(_ query: String) -> [String] {
+            LibraryWorkspaceList(library: library, query: .constant(query))
+                .matchingVMs(pinned: [linux.slug]).map(\.slug)
+        }
+        XCTAssertEqual(matches("  LiNuX\n"), [linux.slug, windows.slug])
+        XCTAssertEqual(matches("windows"), [windows.slug, imported.slug])
+        XCTAssertEqual(matches("ndo"), [windows.slug, imported.slug])
+        XCTAssertEqual(matches("work-02"), [imported.slug])
+    }
+
     func testArrowsPreviewPinnedMatchesAndReturnOnlySelectsDetails() async throws {
         let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
         let suite = "library-search-" + UUID().uuidString

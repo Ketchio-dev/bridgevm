@@ -25,6 +25,7 @@ struct LibraryWorkspaceList: View {
             $0.name.localizedStandardContains(term)
                 || $0.displayName.localizedStandardContains(term)
                 || $0.slug.localizedStandardContains(term)
+                || ($0.engineKind == .hvfEngine && ($0.isLinux ? "Linux" : "Windows").localizedStandardContains(term))
         }
         guard !pinned.isEmpty else { return matches }
         return matches.filter { pinned.contains($0.slug) } + matches.filter { !pinned.contains($0.slug) }
@@ -97,7 +98,7 @@ struct LibraryWorkspaceList: View {
                         ContentUnavailableView {
                             Label("No results", systemImage: "magnifyingglass")
                         } description: {
-                            Text("Try a different VM name or ID.")
+                            Text("Try a VM name, ID, or guest OS.")
                         }
                         .accessibilityIdentifier("bridgevm.library.search.no-results")
                     }
