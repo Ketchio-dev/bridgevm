@@ -13,7 +13,10 @@ struct LibrarySearchTextField: NSViewRepresentable {
     /// Each increment makes the field the first responder (the hidden ⌘F button).
     let focusRequests: Int
 
-    func makeCoordinator() -> Coordinator { Coordinator(query: $query, focusRequests: focusRequests) }
+    enum Action { case up, down, submit, endEditing }
+    var navigate: ((Action) -> Void)?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> AccessibleTextField {
         let field = AccessibleTextField()
@@ -37,27 +40,44 @@ struct LibrarySearchTextField: NSViewRepresentable {
     }
 
     func updateNSView(_ field: AccessibleTextField, context: Context) {
-        context.coordinator.query = $query
-        if field.stringValue != query { field.stringValue = query }
-        guard context.coordinator.focusRequests != focusRequests else { return }
-        context.coordinator.focusRequests = focusRequests
+        let shouldFocus = context.coordinator.parent.focusRequests != focusRequests
+        context.coordinator.parent = self
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true && field.stringValue != query {
+            field.stringValue = query
+        }
+        guard shouldFocus else { return }
         field.window?.makeFirstResponder(field)
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
-        var query: Binding<String>
-        var focusRequests: Int
-        init(query: Binding<String>, focusRequests: Int) { self.query = query; self.focusRequests = focusRequests }
-        func changed(_ text: String) { if query.wrappedValue != text { query.wrappedValue = text } }
+        var parent: LibrarySearchTextField
+        init(_ parent: LibrarySearchTextField) { self.parent = parent }
+        func changed(_ text: String) { if parent.query != text { parent.query = text } }
         func controlTextDidChange(_ notification: Notification) {
             if let field = notification.object as? NSTextField { changed(field.stringValue) }
         }
 
+        func controlTextDidEndEditing(_ notification: Notification) {
+            parent.navigate?(.endEditing)
+        }
+
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.cancelOperation(_:)),
-                  !textView.hasMarkedText(), !textView.string.isEmpty else { return false }
-            control.stringValue = ""
-            changed("")
+            guard !textView.hasMarkedText() else { return false }
+            let action: Action
+            switch selector {
+            case #selector(NSResponder.cancelOperation(_:)):
+                guard !textView.string.isEmpty else { return false }
+                control.stringValue = ""
+                changed("")
+                return true
+            case #selector(NSResponder.moveUp(_:)): action = .up
+            case #selector(NSResponder.moveDown(_:)): action = .down
+            case #selector(NSResponder.insertNewline(_:)): action = .submit
+            default: return false
+            }
+            guard let navigate = parent.navigate else { return false }
+            changed(textView.string)
+            navigate(action)
             return true
         }
     }
