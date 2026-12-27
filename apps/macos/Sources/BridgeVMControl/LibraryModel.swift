@@ -12,6 +12,7 @@ struct VMPreparationQuit {
 final class LibraryModel: ObservableObject {
     static let firstRunImportSelectionID = "__bridgevm_first_run_import__"
     static let hvfEngineSelectionID = "__bridgevm_hvf_engine_experimental__"
+    var pinDefaults: UserDefaults = .standard
     @Published var vms: [VMConfig] = []
     @Published var selectedID: String?
     @Published var deletionError: String?
@@ -102,6 +103,7 @@ final class LibraryModel: ObservableObject {
                 self.deletingSlugs.remove(slug)
                 let deleted = result.outcome == .deleted
                 if deleted {
+                    self.setPinned(false, for: cfg)
                     #if canImport(AppKit)
                     HvfDisplayWindowPlacement.forget(slug: slug)
                     #endif

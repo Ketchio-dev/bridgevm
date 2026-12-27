@@ -298,6 +298,12 @@ that display at guest resolution when you chose the command, even while paused.
 It doesn’t include Mac window borders or alerts. No Guest Tools or library
 previews are needed. Leave App Windows first. Not available with 3D graphics.
 
+### Pin a VM
+
+In the library, open a VM’s actions menu and choose **Pin to Top**. Pinned VMs
+appear first, including in search results. Choose **Unpin** to return a VM to
+its usual place. Pinning doesn’t change which VMs start when BridgeVM opens.
+
 ### Library previews
 
 With the VM stopped, open **Settings › General** and turn on **Show screen in
