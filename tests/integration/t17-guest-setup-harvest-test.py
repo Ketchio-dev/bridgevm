@@ -115,7 +115,7 @@ class FakeTools:
             self.attached = self.attached and not self.detach_ok
         elif argv[:3] == (harvest.DISKUTIL, "info", "-plist"):
             output = plistlib.dumps({"WritableMedia": False})
-        elif argv[:2] == (harvest.DISKUTIL, "mount"):
+        elif argv[1] == harvest.MOUNT_HELPER:
             status = 0 if self.mount_ok else 1
         return subprocess.CompletedProcess(argv, status, output, b"")
 
@@ -262,6 +262,10 @@ class ReleaseTest(LaneFixture):
         super().setUp()
         gpt_image(self.disk, WINDOWS_LAYOUT)
         self.disk_hash = file_hash(self.disk)
+        # Fake unreleasable attachments leave their empty mount directories for the tier.
+        host = mock.patch.object(harvest.os, "confstr", return_value=str(self.work))
+        host.start()
+        self.addCleanup(host.stop)
         self.sector = mock.patch.object(harvest, "device_sector", return_value=NTFS)
         self.sector.start()
         self.addCleanup(self.sector.stop)
@@ -277,8 +281,9 @@ class ReleaseTest(LaneFixture):
         self.assertTrue({"-readonly", "-nomount", "diskimage-class=CRawDiskImage"} <= set(attach))
         self.assertEqual(attach[-1], os.path.realpath(self.lane / harvest.WORK_NAME / harvest.CLONE_NAME))
         self.assertNotIn(str(self.disk), [argument for call in tools.calls for argument in call])
-        mount = next(call for call in tools.calls if call[:2] == (harvest.DISKUTIL, "mount"))
-        self.assertEqual(mount[2:4], ("readOnly", "nobrowse"))
+        mount = next(call for call in tools.calls if call[1] == harvest.MOUNT_HELPER)
+        self.assertEqual(mount[2], "/dev/disk99s3")
+        self.assertFalse(Path(mount[-1]).parent.exists())
         self.assertIn((harvest.HDIUTIL, "detach", "/dev/disk99"), tools.calls)
         self.assertFalse(any("-force" in call for call in tools.calls))
         self.assertEqual(file_hash(self.disk), self.disk_hash)
@@ -293,6 +298,19 @@ class ReleaseTest(LaneFixture):
         self.assertTrue((self.lane / harvest.WORK_NAME / harvest.CLONE_NAME).is_file())
         runner = (GATES / "run-windows-product-e2e-tier.sh").read_text()
         self.assertIn('t17_host_residue.py" --work "$WORK" --private "$PRIVATE" || return 1', runner)
+
+    def test_a_transient_image_list_timeout_still_detaches_the_clone(self) -> None:
+        tools = FakeTools()
+        def timeout_once(argv, **kwargs):
+            if argv[:2] == (harvest.HDIUTIL, "info") and not any(c[0:2] == argv[:2] for c in tools.calls):
+                tools.calls.append(argv)
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return tools(argv, **kwargs)
+        with mock.patch.object(harvest.subprocess, "run", side_effect=timeout_once):
+            summary = self.direct()
+        self.assertEqual(summary["cleanup"], "verified")
+        self.assertIn((harvest.HDIUTIL, "detach", "/dev/disk99"), tools.calls)
+        self.assert_released()
 
     def test_unverifiable_attachment_state_fails_closed(self) -> None:
         tools = FakeTools()
@@ -311,7 +329,7 @@ class ReleaseTest(LaneFixture):
         self.assertEqual((summary["outcome"], summary["reason"], summary["cleanup"]),
                          ("interrupted", "sigterm", "verified"))
         self.assertIs(signal.getsignal(signal.SIGTERM), previous)
-        self.assertFalse(any(call[:2] == (harvest.DISKUTIL, "mount") for call in tools.calls))
+        self.assertFalse(any(call[1] == harvest.MOUNT_HELPER for call in tools.calls))
         tools = FakeTools()
         with mock.patch.object(harvest, "SECONDS", 0), mock.patch.object(harvest.subprocess, "run", side_effect=tools):
             summary = self.direct()
@@ -470,6 +488,9 @@ class AttachedImageTest(LaneFixture):
         info = subprocess.run([harvest.HDIUTIL, "info"], capture_output=True, text=True, check=True).stdout
         mounts = subprocess.run(["/sbin/mount"], capture_output=True, text=True, check=True).stdout
         self.assertNotIn(str(self.work), info + mounts)
+        prefix = harvest.mount_prefix(str(self.work))
+        self.assertNotIn(prefix, mounts)
+        self.assertFalse(list(Path(os.confstr(harvest.DARWIN_USER_TEMP_DIR)).glob(prefix + "*")))
 
 
 if __name__ == "__main__":

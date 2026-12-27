@@ -77,7 +77,7 @@ class ResidueTest(unittest.TestCase):
             self.assertEqual(residue.residue(str(self.work), str(self.private)), "image-list-unreadable")
 
     def test_listed_mount_or_image_under_the_tree_is_residue(self) -> None:
-        volume = f"{self.work}/lane-1/guest-setup-harvest/volume"
+        volume = f"/private/tmp/{residue.HARVEST.mount_prefix(str(self.work))}example/volume"
         self.assertEqual(self.check(mount=f"printf '%s\\n' '{ROOT_LINE}' '/dev/disk99s3 on {volume} (ntfs, local, read-only)'"),
                          "mounted")
         self.images = plistlib.dumps({"images": [{"image-path": f"{self.work}/lane-1/guest-setup-harvest/disk.raw",

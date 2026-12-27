@@ -20,6 +20,7 @@ import signal
 import stat
 import struct
 import subprocess
+import tempfile
 import time
 import uuid
 import zlib
@@ -28,9 +29,12 @@ SCHEMA = "bridgevm.t17-guest-setup-harvest.v1"
 HDIUTIL = "/usr/bin/hdiutil"
 DISKUTIL = "/usr/sbin/diskutil"
 TOOL_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
+if os.environ.get("DEVELOPER_DIR"):
+    TOOL_ENV["DEVELOPER_DIR"] = os.environ["DEVELOPER_DIR"]
 WORK_NAME = "guest-setup-harvest"
 CLONE_NAME = "disk.raw"
-MOUNT_NAME = "volume"
+MOUNT_HELPER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "t17_mount.swift")
+DARWIN_USER_TEMP_DIR = 65537  # _CS_DARWIN_USER_TEMP_DIR in unistd.h
 # SECONDS is checked only between tool calls, items and 1 MiB chunks; a blocked
 # open or read on the raw slice or mounted guest volume is not bounded by it.
 SECONDS = 120
@@ -95,6 +99,11 @@ class HarvestError(ValueError):
 
 class ItemError(Exception):
     """Stops one allowlist item; the harvest continues."""
+
+
+def mount_prefix(work: str) -> str:
+    # Also identifiable from the tier after an interrupted harvest, without the job ID in a host path.
+    return "bridgevm-t17-" + hashlib.sha256(os.fsencode(work)).hexdigest()[:16] + "-"
 
 
 def file_name(ordinal: int, identifier: str) -> str:
@@ -174,7 +183,7 @@ class Harvest:
         self.signal: str | None = None
         self.work: int | None = None
         self.paths: dict[str, str] = {}
-        self.attached = self.mounted = False
+        self.attached = False
         self.summary = {
             "schema_version": SCHEMA, "outcome": "error", "reason": "incomplete", "disk_bytes": None,
             "source_unchanged": None, "fve": False, "partitions": [], "selected_partition": None,
@@ -185,7 +194,7 @@ class Harvest:
                       for identifier, path in ALLOWLIST]}
 
     def interrupt(self, number: int, _frame: object) -> None:
-        # Record only, so release can run; a queue cancel SIGKILLs the group 5 s later.
+        # Record only, so release can run before the worker escalates cancellation.
         self.signal = signal.Signals(number).name.lower()
 
     def check(self) -> None:
@@ -272,8 +281,7 @@ class Harvest:
         if (stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != os.geteuid()
                 or (probe.st_dev, probe.st_ino) != (info.st_dev, info.st_ino)):
             raise HarvestError("work-unsafe", "identity")
-        self.paths = {"clone": f"{real}/{CLONE_NAME}", "mount": f"{real}/{MOUNT_NAME}"}
-        os.mkdir(MOUNT_NAME, 0o700, dir_fd=self.work)
+        self.paths = {"clone": f"{real}/{CLONE_NAME}"}
         clone = self.clone(disk, stack)
         size = os.fstat(clone).st_size
         self.summary["disk_bytes"] = size
@@ -286,11 +294,11 @@ class Harvest:
         chosen = max(candidates, key=lambda item: (item["bytes"], -item["index"]))["index"]
         self.summary["selected_partition"] = chosen
         device = self.mount(chosen, sectors[chosen])
-        volume = os.open(MOUNT_NAME, DIR_FLAGS, dir_fd=self.work)
+        volume = os.open(self.paths["mount"], DIR_FLAGS)
         try:
             # An open directory would keep the volume busy, so it closes before release.
             details = plist(self.tool(DISKUTIL, "info", "-plist", self.paths["mount"]))
-            if os.fstat(volume).st_dev == info.st_dev:
+            if os.fstat(volume).st_dev == os.stat(self.paths["root"]).st_dev:
                 raise HarvestError("mount-failed", "not-mounted")
             if (not os.fstatvfs(volume).f_flag & os.ST_RDONLY or details.get("WritableMedia") is not False
                     or details.get("WritableVolume") is not False
@@ -350,9 +358,14 @@ class Harvest:
             raise HarvestError("attach-failed", "partition-sector")
         if plist(self.tool(DISKUTIL, "info", "-plist", device)).get("WritableMedia") is not False:
             raise HarvestError("mount-not-read-only", "media")
-        self.mounted = True
-        if self.tool(DISKUTIL, "mount", "readOnly", "nobrowse", "-mountPoint", self.paths["mount"], device) is None:
-            raise HarvestError("mount-failed", "diskutil")
+        # Disk Arbitration requires an owned mountpoint even if the lane's APFS volume ignores ownership.
+        # Keep only empty directories on the host. diskutil mount can hang indefinitely on macOS 27.
+        host = os.path.realpath(os.confstr(DARWIN_USER_TEMP_DIR))
+        self.paths["root"] = tempfile.mkdtemp(prefix=mount_prefix(os.path.dirname(self.lane_root)), dir=host)
+        self.paths["mount"] = os.path.join(self.paths["root"], "volume")
+        os.mkdir(self.paths["mount"], 0o700)
+        if self.tool("/usr/bin/swift", MOUNT_HELPER, device, self.paths["mount"]) is None:
+            raise HarvestError("mount-failed", "disk-arbitration")
         return device
 
     def copy_item(self, volume: int, item: dict, remaining: int) -> None:
@@ -448,24 +461,29 @@ class Harvest:
     def release(self) -> str:
         """Unmount, detach and remove the clone; any unproven step leaves it for the fence."""
         try:
-            if self.mounted:
-                self.tool(DISKUTIL, "unmount", self.paths["mount"], release=True)
+            # Detaching also unmounts the clone, including after a mount timeout.
             if self.attached:
-                for force in ((), ("-force",), ("-force",)):
+                force = ()
+                for _ in range(3):
                     devices = self.attachments()
+                    if devices is None:
+                        continue  # An unreadable image list is not proof of detachment.
                     if not devices:
                         break
                     for device in devices:
                         self.tool(HDIUTIL, "detach", *force, device, release=True)
+                    force = ("-force",)
                 if self.attachments() != []:
                     return "failed"
-            work_device = os.fstat(self.work).st_dev
-            try:
-                if os.stat(MOUNT_NAME, dir_fd=self.work, follow_symlinks=False).st_dev != work_device:
-                    return "failed"
-                os.rmdir(MOUNT_NAME, dir_fd=self.work)
-            except FileNotFoundError:
-                pass
+            if "root" in self.paths:
+                try:
+                    mount = self.paths["mount"]
+                    if os.lstat(mount).st_dev != os.lstat(self.paths["root"]).st_dev:
+                        return "failed"
+                    os.rmdir(mount)
+                except FileNotFoundError:
+                    pass  # Disk Arbitration can remove the mountpoint on detach.
+                os.rmdir(self.paths["root"])
             try:
                 os.unlink(CLONE_NAME, dir_fd=self.work)
             except FileNotFoundError:
