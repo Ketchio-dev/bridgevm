@@ -3,7 +3,7 @@
 //! The copy is made in `.NAME.staging` beside the destination, then renamed into place whole. An
 //! interrupted create leaves only that staging, which the next one clears.
 
-use super::files::{copy_and_sync, sha256_file};
+use super::files::{copy_and_sync, open_regular, sha256_file, stop_requested, COPY_CHUNK};
 use super::{
     managed, powered_off, publish, read_manifest, staging_path, sync_dir, write_file_atomically,
     writer_lease, SnapshotError, SnapshotManifest, DISK_NAME, MANIFEST_NAME,
@@ -13,6 +13,7 @@ use crate::media_lease::MediaLease;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// Capture `disk` and `vars` into `dest` as one atomic pair.
@@ -265,6 +266,80 @@ fn clear_interrupted(store: &Path, own: &Path) {
             let _ = fs::remove_dir(reserved); // only while it is empty
         }
     }
+}
+
+/// A data disk is never part of a restored system pair, even in the same `disks` folder.
+/// The app moves the finished RAW out of this fresh workspace directory.
+pub fn export_data_disk(disk: &Path, destination: &Path) -> Result<(), SnapshotError> {
+    let number = disk
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("data-")?.strip_suffix(".raw"));
+    if !disk.is_absolute()
+        || !disk.parent().is_some_and(|dir| dir.ends_with("disks"))
+        || !number
+            .is_some_and(|n| (1..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(io::Error::other("Choose a data disk in the VM’s disks folder.").into());
+    }
+    let source = open_regular(disk)?;
+    let _lease = MediaLease::acquire([disk])?;
+    let opened = source.metadata()?;
+    let leased = fs::symlink_metadata(disk)?;
+    if (opened.dev(), opened.ino()) != (leased.dev(), leased.ino()) {
+        return Err(io::Error::other("The data disk changed. Try exporting it again.").into());
+    }
+    fs::create_dir(destination)?;
+    let output = destination.join(DISK_NAME);
+    copy_data_disk(&source, &output).inspect_err(|_| {
+        let _ = fs::remove_dir(destination);
+    })?;
+    Ok(())
+}
+
+/// Unlike a snapshot member, the source must not be reopened by name after the no-follow open.
+fn copy_data_disk(source: &fs::File, output: &Path) -> io::Result<()> {
+    stop_requested()?;
+    let cleanup = |_: &io::Error| {
+        let _ = fs::remove_file(output);
+    };
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        let path = std::ffi::CString::new(output.as_os_str().as_bytes())?;
+        // SAFETY: the descriptor and NUL-terminated destination live through the call.
+        let rc =
+            unsafe { libc::fclonefileat(source.as_raw_fd(), libc::AT_FDCWD, path.as_ptr(), 0) };
+        if rc == 0 {
+            return open_regular(output)
+                .and_then(|file| file.sync_all())
+                .inspect_err(cleanup);
+        }
+    }
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(output)?;
+    stream_data_disk(source, &file).inspect_err(cleanup)
+}
+
+fn stream_data_disk(source: &fs::File, file: &fs::File) -> io::Result<()> {
+    let size = source.metadata()?.len();
+    let mut buf = vec![0; COPY_CHUNK];
+    let mut offset = 0;
+    while offset < size {
+        stop_requested()?;
+        let chunk = &mut buf[..(size - offset).min(COPY_CHUNK as u64) as usize];
+        source.read_exact_at(chunk, offset)?;
+        if !crate::disk_import::is_zero(chunk) {
+            file.write_all_at(chunk, offset)?;
+        }
+        offset += chunk.len() as u64;
+    }
+    stop_requested()?;
+    file.set_len(size)?;
+    file.sync_all()
 }
 
 /// Disk-only import: reuse selected pair capture, or own an unmanaged RAW copy.

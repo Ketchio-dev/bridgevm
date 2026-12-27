@@ -494,6 +494,11 @@ writes to them. On drives without sparse files, such as exFAT, the full size
 is allocated immediately. Duplicating, moving or deleting a VM includes its data
 disks. Restoring a snapshot leaves data disks as they are.
 
+To back up a data disk, shut down the VM and choose **Export…** next to the disk.
+Choose a folder outside the VM. BridgeVM saves a new, independent RAW file there,
+without removing the original disk or replacing a previous export. This copies
+only the selected data disk, not the system disk, boot settings or other drives.
+
 **Remove…** lets you move the disk file to the Trash. If the file is missing
 or in use, the VM starts without that disk and BridgeVM tells you. To keep a
 missing disk, restore the file under its original name in the VM’s `disks`
