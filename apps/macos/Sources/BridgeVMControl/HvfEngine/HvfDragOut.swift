@@ -62,8 +62,14 @@ final class HvfDragOutOffer {
             let isFolder = $0.hasPrefix("d "), staged = folder.appendingPathComponent(String($0.dropFirst(2)))
             let ending = isFolder || staged.pathExtension.isEmpty ? "" : "." + staged.pathExtension
             var name = staged.lastPathComponent, copy = 2
-            while !names.insert(name.lowercased()).inserted {
-                name = "\(staged.lastPathComponent.dropLast(ending.count)) \(copy)\(ending)"
+            // Case-insensitive APFS treats e.g. Greek ς and σ as the same, unlike lowercased().
+            while !names.insert(name.folding(options: .caseInsensitive, locale: nil)).inserted {
+                // APFS and NTFS allow 255 UTF-16 units. Make room for the number a whole character at a time.
+                let number = " \(copy)", limit = 255 - number.utf16.count
+                let ext = ending.utf16.count < limit ? ending : ""
+                var stem = staged.lastPathComponent.dropLast(ext.count)
+                while stem.utf16.count > limit - ext.utf16.count { stem.removeLast() }
+                name = "\(stem)\(number)\(ext)"
                 copy += 1
             }
             return Item(isFolder: isFolder, staged: staged, name: name)
