@@ -76,6 +76,18 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         if settled { resize.settle(); flushResize() }
     }
 
+    /// Leaving App Windows before the display ever had a window: its desktop no longer sets the size.
+    func restoreWindowlessSize() {
+        resize.viewClosed()
+        guard resize.sent != windowlessSize else { return }
+        resize.deviceRestarted()
+        flushResize()
+    }
+
+    private var windowlessSize: HvfDisplayResizeRequest.Size? {
+        HvfDisplayResizeRequest.size(for: .init(points: Self.windowSize, scale: 1), retina: session.config.retinaResizeSetting)
+    }
+
     /// The Retina setting changed while Windows runs.
     func settingChanged() {
         resize.settingChanged(retina: session.config.retinaResizeSetting)
@@ -85,8 +97,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     /// The device reports the size, then the agent has Windows take it, and its scale. Windows can have the display off its
     /// desktop, and only the agent puts it back, when a size comes: at its start one goes out without a window too.
     func flushResize() {
-        let first = HvfDisplayResizeRequest.size(for: .init(points: Self.windowSize, scale: 1), retina: session.config.retinaResizeSetting)
-        guard available, let size = resize.take(at: ProcessInfo.processInfo.systemUptime, fallback: first) else { return }
+        guard available, let size = resize.take(at: ProcessInfo.processInfo.systemUptime, fallback: windowlessSize) else { return }
         let sent = session.appendVMMControl("RESIZE2 \(size.width)x\(size.height)")
             && session.sendCtl("DISPLAY2 \(size.width) \(size.height)" + (size.scale.map { " \($0)" } ?? ""))
         if sent { resize.didSend(size) } else { resize.sendFailed() }
