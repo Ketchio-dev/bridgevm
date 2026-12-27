@@ -71,18 +71,58 @@ final class HvfOpenFilesTests: XCTestCase {
     /// VM set to start with BridgeVM had started) and were refused with "Start a Windows VM".
     func testFilesOpenedAtLaunchWaitForTheLibrary() {
         HvfOpenFilesAtLaunch.resetForTests()
-        defer { HvfOpenFilesAtLaunch.resetForTests(); HvfOpenFilesAtLaunch.deliver = { _ in } }
+        defer { HvfOpenFilesAtLaunch.resetForTests() }
         var delivered: [[URL]] = []
-        HvfOpenFilesAtLaunch.deliver = { delivered.append($0) }
+        func receive(_ url: URL) {
+            HvfOpenFilesAtLaunch.receive([url], frontToBack: []) { urls, _ in delivered.append(urls) }
+        }
         let notes = URL(fileURLWithPath: "/tmp/notes.txt"), photo = URL(fileURLWithPath: "/tmp/photo.jpg")
-        XCTAssertTrue(HvfOpenFilesAtLaunch.hold([notes]))
-        XCTAssertTrue(HvfOpenFilesAtLaunch.hold([photo]))
+        receive(notes)
+        receive(photo)
         XCTAssertTrue(delivered.isEmpty, "nothing is refused before the library starts")
         HvfOpenFilesAtLaunch.libraryDidStart()
         XCTAssertEqual(delivered, [[notes, photo]])
-        XCTAssertFalse(HvfOpenFilesAtLaunch.hold([notes]), "afterwards files go at once")
+        receive(notes)
+        XCTAssertEqual(delivered, [[notes, photo], [notes]], "afterwards files go at once")
         HvfOpenFilesAtLaunch.libraryDidStart()
-        XCTAssertEqual(delivered.count, 1)
+        XCTAssertEqual(delivered.count, 2)
+    }
+
+    func testLaterAutoStartDoesNotTakeFilesOpenedForTheFrontVM() async throws {
+        HvfOpenFilesAtLaunch.resetForTests()
+        defer { HvfOpenFilesAtLaunch.resetForTests(); cleanUp() }
+        let first = session(running: false), second = session(running: false)
+        first.connectionState = .booting
+        var work: Task<Void, Never>?
+        HvfOpenFilesAtLaunch.receive([try file("notes.txt")], frontToBack: [first]) { urls, front in
+            work = HvfOpenFiles.open(urls, sessions: [first, second], frontToBack: front,
+                present: { XCTAssertTrue($0 === first) }, tell: { XCTFail($0) })
+        }
+        second.connectionState = .booting
+        HvfOpenFilesAtLaunch.libraryDidStart()
+        await work?.value
+        XCTAssertTrue(ctlLines(first).isEmpty)
+        first.handle(.serviceStart(tMs: 1))
+        second.handle(.serviceStart(tMs: 2))
+        XCTAssertEqual(ctlLines(first).filter { $0.hasPrefix("BVDROP ") && $0.hasSuffix(" open") }.count, 1)
+        XCTAssertFalse(ctlLines(second).contains { $0.hasPrefix("BVDROP ") })
+    }
+
+    func testNoWindowsWindowAtOpenTimeDoesNotPickAnAutoStartByLaunchOrder() throws {
+        HvfOpenFilesAtLaunch.resetForTests()
+        defer { HvfOpenFilesAtLaunch.resetForTests(); cleanUp() }
+        let linux = session(running: true), paused = session(running: true), booting = session(running: false)
+        linux.config.linuxGuest = true
+        paused.pause = .paused
+        var told: [String] = []
+        HvfOpenFilesAtLaunch.receive([try file("notes.txt")], frontToBack: [linux]) { urls, front in
+            HvfOpenFiles.open(urls, sessions: [linux, paused, booting], frontToBack: front,
+                present: { _ in XCTFail("No Windows VM was chosen") }, tell: { told.append($0) })
+        }
+        booting.connectionState = .booting
+        HvfOpenFilesAtLaunch.libraryDidStart()
+        XCTAssertEqual(told, [HvfOpenFiles.whichWindowsText])
+        XCTAssertTrue([linux, paused, booting].allSatisfy { $0.fileDrops.notice == nil })
     }
 
     func testTheOnlyRunningVMCopiesTwoFilesAndOpensTheirSelectedFolder() async throws {
