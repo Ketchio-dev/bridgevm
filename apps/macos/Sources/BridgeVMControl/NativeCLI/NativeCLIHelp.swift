@@ -45,11 +45,14 @@ extension NativeCLI {
                            copy that saved pair instead, even while the VM runs.
                            Reusing a folder replaces a backup with the same VM ID.
 
-    Import Linux (experimental).
+    Create or import Linux (experimental).
+      create-linux NAME --iso ABSOLUTE_PATH [--disk-gib N]
+                           Create an empty disk (default 64 GiB). Keep the ARM64 ISO in place.
+                           Start the VM and finish installing Linux in its window.
       import-linux NAME --disk ABSOLUTE_PATH [--vars ABSOLUTE_PATH]
                            Copy an installed ARM64 UEFI disk. Shut down the source VM first.
-                           Accepts --cpus, --memory-mib, --no-network and --no-clipboard.
-                           No shared folder. Use New VM in the app for an installer ISO.
+      Both commands accept --cpus, --memory-mib, --no-network and --no-clipboard.
+      Neither starts the VM or sets up a shared folder.
 
     Create and install Windows.
       windows-editions ABSOLUTE_ISO_PATH

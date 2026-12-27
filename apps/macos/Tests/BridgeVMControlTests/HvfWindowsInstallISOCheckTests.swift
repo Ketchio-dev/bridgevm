@@ -72,6 +72,43 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertFalse(draft.ready)
     }
 
+    func testCreateLinuxThroughTheCLIUsesAnARMInstallerInPlaceAndANewDisk() throws {
+        let linux = try image("Linux ARM", bootFile: "efi/boot/bootaa64.efi", windows: "other/file")
+        let pc = try image("PC", bootFile: "efi/boot/bootx64.efi", windows: "other/file")
+        let windows = try image("Windows", bootFile: "efi/boot/bootaa64.efi")
+        let library = root.appendingPathComponent("library")
+        let args = ["--library", library.path, "create-linux", "Fedora", "--no-network", "--no-clipboard",
+                    "--cpus", "1", "--disk-gib", "16", "--json", "--iso"]
+        func create(_ input: URL) throws -> NativeCLIImportDisk {
+            let options = try NativeCLIOptions.parse(arguments: args + [input.path])
+            guard case let .importDisk(inputs) = options.command else { throw CocoaError(.fileReadUnknown) }
+            return NativeCLIImportDisk.run(inputs, libraryRoot: options.libraryRoot)
+        }
+        for wrong in [pc, windows, root.appendingPathComponent("PC/other/file")] {
+            XCTAssertFalse(try create(wrong).complete)
+            XCTAssertTrue(VMLibrary.list(rootURL: library).isEmpty)
+        }
+        for extra in [["--vars", "/vars.fd"], ["--disk", "/disk.raw"], ["--edition", "1"], ["--iso", linux.path]] {
+            XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args + [linux.path] + extra))
+        }
+        let before = try Data(contentsOf: linux)
+        let result = try create(linux)
+        XCTAssertEqual(result.schema, "bridgevm.app-create-linux.v1")
+        XCTAssertTrue(result.complete, result.text)
+        XCTAssertTrue(result.text.contains("Keep the ISO"))
+        let saved = try NativeLibraryReader.readConfig(rootURL: library, id: XCTUnwrap(result.id))
+        XCTAssertTrue(saved.isLinux)
+        XCTAssertEqual(saved.isoPath, linux.standardizedFileURL.path)
+        XCTAssertFalse(saved.sharesClipboard)
+        XCTAssertEqual(saved.networkEnabled, false)
+        XCTAssertEqual(saved.cpuCount, 1)
+        XCTAssertNil(saved.sharedFolder)
+        let disk = URL(fileURLWithPath: try XCTUnwrap(saved.diskPath))
+        XCTAssertEqual(try disk.resourceValues(forKeys: [.fileSizeKey]).fileSize, 16 << 30)
+        XCTAssertEqual(try Data(contentsOf: linux), before)
+        XCTAssertFalse(try hdiutil(["info"]).contains(root.lastPathComponent))
+    }
+
     func testChoosingTheSamePathAgainReadsTheReplacementInstaller() throws {
         let arm = try image("arm", bootFile: "efi/boot/bootaa64.efi")
         let file = root.appendingPathComponent("Windows.iso")

@@ -213,7 +213,8 @@ installation from Parallels has been started in BridgeVM yet.
 
 Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of:
 
-- An installer ISO for ARM64 (aarch64) Linux. BridgeVM creates an empty disk of
+- An installer ISO for ARM64 (aarch64) Linux. You can also use
+  [`create-linux` from the CLI](cli.md#create-a-linux-vm-experimental). BridgeVM creates an empty disk of
   the size you choose. Click **Create**, then **Start** in the library to run
   the installer. Leave **Discard changes at shutdown** off during installation
   or shutting down to remove the ISO will also discard Linux. Once installed,

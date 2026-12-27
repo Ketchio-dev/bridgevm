@@ -313,6 +313,7 @@ class NativeCommandTests(unittest.TestCase):
                      ["snapshot-export", "work", "/backup", "--snapshot", "20261112-120000.snapshot", "--json"],
                      ["snapshot-create", "work", "--name", "업데이트 전", "--json"],
                      ["snapshot-rename", "work", "--snapshot", "20261112-120000.snapshot", "--name", "", "--json"],
+                     ["create-linux", "Fedora", "--iso", "/media/linux arm64.iso", "--disk-gib", "32", "--json"],
                      ["import-linux", "Fedora", "--disk", "/media/test disk.raw", "--no-clipboard", "--json"],
                      ["import-windows", "Test VM", "--disk", "/media/my disk.raw", "--vars", "/media/vars.fd", "--json"]):
             with self.subTest(args=args), patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=23)) as run:
