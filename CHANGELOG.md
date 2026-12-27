@@ -21,7 +21,8 @@ administrator rights.
 - **Choose what to share before the first boot.** Turn off clipboard sharing
   for Windows or Linux, or the writable Mac folder for Windows. The Windows
   CLI setup accepts `--no-clipboard` and `--no-shared-folder`.
-- **Bring an existing VM.** Import now accepts Parallels disks. For Windows
+- **Bring an existing VM.** Import now accepts Parallels disks. The [CLI](docs/cli.md#import-an-installed-windows-disk)
+  can also copy an installed Windows disk with `import-windows`. For Windows
   without the VirtIO serial and network drivers, **Install Guest Tools** now
   includes them. Follow the prompts to run **install.cmd** from **BVTOOLS**.
 - **Run ARM64 Linux (experimental).** Install from an ISO or import a UEFI

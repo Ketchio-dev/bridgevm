@@ -5,7 +5,7 @@ extension NativeCLI {
     Usage: bridgevm app COMMAND [--json] [--library ABSOLUTE_PATH]
 
     Look. Works with BridgeVM closed.
-      list                 The VMs in your library. Every other command takes an ID from here.
+      list                 The VMs in your library and their IDs.
       inspect ID           Where the VM is saved, and its CPUs and memory.
       settings ID          Saved settings, not what a running VM uses.
       readiness ID         What would stop the VM from starting.
@@ -51,6 +51,12 @@ extension NativeCLI {
           --no-network         Turn off the VM’s network. The Mac still downloads drivers.
           --no-clipboard       Turn off clipboard sharing with the Mac.
           --no-shared-folder   Don’t share a writable Mac folder with Windows.
+      import-windows NAME --disk ABSOLUTE_PATH [--vars ABSOLUTE_PATH]
+                           Copy an installed Windows disk and optional matching UEFI variables.
+                           Does not start the VM or transfer TPM state. Have your BitLocker key ready.
+                           Accepts --cpus, --memory-mib, --no-network, --no-clipboard and
+                           --no-shared-folder. Use memory sizes offered by New VM on this Mac.
+                           Shut down the source VM before importing.
       install ID           Start installing, in BridgeVM, which must be open.
       install-status ID    Follow the installation.
       install-cancel ID
