@@ -50,6 +50,11 @@ impl AtomicPcmRing {
         true
     }
 
+    /// Next frame to publish, excluding writes that didn't fit.
+    pub(super) fn write_position(&self) -> usize {
+        self.head.load(Ordering::Relaxed)
+    }
+
     /// The bytes buffered, as the producer sees them.
     pub(super) fn len(&self) -> usize {
         let head = self.head.load(Ordering::Relaxed);
@@ -81,6 +86,10 @@ pub(super) struct Consumer<'a> {
 impl Consumer<'_> {
     pub(super) fn len(&self) -> usize {
         self.published.wrapping_sub(self.cursor) * FRAME_BYTES
+    }
+
+    pub(super) fn read_position(&self) -> usize {
+        self.cursor
     }
 
     pub(super) fn is_empty(&self) -> bool {

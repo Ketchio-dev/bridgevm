@@ -11,6 +11,11 @@ use std::{
 pub trait HdaPcmSink: Send {
     fn write_pcm(&mut self, samples: &[u8], rate: u32, channels: u8, bits: u8);
 
+    /// Silence only this host output. Non-playback sinks (e.g. PCM files) do not support it.
+    fn set_muted(&mut self, _muted: bool) -> bool {
+        false
+    }
+
     /// Guest stopped a running stream (RUN clear or reset), not a DMA error halt.
     fn stream_stopped(&mut self) {}
 

@@ -66,6 +66,8 @@ struct HvfVirtualMachineMenuState: Equatable {
     var copiesFiles = false
     var pauses = false
     var paused = false
+    var canMute = false
+    var muted = false
     var suspends = false
     var takesDisc = false
     var hasDisc = false
@@ -93,6 +95,8 @@ extension HvfVirtualMachineMenuState {
         sendsKeys = running && !session.pause.holdsInput && !session.controlAltDeleteWouldOnlyWake
         copiesFiles = session.canCopyFilesFromMac
         paused = session.pause.showsResume
+        canMute = session.canMuteSound
+        muted = session.audioNotice.muted
         pauses = session.pauseToggleAvailable
         suspends = session.suspendAvailable
         takesDisc = session.discAvailable
@@ -132,6 +136,7 @@ enum HvfVirtualMachineMenuAction {
     case ctrlAltDelete, screenCapture, saveScreenshot, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
     case sendKey(String), takeSnapshot, copyFiles
+    case mute(Bool)
 }
 
 extension HvfDisplayWindowState {
@@ -152,6 +157,8 @@ extension HvfDisplayWindowState {
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
+        case .mute(let muted):
+            session.setSoundMuted(muted)
         case .pause:
             guard session.pauseToggleAvailable else { return }
             tell(session.togglePause().message)
@@ -318,7 +325,7 @@ struct HvfVirtualMachineMenuContent: View {
         .disabled(target.display == nil && showSettings == nil)
         Divider()
         if let display = target.display {
-            HvfVirtualMachineSessionMenuItems(display: display, session: display.session)
+            HvfVirtualMachineSessionMenuItems(display: display, session: display.session, audio: display.session.audioNotice)
         } else if let libraryVM {
             libraryVM
         } else {
@@ -330,10 +337,12 @@ struct HvfVirtualMachineMenuContent: View {
 private struct HvfVirtualMachineSessionMenuItems: View {
     let display: HvfDisplayWindowState
     @ObservedObject var session: HvfEngineSession
+    @ObservedObject var audio: HvfAudioNotice
 
     var body: some View {
         let boot = session.guestBoot
         HvfVirtualMachineMenuItems(state: HvfVirtualMachineMenuState(session: session), startApps: display.startApps) {
+            if case .mute = $0, session.guestBoot != boot { return }
             if case .startApp = $0, session.guestBoot != boot { return }
             if case .sendKey = $0, session.guestBoot != boot { return }
             if case .takeSnapshot = $0, session.guestBoot != boot { return }
@@ -377,6 +386,9 @@ struct HvfVirtualMachineMenuItems: View {
         .accessibilityIdentifier("runtime.sendKey")
         if !state.linux { Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys) }
         Divider()
+        Button(state.muted ? "Unmute Sound" : "Mute Sound") { perform(.mute(!state.muted)) }
+            .disabled(!state.canMute)
+            .accessibilityIdentifier("runtime.muteSound")
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
         Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
         Button("Take Snapshot") { perform(.takeSnapshot) }.disabled(!state.takesSnapshot)

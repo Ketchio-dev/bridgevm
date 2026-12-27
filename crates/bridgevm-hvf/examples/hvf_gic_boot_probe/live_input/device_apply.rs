@@ -333,6 +333,13 @@ fn apply_host_command(
             crate::ramfb_dump::print_checkpoint_for_platform(label, platform, mem);
             println!("live input accepted: snapshot={label:?}");
         }
+        LiveInputCommand::Mute(muted) => {
+            if platform.set_hda_output_muted(*muted) {
+                bridgevm_hvf::host_log::out(format_args!("BVAUDIO muted={}", u8::from(*muted)));
+            } else {
+                bridgevm_hvf::host_log::out("BVAUDIO unavailable");
+            }
+        }
         LiveInputCommand::Disc(path) => {
             let changed = platform.change_disc(path.as_deref(), mem);
             crate::boot_media_setup::report_disc(path.as_deref(), changed.map(drop));

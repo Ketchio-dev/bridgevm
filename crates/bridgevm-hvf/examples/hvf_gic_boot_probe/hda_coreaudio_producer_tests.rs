@@ -48,6 +48,24 @@ fn every_split_of_the_stream_gives_the_same_bytes() {
 }
 
 #[test]
+fn quick_mute_keeps_the_reserve_and_a_split_frame_silent_after_unmute() {
+    let (shared, mut producer) = guest(16, 16);
+    producer.write(&[1; 4]);
+    producer.set_muted(true);
+    producer.write(&[2; 6]);
+    // No callback between commands. The first fresh frame follows the split one.
+    producer.set_muted(false);
+    producer.write(&[3, 3, 4, 5, 6, 7]);
+    producer.set_muted(false); // Repeated off must not silence fresh sound.
+    assert_eq!(
+        buffer(&shared),
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 5, 6, 7]
+    );
+    assert_eq!(shared.ring.len(), 0);
+    assert_eq!(stats(&shared), [4, 0, 0, 0, 0]);
+}
+
+#[test]
 fn a_partial_frame_waits_for_the_next_dma_chunk() {
     let (shared, mut producer) = guest(32, 0);
     producer.write(&[1, 2, 3, 4, 5, 6]);

@@ -5,6 +5,50 @@ import XCTest
 /// The VMM's audio failure lines (as printed to the run's log) reach the user as one sentence.
 @MainActor
 final class HvfAudioNoticeTests: XCTestCase {
+    func testMuteOnlyChangesAfterAHostReplyAndDoesNotChangeGuestInputOrMicrophone() throws {
+        let f = try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true); defer { f.clean() }
+        let session = f.base.session()
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        let display = HvfDisplayWindowState(session: session)
+        let audio = session.audioNotice
+        let log = HvfSessionRunLog()
+        func read(_ lines: String...) {
+            for event in log.events(in: lines) { session.handle(event) }
+        }
+        let file = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        func commands() throws -> String { try String(contentsOf: file, encoding: .utf8) }
+        XCTAssertFalse(session.canMuteSound)
+        read("HDA CoreAudio output: s16le 48000 Hz stereo, enabled", HvfAudioNotice.microphoneOffPrefix)
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).canMute)
+        display.perform(.mute(true))
+        display.perform(.mute(true))
+        XCTAssertEqual(try commands(), "MUTE on\n")
+        XCTAssertFalse(audio.muted || session.canMuteSound)
+        read("BVAGENT CMD fixture exit=0", "BVAUDIO muted=1", "BVAGENT END fixture", "| BVAUDIO muted=1")
+        XCTAssertFalse(audio.muted)
+        read("BVAUDIO muted=1")
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).muted)
+        XCTAssertTrue(audio.microphoneOff)
+        display.perform(.mute(true)) // stale direction
+        session.pause = .paused
+        display.perform(.mute(false))
+        XCTAssertEqual(try commands(), "MUTE on\n")
+        session.pause = .running
+        display.perform(.mute(false))
+        XCTAssertEqual(try commands(), "MUTE on\nMUTE off\n")
+        audio.expireMute(now: try XCTUnwrap(audio.muteRequestedAt) + 6)
+        XCTAssertNotNil(audio.muteFailure)
+        XCTAssertTrue(audio.muted)
+        read("BVAUDIO muted=0")
+        XCTAssertNil(audio.muteFailure)
+        XCTAssertFalse(audio.muted)
+        read("BVAUDIO muted=1", "PSCI SYSTEM_RESET: reboot 1/3")
+        XCTAssertTrue(audio.muted, "the same host sink is still installed")
+        read(HvfGuestResetRecord.processRecreation)
+        XCTAssertFalse(audio.muted || session.canMuteSound)
+    }
+
     func testAudioStartupTracksOnlyTheCurrentOwnedHelperAndItsHostRecords() throws {
         let f = try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true); defer { f.clean() }
         let session = f.base.session()

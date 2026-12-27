@@ -63,6 +63,10 @@ impl HdaPcmSink for CoreAudioPcmSink {
         self.producer.write_pcm(samples, rate, channels, bits);
     }
 
+    fn set_muted(&mut self, muted: bool) -> bool {
+        self.producer.set_muted(muted)
+    }
+
     fn stream_stopped(&mut self) {
         self.producer.stream_stopped();
     }

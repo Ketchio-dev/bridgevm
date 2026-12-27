@@ -61,6 +61,8 @@ enum LiveInputCommand {
     Snapshot(String),
     /// A disc image for the drive, or none to take the disc out.
     Disc(Option<PathBuf>),
+    /// Silence this VM's host playback only.
+    Mute(bool),
     /// Connect or disconnect the existing network cable for this boot.
     NetLink(bool),
     /// One press of the ACPI power button; needs no guest agent. With `true`
@@ -98,6 +100,7 @@ impl std::fmt::Debug for LiveInputCommand {
             Self::ResizeSecond(width, height) => f.debug_tuple("ResizeSecond").field(width).field(height).finish(),
             Self::Snapshot(label) => f.debug_tuple("Snapshot").field(label).finish(),
             Self::Disc(path) => f.debug_tuple("Disc").field(path).finish(),
+            Self::Mute(muted) => f.debug_tuple("Mute").field(muted).finish(),
             Self::NetLink(up) => f.debug_tuple("NetLink").field(up).finish(),
             Self::PowerButton(restart) => f.debug_tuple("PowerButton").field(restart).finish(),
             Self::Reset => f.write_str("Reset"),
@@ -187,6 +190,8 @@ impl LiveInputCommand {
                 "RESUME" => Self::Pause(false),
                 "SUSPEND" => Self::Suspend,
                 "DISC eject" => Self::Disc(None),
+                "MUTE on" => Self::Mute(true),
+                "MUTE off" => Self::Mute(false),
                 "NETLINK down" => Self::NetLink(false),
                 "NETLINK up" => Self::NetLink(true),
                 _ => {

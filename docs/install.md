@@ -572,7 +572,12 @@ default for Windows. Turning clipboard sharing back on can send your Mac’s cur
 clipboard to Windows. Printing to **Mac (BridgeVM)** in Windows opens the Mac
 print dialog. Turn **Print to Mac** off to remove that printer.
 
-For Windows or Linux, adjust playback volume inside the VM. To record from your
+For Windows or Linux, choose **Virtual Machine › Mute Sound** to silence just this
+VM on your Mac. Choose **Unmute Sound** to play it again. This doesn’t change the
+guest’s volume or the microphone. It isn’t saved: after a restart, check the menu
+again. To adjust playback volume, use the controls inside the VM.
+
+To record from your
 Mac's default input, shut down the VM, enable **Use microphone** in **Settings ›
 Hardware** and allow access in macOS. The VM starts even if permission is denied.
 

@@ -14,13 +14,37 @@ final class HvfAudioNotice: ObservableObject {
     /// plays and says when sound plays again (hda_coreaudio_output.rs OUTPUT_NOT_OPEN, OUTPUT_MOVED).
     static let outputNotOpenPrefix = "HDA CoreAudio output: the Mac's current default output did not open"
     static let outputMovedPrefix = "HDA CoreAudio output: sound now plays on the Mac's current default output"
-    private(set) var outputStarted = false
+    @Published private(set) var outputStarted = false
+    @Published private(set) var muted = false
+    @Published private(set) var muteRequestedAt: TimeInterval?
+    @Published var muteFailure: String?
     @Published private(set) var soundOff = false
     @Published private(set) var soundNotMoved = false
     @Published private(set) var microphoneOff = false
 
+    func requestMute(at now: TimeInterval) {
+        muteRequestedAt = now
+        muteFailure = nil
+    }
+
+    func expireMute(now: TimeInterval) {
+        guard let sent = muteRequestedAt, now - sent >= 5 else { return }
+        muteRequestedAt = nil
+        muteFailure = "BridgeVM couldn’t confirm the sound change. Check the VM’s sound before trying again."
+    }
+
     func consume(_ line: String) {
-        if line == Self.outputStartedLine { outputStarted = true }
+        switch line {
+        case "BVAUDIO muted=1", "BVAUDIO muted=0":
+            muted = line == "BVAUDIO muted=1"
+            muteRequestedAt = nil
+            muteFailure = nil
+        case "BVAUDIO unavailable":
+            muteRequestedAt = nil
+            muteFailure = "BridgeVM couldn’t change the VM’s sound. Check the audio output on your Mac."
+        case Self.outputStartedLine: outputStarted = true
+        default: break
+        }
         if line.hasPrefix(Self.outputOffPrefix), !soundOff { soundOff = true }
         if line.hasPrefix(Self.outputNotOpenPrefix), !soundNotMoved { soundNotMoved = true }
         if line.hasPrefix(Self.outputMovedPrefix), soundNotMoved { soundNotMoved = false }
@@ -30,6 +54,9 @@ final class HvfAudioNotice: ObservableObject {
 
     func reset() {
         outputStarted = false
+        muted = false
+        muteRequestedAt = nil
+        muteFailure = nil
         if soundOff { soundOff = false }
         if soundNotMoved { soundNotMoved = false }
         if microphoneOff { microphoneOff = false }
@@ -45,6 +72,23 @@ final class HvfAudioNotice: ObservableObject {
         if microphoneOff {
             return "The Mac microphone didn’t start, so Windows is recording silence. BridgeVM keeps trying while Windows records."
         }
-        return nil
+        return muteFailure
+    }
+}
+
+extension HvfEngineSession {
+    var canMuteSound: Bool {
+        audioNotice.outputStarted && !audioNotice.soundOff && audioNotice.muteRequestedAt == nil
+            && pauseAvailable && pause == .running && restartRequest == nil
+    }
+
+    /// A host playback control, not a key press. Never change the guest mixer or microphone.
+    func setSoundMuted(_ muted: Bool) {
+        guard canMuteSound, muted != audioNotice.muted else { return }
+        guard appendVMMControl(muted ? "MUTE on" : "MUTE off") else {
+            audioNotice.muteFailure = "Couldn’t send the sound change to the VM. Try again in a moment."
+            return
+        }
+        audioNotice.requestMute(at: ownedStartNow())
     }
 }

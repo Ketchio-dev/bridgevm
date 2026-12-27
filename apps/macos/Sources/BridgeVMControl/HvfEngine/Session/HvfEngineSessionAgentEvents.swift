@@ -141,7 +141,7 @@ extension HvfEngineSession {
             restoreDisc()
         case let .unknown(line) where line.hasPrefix("BVDISC "):
             discReported(line)
-        case let .unknown(line) where line.hasPrefix("HDA "):
+        case let .unknown(line) where line.hasPrefix("HDA ") || line.hasPrefix("BVAUDIO "):
             audioNotice.consume(line)
         case let .unknown(line) where line.hasPrefix("virtio-gpu: "):
             if let status = graphics3DStatus.reported(line) { graphics3DStatus = status }

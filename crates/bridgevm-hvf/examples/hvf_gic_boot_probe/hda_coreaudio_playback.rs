@@ -48,7 +48,8 @@ pub(super) struct Playback {
     /// not hide this from the callback.
     stopped_empty: AtomicBool,
     stream_stops: AtomicU64,
-
+    /// First audible frame in the ring's stream; MAX while muted.
+    audible_from: AtomicU64,
     prefill: usize,
     primed: AtomicBool,
     in_span: AtomicBool,
@@ -68,6 +69,7 @@ impl Playback {
             streaming: AtomicBool::new(false),
             stopped_empty: AtomicBool::new(false),
             stream_stops: AtomicU64::new(0),
+            audible_from: AtomicU64::new(0),
             prefill,
             primed: AtomicBool::new(false),
             in_span: AtomicBool::new(false),
@@ -77,6 +79,16 @@ impl Playback {
             max_gap_frames: AtomicU64::new(0),
             created: Instant::now(),
             last_callback: AtomicU64::new(0),
+        }
+    }
+
+    /// Only the producer changes this. On unmute, keep the reserve silent even
+    /// if no callback ran during mute or there was too little PCM to prime.
+    pub(super) fn set_muted(&self, muted: bool, next_frame: u64) {
+        if muted {
+            self.audible_from.store(u64::MAX, Relaxed);
+        } else if self.audible_from.load(Relaxed) == u64::MAX {
+            self.audible_from.store(next_frame, Relaxed);
         }
     }
 
@@ -179,7 +191,14 @@ pub(super) fn fill(buffer: &mut [u8], shared: &Shared) {
             ring.discard(excess);
             shared.record_trim(excess);
         }
+        let position = ring.read_position() as u64;
         played = ring.drain_into(buffer);
+        // Mute the output, not the stream: priming and continuity still count PCM.
+        let first = playback.audible_from.load(Relaxed);
+        if first > position {
+            let silent = (first - position).min((played / FRAME_BYTES) as u64);
+            buffer[..silent as usize * FRAME_BYTES].fill(0);
+        }
         let ran_dry = played < buffer.len();
         playback
             .primed
