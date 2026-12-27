@@ -12,6 +12,8 @@
 //! - Parked otherwise: it sleeps on its park token until the controller's
 //!   lock-free stream-activity flag rises with a stream's RUN (HdaStreamActivity),
 //!   so a guest without a running stream costs no wakeup and no lock attempt.
+//! - Asleep while the VM is paused: a paused guest cannot clear RUN, so the
+//!   flag stays up. It waits on the pause gate, which wakes it on resume.
 //! - A tick only `try_lock`s the platform. A busy platform skips the tick: the
 //!   holder is a vCPU, whose drain polls HDA itself, or a reset; the next poll
 //!   still plays all the elapsed host time, up to the controller's 100 ms cap.
@@ -46,6 +48,7 @@ use bridgevm_hvf::hda::HdaStreamActivity;
 use bridgevm_hvf::machine;
 use bridgevm_hvf::msix::MsixMessage;
 
+use crate::pause_gate::{PauseGate, GATE};
 use crate::platform_lock_holds::{PlatformHolds, PLATFORM_HOLDS};
 use crate::probe_runtime::input_control_wake::followup_timer::{self, FollowupTimer};
 use crate::{send_msix, HvReturn, MappedRam, VirtPlatform};
@@ -141,6 +144,7 @@ struct Shared {
 /// and joins the thread, so declare it after the RAM backing.
 pub struct HdaServiceTick {
     shared: Arc<Shared>,
+    pause: &'static PauseGate,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -148,7 +152,7 @@ impl HdaServiceTick {
     /// `ram`/`len` are the live guest-RAM mapping at `machine::RAM_BASE`.
     pub fn start(platform: &Arc<Mutex<VirtPlatform>>, ram: *mut u8, len: usize) -> Self {
         let (ram, owner) = (ram as usize, Arc::clone(platform));
-        Self::start_with(platform, TICK_INTERVAL, move || ProbePort {
+        Self::start_with(platform, TICK_INTERVAL, &GATE, move || ProbePort {
             platform: owner,
             memory: MappedRam {
                 base: machine::RAM_BASE,
@@ -161,6 +165,7 @@ impl HdaServiceTick {
     pub(crate) fn start_with<P: TickPort>(
         platform: &Mutex<VirtPlatform>,
         interval: Duration,
+        pause: &'static PauseGate,
         port: impl FnOnce() -> P + Send + 'static,
     ) -> Self {
         let activity = match platform.lock() {
@@ -173,12 +178,13 @@ impl HdaServiceTick {
         let Some(activity) = activity else {
             return Self::inert();
         };
-        Self::spawn(activity, interval, port)
+        Self::spawn(activity, interval, pause, port)
     }
 
     fn spawn<P: TickPort>(
         activity: Arc<HdaStreamActivity>,
         interval: Duration,
+        pause: &'static PauseGate,
         port: impl FnOnce() -> P + Send + 'static,
     ) -> Self {
         let shared = Arc::new(Shared::default());
@@ -202,12 +208,13 @@ impl HdaServiceTick {
                     "hda service tick: started interval_ms={}",
                     interval.as_millis()
                 );
-                run(port(), &activity, &thread_shared, interval, &timer);
+                run(port(), &activity, &thread_shared, pause, interval, &timer);
                 println!("{}", PLATFORM_HOLDS.record());
             });
         match spawned {
             Ok(handle) => Self {
                 shared,
+                pause,
                 handle: Some(handle),
             },
             Err(error) => {
@@ -220,6 +227,7 @@ impl HdaServiceTick {
     fn inert() -> Self {
         Self {
             shared: Arc::default(),
+            pause: &GATE,
             handle: None,
         }
     }
@@ -239,6 +247,7 @@ impl Drop for HdaServiceTick {
         self.shared.stop.store(true, SeqCst);
         if let Some(handle) = self.handle.take() {
             handle.thread().unpark();
+            self.pause.wake_waiters();
             if handle.join().is_err() {
                 eprintln!("hda service tick: thread panicked; HDA polls fall back to vCPU exits");
             }
@@ -246,11 +255,13 @@ impl Drop for HdaServiceTick {
     }
 }
 
-/// Park while the stream is stopped; tick every `interval` while it runs.
+/// Park while the stream is stopped; tick every `interval` while it runs and
+/// the VM is not paused.
 fn run(
     mut port: impl TickPort,
     activity: &HdaStreamActivity,
     shared: &Shared,
+    pause: &PauseGate,
     interval: Duration,
     timer: &FollowupTimer,
 ) {
@@ -265,6 +276,10 @@ fn run(
         loop {
             timer.wake_by(next);
             timer.wait();
+            if pause.wait_while_paused(&shared.stop) {
+                // One tick now, then paced from here: the pause is not caught up.
+                next = Instant::now();
+            }
             if shared.stop.load(SeqCst) {
                 return;
             }

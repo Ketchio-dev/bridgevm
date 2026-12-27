@@ -1,11 +1,12 @@
 //! The tick's thread, lock discipline and lifetime: it parks without a running
-//! stream, never waits for or holds the platform lock while it sends, never
+//! stream, sleeps while the VM is paused, never waits for or holds the platform lock while it sends, never
 //! asks a vCPU to exit, spans reboot generations, and is joined before guest
 //! RAM is unmapped.
 
 use super::fixture::{ack, guest_ram, hda_platform, program, run_stream, Guest, HDA_MSI};
 use super::fixture::{BYTES_PER_MS, PERIOD, RUN_IOCE};
 use super::*;
+use crate::pause_gate::{Host, PauseOutcome};
 use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::hda::REG_SD_CTL;
 use bridgevm_hvf::platform_virt::FlatGuestRam;
@@ -87,10 +88,18 @@ impl Drop for Watched {
 }
 
 fn watched_tick(platform: &Arc<Mutex<VirtPlatform>>) -> (HdaServiceTick, Arc<Seen>) {
+    static NEVER_PAUSED: PauseGate = PauseGate::new();
+    watched_tick_on(platform, &NEVER_PAUSED)
+}
+
+fn watched_tick_on(
+    platform: &Arc<Mutex<VirtPlatform>>,
+    pause: &'static PauseGate,
+) -> (HdaServiceTick, Arc<Seen>) {
     let seen = Arc::new(Seen::default());
     let activity = platform.lock().unwrap().hda_stream_activity().unwrap();
     let (owner, watched) = (Arc::clone(platform), Arc::clone(&seen));
-    let tick = HdaServiceTick::start_with(platform, TICK_INTERVAL, move || Watched {
+    let tick = HdaServiceTick::start_with(platform, TICK_INTERVAL, pause, move || Watched {
         platform: owner,
         mem: guest_ram(),
         activity,
@@ -165,11 +174,72 @@ fn hda_tick_is_parked_without_running_stream() {
     drop(tick);
 }
 
+/// Each timer wake makes one attempt here: unlike the probe's pause, the test
+/// does not hold `quiesce()`, which would hide the wakes.
+#[test]
+fn hda_tick_sleeps_while_the_vm_is_paused() {
+    static PAUSE: PauseGate = PauseGate::new();
+    let pause = || assert!(matches!(PAUSE.pause(|| {}, &Host), PauseOutcome::Paused));
+    let (platform, _) = hda_platform();
+    let (_tick, seen) = watched_tick_on(&platform, &PAUSE);
+    run_stream(&platform, true);
+    wait_for("ticks while the stream runs", || seen.attempts() >= 5);
+    pause();
+    // A tick already past its check finishes.
+    thread::sleep(TICK_INTERVAL * 10);
+    let before = seen.attempts();
+    thread::sleep(TICK_INTERVAL * 100);
+    let wakes = seen.attempts() - before;
+    println!("wakes in a 500 ms pause: {wakes}");
+    assert_eq!(wakes, 0, "the paused tick kept waking");
+
+    let resumed = Instant::now();
+    PAUSE.resume(&Host).unwrap();
+    // Without a sleep, which would hide how soon the tick came.
+    while seen.attempts() == before {
+        let waited = resumed.elapsed();
+        assert!(waited < Duration::from_secs(10), "no tick after resume");
+        thread::yield_now();
+    }
+    println!("first tick seen {:?} after resume", resumed.elapsed());
+    thread::sleep(TICK_INTERVAL * 10);
+    let ticks = seen.attempts() - before;
+    let due = (resumed.elapsed().as_micros() / TICK_INTERVAL.as_micros()) as u64;
+    println!("{ticks} ticks since resume, {due} intervals");
+    assert!(
+        ticks <= due + 2,
+        "the pause was caught up: {ticks} ticks in {due} intervals"
+    );
+}
+
+#[test]
+fn dropping_the_hda_tick_while_paused_joins_it() {
+    static PAUSE: PauseGate = PauseGate::new();
+    let (platform, _) = hda_platform();
+    let (tick, seen) = watched_tick_on(&platform, &PAUSE);
+    run_stream(&platform, true);
+    wait_for("ticks while the stream runs", || seen.attempts() >= 5);
+    assert!(matches!(PAUSE.pause(|| {}, &Host), PauseOutcome::Paused));
+    seen.settled();
+    let (joined_tx, joined_rx) = mpsc::channel();
+    let dropped = Instant::now();
+    thread::spawn(move || {
+        drop(tick);
+        joined_tx.send(()).unwrap();
+    });
+    joined_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the paused tick never joined");
+    println!("joined {:?} after the drop", dropped.elapsed());
+    assert!(seen.released.load(SeqCst));
+    assert!(PAUSE.paused(), "still paused, as after a suspend");
+}
+
 #[test]
 fn no_hda_means_no_tick_and_a_failed_send_ends_it() {
     let never = || -> Guest { unreachable!("no port without a tick") };
     let plain = Mutex::new(VirtPlatform::new(VirtFdtConfig::default()));
-    let tick = HdaServiceTick::start_with(&plain, TICK_INTERVAL, never);
+    let tick = HdaServiceTick::start_with(&plain, TICK_INTERVAL, &GATE, never);
     assert!(tick.handle.is_none(), "no HDA, nothing to service");
     // Each IOC's message is sent, and a failure ends the tick.
     let (platform, _) = hda_platform();

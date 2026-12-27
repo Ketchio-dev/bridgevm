@@ -241,6 +241,29 @@ impl PauseGate {
         self.requested.load(Ordering::Relaxed)
     }
 
+    /// A device thread: sleep until resume, or until `stop` is set and
+    /// `wake_waiters` called. False, at once, when not paused.
+    pub(crate) fn wait_while_paused(&self, stop: &AtomicBool) -> bool {
+        if !self.paused() {
+            return false;
+        }
+        let mut state = self.lock();
+        while self.requested.load(Ordering::Acquire) && !stop.load(Ordering::SeqCst) {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        true
+    }
+
+    /// After setting a `wait_while_paused` stop flag. The lock keeps the wake
+    /// from falling between that wait's check and its sleep.
+    pub(crate) fn wake_waiters(&self) {
+        let _state = self.lock();
+        self.changed.notify_all();
+    }
+
     #[cfg(test)]
     pub(crate) fn is_paused(&self) -> bool {
         self.lock().paused_at.is_some()
