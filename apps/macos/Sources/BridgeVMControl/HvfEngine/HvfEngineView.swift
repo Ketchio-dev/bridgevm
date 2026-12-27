@@ -71,7 +71,7 @@ struct HvfEngineView: View {
             Button("Verify and Restore") { restoreVTPMRecovery() }
             Button("Cancel", role: .cancel) { releaseVTPMReservation() }
         } message: {
-            Text("BridgeVM replaces the key in Keychain only when the package matches this VM’s ID and the fingerprint of its encrypted TPM state.")
+            Text("BridgeVM replaces the key in Keychain only when the package was made for this VM and its key belongs to the VM’s current TPM state.")
         }
         .confirmationDialog(
             "Reset the TPM identity?",
@@ -333,8 +333,14 @@ struct HvfEngineView: View {
 }
 
 extension HvfEngineView {
+    /// The buttons stay enabled while the VM is suspended, so a refusal then says why.
+    private func reserveVTPMMutation(_ kind: HvfRuntimeMutationKind) -> HvfRuntimeMutationReservation? {
+        let reservation = session.reserveRuntimeMutation(kind: kind)
+        if reservation == nil, session.isSuspended { vtpmLifecycleError = session.resumeFirstNotice }
+        return reservation
+    }
     func beginVTPMConfirmation(_ kind: HvfRuntimeMutationKind) {
-        guard let reservation = session.reserveRuntimeMutation(kind: kind) else { return }
+        guard let reservation = reserveVTPMMutation(kind) else { return }
         vtpmMutationReservation = reservation
         if kind == .vtpmRecoveryRestore { confirmVTPMRestore = true }
         else { confirmVTPMReset = true }
@@ -346,7 +352,7 @@ extension HvfEngineView {
     }
     func exportVTPMRecovery() {
         #if canImport(AppKit)
-        guard let reservation = session.reserveRuntimeMutation(kind: .vtpmRecoveryExport) else { return }
+        guard let reservation = reserveVTPMMutation(.vtpmRecoveryExport) else { return }
         defer { session.finishRuntimeMutation(reservation) }
         guard let keyID = reservation.configuration.vtpmKeyID,
               let statePath = reservation.configuration.vtpmStateDir else { return }
@@ -373,7 +379,7 @@ extension HvfEngineView {
 
     func chooseVTPMRecoveryPackage() {
         #if canImport(AppKit)
-        guard let reservation = session.reserveRuntimeMutation(kind: .vtpmRecoveryRestore) else { return }
+        guard let reservation = reserveVTPMMutation(.vtpmRecoveryRestore) else { return }
         defer { session.finishRuntimeMutation(reservation) }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true

@@ -33,7 +33,8 @@ extension HvfEngineSession {
     }
     func reserveRuntimeMutation(kind: HvfRuntimeMutationKind,
                                 configuration: HvfEngineConfig? = nil) -> HvfRuntimeMutationReservation? {
-        guard !hasActiveRuntimeWork, !workAdmissionGate.isChecking, !isSuspended,
+        // A suspended VM can't resume without its TPM key. Putting it back changes none of the VM's files.
+        guard !hasActiveRuntimeWork, !workAdmissionGate.isChecking, !isSuspended || kind == .vtpmRecoveryRestore,
               configuration == nil || configuration == config else { return nil }
         let reservation = HvfRuntimeMutationReservation(kind: kind, configuration: config)
         mutationReservation = reservation

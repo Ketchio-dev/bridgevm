@@ -381,6 +381,78 @@ final class VTPMIdentityLifecycleTests: XCTestCase {
         }
     }
 
+    /// Each boot seals the TPM state again under the same key, so a package kept as a backup no longer has its fingerprint.
+    func testRecoveryPackageStillRestoresTheKeyAfterTheVMBootedAgain() throws {
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let state = temp.appendingPathComponent("vtpm", isDirectory: true)
+        let package = temp.appendingPathComponent("recovery.bridgevm-vtpm")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let stateFile = state.appendingPathComponent("tpm2-00.permall")
+        try SealedVTPMState.first.write(to: stateFile)
+        let store = VTPMDeletionTestKeyStore()
+        store.keys["win11"] = SealedVTPMState.key
+        let lifecycle = VTPMIdentityLifecycle(keyStore: store)
+        let exported = try lifecycle.exportRecovery(stableVMID: "win11", stateDirectory: state, destination: package)
+        store.keys = [:]
+        try SealedVTPMState.later.write(to: stateFile)
+        try lifecycle.restoreRecovery(stableVMID: "win11", stateDirectory: state, packageURL: package,
+                                      recoveryCode: exported.recoveryCode)
+        XCTAssertEqual(store.keys, ["win11": SealedVTPMState.key])
+        XCTAssertEqual(try Data(contentsOf: stateFile), SealedVTPMState.later)
+
+        store.keys = [:]
+        let writes = store.calls.filter { $0 == "replace win11" }.count
+        func failure(_ package: URL, _ code: String, vm: String = "win11") -> VTPMIdentityLifecycleError? {
+            do { try lifecycle.restoreRecovery(stableVMID: vm, stateDirectory: state, packageURL: package, recoveryCode: code) }
+            catch { return error as? VTPMIdentityLifecycleError }
+            return nil
+        }
+
+        for (name, sealed) in SealedVTPMState.refused {
+            try sealed.write(to: stateFile)
+            guard case .stateFingerprintMismatch = failure(package, exported.recoveryCode) else {
+                XCTFail("accepted: \(name)"); continue
+            }
+        }
+        try FileManager.default.removeItem(at: stateFile)
+        guard case .stateFingerprintMismatch = failure(package, exported.recoveryCode) else { return XCTFail("no state") }
+
+        try SealedVTPMState.later.write(to: stateFile)
+        let wrongCode = Data(repeating: 1, count: 32).base64EncodedString()
+        guard case .invalidRecoveryPackage = failure(package, wrongCode) else { return XCTFail("wrong code") }
+        guard case .vmIdentityMismatch = failure(package, exported.recoveryCode, vm: "other") else { return XCTFail("other VM") }
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: package)) as? [String: String])
+        fields["stateFingerprint"] = try lifecycle.stateFingerprint(at: state)
+        let damaged = temp.appendingPathComponent("damaged")
+        try JSONSerialization.data(withJSONObject: fields).write(to: damaged)
+        guard case .invalidRecoveryPackage = failure(damaged, exported.recoveryCode) else { return XCTFail("damaged package") }
+        XCTAssertEqual(store.calls.filter { $0 == "replace win11" }.count, writes, "no key is written before the proof")
+    }
+
+    /// A suspended VM whose key is gone can't resume, so its key must be restorable; anything else waits.
+    @MainActor
+    func testASuspendedVMTakesItsMissingKeyBack() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let suspended = HvfSuspend.stateURL(bundlePath: saved.bundlePath)
+        try FileManager.default.createDirectory(at: suspended.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("state".utf8).write(to: suspended)
+        XCTAssertTrue(session.isSuspended)
+
+        for kind in [HvfRuntimeMutationKind.vtpmReset, .vtpmRecoveryExport, .snapshot, .diskGrow, .dataDiskExport, .dataDiskImport] {
+            XCTAssertNil(session.reserveRuntimeMutation(kind: kind), "\(kind)")
+        }
+        let reservation = try XCTUnwrap(session.reserveRuntimeMutation(kind: .vtpmRecoveryRestore))
+        XCTAssertTrue(session.validateRuntimeMutation(reservation))
+        if case .refused = session.requestGUIStart(configuration: session.config) {} else { XCTFail("resumed during the restore") }
+        session.finishRuntimeMutation(reservation)
+        XCTAssertTrue(session.isSuspended)
+    }
+
     func testResetArchivesOldStateAndDeviceLocalKeyInsteadOfDiscardingThem() throws {
         let temp = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
