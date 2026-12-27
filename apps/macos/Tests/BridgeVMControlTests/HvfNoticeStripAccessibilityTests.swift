@@ -162,6 +162,31 @@ final class HvfNoticeStripAccessibilityTests: XCTestCase {
                          { session.guestLinkNotice.show(.failed(host: "example.net")) }])
     }
 
+    /// The progress sentence becomes the result without the strip going away in between.
+    func testASnapshotsResultIsSaidOnceOverTheDisplayAndAgainForTheNextSnapshot() async {
+        let (spoken, restore) = listening()
+        defer { restore() }
+        let session = session()
+        let host = await hosted(HvfDisplayNoticeStrips(session: session).environment(\.hvfAnnouncesNotices, true))
+        defer { host.window?.contentView = nil }
+        let progress = "Creating snapshot…", failure = HvfLiveSnapshot.failedText("")
+        for text in [progress, failure] {
+            session.quickSnapshotNotice = text; await settle(host)
+            session.objectWillChange.send(); await settle(host)
+        }
+        XCTAssertEqual(spoken.lines, [progress, failure])
+
+        // The next one fails the same way before the window draws its progress.
+        spoken.lines = []
+        session.quickSnapshotNotice = progress
+        session.quickSnapshotNotice = failure; await settle(host)
+        session.objectWillChange.send(); await settle(host)
+        XCTAssertEqual(spoken.lines, [failure])
+
+        session.quickSnapshotNotice = nil; await settle(host)
+        XCTAssertEqual(spoken.lines, [failure], "closing it says nothing")
+    }
+
     private func session() -> HvfEngineSession {
         let config = HvfEngineConfig(targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: "/none", watchdogMs: nil,
             ramMiB: 6144, smpCpus: 4, clipboardSync: true, shareHostDir: nil, shareGuestDir: nil, virtioNet: true,

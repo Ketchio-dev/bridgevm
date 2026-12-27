@@ -5,6 +5,8 @@ import SwiftUI
 struct CreateVMSheet: View {
     @ObservedObject var library: LibraryModel
     @Binding var draft: NewVMDraft
+    /// Shorter on a small screen, where the footer of a taller sheet could not be reached.
+    var captureHeight: CGFloat = min(640, (NSScreen.main?.visibleFrame.height ?? 700) - 60)
     @Environment(\.dismiss) private var dismiss
     @State private var showAdvanced = false
     /// The driver download's percent while it runs.
@@ -30,7 +32,7 @@ struct CreateVMSheet: View {
                 canCreate: canCreate, hint: footerHint, cancel: { if working { cancelCreation() } else { dismiss() } }, create: create,
                 recoveryAvailable: !creationState.permitsCreation, recover: recoverCreatedVM)
         }
-        .frame(width: 540, height: 640)
+        .frame(width: 540, height: captureHeight)
         .interactiveDismissDisabled(working)
         .onChange(of: usedSlugs, initial: true) { draft.usedSlugs = usedSlugs }
         .onChange(of: draft.storageDir) { clearInputError() }
@@ -193,13 +195,11 @@ extension CreateVMSheet {
 
     func create() {
         guard canCreate, let name = VMLibrary.normalizedVMName(draft.name) else { return }
-        creationFailureCode = ""
-        error = ""
+        show("")
         // If Return just cleared the previous disk’s files, show the change before importing.
         if draft.kind == .importDisk, let typed = draft.editingWindowsDisk, draft.chooseWindowsDisk(typed) { return }
         if let refusal = VMLibrary.storageLocationRefusal(draft.storageDir, libraryRoot: library.rootURL) {
-            creationFailureCode = "hvf-import-invalid"
-            error = refusal
+            show(refusal, code: "hvf-import-invalid")
             return
         }
         if let inputs = draft.importInputs { startImport(inputs) } else { prepareInstallation(name) }
@@ -210,13 +210,15 @@ extension CreateVMSheet {
         let slug = VMLibrary.registrationSlug(for: inputs.displayName)
         if let problem = library.vms.contains(where: { $0.slug == slug })
             ? FirstRunImportDestination.NameInUse.sentence : FirstRunImport.validate(inputs)?.description {
-            creationFailureCode = "hvf-import-invalid"
-            error = problem
+            show(problem, code: "hvf-import-invalid")
             return
         }
         library.returnToFirstRunInputs() // an earlier import whose result is still on screen
         library.selectedID = LibraryModel.firstRunImportSelectionID
-        Task { [draft] in await library.importExistingHvfVM(inputs, draft: draft) }
+        Task { [draft] in
+            // Said here, not by the status view, which several windows can show and show again.
+            if let failure = await library.importExistingHvfVM(inputs, draft: draft) { HvfNoticeAnnouncement.post(failure) }
+        }
         dismiss()
     }
 
@@ -273,8 +275,7 @@ extension CreateVMSheet {
 
     private func completeCreation(_ outcome: HVFCreationOutcome?) {
         let result = creationState.complete(outcome, adopt: library.add)
-        creationFailureCode = result.code
-        error = result.message
+        show(result.message, code: result.code)
         if result.dismiss { dismiss() }
         library.preparingNewVM = false
         let quits = library.quitAfterVMPreparation != nil
@@ -285,12 +286,18 @@ extension CreateVMSheet {
     private func recoverCreatedVM() {
         guard !working, !creationState.permitsCreation else { return }
         if creationState.recover(adopt: library.add) { dismiss() }
-        else { error = creationState.recoveryFailureMessage }
+        else { show(creationState.recoveryFailureMessage, code: creationFailureCode) }
+    }
+
+    /// Says each failure here: onChange would miss the same one again, cleared and set in one update.
+    private func show(_ message: String, code: String = "") {
+        creationFailureCode = code
+        error = message
+        if !message.isEmpty { HvfNoticeAnnouncement.post(message) }
     }
 
     private func clearInputError() {
         guard creationState.permitsCreation, creationFailureCode == "hvf-import-invalid" else { return }
-        error = ""
-        creationFailureCode = ""
+        show("")
     }
 }

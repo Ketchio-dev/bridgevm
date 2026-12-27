@@ -130,6 +130,7 @@ class Fixture:
         self.reject_click = False
         self.active_displays = 1
         self.exec_status = 0
+        self.exec_output = EXEC_OUTPUT
         self.received = {}
         self.window = "123 456 -4 50 800 600"
         self.window_flags = "fg=1"
@@ -181,7 +182,7 @@ class Fixture:
         elif action == "exec" and fields == ["slow"]:
             answer = f"BVQGA failed {request}: not finished at the time limit"
         elif action == "exec":
-            output = EXEC_OUTPUT
+            output = self.exec_output
             if "mktemp" in fields[0]:
                 output = "/var/tmp/bridgevm-put.abcdefghij"
             elif "loginctl" in fields[0]:
@@ -248,7 +249,9 @@ class Fixture:
                             self.linux(command, log)
                             continue
                         label, output = reply(command)
-                        code = self.exec_status if command.startswith("powershell.exe ") else 0
+                        code = 0
+                        if command.startswith("powershell.exe "):
+                            code, output = self.exec_status, self.exec_output
                         if command.startswith("POINTERINPUT "):
                             # BuildPointer checks the display before the window for WIDTHxHEIGHT/ requests.
                             geometry, slash, target = base64.b64decode(command.split()[2]).decode().partition("/")

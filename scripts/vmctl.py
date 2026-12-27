@@ -30,6 +30,10 @@ class ControlError(Exception):
     """A sentence for the user. With --json never include raw input, paths or subprocess output."""
 
 
+class StatusBusy(ControlError):
+    """BridgeVM didn't answer a query in time. Only wait-guest asks again."""
+
+
 # Passed through as they are: the native CLI has its own options, checks and exit codes.
 NATIVE_COMMANDS = ("list", "inspect", "settings", "backup-verify", "data-disk-list", "data-disk-export", "snapshot-list", "readiness", "status", "install-status",
                    "start", "restart", "pause", "resume", "suspend", "stop", "set", "install", "install-cancel",
@@ -60,19 +64,23 @@ def native(options, command, *operands):
 
 def query(options, command, timeout):
     args = native(options, command, options.vm)
+    failure = ControlError
     try:
         result = subprocess.run([*args, "--json"], capture_output=True, text=True, timeout=timeout)
         if not result.returncode:
             return json.loads(result.stdout)
+        # The native start and stop waiters ask again after these two as well.
+        if re.search(r'"unavailableReason"\s*:\s*"(timedOut|transportFailure)"', result.stdout):
+            failure = StatusBusy
         if options.json:
-            raise ControlError(f"BridgeVM {command} failed. Check the VM ID and that BridgeVM is open.")
+            raise failure(f"BridgeVM {command} failed. Check the VM ID and that BridgeVM is open.")
         # A failed --json query puts its sentence on stderr, or only JSON on stdout (status: the
         # whole report); the plain command says what happened in words.
         if not result.stderr.strip():
             result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        raise ControlError(result.stderr.strip() or result.stdout.strip() or f"bridgevm app {command} failed.")
+        raise failure(result.stderr.strip() or result.stdout.strip() or f"bridgevm app {command} failed.")
     except subprocess.TimeoutExpired:
-        raise ControlError("Timed out waiting for BridgeVM. Check the VM in the app before trying again.") from None
+        raise StatusBusy("Timed out waiting for BridgeVM. Check the VM in the app before trying again.") from None
 
 
 def owned_session(options, timeout):
@@ -132,9 +140,14 @@ def saved_record(options, timeout):
 def wait_guest(options):
     deadline = time.monotonic() + options.timeout
     linux = saved_record(options, options.timeout).get("guestOS") == "linux"
-    identity, restarted = None, options.after_boot is None
+    identity, restarted, busy = None, options.after_boot is None, None
     while (remaining := deadline - time.monotonic()) > 0:
-        current, session = owned_session(options, remaining)
+        try:
+            current, session = owned_session(options, remaining)
+        except StatusBusy as error:
+            busy = error
+            time.sleep(min(0.5, remaining))
+            continue
         identity = identity or current
         if current != identity:
             raise ControlError(RUN_CHANGED)
@@ -151,6 +164,8 @@ def wait_guest(options):
                 raise ControlError("This app doesn't report Guest Tools service startup. Update BridgeVM to use wait-guest.")
             return report(options, 0, output="Guest Tools command service started.")
         time.sleep(min(0.5, remaining))
+    if busy and identity is None:  # No status ever arrived, so nothing is known about the guest.
+        raise busy
     if not restarted:
         raise ControlError("The restart isn't confirmed yet. Check the VM for prompts or apps blocking it. It is safe to wait again.")
     if linux:

@@ -4,6 +4,7 @@ import base64
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -105,6 +106,8 @@ print(Path(__file__).with_name('reply').read_text())
             ("start", f"Could not open {folder}", generic),
             ("start", r"Could not open C:\private file", generic),
             ("start", "ownerUnavailable", "The user must check that BridgeVM is open with this library."),
+            ("start", "deadlineExceeded", "The VM may still be starting. Don't start it again now: check bridgevm_status until it is running, "
+             "then call bridgevm_wait_guest."),
             ("stop", observed, observed),
             ("stop", gone, gone.replace("check `bridgevm app status`", see)),
             ("stop", "deadlineExceeded", generic),
@@ -374,6 +377,22 @@ sys.exit(0 if report['complete'] else 1)
         async with self.client("--vm", self.vm, "--allow", "exec") as client:
             result = await self.call(client, "exec", script="exit 3010", error=True)
             self.assertEqual(result, dict(ok=False, exitCode=1, guestExitCode=3010, output=vmctl_fixture.EXEC_OUTPUT))
+
+    async def test_long_exec_output_keeps_its_start_and_the_error_at_its_end(self):
+        self.fixture.exec_status = 100
+        self.fixture.exec_output = "Reading package lists\n" + "progress\n" * 4500 + "E: 실패"
+        async with self.client("--vm", self.vm, "--allow", "exec") as client:
+            result = await self.call(client, "exec", script="build", error=True)
+            self.assertEqual((result["exitCode"], result["truncated"]), (100, True))
+            lines = result["output"].splitlines()
+            self.assertEqual((lines[0], lines[-1]), ("Reading package lists", "E: 실패"))
+            self.assertLessEqual(len(result["output"]), 32768)
+            start, left_out, end = re.split(r"\n\[… ([0-9]+) characters left out …\]\n", result["output"])
+            self.assertEqual(len(start) + int(left_out) + len(end), len(self.fixture.exec_output))
+            self.fixture.exec_output = "x" * 32768
+            result = await self.call(client, "exec", script="build", error=True)
+            self.assertEqual(result["output"], self.fixture.exec_output)
+            self.assertNotIn("truncated", result)
 
     async def test_before_service_start_recommends_the_available_wait_tool(self):
         (self.fixture.library / self.vm / "state").write_text(json.dumps(dict(token="fixture-run", agent=False)))

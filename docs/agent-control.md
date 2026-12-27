@@ -109,6 +109,9 @@ Try: **“Open Calculator, multiply 7 by 6 by pressing its buttons, and tell me 
   reports a tool error. For example, `guestExitCode: 3010` from Windows Installer
   means a restart is required. `-1` can also mean an output error, so it is not
   reported as `guestExitCode`. Codes 0–255 pass through in `exitCode`.
+- `bridgevm_exec` returns at most 32,768 characters of output. Longer output keeps its start
+  and end around a `[… N characters left out …]` line, with `truncated: true`. To keep all
+  of it, have the script write to a file in the VM.
 - One guest command runs at a time. Status can be read meanwhile.
 - Stopping can take 225 seconds and a snapshot 30 minutes. Raise the client's own
   tool timeout for them (`tool_timeout_sec` in Codex), and the server's `--timeout`

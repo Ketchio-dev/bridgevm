@@ -148,7 +148,8 @@ TOOLS = {
             "To wake sleeping Linux, tap shift once, then check status and take a new screenshot.",
             {"key": text(32, pattern=r"^[a-z0-9]+(\+[a-z0-9]+)*$")}, {}),
     "resize": (("input",), "Change the VM's display size now, in pixels.", {"width": SIZE, "height": SIZE}, {}),
-    "exec": (("exec",), "Run a short script: PowerShell in Windows (about 2,990 characters), /bin/sh as root in Linux. It is logged.",
+    "exec": (("exec",), "Run a short script: PowerShell in Windows (about 2,990 characters), /bin/sh as root in Linux. It is logged. "
+             "Long output loses its middle (truncated: true): to keep all of it, write it to a file in the VM.",
              {"script": text(60000, minLength=1)}, {}),
     "put_file": (("put-file",), "Copy a file from the user's transfer folder on the Mac to the desktop in the VM. "
                  "Linux also tries the user’s home folder, then /var/tmp/bridgevm. Never overwrites. "
@@ -429,6 +430,9 @@ def refusal(command, reason, report, settings):
         return UNSURE["snapshot_create"]
     if command == "install-status" and reason == "targetUnavailable":
         return "BridgeVM has no installation status for this VM. Check bridgevm_status with about: readiness."
+    if command == "start" and reason == "deadlineExceeded":  # The CLI stopped waiting; the app goes on.
+        return ("The VM may still be starting. Don't start it again now: check bridgevm_status until it is running, "
+                "then call bridgevm_wait_guest.")
     if command == "readiness":
         return "The VM can't start yet: see launchBlockers."
     return REASONS.get(reason, "BridgeVM couldn't do this. Read bridgevm_status; if it doesn't help, the user must check the VM in BridgeVM.")
@@ -498,8 +502,9 @@ async def vmctl(options, command, args, *operands, payload=None):
     data = json.loads(stdout)
     if "error" in data:
         data["error"] = data["error"].replace("Use wait-guest first.", "Call bridgevm_wait_guest first.")
-    if len(data.get("output", "")) > 32768:
-        data["output"] = data["output"][:32768]
+    output = data.get("output", "")
+    if len(output) > 32768:  # A failed script's reason is usually at the end.
+        data["output"] = f"{output[:8000]}\n[… {len(output) - 32000} characters left out …]\n{output[-24000:]}"
         data["truncated"] = True
     return data
 

@@ -42,11 +42,12 @@ enum HvfGUIStartWorker {
             do { try HvfRuntimePreparation.prepare(config: config) }
             catch { return .init(result: .failed(.preparation, error.localizedDescription)) }
             // What a crash or a force quit during a live snapshot left (all of Windows' memory and a disk clone), or
-            // during a snapshot's delete.
+            // during a snapshot's delete or a data disk import.
             if !input.makingSnapshot, let path = config.libraryContext?.config.bundlePath {
                 let bundle = URL(fileURLWithPath: path)
                 try? FileManager.default.removeItem(at: HvfLiveSnapshot.stagingURL(bundle: bundle))
                 HvfWindowsSnapshotStore.removeLeftovers(bundle: bundle)
+                HvfCopyWorkFolder.removeAbandoned(.dataDiskImport, in: bundle.appendingPathComponent("disks"))
             }
             let runner = input.repoRoot.appendingPathComponent("target/release/hvf-runner")
             try await checkAdmission(input)

@@ -120,6 +120,8 @@ struct HvfKeepAwakeNotice: View {
 /// the VM window.
 struct HvfDisplayNoticeStrips: View {
     @ObservedObject var session: HvfEngineSession
+    /// Counts the snapshot sentences: each is a new strip, said again.
+    @State private var snapshotNotices = 0
 
     /// A key or click Windows never confirmed ends the agent's route, which is never asked to repeat it, and input
     /// goes through the VMM's keyboard and mouse until the agent or Windows restarts. Those type characters at US key
@@ -167,6 +169,9 @@ struct HvfDisplayNoticeStrips: View {
             }
             HvfTextStrip(id: "bridgevm.storage.snapshot", title: "snapshot notice", text: session.quickSnapshotNotice,
                          warning: session.snapshotModel.failed) { session.quickSnapshotNotice = nil }
+                // Not the text: a snapshot failing at once like the last one would leave it the same, unsaid.
+                .id(snapshotNotices)
+                .onReceive(session.$quickSnapshotNotice.dropFirst()) { _ in snapshotNotices += 1 }
             HvfTextStrip(id: "bridgevm.storage.disc", title: "disc notice", text: session.discNotice) { session.discNotice = nil }
             HvfTextStrip(id: "bridgevm.runtime.drag-out", title: "dragged files notice", text: session.dragOutNotice) {
                 session.dragOutNotice = nil
