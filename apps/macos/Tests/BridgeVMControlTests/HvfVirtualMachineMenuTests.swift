@@ -247,6 +247,8 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         session.beginOwnedInputBoot()
         session.connectionState = .booting
         let display = HvfDisplayWindowState(session: session)
+        // AppKit dispatches menu actions through NSApp, also when this test runs by itself.
+        _ = NSApplication.shared
         func keys() throws -> NSMenu {
             let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuItems(
                 state: HvfVirtualMachineMenuState(session: session), startApps: nil, perform: display.perform))
