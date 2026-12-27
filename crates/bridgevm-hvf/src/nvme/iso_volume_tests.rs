@@ -38,7 +38,7 @@ fn macos_accepts_the_volume_and_reads_the_image_back() {
     let raw = dir.join("disk.dmg");
     std::fs::write(&raw, &whole).unwrap();
     let raw = raw.to_str().unwrap();
-    let kind = "CRawDiskImage";
+    let image_key = "diskimage-class=CRawDiskImage";
     let attached = run(
         "hdiutil",
         &[
@@ -46,31 +46,43 @@ fn macos_accepts_the_volume_and_reads_the_image_back() {
             "-readonly",
             "-nomount",
             "-imagekey",
-            &format!("diskimage-class={kind}"),
+            image_key,
             raw,
         ],
     );
-    let whole_disk = attached.split_whitespace().next().unwrap().to_owned();
+    let whole_disk = attached.split_whitespace().next().unwrap();
     let slice = format!("{whole_disk}s1");
-    let mount = dir.join("mount");
-    std::fs::create_dir(&mount).unwrap();
     let checked = Command::new("/sbin/fsck_exfat")
         .args(["-n", &slice])
-        .output()
-        .unwrap();
-    let mounted = Command::new("/usr/sbin/diskutil")
+        .output();
+    run("hdiutil", &["detach", "-force", whole_disk]);
+
+    // diskutil mount can hang on macOS 27. Like the setup media builder, use
+    // hdiutil and an owned mountpoint even when TMPDIR ignores ownership.
+    let host = run("getconf", &["DARWIN_USER_TEMP_DIR"]);
+    let template = format!("{}/bv-iso-mount.XXXXXX", host.trim_end());
+    let mount = run("mktemp", &["-d", &template]);
+    let mount = mount.trim_end();
+    let mounted = Command::new("hdiutil")
         .args([
-            "mount",
-            "readOnly",
-            "-mountPoint",
-            mount.to_str().unwrap(),
-            &slice,
+            "attach",
+            "-readonly",
+            "-nobrowse",
+            "-mountpoint",
+            mount,
+            "-imagekey",
+            image_key,
+            raw,
         ])
         .output()
         .unwrap();
-    let read = std::fs::read(mount.join(FILE_NAME));
-    run("hdiutil", &["detach", "-force", &whole_disk]);
+    let read = std::fs::read(Path::new(mount).join(FILE_NAME));
+    if mounted.status.success() {
+        run("hdiutil", &["detach", "-force", mount]);
+    }
+    let _ = std::fs::remove_dir(mount);
     let _ = std::fs::remove_dir_all(&dir);
+    let checked = checked.unwrap();
     assert!(checked.status.success(), "{checked:?}");
     assert!(mounted.status.success(), "{mounted:?}");
     assert!(read.unwrap() == contents[..contents.len() - 3]);
