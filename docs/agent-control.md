@@ -128,6 +128,7 @@ least one `--vm`. Tool descriptions carry the details.
 | `launch` | Open a Start menu app by name |
 | `exec` | Run PowerShell as the Guest Tools user in Windows or `/bin/sh` as **root** in Linux |
 | `put-file`, `get-file` | Copy one file to the desktop in the VM, or one back. In Linux, `get-file` reads as root. Both need `--files` and the absolute path of the only Mac folder they may use. Nothing is overwritten |
+| `snapshot-verify` | Check a saved system disk and UEFI variables against the manifest. Pass the exact `id` from `bridgevm_status` (`about: snapshots`) as `snapshotId` to `bridgevm_snapshot_verify`. The VM can keep running. This does not grant snapshot creation or restore, or check memory, TPM state, data disks or bootability. |
 | `snapshot` | Save the disk of a shut-down VM. In current source builds, `bridgevm_snapshot_create` accepts an optional display `name`, such as `Before update`. Names can repeat. Keep the returned `snapshotId` to identify the copy in `bridgevm_status` with `about: snapshots`. If a warning says the name wasn’t saved, rename the existing snapshot in BridgeVM. No restore or deletion. If `rollbackEnabled` is true, shutdown discards system disk changes before the snapshot. |
 | `resources`, `resolution`, `network`, `retina`, `hardware-cursor`, `command-key`, `durability`, `auto-start` | Save that one setting while the VM is shut down and the app is open |
 

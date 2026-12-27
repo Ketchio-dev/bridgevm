@@ -76,8 +76,8 @@ POWER = {
             "It waits up to 3 minutes. Another stop may request shutdown again.",
 }
 GROUPS = ("lifecycle", "stop", "screen", "windows", "press-control", "input", "launch", "exec", "put-file", "get-file",
-          "snapshot", *SETTINGS)
-READ_ONLY = {"list", "status", "wait_guest", "screenshot", "windows"}
+          "snapshot", "snapshot-verify", *SETTINGS)
+READ_ONLY = {"list", "status", "wait_guest", "screenshot", "windows", "snapshot_verify"}
 HARMLESS = {"snapshot_create", "put_file", "get_file", "resize", "focus_window"}  # They destroy nothing.
 UNSURE = {  # After a timeout: may have happened.
     "press_control": "The press may have happened. Look with bridgevm_windows; don't repeat it.",
@@ -155,6 +155,10 @@ TOOLS = {
                  "Check file.folder and file.name for the final location.", {"name": text(255, pattern=r"^[^./\\][^/\\]*$")}, {}),
     "get_file": (("get-file",), "Copy a file from the VM to the user's transfer folder on the Mac. Never overwrites.",
                  {"guestPath": text(1024, pattern=r"^([A-Za-z]:\\(.*\\)?|/(.*/)?)[^./\\][^/\\]*$", description="Full path")}, {}),
+    "snapshot_verify": (("snapshot-verify",), "Check a saved disk and boot settings against their manifest without restoring. "
+                        "Can take minutes. Does not check memory, TPM state or bootability.",
+                        {"snapshotId": text(24, pattern=r"^[0-9]{8}-[0-9]{6}\.snapshot$",
+                                            description="Exact id from bridgevm_status with about: snapshots")}, {}),
     "snapshot_create": (("snapshot",), "Save the disk of a shut-down VM. Can take minutes. The optional name is a display label, "
                         "not an ID. Keep snapshotId to identify this copy.", {}, {"name": text(255, minLength=1)}),
 }
@@ -434,7 +438,7 @@ async def native(options, command, vm=None, *settings):
     argv += ["--library", options.library] if options.library else []
     pause_action = command in ("pause", "resume", "suspend")
     try:
-        code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800}.get(command, 90))
+        code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800, "snapshot-verify": 1800}.get(command, 90))
         if code and not stdout.strip() and not pause_action and command not in ("snapshot-create", "set"):
             return failure("BridgeVM couldn't read this VM. Check its id with bridgevm_list.")
         report = json.loads(stdout)
@@ -442,6 +446,14 @@ async def native(options, command, vm=None, *settings):
         if not pause_action:
             raise
         code, report = 1, {}
+    if command == "snapshot-verify":
+        # Never forward helper diagnostics, paths, or an ID other than the one requested.
+        if (code or not isinstance(report, dict) or report.get("complete") is not True
+                or report.get("snapshotID") != settings[1] or report.get("command") != "verify"):
+            return failure("Couldn’t verify that snapshot. Check its ID with bridgevm_status about: snapshots and its drive in BridgeVM.")
+        return result(dict(ok=True, complete=True, snapshotId=settings[1],
+                           checked=["systemDisk", "uefiVariables"],
+                           note="Only the saved disk and boot settings matched. This does not confirm the VM will boot."))
     # NativeCLIRuntimePause omits requested after losing the owner's reply. False is a refusal.
     if pause_action and report.get("requested") is None:
         message = f"The {command} request wasn't confirmed and may still take effect. Check bridgevm_status before repeating it."
@@ -581,6 +593,8 @@ async def invoke(options, name, args, frames, changes):
         match name:
             case "list":
                 return await native(options, command, vm)
+            case "snapshot_verify":
+                return await native(options, command, vm, "--snapshot", args["snapshotId"])
             case "snapshot_create":
                 if "name" not in args:
                     return await native(options, command, vm)

@@ -173,6 +173,8 @@ The [command-line guide](docs/cli.md) goes from starting a VM to stopping it:
 open apps, press controls by name (experimental), send input, run scripts, copy
 files and take screenshots. You can also [list, rename and verify saved snapshots](docs/cli.md#snapshots)
 without shutting down the VM. In the app, choose **Settings › Snapshots › Verify**.
+The [MCP server](docs/agent-control.md) can also verify a snapshot with
+`--allow snapshot-verify` without gaining permission to create one.
 
 For an AI client, [connect the local MCP server](docs/agent-control.md). It is
 read-only until you allow more; input can run commands, so use a disposable VM

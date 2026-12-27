@@ -1077,6 +1077,32 @@ sys.exit(0 if report['complete'] else 1)
             await self.call(client, "pointer", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
 
+    async def test_verify_only_checks_the_requested_id_and_never_exposes_paths_or_creation(self):
+        reply = self.recorded_app()
+        snapshot = "20261226-120002.snapshot"
+        async with self.client("--vm", self.vm, "--allow", "snapshot-verify") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_snapshot_verify"].annotations.read_only_hint)
+            self.assertNotIn("bridgevm_snapshot_create", tools)
+            await self.call(client, "snapshot_create", error=True)
+            for bad in ("Before update", "../" + snapshot, "--help", snapshot + "\n"):
+                await self.call(client, "snapshot_verify", snapshotId=bad, error=True)
+            await self.call(client, "snapshot_verify", vm="other", snapshotId=snapshot, error=True)
+            self.assertEqual(self.fixture.calls, [])
+            report = dict(command="verify", complete=True, snapshotID=snapshot, snapshotPath="/private/user",
+                          detail="private helper log", warning="private label")
+            reply.write_text(json.dumps(report))
+            data = await self.call(client, "snapshot_verify", snapshotId=snapshot)
+            self.assertEqual(data["snapshotId"], snapshot)
+            self.assertEqual(data["checked"], ["systemDisk", "uefiVariables"])
+            self.assertNotIn("private", str(data))
+            for bad in (dict(complete=False), dict(snapshotID="20261226-120003.snapshot"), dict(command="create")):
+                reply.write_text(json.dumps(report | bad))
+                data = await self.call(client, "snapshot_verify", snapshotId=snapshot, error=True)
+                self.assertNotIn("private", str(data))
+                self.assertNotIn("snapshotId", data)
+            self.assertEqual([args[1:-3] for args in self.fixture.calls], [["snapshot-verify", self.vm, "--snapshot", snapshot]] * 4)
+
     async def test_snapshot_create_returns_only_the_confirmed_id_without_listing(self):
         reply = self.recorded_app()
         snapshot = "20261226-120002.snapshot"
