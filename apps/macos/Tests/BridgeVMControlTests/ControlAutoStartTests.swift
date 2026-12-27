@@ -51,6 +51,25 @@ final class ControlAutoStartTests: XCTestCase {
         }, failed: { config, _ in events.append("failed-" + config.slug) })
         XCTAssertEqual(events, ["begin-first", "failed-first", "begin-second", "end-second"])
     }
+    func testQueuedStartRefusalsNameTheRightGuest() async throws {
+        let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }
+        let wasQuitting = ControlDisplayClose.quitting
+        ControlDisplayClose.quitting = false; defer { ControlDisplayClose.quitting = wasQuitting }
+        var windows = f.config("a"), linux = f.config("b")
+        windows.startWithBridgeVM = true; linux.startWithBridgeVM = true
+        linux.bootMode = HvfLinuxGuest.bootMode
+        f.save(windows); f.save(linux)
+        let library = f.library()
+        for config in [windows, linux] {
+            try XCTUnwrap(library.hvfRuntimeDetailSession(for: config)).openSettingsSheets.insert(ObjectIdentifier(self))
+        }
+
+        await ControlAutoStart.launch(library, optionHeld: true)
+        XCTAssertTrue(library.cachedControlModels.isEmpty)
+        await ControlAutoStart.launch(library, optionHeld: false)
+        XCTAssertEqual(library.model(for: windows).statusNote, "Close Settings before starting Windows.")
+        XCTAssertEqual(library.model(for: linux).statusNote, "Close Settings before starting Linux.")
+    }
     func testRegistrationRoundTripAndMissingAndUnknownFields() throws {
         let f = try LibraryDashboardNavigationFixture(); defer { f.clean() }
         var config = try XCTUnwrap(f.library.vms.first)

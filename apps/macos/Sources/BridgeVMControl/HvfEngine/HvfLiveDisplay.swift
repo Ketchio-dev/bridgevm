@@ -162,7 +162,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
             remembered: ControlDisplayClose.remembered())
         switch plan {
         case .close: return true
-        case let .apply(choice): return applyClose(choice) && choice.closesWindow
+        case let .apply(choice): return applyClose(choice) == .close
         case let .ask(choices):
             closeQuestionOpen = true
             let alert = ControlDisplayClose.alert(choices: choices, linux: session.isLinuxGuest, discardChanges: session.config.rollback)
@@ -173,18 +173,19 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
                     let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
                     guard choices.indices.contains(index) else { return }
                     let choice = choices[index]
-                    guard self.applyClose(choice) else { return }
+                    let outcome = self.applyClose(choice)
+                    guard outcome != .notApplied else { return }
                     if alert.suppressionButton?.state == .on, !(choice == .shutdown && session.config.rollback) {
                         ControlDisplayClose.remember(choice)
                     }
-                    if choice.closesWindow { sender.close() }
+                    if outcome == .close { sender.close() }
                 }
             }
             return false
         }
     }
 
-    private func applyClose(_ choice: ControlDisplayCloseChoice) -> Bool {
+    private func applyClose(_ choice: ControlDisplayCloseChoice) -> ControlDisplayClose.Outcome {
         ControlDisplayClose.apply(choice, session: state.session) { [weak self] message in
             guard let window = self?.window else { return }
             let alert = NSAlert(); alert.messageText = message

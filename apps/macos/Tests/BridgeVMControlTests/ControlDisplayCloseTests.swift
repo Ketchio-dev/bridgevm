@@ -71,8 +71,7 @@ final class ControlDisplayCloseTests: XCTestCase {
         session.connectionState = .booting
         XCTAssertEqual(plan(session, .shutdown), .apply(.shutdown))
 
-        XCTAssertTrue(ControlDisplayClose.apply(.shutdown, session: session, report: { XCTFail("No sheet: \($0)") }))
-        XCTAssertFalse(ControlDisplayCloseChoice.shutdown.closesWindow)
+        XCTAssertEqual(ControlDisplayClose.apply(.shutdown, session: session, report: { XCTFail("No sheet: \($0)") }), .shutdownRequested)
         XCTAssertEqual(session.connectionState, .stopping)
     }
     /// The close question can stay open while Windows shuts itself down or the dashboard's Stop runs. The answer
@@ -84,15 +83,15 @@ final class ControlDisplayCloseTests: XCTestCase {
         XCTAssertTrue(choices.contains(.pause))
         session.connectionState = .stopping
         for choice in [ControlDisplayCloseChoice.background, .pause, .shutdown] {
-            XCTAssertTrue(ControlDisplayClose.apply(choice, session: session, report: { XCTFail("stopping \(choice): \($0)") }))
+            XCTAssertEqual(ControlDisplayClose.apply(choice, session: session, report: { XCTFail("stopping \(choice): \($0)") }), .close)
         }
         session.connectionState = .stopped
         session.ownedProcessIdentity = nil
         XCTAssertEqual(plan(session, nil), .close)
         for choice in [ControlDisplayCloseChoice.background, .pause, .shutdown] {
-            XCTAssertTrue(ControlDisplayClose.apply(choice, session: session, report: { XCTFail("stopped \(choice): \($0)") }))
+            XCTAssertEqual(ControlDisplayClose.apply(choice, session: session, report: { XCTFail("stopped \(choice): \($0)") }), .close)
         }
-        XCTAssertFalse(ControlDisplayClose.apply(.cancel, session: session, report: { XCTFail("cancel: \($0)") }))
+        XCTAssertEqual(ControlDisplayClose.apply(.cancel, session: session, report: { XCTFail("cancel: \($0)") }), .notApplied)
     }
     func testAlertHasOnlyAvailableActionsAndRememberCheckbox() {
         let alert = ControlDisplayClose.alert(choices: [.background, .shutdown, .cancel])
@@ -109,7 +108,7 @@ final class ControlDisplayCloseTests: XCTestCase {
         ControlDisplayClose.remember(nil, defaults: defaults)
         XCTAssertNil(ControlDisplayClose.remembered(defaults: defaults))
         let session = HvfEngineSession(config: HvfEngineView.defaultConfig())
-        XCTAssertFalse(ControlDisplayClose.apply(.cancel, session: session, report: { _ in XCTFail("Cancel has no effects") }))
+        XCTAssertEqual(ControlDisplayClose.apply(.cancel, session: session, report: { _ in XCTFail("Cancel has no effects") }), .notApplied)
         XCTAssertEqual(session.connectionState, .stopped)
     }
     func testShutdownRefusalKeepsWindowOpenAndReportsOrdinaryStopMessage() {
@@ -117,7 +116,7 @@ final class ControlDisplayCloseTests: XCTestCase {
         session.attachedToExistingProcess = true
         session.connectionState = .connected(host: "guest") // a VM another app started, still running
         var message: String?
-        XCTAssertFalse(ControlDisplayClose.apply(.shutdown, session: session, report: { message = $0 }))
+        XCTAssertEqual(ControlDisplayClose.apply(.shutdown, session: session, report: { message = $0 }), .notApplied)
         XCTAssertEqual(message, "Stop the VM from the app or tool that started it.")
     }
 }

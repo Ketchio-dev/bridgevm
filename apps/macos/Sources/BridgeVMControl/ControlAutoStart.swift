@@ -12,7 +12,7 @@ enum ControlAutoStart {
             do { try await start(config) } catch { failed(config, error) }
         }
     }
-    /// Only Windows VMs on the BridgeVM engine start; a VM saved with a retired engine never can.
+    /// Only VMs on the BridgeVM engine start; a VM saved with a retired engine never can.
     /// One that is not ready (its disk on a drive that is not connected) is left to the start,
     /// which says why in the library as the Start button does.
     static func isStartable(_ config: VMConfig, library: LibraryModel) -> Bool {
@@ -34,7 +34,7 @@ enum ControlAutoStart {
             switch session.requestGUIStart(configuration: session.config, policy: .requireNew) {
             case .accepted:
                 HvfDisplayWindowController.present(session: session, title: config.name)
-            case let .refused(message): library.model(for: config).statusNote = message
+            case let .refused(message): library.model(for: config).statusNote = session.guestText(message)
             }
             while session.hasPendingRuntimeStart {
                 try await Task.sleep(nanoseconds: 50_000_000)
