@@ -59,6 +59,24 @@ final class VMCreationRegistrationCollisionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fixture.guiISO), fixture.guiBytes)
     }
 
+    func testFailedInstallLeavesAReplacementDirectoryAlone() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let destination = fixture.storage.appendingPathComponent("collision")
+        let sentinel = destination.appendingPathComponent("keep.txt")
+        let moved = fixture.storage.appendingPathComponent("moved")
+        _ = fixture.createExternal { _, _ in
+            do {
+                try FileManager.default.moveItem(at: destination, to: moved)
+                try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+                try Data("other files".utf8).write(to: sentinel)
+            } catch { XCTFail("could not replace fixture: \(error)") }
+            return .notPublished(CocoaError(.fileWriteUnknown))
+        }
+        XCTAssertEqual(try Data(contentsOf: sentinel), Data("other files".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
+    }
+
     func testExternalCreationPreservesRegistrationPublishedDuringItsCopy() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
