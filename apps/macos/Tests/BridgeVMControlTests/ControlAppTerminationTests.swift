@@ -10,7 +10,7 @@ final class ControlAppTerminationTests: XCTestCase {
         var blocksAppTermination: Bool
         var terminationName: String?
         var stops = 0, forces = 0
-        var isInstallation = false
+        var isInstallation = false, isSuspending = false
         var discardsChangesAtShutdown = false
         init(running: Bool, name: String? = nil) { blocksAppTermination = running; terminationName = name }
         func requestTerminationStop() { stops += 1 }
@@ -210,6 +210,118 @@ final class ControlAppTerminationTests: XCTestCase {
         XCTAssertEqual(h.replies, [false])
         XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
         XCTAssertEqual(h.confirmations, [1, 1])
+    }
+
+    func testQuitWaitsForASuspendWithoutAskingOrStoppingIt() {
+        for reason in [ControlAppTermination.QuitReason.user, .logoutRestartOrShutdown] {
+            let h = Harness(), saving = FakeSession(running: true)
+            saving.isSuspending = true
+            h.sessions = [saving]
+            XCTAssertEqual(h.termination.shouldTerminate(reason: reason), .terminateLater)
+            h.deadlineAnswers = [.keepWaiting]
+            h.clock += ControlAppTermination.deadline * 3; h.termination.poll()
+            XCTAssertEqual(h.confirmations, [])
+            XCTAssertEqual(h.deadlines, [], "A slow save is not offered Force Stop")
+            XCTAssertEqual(h.replies, [])
+            saving.blocksAppTermination = false; saving.isSuspending = false
+            h.termination.poll()
+            XCTAssertEqual(h.replies, [true])
+            XCTAssertEqual([saving.stops, saving.forces], [0, 0])
+        }
+    }
+
+    func testAFailedOrStuckSuspendCancelsTheQuitAndLeavesTheVMAlone() {
+        for stuck in [false, true] {
+            let h = Harness(), saving = FakeSession(running: true)
+            saving.isSuspending = true
+            h.sessions = [saving]
+            h.deadlineAnswers = [.keepWaiting, .keepWaiting]
+            XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
+            h.clock += ControlAppTermination.suspendLimit - 1; h.termination.poll()
+            XCTAssertEqual(h.replies, [])
+            if stuck { h.clock += 1 } else { saving.isSuspending = false }
+            h.termination.poll()
+            XCTAssertEqual(h.replies, [false])
+            XCTAssertEqual([saving.stops, saving.forces], [0, 0])
+            XCTAssertEqual(h.deadlines, [])
+            guard !stuck else { continue }
+            XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
+            XCTAssertEqual(h.confirmations, [1], "The next quit asks about it like any running VM")
+            XCTAssertEqual(saving.stops, 1)
+        }
+    }
+
+    func testOnlyTheOrdinaryVMIsAskedAboutAndStoppedWhileAnotherSuspends() {
+        let h = Harness()
+        let saving = FakeSession(running: true, name: "Saving"), work = FakeSession(running: true, name: "Work")
+        saving.isSuspending = true
+        h.sessions = [saving, work]
+        XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
+        XCTAssertEqual(h.confirmations, [1])
+        XCTAssertEqual(h.shown, [[ObjectIdentifier(work)]])
+        h.deadlineAnswers = [.forceStop, .quitAnyway]
+        h.clock += ControlAppTermination.deadline; h.termination.poll()
+        XCTAssertEqual(h.deadlineAlerts.first?.messageText, "“Work” is still shutting down.")
+        XCTAssertEqual(work.forces, 1)
+        h.clock += ControlAppTermination.deadline; h.termination.poll()
+        XCTAssertEqual(h.replies, [], "Quit Anyway for one VM must not cut the other's save short")
+        saving.blocksAppTermination = false
+        h.termination.poll()
+        XCTAssertEqual(h.replies, [true])
+        XCTAssertEqual([saving.stops, saving.forces], [0, 0])
+    }
+
+    /// The user agreed to shut this VM down; a suspend that starts and fails meanwhile changes nothing.
+    func testAFailedSuspendKeepsAnAgreedShutdownGoing() {
+        let h = Harness(), work = FakeSession(running: true)
+        h.sessions = [work]
+        XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
+        work.isSuspending = true
+        h.termination.poll()
+        XCTAssertEqual(work.stops, 1, "Not asked again while it is saved")
+        work.isSuspending = false
+        h.termination.poll()
+        XCTAssertEqual(work.stops, 2)
+        XCTAssertEqual(h.replies, [])
+        work.blocksAppTermination = false
+        h.termination.poll()
+        XCTAssertEqual(h.replies, [true])
+    }
+
+    /// Real sessions: a request nothing answers ends by the session's own timeout, and a save that
+    /// finishes stays `isSuspending` until its teardown, so it never looks like a failed one.
+    func testARealSuspendResolvesTheQuitWhenUnansweredAndWhenSaved() async throws {
+        for answered in [false, true] {
+            let f = try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true); defer { f.clean() }
+            let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root,
+                processIsRunning: { _ in false }, vtpmKeyProvider: f.base.keys)
+            f.bind(session)
+            f.controller.receive(.ready)
+            var now: TimeInterval = 100, replies: [Bool] = []
+            session.ownedStartNow = { now }
+            session.pause = .suspending; session.suspendSentAt = now // as requestSuspend leaves them
+            let termination = ControlAppTermination(sessions: { [session] }, presenter: .init(
+                confirmQuit: { _ in XCTFail("asked to shut down"); return true },
+                decideAtDeadline: { _, _, _ in XCTFail("offered Force Stop"); return .keepWaiting }),
+                reply: { replies.append($0) }, now: { now })
+            XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateLater)
+            if answered { session.suspendReported("BVSUSPEND saving") }
+            now += HvfEngineSession.pauseAnswerTimeout
+            session.pollTerminationWait(); termination.poll()
+            XCTAssertEqual(replies, answered ? [] : [false])
+            if answered {
+                now += ControlAppTermination.deadline * 2
+                session.pollTerminationWait(); termination.poll()
+                XCTAssertEqual(replies, [], "A save under way has no session timeout")
+                f.controller.receive(.complete(failure: nil))
+                termination.poll()
+                XCTAssertEqual(replies, [], "The runner has not exited yet")
+                try await f.exit()
+                termination.poll()
+                XCTAssertEqual(replies, [true])
+            }
+            XCTAssertNil(f.controller.operation, "No stop was requested")
+        }
     }
 
     func testQuitReasonComesFromTheQuitAppleEvent() {

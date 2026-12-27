@@ -70,6 +70,8 @@ extension HvfEngineSession: ControlAppTerminationSession {
     /// A runner that already died has nothing left to cancel or confirm, so waiting for it only held
     /// Quit for two deadlines behind a shutdown question and a Force Stop that had no target.
     var blocksAppTermination: Bool { (mayHaveOwnedWork && !runnerDiedWithoutCleanup) || hasPendingRuntimeStart }
+    /// Not once the runner failed to finish: its save is no longer worth waiting for.
+    var isSuspending: Bool { pause == .suspending && connectionState != .timedOut }
     var terminationName: String? { displayTitle }
     var discardsChangesAtShutdown: Bool { config.libraryContext != nil && config.rollback }
 

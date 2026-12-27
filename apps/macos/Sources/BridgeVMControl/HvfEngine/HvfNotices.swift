@@ -127,10 +127,20 @@ struct HvfDisplayNoticeStrips: View {
     /// scroll in whole vertical notches.
     static let inputStopped = "Windows stopped confirming input, so BridgeVM switched to basic keyboard and mouse, which types as a US keyboard; restart Windows to get full input back."
 
+    /// Why the VM runs on after a Pause or Suspend. Linux's clock notice comes with every resume, usually until its
+    /// agent sets the clock a moment later: it stays on the dashboard.
+    private var pauseFailure: String? {
+        session.pause == .running && session.pauseNotice != HvfLinuxGuest.clockNotice ? session.pauseNotice : nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HvfRunFailureStrip(session: session)
             HvfStopWaitStrip(session: session)
+            // While it is paused, the overlay says it (HvfPausedDisplayOverlay). A new sentence is a new strip, said again.
+            HvfTextStrip(id: "bridgevm.display.pause-failed", title: "pause and suspend notice",
+                         text: pauseFailure, warning: true) { session.pauseNotice = nil }
+                .id(pauseFailure)
             HvfObserving(session.agentSilenceNotice) { notice in
                 HvfTextStrip(id: "bridgevm.display.agent-silence", title: "Guest Tools connection notice",
                              text: session.showsGuestToolsStrip ? nil : notice.windowConnectionWarning, warning: true) { notice.dismissInWindow() }

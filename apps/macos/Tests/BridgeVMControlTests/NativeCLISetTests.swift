@@ -311,6 +311,19 @@ final class NativeCLISetTests: XCTestCase {
                        "A stale request must not undo a newer save")
     }
 
+    /// Otherwise a VM that starts with BridgeVM fails at every launch until its drive is back.
+    func testAutoStartAndNameAreSavedWhileTheDriveIsAway() throws {
+        let vm = try installedVM { $0.startWithBridgeVM = true }, model = f.library(probe: probe)
+        try FileManager.default.removeItem(atPath: vm.bundlePath)
+        XCTAssertEqual(try send(.toggle(.network, false), vm, model), .mediaUnavailable)
+        XCTAssertEqual(try send(.toggle(.autoStart, false), vm, model), .saved)
+        XCTAssertEqual(try send(.name("Away"), model.latestConfiguration(for: vm), model), .saved)
+        let saved = try NativeLibraryReader.readConfig(rootURL: f.root, id: vm.slug)
+        XCTAssertEqual(saved.startWithBridgeVM, false)
+        XCTAssertEqual(saved.name, "Away")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vm.bundlePath))
+    }
+
     /// A change made while Windows ran whose save failed at the stop still waits; a CLI save must not drop it.
     func testAChangeStillWaitingFromTheLastRunIsNotOverwritten() throws {
         let vm = try installedVM(), model = f.library(probe: probe)

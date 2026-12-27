@@ -13,9 +13,20 @@ struct NewVMDraft {
     /// Only an untouched name follows the selected guest. Even a blank edit is deliberate.
     var enteredName: String?
     var name: String {
-        get { enteredName ?? (kind == .linux ? "Linux" : "Windows 11") }
+        get {
+            if let enteredName { return enteredName }
+            let base = kind == .linux ? "Linux" : "Windows 11"
+            var name = base, number = 2
+            while usedSlugs.contains(VMLibrary.registrationSlug(for: name)) {
+                name = "\(base) \(number)"
+                number += 1
+            }
+            return name
+        }
         set { enteredName = newValue }
     }
+    /// The library's VM IDs, so an untouched name is one that Create accepts.
+    var usedSlugs: Set<String> = []
     /// Choosing the same path again can mean a reconnected drive or a replacement download.
     var isoPath = "" {
         didSet {

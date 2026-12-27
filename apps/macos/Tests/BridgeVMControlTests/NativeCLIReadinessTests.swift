@@ -131,6 +131,11 @@ final class NativeCLIReadinessTests: XCTestCase {
 
     func testPendingInstallationIsBlockedBeforeInstalledEngineChecks() throws {
         let (root, config) = try fixture(pending: true)
+        // The drive holding the unfinished VM is away.
+        let away = try NativeCLIReadiness.snapshot(rootURL: root, id: config.slug, repoRoot: root)
+        XCTAssertTrue(NativeCLI.render(away).contains("Reconnect its drive"))
+        XCTAssertFalse(NativeCLI.render(away).contains("New VM"))
+        try FileManager.default.createDirectory(atPath: config.bundlePath, withIntermediateDirectories: true)
         let before = try contents(root)
         let result = try NativeCLIReadiness.snapshot(rootURL: root, id: config.slug, repoRoot: root)
         XCTAssertFalse(result.launchReady)

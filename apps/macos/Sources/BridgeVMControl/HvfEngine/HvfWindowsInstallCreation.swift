@@ -29,6 +29,7 @@ enum CreateFailure {
 
 extension VMLibrary {
     /// Create a Windows VM that still has to be installed. The ISO, the drivers and the answer file go into its bundle.
+    /// Cancelling `job` before the VM is saved removes its folder and returns an empty refusal.
     static func createWindowsHVFInstall(name: String, isoPath: String, edition: HvfWindowsEdition? = nil, diskGiB: Int,
                                         drivers: HvfWindowsDriverPayloadFetch.Prepared,
                                         e2eUnattendedPath: String? = nil,
@@ -41,6 +42,7 @@ extension VMLibrary {
                                         libraryRoot: URL = root,
                                         repoRoot: URL = HvfEngineSession.defaultRepoRoot(),
                                         persist: Bool = true,
+                                        job: VMCloneJob = VMCloneJob(),
                                         publish: (VMConfig, URL) -> VMRegistrationCommitOutcome = { VMLibrary.createOutcome($0, rootURL: $1) }) -> HVFCreationOutcome? {
         let fm = FileManager.default
         // The user's own driver folder: say what is wrong with it before the ISO is copied.
@@ -76,12 +78,12 @@ extension VMLibrary {
         if let space = CreateFailure.isoSpace(iso: isoPath, destination: bundle) { return .refused(space) }
         let files = HvfWindowsInstallFiles(bundlePath: b)
         let iso = b + "/" + WindowsHVFProductPolicy.installerISO
-        guard cloneOrCopyFile(from: URL(fileURLWithPath: isoPath).resolvingSymlinksInPath().path, to: iso) else {
-            return .refused(CreateFailure.isoCopy)
+        guard cloneOrCopyFile(from: URL(fileURLWithPath: isoPath).resolvingSymlinksInPath().path, to: iso, job: job) else {
+            return .refused(job.isCancelled ? "" : CreateFailure.isoCopy)
         }
-        guard cloneOrCopyDirectory(from: drivers.payloadDirectory, to: files.drivers.path),
-              cloneOrCopyFile(from: drivers.manifestPath, to: files.driverManifest.path) else {
-            return .refused(CreateFailure.folder(storageBase))
+        guard cloneOrCopyFile(from: drivers.payloadDirectory, to: files.drivers.path, job: job),
+              cloneOrCopyFile(from: drivers.manifestPath, to: files.driverManifest.path, job: job) else {
+            return .refused(job.isCancelled ? "" : CreateFailure.folder(storageBase))
         }
         if let e2eUnattendedPath {
             guard cloneOrCopyFile(from: e2eUnattendedPath, to: files.answerFile.path) else { return nil }
@@ -104,6 +106,7 @@ extension VMLibrary {
         guard NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) == reservedID else {
             return .refused(CreateFailure.folder(storageBase))
         }
+        guard job.beginPublication() else { return .refused("") }
         guard let outcome = HVFCreationOutcome.publish(cfg, libraryRoot: libraryRoot,
             persist: persist, preserving: { preserveDestination = true }, using: publish) else { return nil }
         preserveDestination = true
