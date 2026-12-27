@@ -318,7 +318,9 @@ might not expect:
 If **Discard changes at shutdown** is on, copy important files outside the VM before
 shutting down. A snapshot or export made afterward won't include the discarded changes.
 
-`snapshot-list` shows saved snapshots, newest first. Shut down before using
+`snapshot-list` shows saved snapshots, newest first. If the VM’s current disk or
+boot settings are missing but a saved snapshot is still accessible, you can list,
+verify and export that snapshot by ID. Shut down before using
 `snapshot-create`, `snapshot-restore` or exporting the current disk. The CLI saves the system disk
 and UEFI settings, not memory, data disks or TPM state. Only the app can [take a live
 snapshot](install.md#snapshots). Restore replaces the system disk and boot settings,

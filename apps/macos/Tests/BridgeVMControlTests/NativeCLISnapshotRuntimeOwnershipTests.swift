@@ -38,6 +38,28 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
         XCTAssertTrue(restored.complete, restored.unavailableReason ?? "")
     }
 
+    func testListFindsRecoverableSnapshotsAfterTheCurrentPairIsLost() throws {
+        let f = try Fixture(); defer { f.remove() }
+        let saved = try XCTUnwrap(f.run(.create).snapshotID)
+        let files = FileManager.default
+        try files.removeItem(at: f.disk)
+        try files.removeItem(at: f.vars)
+        let list = NativeCLISnapshotList(rootURL: f.library, id: f.id)
+        XCTAssertTrue(list.complete, list.text)
+        XCTAssertEqual(list.snapshots.map(\.id), [saved])
+        let id = try XCTUnwrap(list.snapshots.first?.id)
+        XCTAssertTrue(NativeCLISnapshot.verify(rootURL: f.library, id: f.id, snapshotID: id, repoRoot: f.repo).complete)
+        let output = f.root.appendingPathComponent("recovered")
+        let export = NativeCLISnapshotExport.run(rootURL: f.library, options: .init(id: f.id, output: output, snapshotID: id), repoRoot: f.repo)
+        XCTAssertTrue(export.complete, export.text)
+        XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent("disk.raw")), Data(repeating: 7, count: 64))
+        XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent("vars.fd")), Data(repeating: 9, count: 4))
+        XCTAssertFalse(f.run(.create).complete)
+        XCTAssertFalse(f.export(to: f.root.appendingPathComponent("current")).complete)
+        XCTAssertFalse(files.fileExists(atPath: f.disk.path))
+        XCTAssertFalse(files.fileExists(atPath: f.vars.path))
+    }
+
     func testVerifyReadsTheSelectedSnapshotWithoutRestoringOrLockingTheCurrentDisk() throws {
         let f = try Fixture(); defer { f.remove() }
         let id = try XCTUnwrap(f.run(.create).snapshotID)
