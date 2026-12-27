@@ -158,7 +158,7 @@ enum HvfImportSpace {
     /// clone can't cross volumes), and ended the same way. The copy keeps holes only where that drive can
     /// hold them. On one volume Move renames and Duplicate clones where the drive can, and need none.
     /// Returns why the drive can't take the copy.
-    static func refusal(copying bundle: URL, into directory: URL, moving: Bool, skipping: String? = nil,
+    static func refusal(copying bundle: URL, into directory: URL, moving: Bool, skippingSnapshots: Bool = false,
                         available: (URL) -> Int64?) -> String? {
         let target = try? directory.resourceValues(forKeys: [.volumeNameKey, .volumeSupportsSparseFilesKey,
                                                              .volumeSupportsFileCloningKey, .volumeMaximumFileSizeKey])
@@ -169,7 +169,8 @@ enum HvfImportSpace {
         let sparse = target?.volumeSupportsSparseFiles != false
         var bytes: Int64 = 0, largest = 0
         for case let file as URL in files {
-            if let skipping, file.path == skipping { files.skipDescendants(); continue }
+            // By place in the bundle: the enumerator may spell the path differently (/private/var for /var).
+            if skippingSnapshots, files.level == 2, file.path.hasSuffix("/metadata/snapshots") { files.skipDescendants(); continue }
             let values = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .totalFileSizeKey])
             largest = max(largest, values?.totalFileSize ?? 0)
             bytes += Int64((sparse ? values?.totalFileAllocatedSize : values?.totalFileSize) ?? 0)

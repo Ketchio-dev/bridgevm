@@ -141,7 +141,7 @@ final class LibraryModel: ObservableObject {
         actionScheduler {
             let refusal = VMLibrary.storageLocationRefusal(storageDir, libraryRoot: libraryRoot)
                 ?? HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
-                                          into: storageDir ?? libraryRoot, moving: false, skipping: job.omittedSnapshots, available: available)
+                                          into: storageDir ?? libraryRoot, moving: false, skippingSnapshots: !includeSnapshots, available: available)
             let clone = refusal == nil && !job.isCancelled && VMLibrary.isCurrentRegistration(cfg, rootURL: libraryRoot)
                 ? copy(name, cfg, libraryRoot) : nil
             await MainActor.run {
