@@ -338,6 +338,37 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
                        ["Old.Calculator!App", "New.Calculator!App"].compactMap(HvfGuestStartApps.launchCommand))
     }
 
+    func testChooseAnAppFromTheSearchFieldWithoutAMouse() async throws {
+        let session = makeSession(marker: true)
+        let display = HvfDisplayWindowState(session: session)
+        XCTAssertTrue(display.startApps.refresh())
+        let question = try XCTUnwrap(sent().last)
+        let rows = ["Calendar", "Calculator"].map { name in
+            [name, "Demo.\(name)!App"].map { Data($0.utf8).base64EncodedString() }.joined(separator: "|")
+        }
+        try log(["BVAGENT CMD \(question) exit=0"] + rows + ["BVAGENT END \(question)"], session)
+        display.startApps.poll()
+        let host = NSHostingView(rootView: HvfGuestStartAppsPanel(apps: display.startApps) { display.perform(.startApp($0)) })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 500), styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        let field = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first { $0.isEditable })
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        func press(_ key: Selector) {
+            _ = field.delegate?.control?(field, textView: editor, doCommandBy: key)
+        }
+        editor.string = "cal"
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") }, "Don't guess between matches")
+        press(#selector(NSResponder.moveDown(_:)))
+        press(#selector(NSResponder.moveDown(_:)))
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }, [try XCTUnwrap(HvfGuestStartApps.launchCommand("Demo.Calendar!App"))])
+    }
+
     func testTheMenuOpensTheAllAppsSheet() {
         let display = HvfDisplayWindowState(session: makeSession())
         display.perform(.allApps)

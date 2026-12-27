@@ -7,6 +7,8 @@ struct PaletteSearchField: NSViewRepresentable {
     let focusRequest: Int
     let move: (Bool) -> Void
     let submit: () -> Void
+    var prompt = "Search commands or VMs"
+    var identifier = "bridgevm.palette.search"
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -17,9 +19,9 @@ struct PaletteSearchField: NSViewRepresentable {
         field.cell?.usesSingleLineMode = true
         field.focusRingType = .none
         field.font = .preferredFont(forTextStyle: .title3)
-        field.placeholderString = "Search commands or VMs"
-        field.cell?.setAccessibilityLabel("Search commands or VMs")
-        field.cell?.setAccessibilityIdentifier("bridgevm.palette.search") // the cell is the accessibility element
+        field.placeholderString = prompt
+        field.cell?.setAccessibilityLabel(prompt)
+        field.cell?.setAccessibilityIdentifier(identifier) // the cell is the accessibility element
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.delegate = context.coordinator
         return field

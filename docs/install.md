@@ -490,6 +490,13 @@ resolution** under **Settings** → **Display**. It is experimental and off by
 default: on a Retina display, Windows uses the window's native pixels with 200%
 scaling, which uses more CPU.
 
+### Open a Windows app
+
+With Guest Tools connected, choose **Virtual Machine › Windows Apps › All Apps…**
+or **All Apps…** in BridgeVM’s Dock menu. Type part of an app name. Press Return
+to open the only match, or use ↑ and ↓ to choose a result and press Return.
+The app opens in Windows. Press Escape to close the list without opening an app.
+
 ### App Windows
 
 This is experimental: it was tried on one Mac with a non-Retina display, at 100%
