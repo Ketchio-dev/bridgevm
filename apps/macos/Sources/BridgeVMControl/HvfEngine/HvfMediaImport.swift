@@ -137,6 +137,18 @@ enum HvfImportSpace {
         return !siblings.contains { $0.hasPrefix(".bridgevm-pair-") }
     }
 
+    /// The logical disk may only be a placeholder after Restore. Count the selected generation.
+    static func tooLittleForSystemExport(_ config: VMConfig, into directory: URL) -> Bool {
+        let bundle = URL(fileURLWithPath: config.bundlePath)
+        let target = try? directory.resourceValues(forKeys: [.volumeSupportsSparseFilesKey, .volumeSupportsFileCloningKey])
+        if target?.volumeSupportsFileCloning == true,
+           let source = try? bundle.resourceValues(forKeys: [.volumeIdentifierKey]), sameVolume(source, directory) { return false }
+        guard let usage = LibraryDiskUsage.read(config) else { return false }
+        let bytes = target?.volumeSupportsSparseFiles == false ? usage.capacity : usage.allocated
+        guard let free = available(directory) else { return false }
+        return bytes > UInt64(max(0, free - margin))
+    }
+
     static func tooLittle(disk: URL, into directory: URL, available: (URL) -> Int64?) -> Bool {
         if let folder = HvfParallelsDisk.folder(at: disk.path) {
             let held = HvfParallelsDisk.files(in: folder).reduce(0) {

@@ -108,6 +108,21 @@ struct HvfWindowsSnapshotCard: View {
                 if model.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
             }
             .disabled(suspended || (session.hasActiveRuntimeWork && !session.liveSnapshotAvailable) || model.busy)
+            if config.libraryContext != nil {
+                HStack {
+                    Button("Export Current Disk…") {
+                        let panel = NSOpenPanel()
+                        panel.prompt = "Export"
+                        panel.message = "Choose where to save a new folder with the current system disk and boot settings. No memory, TPM state or data disks are included."
+                        FileSelection.present(panel, directories: true) { [session, config] folder in
+                            session.snapshotModel.exportCurrent(to: folder, session: session, configuration: config)
+                        }
+                    }
+                    .disabled(!session.machineSettingsEditable || model.busy)
+                    .accessibilityIdentifier("bridgevm.runtime.snapshot.export-current")
+                    Text("Shut down first. No snapshot needed.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if !suspended, let discardWarning {
                 Text(discardWarning)
                     .font(.callout).foregroundStyle(.orange)

@@ -102,6 +102,52 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         readSaved(entry, session: session, configuration: configuration, exportingTo: folder)
     }
 
+    @discardableResult
+    func exportCurrent(to folder: URL, session: HvfEngineSession, configuration: HvfEngineConfig) -> Task<Void, Never>? {
+        guard !busy else { return nil }
+        guard let context = configuration.libraryContext, configuration == session.config, !session.storageRegistrationChanged else {
+            failed = true; status = HvfEngineSession.refreshStorage
+            return nil
+        }
+        guard session.machineSettingsEditable,
+              let reservation = session.reserveRuntimeMutation(kind: .snapshot, configuration: configuration) else {
+            failed = true
+            status = session.isSuspended ? session.resumeFirstNotice : "Shut down the VM and wait for other operations before exporting the system disk."
+            return nil
+        }
+        let handle = HvfHelperProcess.CancelHandle(), repo = session.repoRoot
+        exporting = true; checkHandle = handle; busy = true; failed = false
+        status = "Exporting the current system disk and boot settings…"
+        return Task {
+            var succeeded = false
+            defer {
+                exporting = false; checkHandle = nil; busy = false
+                session.finishRuntimeMutation(reservation)
+                session.library?.finishVMPreparation(succeeded: succeeded)
+            }
+            guard session.validateRuntimeMutation(reservation), !session.storageRegistrationChanged else {
+                failed = true; status = HvfEngineSession.refreshStorage
+                return
+            }
+            do {
+                let output = try await Task.detached(priority: .utility) {
+                    let plan = try HvfWindowsSnapshotCommand.plan(config: configuration, repoRoot: repo, operation: .create)
+                    return try HvfHelperProcess.$cancelHandle.withValue(handle) {
+                        try HvfSavedSnapshotExport.copyCurrent(plan, to: folder, context: context, reservation: reservation)
+                    }
+                }.value
+                succeeded = true
+                status = "Exported the system disk and boot settings to “\(output.lastPathComponent)”. No data disks, memory or TPM state were copied."
+            } catch is HvfHelperProcess.Cancelled {
+                status = "System disk export canceled."
+            } catch {
+                failed = true
+                status = session.storageRegistrationChanged ? HvfEngineSession.refreshStorage
+                    : HvfSavedSnapshotExport.message(for: error, current: true)
+            }
+        }
+    }
+
     /// Neither action needs the current pair. The VM can keep running, but Quit waits for the helper.
     private func readSaved(_ entry: HvfWindowsSnapshotStore.Entry, session: HvfEngineSession,
                            configuration: HvfEngineConfig, exportingTo folder: URL?) -> Task<Void, Never>? {

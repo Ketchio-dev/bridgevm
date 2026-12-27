@@ -3,6 +3,68 @@ import XCTest
 
 @MainActor
 final class HvfSavedSnapshotExportTests: XCTestCase {
+    func testCurrentBackupExportsTheManagedGenerationWithoutASnapshotAndNeverOverwrites() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let (library, session, folder) = try prepare(fixture)
+        defer { withExtendedLifetime(library) {} }
+        let config = session.config, model = session.snapshotModel, files = FileManager.default
+        let bundle = try XCTUnwrap(HvfDiskGrow.bundle(config: config))
+        let selected = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
+        let helper = try HvfWindowsSnapshotCommand.helper(in: session.repoRoot)
+        let disk = config.targetDiskPath, vars = config.uefiVarsPath
+        try Data([7]).write(to: URL(fileURLWithPath: disk))
+        try Data([8]).write(to: URL(fileURLWithPath: vars))
+        _ = try HvfWindowsSnapshotCommand.invoke(helper, ["restore", selected.url.path, disk, vars])
+        let history = HvfWindowsSnapshotStore.directory(bundle: bundle)
+        try files.removeItem(at: history)
+        func export() -> Task<Void, Never>? { model.exportCurrent(to: folder, session: session, configuration: config) }
+        let job = try XCTUnwrap(export())
+        XCTAssertTrue(model.busy && model.exporting && session.preparingSnapshot)
+        XCTAssertNil(session.reserveRuntimeMutation(kind: .diskGrow))
+        XCTAssertNil(export())
+        await job.value
+        XCTAssertFalse(model.failed, model.status ?? "")
+        XCTAssertFalse(session.preparingSnapshot || model.busy || model.exporting)
+        let first = try XCTUnwrap(files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        XCTAssertTrue(model.status?.contains(first.lastPathComponent) == true)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: first.path).sorted(), ["disk.raw", "manifest.json", "vars.fd"])
+        XCTAssertEqual(try Data(contentsOf: first.appendingPathComponent("disk.raw")), Data([1, 2]))
+        XCTAssertEqual(try Data(contentsOf: first.appendingPathComponent("vars.fd")), Data([3, 4]))
+        _ = try HvfWindowsSnapshotCommand.invoke(helper, ["verify", first.path])
+        try Data([9]).write(to: first.appendingPathComponent("disk.raw"))
+        await export()?.value
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).count, 2)
+        XCTAssertEqual(try Data(contentsOf: first.appendingPathComponent("disk.raw")), Data([9]))
+        XCTAssertFalse(files.fileExists(atPath: history.path))
+    }
+
+    func testCurrentBackupRechecksThePickerAndCancelsWithoutPublishing() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let (library, session, folder) = try prepare(fixture)
+        defer { withExtendedLifetime(library) {} }
+        let config = session.config, model = session.snapshotModel
+        func export() -> Task<Void, Never>? { model.exportCurrent(to: folder, session: session, configuration: config) }
+        session.connectionState = .connected(host: "WIN")
+        XCTAssertNil(export())
+        session.connectionState = .stopped
+        let job = try XCTUnwrap(export())
+        model.cancelCheck()
+        await job.value
+        XCTAssertEqual(model.status, "System disk export canceled.")
+        XCTAssertFalse(session.preparingSnapshot)
+        let bundle = try XCTUnwrap(HvfDiskGrow.bundle(config: config))
+        await model.exportCurrent(to: bundle, session: session, configuration: config)?.value
+        XCTAssertTrue(model.failed && model.status?.contains("outside") == true)
+        try Data([1]).write(to: HvfSuspend.stateURL(bundlePath: bundle.path))
+        XCTAssertNil(export())
+        XCTAssertEqual(model.status, session.resumeFirstNotice)
+        try FileManager.default.removeItem(at: HvfSuspend.stateURL(bundlePath: bundle.path))
+        var changed = fixture.config(); changed.name = "Another VM"; fixture.save(changed)
+        XCTAssertNil(export())
+        XCTAssertEqual(model.status, HvfEngineSession.refreshStorage)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
     func testSaveCurrentAndRestoreKeepsThePairThatWasAboutToBeReplaced() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
         let (library, session, _) = try prepare(fixture)

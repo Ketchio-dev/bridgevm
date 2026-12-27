@@ -394,6 +394,12 @@ and can take several minutes. **Cancel Check** stops the check without changing
 the snapshot. Verification doesn’t check saved memory, TPM state or whether the
 VM will boot.
 
+To back up the current system disk and boot settings without creating a local
+snapshot, shut down the VM and choose **Settings › Snapshots › Export Current
+Disk…**. Choose a destination outside the VM. Each export creates a new folder;
+select that whole folder to import it as a new VM. Data disks, memory, TPM state
+and shared folders aren’t included. Keep your BitLocker recovery key if needed.
+
 Choose **Export…** next to a snapshot and select a folder outside all VM folders
 and library entries so deleting a VM won’t delete your backup. BridgeVM
 creates a new folder there with the saved system disk, UEFI variables and manifest.
