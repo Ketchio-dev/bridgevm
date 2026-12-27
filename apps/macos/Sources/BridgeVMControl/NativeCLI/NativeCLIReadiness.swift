@@ -45,9 +45,11 @@ extension NativeCLIReadiness {
     }
 
     static func pendingInstallationSummary(for config: VMConfig) -> String {
-        HvfWindowsInstallFiles(bundlePath: config.bundlePath).isInterrupted
-            ? "Windows is installed. Select this VM in BridgeVM and choose \(HvfWindowsInstallStage.finishSaving) or Try Again to save the VM."
-            : HvfWindowsInstallRequest.unfinished
+        guard HvfWindowsInstallFiles(bundlePath: config.bundlePath).isInterrupted else { return HvfWindowsInstallRequest.unfinished }
+        guard HvfWindowsInstallRequest.load(bundlePath: config.bundlePath) != nil else {
+            return LibraryModel.unreadableInstallRequest
+        }
+        return "Windows is installed. Select this VM in BridgeVM and choose \(HvfWindowsInstallStage.finishSaving) or Try Again to save the VM."
     }
 
     private static func blocked(config: VMConfig, rootURL: URL, code: String, summary: String) -> Self {
