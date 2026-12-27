@@ -324,6 +324,7 @@ final class HvfEngineSession: ObservableObject {
         let lines = consumeRunLog()
         expireUnacknowledgedReset()
         expireUnansweredPause()
+        if portForwardNotice.cableRequestedAt != nil { portForwardNotice.expireCableChange(at: ownedStartNow()) }
         refreshAgentSilence()
         refreshLowSpace()
         if let lastHeartbeatDate { // uptime, so time the Mac slept does not count

@@ -55,6 +55,58 @@ final class HvfPortForwardsTests: XCTestCase {
         XCTAssertEqual(library.latestConfiguration(for: saved).portForwards, "2222:22")
     }
 
+    func testCableChangeRequiresCurrentRunningBootAndWaitsForTheHelper() throws {
+        let f = try HvfRuntimeKeyboardDraftFixture(); defer { f.remove() }
+        try f.withSession { session in
+            var now: TimeInterval = 1
+            session.ownedStartNow = { now }
+            session.beginOwnedInputBoot()
+            session.connectionState = .connected(host: "fixture")
+            let boot = session.guestBoot
+            let notice = session.portForwardNotice
+            @MainActor func set(_ up: Bool) { session.setNetworkConnected(up, boot: boot) }
+            set(false) // No adapter.
+            session.config.virtioNet = true
+            session.config.portForwards = [.init(host: 8080, guest: 80)]
+            session.pauseReported("BVPAUSE paused")
+            set(false)
+            session.pauseReported("BVPAUSE resumed")
+            session.guestAsleep = true
+            set(false)
+            session.guestAsleep = false
+            XCTAssertNil(try f.bytes(f.input))
+            set(false)
+            set(false)
+            XCTAssertFalse(notice.disconnected)
+            XCTAssertFalse(session.canChangeNetworkCable)
+            XCTAssertEqual(try f.bytes(f.input), Data("NETLINK down\n".utf8))
+            try f.appendLog("BVNET dns-unreachable\nBVNET cable=down\n")
+            session.poll()
+            XCTAssertTrue(notice.disconnected)
+            XCTAssertTrue(try XCTUnwrap(notice.text).contains("disconnected"))
+            XCTAssertFalse(notice.dnsUnreachable)
+            set(false) // A stale Disconnect must not reconnect it.
+            set(true)
+            now += 6
+            session.poll()
+            XCTAssertTrue(notice.disconnected)
+            XCTAssertNotNil(notice.cableFailure)
+            session.handle(.unknown("BVNET forward-off host=8080 guest=80"))
+            session.handle(.unknown("BVNET cable=up"))
+            XCTAssertFalse(notice.disconnected)
+            XCTAssertNil(notice.cableFailure)
+            XCTAssertEqual(notice.off, session.config.portForwards)
+            XCTAssertTrue(session.config.virtioNet)
+            session.handle(.unknown("BVNET cable=down"))
+            session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+            XCTAssertFalse(notice.disconnected)
+            session.handle(.unknown("BVINPUT open"))
+            set(false) // Action captured before reboot.
+            XCTAssertEqual(try f.bytes(f.input), Data("NETLINK down\nNETLINK up\n".utf8))
+            XCTAssertEqual(try f.commands(), [])
+        }
+    }
+
     func testSavedPortForwardsReachTheRunner() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
