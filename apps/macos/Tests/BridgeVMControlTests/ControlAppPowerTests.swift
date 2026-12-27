@@ -136,8 +136,17 @@ final class ControlAppPowerTests: XCTestCase {
         }
         let first = sessions[0].sleepPreventionID, eightGB: UInt64 = 8 << 30
         XCTAssertEqual(power.sharedMemoryNotice(for: first, hostBytes: eightGB),
-            "Your running VMs use 8 GB of memory together, more than this Mac can spare, so the VMs and your Mac may slow down. Shut one down, or give the VMs less memory in Settings.")
+            "Your VMs use 8 GB of memory together, more than this Mac can spare, so the VMs and your Mac may slow down. Pausing keeps memory in use. Shut one down, or give the VMs less memory in Settings.")
         XCTAssertNil(power.sharedMemoryNotice(for: first, hostBytes: 16 << 30), "8 GiB fits what a 16 GB Mac can spare")
+        sessions[1].pauseReported("BVPAUSE paused")
+        XCTAssertTrue(power.held, "The first VM is still active")
+        XCTAssertEqual(power.runningMemoryMiB[sessions[1].sleepPreventionID], 4096, "Pause keeps guest memory")
+        XCTAssertTrue(power.sharedMemoryNotice(for: first, hostBytes: eightGB)?.contains("Pausing keeps memory in use") == true)
+        sessions[0].pauseReported("BVPAUSE paused")
+        XCTAssertFalse(power.held, "Two paused VMs still allow idle sleep")
+        XCTAssertEqual(power.runningMemoryMiB.count, 2)
+        sessions[0].pauseReported("BVPAUSE resumed")
+        XCTAssertTrue(power.held)
         sessions[1].attachedToExistingProcess = false; sessions[1].markStopped()
         XCTAssertNil(power.sharedMemoryNotice(for: first, hostBytes: eightGB), "One VM alone stays within its own limit")
         sessions[0].attachedToExistingProcess = false; sessions[0].markStopped()

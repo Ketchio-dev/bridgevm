@@ -8,6 +8,7 @@ struct HvfDiskSizeSetting: View {
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var refreshID = 0
     @State private var currentBytes: UInt64?
+    @State private var readFailed = false
     @State private var range: ClosedRange<Int>?
     @Environment(\.locale) private var locale
     @State private var editedSize: String?
@@ -101,6 +102,7 @@ struct HvfDiskSizeSetting: View {
     /// The session's latest message: a grow's result until the guest's extend report replaces it.
     private var note: String {
         if busy { return "Expanding the disk…" }
+        if readFailed { return "Couldn’t read the disk size. Check that the VM’s drive is connected and its disk is available." }
         if stopped, let range, validSize == nil {
             return "Enter a whole number from \(range.lowerBound.formatted(.number.locale(locale))) to \(range.upperBound.formatted(.number.locale(locale))) GiB."
         }
@@ -129,8 +131,11 @@ struct HvfDiskSizeSetting: View {
                 return (current, available)
             }.value
             guard request == refreshID, !busy else { return }
+            readFailed = measured == nil
             guard let (current, available) = measured else {
-                if confirm { session.diskGrowNotice = "Couldn’t read the disk size. Check that the VM’s drive is connected." }
+                currentBytes = nil
+                range = nil
+                expansion = nil
                 return
             }
             session.reconcileDiskGrowNotice(measured: current, reported: reported)

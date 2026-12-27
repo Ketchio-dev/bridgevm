@@ -28,8 +28,8 @@ enum HvfDiskGrow {
     /// Agent starts that try the extend before a failure leaves it to Disk Management.
     static let maximumAttempts = 3
 
-    static let sparseHelp = "Additional space uses Mac storage as Windows writes to it. You can’t shrink the disk here. Restoring an older snapshot returns the disk to its size at that snapshot."
-    static let pendingNote = "BridgeVM will extend the C: drive the next time Windows starts. If needed, open Disk Management in Windows and extend the C: volume."
+    static let sparseHelp = "Additional space uses Mac storage as the VM writes to it. You can’t shrink the disk here. Restoring an older snapshot returns the disk to its size at that snapshot."
+    static let pendingNote = "BridgeVM will try to extend the C: drive the next time Windows starts. If needed, open Disk Management in Windows and extend the C: volume."
     static let linuxNote = "Extend the partition and its file system in Linux to use the added space."
     static let reviewSize = "Disk size or available space changed. Review the size before expanding the disk."
     static let stopFirst = "Shut down Windows before resizing the disk."
@@ -184,12 +184,10 @@ enum HvfDiskGrow {
     /// The selected disk's length, also while the VM runs: the file's size needs no lock. After a restore the
     /// disk is `current/disk.raw` in the pair's folder beside the original, which stays only as a placeholder.
     static func currentBytes(_ plan: Plan) throws -> UInt64 {
-        let folder = plan.disk.deletingLastPathComponent()
-        let restored = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix(".bridgevm-pair-") }
-            .map { $0.appendingPathComponent("current/disk.raw") }
-            .first { FileManager.default.fileExists(atPath: $0.path) }
-        return UInt64(try (restored ?? plan.disk).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        guard let usage = LibraryDiskUsage.readManaged(disk: plan.disk.path, vars: plan.vars.path) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return usage.capacity
     }
 
     struct MarkerFailure: LocalizedError {
@@ -274,10 +272,14 @@ extension HvfEngineSession {
                                                 linux: reservation.configuration.linuxGuest)
                 }.value
                 diskGrowNoticeBytes = grown
-                diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). " + (isLinuxGuest ? HvfDiskGrow.linuxNote : HvfDiskGrow.pendingNote)
+                diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). "
+                    + (isLinuxGuest ? HvfDiskGrow.linuxNote : HvfDiskGrow.pendingNote)
             } catch {
                 diskGrowNoticeBytes = (error as? HvfDiskGrow.MarkerFailure)?.grown
                 diskGrowNotice = error.localizedDescription
+            }
+            if diskGrowNoticeBytes != nil, config.rollback {
+                diskGrowNotice? += " To keep the partition changes, turn off Discard changes at shutdown before starting the VM."
             }
             finishRuntimeMutation(reservation)
         }

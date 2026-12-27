@@ -24,7 +24,7 @@ struct LibraryVMContextMenu: View {
             // The VM's dashboard opens its Settings sheet once it shows this VM.
             Button("Settings…", systemImage: "gearshape") {
                 library.selectedID = config.slug
-                presentation?.wrappedValue.settingsRequest = config.slug
+                presentation?.wrappedValue.settingsRequest = .init(slug: config.slug)
             }
             // Reads without creating a session: every row builds this menu.
             .disabled(library.shouldShowWindowsInstall(for: config) || !library.hasHvfRuntimeDetail(config))

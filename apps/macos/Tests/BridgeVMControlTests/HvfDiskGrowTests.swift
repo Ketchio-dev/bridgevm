@@ -50,7 +50,7 @@ final class HvfDiskGrowTests: XCTestCase {
         }
         try await waitForTarget("5")
         // An external restore selects a smaller disk behind the unchanged logical path.
-        let folder = disk.deletingLastPathComponent().appendingPathComponent(".bridgevm-pair-test/current")
+        let folder = disk.deletingLastPathComponent().appendingPathComponent(LibraryDiskUsage.managedPairName + "/current")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data([1]).write(to: folder.appendingPathComponent("disk.raw"))
         host.rootView = row.environment(\.controlActiveState, .key)
@@ -66,6 +66,15 @@ final class HvfDiskGrowTests: XCTestCase {
         try updated.close()
         host.rootView = row.environment(\.controlActiveState, .key)
         try await waitForTarget("7")
+        host.rootView = row.environment(\.controlActiveState, .inactive)
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("disk.raw"))
+        host.rootView = row.environment(\.controlActiveState, .key)
+        for _ in 0..<100 where !FirstRunOptionalRecoveryFixture.fields(host).isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertTrue(FirstRunOptionalRecoveryFixture.fields(host).isEmpty, "A missing disk cannot keep the old expansion controls")
     }
 
     func testRestoredDiskSuggestsItsNewMinimumWithoutReplacingAnExplicitTarget() {
@@ -317,6 +326,31 @@ final class HvfDiskGrowTests: XCTestCase {
         return fixture.session()
     }
 
+    func testRestoredDiskDoesNotReportTheOldCapacityWhenItsSelectedDiskIsMissing() throws {
+        let fixture = try LibraryMoveSelectionAssets()
+        let saved = try fixture.configuration("work", kind: "hvf-engine")
+        let config = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: fixture.libraryRoot))
+        let plan = try XCTUnwrap(HvfDiskGrow.plan(config: config, repoRoot: fixture.repository))
+        let snapshot = fixture.root.appendingPathComponent("before.snapshot")
+        try Data(count: 16384).write(to: plan.disk)
+        _ = try HvfWindowsSnapshotCommand.invoke(plan.executable, ["create", plan.disk.path, plan.vars.path, snapshot.path, "work"])
+        try Data(count: 32768).write(to: plan.disk)
+        _ = try HvfWindowsSnapshotCommand.invoke(plan.executable, ["restore", snapshot.path, plan.disk.path, plan.vars.path])
+        XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 16384)
+
+        let folder = plan.disk.deletingLastPathComponent()
+        let pair = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix(".bridgevm-pair-") })
+        let current = pair.appendingPathComponent("current")
+        try FileManager.default.removeItem(at: current.appendingPathComponent("disk.raw"))
+        XCTAssertNil(LibraryDiskUsage.read(saved))
+        XCTAssertThrowsError(try HvfDiskGrow.currentBytes(plan), "Settings must not offer expansion from the 32768-byte placeholder")
+        try FileManager.default.removeItem(at: current)
+        XCTAssertThrowsError(try HvfDiskGrow.currentBytes(plan))
+        try Data().write(to: pair.appendingPathComponent("original"))
+        XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 32768, "An interrupted first restore can still select the original")
+    }
+
     func testChangedStartingSizeRequiresAnotherConfirmationBeforeExpansion() async throws {
         let fixture = try HvfOwnedRuntimeFixture(readyForLaunch: false)
         defer { fixture.clean() }
@@ -331,6 +365,25 @@ final class HvfDiskGrowTests: XCTestCase {
         await session.growDisk(plan, from: 512, toGiB: 2)?.value
         XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 2 * gib)
         XCTAssertTrue(FileManager.default.fileExists(atPath: plan.grownFlag.path))
+    }
+
+    func testGrowthExplainsHowToKeepGuestChangesWhenShutdownDiscardsThem() async throws {
+        for linux in [false, true] {
+            let fixture = try LibraryMoveSelectionAssets()
+            var saved = try fixture.configuration("work", kind: "hvf-engine")
+            saved.bootMode = linux ? HvfLinuxGuest.bootMode : "windows-hvf"
+            saved.rollbackEnabled = true
+            let config = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: fixture.libraryRoot))
+            let session = HvfEngineSession(config: config, repoRoot: fixture.repository, processIsRunning: { _ in false })
+            let plan = try XCTUnwrap(HvfDiskGrow.plan(config: config, repoRoot: fixture.repository))
+            try Data(count: 512).write(to: plan.disk)
+            await session.growDisk(plan, from: 512, toGiB: 2)?.value
+            XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 2 * gib)
+            let notice = try XCTUnwrap(session.diskGrowNotice)
+            XCTAssertTrue(notice.contains("Discard changes at shutdown"), notice)
+            XCTAssertTrue(notice.contains(linux ? "file system in Linux" : "C:"), notice)
+            XCTAssertFalse(notice.contains(linux ? "Windows" : "Linux"), notice)
+        }
     }
 
     func testExpansionSucceededButTheWindowsExtensionMarkerCannotBeSaved() async throws {
@@ -452,7 +505,7 @@ final class HvfDiskGrowTests: XCTestCase {
 
         XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 512)
         // A restored snapshot's disk is the one in use, whatever size the original has.
-        let current = disk.deletingLastPathComponent().appendingPathComponent(".bridgevm-pair-0/current")
+        let current = disk.deletingLastPathComponent().appendingPathComponent(LibraryDiskUsage.managedPairName + "/current")
         try FileManager.default.createDirectory(at: current, withIntermediateDirectories: true)
         try Data(count: 1024).write(to: current.appendingPathComponent("disk.raw"))
         XCTAssertEqual(try HvfDiskGrow.currentBytes(plan), 1024)

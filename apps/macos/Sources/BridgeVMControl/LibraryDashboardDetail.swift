@@ -30,6 +30,7 @@ struct LibraryDashboardDetail: View {
     var runtimeFailure: String? = nil
     @State private var showingAdvanced = false
     @State private var showingSettings = false
+    @State private var initialSettingsSection: HvfVMSettingsSheet.Destination?
     @State private var announcedStatus: String?
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var diskRefresh = 0
@@ -59,9 +60,10 @@ struct LibraryDashboardDetail: View {
             AccessibilityNotification.Announcement(message).post()
         }
         .focusedSceneValue(\.hvfVMSettings, settingsSession == nil || presentation?.wrappedValue.sheetOpen == true ? nil : { showingSettings = true })
-        .sheet(isPresented: $showingSettings) { settingsSheet }
-        .onChange(of: presentation?.wrappedValue.settingsRequest, initial: true) { _, slug in
-            guard slug == config.slug else { return }
+        .sheet(isPresented: $showingSettings, onDismiss: { initialSettingsSection = nil }) { settingsSheet }
+        .onChange(of: presentation?.wrappedValue.settingsRequest, initial: true) { _, request in
+            guard let request, request.slug == config.slug else { return }
+            initialSettingsSection = request.section
             presentation?.wrappedValue.settingsRequest = nil
             showingSettings = settingsSession != nil
         }
@@ -69,7 +71,7 @@ struct LibraryDashboardDetail: View {
 
     @ViewBuilder var settingsSheet: some View {
         if let session = settingsSession {
-            HvfVMSettingsSheet(session: session).id(ObjectIdentifier(session))
+            HvfVMSettingsSheet(session: session, initialSection: initialSettingsSection).id(ObjectIdentifier(session))
         }
     }
 

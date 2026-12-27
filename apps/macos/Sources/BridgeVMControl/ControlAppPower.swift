@@ -48,8 +48,9 @@ final class ControlAppPower: ObservableObject {
     init(api: any ControlPowerAsserting, enabled: Bool = true) {
         self.api = api; self.enabled = enabled
     }
-    func update(_ runtime: UUID, active: Bool, ramMiB: Int? = nil) {
-        if active { runtimes.insert(runtime) } else { runtimes.remove(runtime) }
+    func update(_ runtime: UUID, active: Bool, ramMiB: Int? = nil, paused: Bool = false) {
+        // Pause stops the CPUs, not the guest memory allocation. Only idle sleep changes.
+        if active && !paused { runtimes.insert(runtime) } else { runtimes.remove(runtime) }
         let memory = active ? ramMiB : nil
         if runningMemoryMiB[runtime] != memory { runningMemoryMiB[runtime] = memory }
         reconcile()
@@ -67,8 +68,8 @@ final class ControlAppPower: ObservableObject {
             return "This VM uses \((totalMiB + 512) / 1024) GB of memory, more than this Mac can spare, "
                 + "so the VM and your Mac may slow down. Give it less memory in Settings."
         }
-        return "Your running VMs use \((totalMiB + 512) / 1024) GB of memory together, more than this Mac can spare, "
-            + "so the VMs and your Mac may slow down. Shut one down, or give the VMs less memory in Settings."
+        return "Your VMs use \((totalMiB + 512) / 1024) GB of memory together, more than this Mac can spare, "
+            + "so the VMs and your Mac may slow down. Pausing keeps memory in use. Shut one down, or give the VMs less memory in Settings."
     }
     /// Each running VM and Windows install shows it (HvfKeepAwakeNotice) while the Mac can't be
     /// kept awake; it goes away once it can, the setting is off or that task ends.

@@ -103,11 +103,10 @@ final class HvfEngineSession: ObservableObject {
     let sleepPreventionID = UUID()
     var sleepPrevention = ControlAppPower.shared
     func updateSleepPrevention() {
-        sleepPrevention.update(sleepPreventionID, active: needsMacAwake, ramMiB: config.ramMiB)
+        sleepPrevention.update(sleepPreventionID, active: hasGuestTask, ramMiB: config.ramMiB, paused: pause == .paused)
     }
-    /// Cleanup can remain unconfirmed after a dead runner, but no Windows task is using the Mac.
-    var needsMacAwake: Bool {
-        guard pause != .paused else { return false }
+    /// Cleanup can remain unconfirmed after a dead runner, but no guest task is using the Mac.
+    private var hasGuestTask: Bool {
         if runtimeStartupWorkerPending { return true }
         if let process { return process.isRunning }
         return hasRetainedAttachment && connectionState != .stopped

@@ -73,6 +73,11 @@ struct HvfWindowsInstallStatusCard: View {
                         .accessibilityIdentifier("bridgevm.windows.install.failure")
                 }
                 .font(.callout)
+            } else if session.stage == .cancelled {
+                Text(session.plan.files.isInterrupted
+                     ? "Windows is installed. Choose Try Again to finish saving the VM."
+                     : "Choose Try Again to start Setup over.")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if session.stage == .idle, !needsSave,
                FileManager.default.fileExists(atPath: session.plan.files.earlierTransaction.path) {

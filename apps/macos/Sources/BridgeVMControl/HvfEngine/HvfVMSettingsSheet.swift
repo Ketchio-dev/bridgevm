@@ -11,7 +11,10 @@ struct HvfVMSettingsSheet: View {
     @State private var query = ""
     @FocusState private var searching: Bool
 
-    init(session: HvfEngineSession) {
+    private let initialSection: Destination?
+
+    init(session: HvfEngineSession, initialSection: Destination? = nil) {
+        self.initialSection = initialSection
         self.session = session
         _draft = StateObject(wrappedValue: HvfVMSettingsDraft(session: session))
     }
@@ -82,6 +85,10 @@ struct HvfVMSettingsSheet: View {
                     VMPreparationQuitStatus(library: library)
                 }
                 settingsForm
+                    .onAppear {
+                        guard let initialSection else { return }
+                        DispatchQueue.main.async { proxy.scrollTo(initialSection, anchor: .top) }
+                    }
             }
             .background(HvfSettingsDismissGuard(shouldDismiss: { validate(proxy) }))
             .focusedSceneValue(\.hvfVMSettings, { finish(proxy) })
