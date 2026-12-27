@@ -121,6 +121,39 @@ final class HvfFileDropStagingTests: XCTestCase {
                        ["note_1 (2).txt", "note_1.txt"])
     }
 
+    func testMaximumLengthFilesAndFoldersKeepBothPayloadsForEachGuest() throws {
+        let base = try scratch()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let prefix = String(repeating: "文", count: 246)
+        let file = prefix + "😀abc.txt" // 255 UTF-16 units; the Windows suffix cuts into the emoji.
+        let folder = String(repeating: "d", count: 255)
+        let child = "CON." + String(repeating: "x", count: 247) + ".txt" // Windows adds a leading underscore.
+        var items = [URL]()
+        for label in ["a", "b"] {
+            let source = base.appendingPathComponent(label)
+            let directory = source.appendingPathComponent(folder)
+            let document = source.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(label.utf8).write(to: document)
+            try Data(label.utf8).write(to: directory.appendingPathComponent(child))
+            items += [document, directory]
+        }
+        for linux in [false, true] {
+            let staging = base.appendingPathComponent("stage-\(linux)")
+            let summary = try HvfFileDropStaging.stage(items, into: staging, linux: linux)
+            XCTAssertEqual(summary.files, 4)
+            XCTAssertEqual(summary.folders, 2)
+            let first = linux ? String(repeating: "文", count: 83) + ".txt" : file
+            let second = (linux ? String(repeating: "文", count: 82) : prefix) + " (2).txt"
+            let nested = linux ? child : "_CON." + String(repeating: "x", count: 246) + ".txt"
+            for (label, name, directory) in [("a", first, folder), ("b", second, String(folder.dropLast(4)) + " (2)")] {
+                let childURL = staging.appendingPathComponent(directory).appendingPathComponent(nested)
+                XCTAssertEqual(try Data(contentsOf: staging.appendingPathComponent(name)), Data(label.utf8))
+                XCTAssertEqual(try Data(contentsOf: childURL), Data(label.utf8))
+            }
+        }
+    }
+
     func testAFolderHoldingTheStagingFolderIsCopiedWithoutItsOwnStaging() throws {
         let base = try scratch()
         defer { try? FileManager.default.removeItem(at: base) }

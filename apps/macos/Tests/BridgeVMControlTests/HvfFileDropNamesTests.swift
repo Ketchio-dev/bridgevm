@@ -27,6 +27,16 @@ final class HvfFileDropNamesTests: XCTestCase {
         XCTAssertEqual(Array(HvfFileDropNames.windowsName(decomposed).unicodeScalars), Array(precomposed.unicodeScalars))
     }
 
+    func testNumberingChecksTheShortenedNameAgainstExistingNames() {
+        var taken = Set<String>()
+        let prefix = String(repeating: "x", count: 246)
+        let name = prefix + "σabcd.txt"
+        for leaf in [prefix + "ς (2).txt", name] {
+            XCTAssertEqual(HvfFileDropNames.unique(leaf, isDirectory: false, taken: &taken), leaf)
+        }
+        XCTAssertEqual(HvfFileDropNames.unique(name, isDirectory: false, taken: &taken), prefix + "σ (3).txt")
+    }
+
     func testCollisionsIgnoreCaseKeepTheExtensionAndNumberFoldersWhole() {
         var taken = Set<String>()
         let names = [("Photo.JPG", false), ("photo.jpg", false), ("PHOTO.jpg", false),
