@@ -36,6 +36,8 @@ extension LibraryModel {
     func setPreference(vmID: String, savedDigest: String, _ setting: NativeRuntimeSetting) -> NativeRuntimeSettingOutcome {
         // The model is published before this launch's automatic starts run; a save must not join that pass.
         guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }
+        // Discover a VM registered since launch, but never refresh past a mismatch on a known VM.
+        if !vms.contains(where: { $0.slug == vmID }) { reload() }
         guard let saved = vms.first(where: { $0.slug == vmID }),
               (try? NativeRuntimeConfigurationIdentity.digest(config: saved)) == savedDigest,
               VMLibrary.isCurrentRegistration(saved, rootURL: rootURL),
