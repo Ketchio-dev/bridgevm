@@ -110,19 +110,21 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
         }
     }
 
-    func testVDIAndSparseVMDKAreRefused() throws {
+    func testStandaloneVDIAndDynamicVHDConvertButSparseVMDKIsRefused() throws {
         let qemuImg = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
             .map { URL(fileURLWithPath: String($0)).appendingPathComponent("qemu-img") }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-        guard let qemuImg else { throw XCTSkip("qemu-img creates the two ordinary test fixtures") }
-        let fixture = try FirstRunImportTransactionFixture()
-        defer { fixture.remove() }
-        try Data(repeating: 0x42, count: 1_048_576).write(to: fixture.disk)
-        let image = fixture.root.appendingPathComponent("export.raw")
-        for format in ["vdi", "vmdk"] {
+        guard let qemuImg else { throw XCTSkip("qemu-img creates the disk fixtures") }
+        for format in ["vdi", "vpc", "vmdk"] {
+            let fixture = try FirstRunImportTransactionFixture()
+            defer { fixture.remove() }
+            let raw = Data(repeating: 0x42, count: 1_048_576)
+            try raw.write(to: fixture.disk)
+            let image = fixture.root.appendingPathComponent("export.raw")
             let converter = Process()
             converter.executableURL = qemuImg
-            converter.arguments = ["convert", "-f", "raw", "-O", format, fixture.disk.path, image.path]
+            let options = format == "vpc" ? ["-o", "subformat=dynamic,force_size=on"] : []
+            converter.arguments = ["convert", "-f", "raw", "-O", format] + options + [fixture.disk.path, image.path]
             try converter.run()
             converter.waitUntilExit()
             XCTAssertEqual(converter.terminationStatus, 0)
@@ -130,6 +132,13 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
             inputs.diskPath = image.path
             let result = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
                                                  snapshotHelper: HvfMediaImportTestSupport.helper)
+            if format != "vmdk" {
+                guard case let .committed(config) = result else { return XCTFail("\(format): \(result)") }
+                let copied = URL(fileURLWithPath: try XCTUnwrap(config.diskPath))
+                XCTAssertEqual(try Data(contentsOf: copied), raw, format)
+                XCTAssertNotNil(HvfImportedDiskFormat.detect(path: image.path), "the source is still a container")
+                continue
+            }
             guard case let .failed(message) = result else { return XCTFail("registered a \(format) container as RAW") }
             XCTAssertTrue(message.contains(format.uppercased()))
             XCTAssertTrue(message.contains("RAW, QCOW2, fixed-size VHD, or VHDX"))

@@ -99,6 +99,50 @@ fn fixed_vhd_requires_a_matching_footer_before_it_publishes_the_raw_sectors() {
 }
 
 #[test]
+fn vdi_uses_the_map_not_physical_order_and_rejects_incomplete_disks() {
+    let s = Scratch::new("vdi");
+    let block = 1usize << 20;
+    let mut image = vec![0u8; 1024 + 2 * block];
+    let patch = |bytes: &mut [u8], at: usize, value: u32| {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    };
+    for (at, value) in [
+        (64, 0xbeda107f),
+        (68, 0x10001),
+        (72, 400),
+        (76, 1),
+        (340, 512),
+        (344, 1024),
+        (360, 512),
+        (368, (3 << 20) + 512),
+        (376, 1 << 20),
+        (384, 4),
+        (388, 2),
+        (512, 1),
+        (516, u32::MAX),
+        (520, u32::MAX - 1),
+        (524, 0),
+    ] {
+        patch(&mut image, at, value);
+    }
+    image[1024..1024 + block].fill(2);
+    image[1024 + block..].fill(1);
+    let mut expected = vec![1; block];
+    expected.resize(3 * block, 0);
+    expected.extend_from_slice(&[2; 512]);
+    assert!(convert(&s, &image).unwrap() == expected);
+    assert!(matches!(
+        refusal(&s, &image[..image.len() - 1]),
+        Refusal::Damaged(_)
+    ));
+    patch(&mut image, 524, 1);
+    assert!(matches!(refusal(&s, &image), Refusal::Damaged(_)));
+    patch(&mut image, 524, 0);
+    patch(&mut image, 76, 4);
+    assert_eq!(refusal(&s, &image), Refusal::BackingFile);
+}
+
+#[test]
 fn qcow2_v2_and_v3_convert_to_the_raw_disk_they_describe() {
     for version in [2, 3] {
         for bits in [9, 16, 21] {

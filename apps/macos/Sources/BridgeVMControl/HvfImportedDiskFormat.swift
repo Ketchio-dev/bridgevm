@@ -12,8 +12,8 @@ enum HvfImportedDiskFormat: String {
 
     var importError: FirstRunImport.ValidationError? {
         switch self {
-        case .vdi, .vmdk: return .unsupportedDiskFormat(rawValue)
-        case .qcow2, .vhdx, .vhd, .nonFixedVHD, .parallels: return nil
+        case .vmdk: return .unsupportedDiskFormat(rawValue)
+        case .qcow2, .vdi, .vhdx, .vhd, .nonFixedVHD, .parallels: return nil
         }
     }
 
@@ -31,11 +31,11 @@ enum HvfImportedDiskFormat: String {
         // Any sparse VMDK (version 1, 2, or 3: streamOptimized, as in an OVA), and a VMDK descriptor,
         // the small text file beside its data files. Only qemu-img's default (version 1) was known:
         // the others were taken for RAW disks, giving a tiny VM and "no boot partition".
-        // VDI 1.1 carries its signature and version after a 64-byte comment.
         if header.starts(with: "KDMV".utf8) || header.starts(with: "# Disk DescriptorFile".utf8) { return .vmdk }
         // A Parallels expanding disk outside its .hdd folder.
         if header.starts(with: "WithoutFreeSpace".utf8) || header.starts(with: "WithouFreSpacExt".utf8) { return .parallels }
-        if header.dropFirst(64).starts(with: [0x7f, 0x10, 0xda, 0xbe, 1, 0, 1, 0]) { return .vdi }
+        // The converter checks the version after the VDI signature; never import another version as RAW.
+        if header.dropFirst(64).starts(with: [0x7f, 0x10, 0xda, 0xbe]) { return .vdi }
         // Fixed VHD has no leading signature. The version-1 footer identifies it
         // independently of the filename; the native converter checks its checksum and layout.
         guard let end = try? handle.seekToEnd(), end >= 512,
