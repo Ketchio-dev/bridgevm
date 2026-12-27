@@ -141,7 +141,7 @@ final class HvfEngineSession: ObservableObject {
     var timer: Timer?
     private var runLog = HvfSessionRunLog()
     var observedResume = false
-    var savedResumeResources: String?
+    var savedResumeResources: HvfSuspend.SavedResources?
     // The runner's child events and the log can arrive in either order across a restart.
     var helperLogGeneration: UInt64 = 0
     var deviceShape = HvfDeviceShape()
