@@ -280,6 +280,11 @@ Read `complete` and `id` before using `start`. If the import was interrupted, ch
 
 ## Saved settings
 
+`vmctl settings dev-vm --json` reports the saved number of data disks and TCP
+port forwards (`dataDiskCount`, `portForwardCount`) and, for Linux, whether an
+installer ISO is configured (`installerISOConfigured`). It doesn’t open the
+media or check which ports are listening. Turning networking off keeps the rules.
+
 `bridgevm app set dev-vm network=off` saves one setting for the next start; `cpus` and
 `memory-mib` go together. Shut down the VM and close Settings; suspension is not enough. `settings` shows what is
 saved, without the ones that were never set. `--help` lists the names and values. Three have an effect you
