@@ -152,6 +152,7 @@ enum NativeRuntimeSetting: Codable, Equatable, Sendable {
     /// "auto" clears the saved override.
     case resolution(String)
     case commandKey(String)
+    case name(String)
 }
 
 enum NativeRuntimeSettingOutcome: String, Codable, Sendable {

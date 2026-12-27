@@ -55,6 +55,7 @@ struct NativeCLISetPreference: Encodable {
         guard let reason = unavailableReason else {
             let id = NativeCLITextValue.escaped(vmID)
             guard changed == true else { return "\(id): already set. Nothing changed.\n" }
+            if case .name = setting { return "Renamed the VM. Its ID is still \(id).\n" }
             if case .toggle(.hardwareCursor, _) = setting {
                 return "\(id): saved for the next start. Then restart Windows once more for it to take effect.\n"
             }
@@ -99,6 +100,10 @@ extension NativeRuntimeSetting {
             return .resources(cpuCount: cpus, memoryMiB: memory)
         }
         if values.count == 1, let (name, value) = values.first {
+            if name == "name" {
+                guard let trimmed = VMLibrary.normalizedDisplayName(value) else { throw NativeCLIError.invalid(HvfEngineSession.invalidVMName) }
+                return .name(trimmed)
+            }
             if let toggle = Toggle(rawValue: name), ["on", "off"].contains(value) { return .toggle(toggle, value == "on") }
             if name == "resolution", resolutionChoices.contains(value) { return .resolution(value) }
             if name == "command-key", HvfCommandKeyMode(rawValue: value) != nil { return .commandKey(value) }
@@ -107,6 +112,7 @@ extension NativeRuntimeSetting {
     }
 
     static let usage = """
+          name=NAME                  Rename the VM without changing its ID or files.
           cpus=N memory-mib=N        Always together.
           network=on|off
           resolution=MODE            At startup: \(resolutionChoices.prefix(5).joined(separator: ", ")),

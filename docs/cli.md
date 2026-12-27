@@ -322,6 +322,11 @@ port forwards (`dataDiskCount`, `portForwardCount`) and, for Linux, whether an
 installer ISO is configured (`installerISOConfigured`). It doesn’t open the
 media or check which ports are listening. Turning networking off keeps the rules.
 
+To rename the VM in the library, keep BridgeVM open, shut down the VM and close
+Settings. Run `vmctl set dev-vm 'name=Development VM'`. The name changes immediately;
+the VM ID, disk location and guest computer name stay the same. Check the new name
+with `vmctl list`. Continue to use `dev-vm` for commands.
+
 `bridgevm app set dev-vm network=off` saves one setting for the next start; `cpus` and
 `memory-mib` go together. Shut down the VM and close Settings; suspension is not enough. `settings` shows what is
 saved, without the ones that were never set. `--help` lists the names and values. Three have an effect you

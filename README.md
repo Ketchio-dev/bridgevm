@@ -171,7 +171,7 @@ python3 scripts/vmctl.py --bridgevm "$cli" status dev-vm --json
 ```
 
 The [command-line guide](docs/cli.md) goes from starting a VM to stopping it:
-open apps, press controls by name (experimental), send input, run scripts, copy
+[rename a VM](docs/cli.md#saved-settings), open apps, press controls by name (experimental), send input, run scripts, copy
 files and take screenshots. You can also [list, rename, verify and export saved snapshots](docs/cli.md#snapshots)
 without shutting down the VM. In the app, choose [**Settings › Snapshots**](docs/install.md#snapshots)
 to verify a snapshot or export its disk and boot settings.

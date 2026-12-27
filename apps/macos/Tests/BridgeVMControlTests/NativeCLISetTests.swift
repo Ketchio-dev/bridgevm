@@ -60,6 +60,44 @@ final class NativeCLISetTests: XCTestCase {
         }
     }
 
+    func testRenamePreservesTheRegistrationAndGuestIdentityAcrossUnicodeEdits() async throws {
+        let vm = try installedVM(), root = f.root, id = vm.slug
+        let model = f.library(probe: probe)
+        let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: vm))
+        let owner = try NativeRuntimeControlTestSupport.owner(model)
+        defer { owner.close() }
+        let title = "개발 = 2 / Work"
+        let file = f.registration(vm)
+        for bad in ["", "   ", "x\ny", String(repeating: "a", count: VMLibrary.maximumVMNameCharacters + 1)] {
+            XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: ["set", id, "name=" + bad]))
+        }
+        let before = try Data(contentsOf: file)
+        XCTAssertEqual(try send(.name("x\ny"), vm, model), .saveRefused, "the owner validates the received name too")
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        for spelling in [title, title.decomposedStringWithCanonicalMapping] {
+            let parsed = try NativeCLIOptions.parse(arguments: ["set", id, "name= " + spelling + " "])
+            guard case let .set(_, setting) = parsed.command else { return XCTFail("expected set") }
+            func rename() async -> NativeCLISetPreference {
+                await Task.detached { NativeCLISetPreference.run(rootURL: root, id: id, setting: setting) }.value
+            }
+            let result = await rename()
+            XCTAssertEqual(result.changed, true, result.text)
+            XCTAssertTrue(result.text.contains(id), result.text)
+            let saved = try NativeLibraryReader.readConfig(rootURL: root, id: id)
+            var expected = vm
+            expected.name = spelling; expected.displayName = spelling
+            XCTAssertEqual(saved, expected)
+            XCTAssertEqual(Array(saved.name.utf8), Array(spelling.utf8))
+            XCTAssertEqual(Array(saved.displayName.utf8), Array(spelling.utf8))
+            XCTAssertEqual(Array(try XCTUnwrap(session.config.libraryContext).config.name.utf8), Array(spelling.utf8))
+            let bytes = try Data(contentsOf: file)
+            let repeated = await rename()
+            XCTAssertEqual(repeated.changed, false, repeated.text)
+            XCTAssertEqual(try Data(contentsOf: file), bytes)
+        }
+        XCTAssertEqual(try send(.name("stale"), vm, model), .configurationChanged)
+    }
+
     func testTheRunningAppSavesOnlyTheRequestedSettingAndRebindsItsSession() async throws {
         let vm = try installedVM(), root = f.root, id = vm.slug, file = f.registration(vm)
         func fields() throws -> [String: Any] {
