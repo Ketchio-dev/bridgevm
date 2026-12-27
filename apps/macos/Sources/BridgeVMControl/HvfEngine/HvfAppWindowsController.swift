@@ -138,12 +138,7 @@ final class HvfAppWindowsController {
         previousView = session.displayResize.view
         if let now = screenDesktop?() { desktop = now } // the screen may have changed while the mode waited
         session.displayViewResized(to: desktop.points, scale: desktop.backingScale, settled: true)
-        if session.secondDisplay.available {
-            second = secondDesktop?() ?? desktop
-            previousSecond = (session.secondDisplay.resize.view, session.secondDisplay.window != nil)
-            session.secondDisplay.close()
-            sizeSecond()
-        }
+        adoptSecondDisplayIfAvailable(session)
         session.sendCtl(shellBar)
         session.sendCtl(GuestWindowWire.watchOn)
         // The panel after the VM window's sheet has closed: made before, its hosting view left an open Settings sheet's
@@ -226,6 +221,19 @@ final class HvfAppWindowsController {
         if let next = screenDesktop?() { useDesktop(next, second: secondDesktop?()) }
     }
 
+    /// On resume, INPUTCAPS can advertise display2 after SERVICE has already brought App Windows back.
+    private func adoptSecondDisplayIfAvailable(_ session: HvfEngineSession) {
+        guard second == nil, session.secondDisplay.available else { return }
+        second = secondDesktop?() ?? desktop
+        previousSecond = (session.secondDisplay.resize.view, session.secondDisplay.window != nil)
+        session.secondDisplay.close()
+        sizeSecond()
+        if secondPlace != nil { apply(shown()) }
+    }
+
+    /// The display2 capability means the agent understands DISPLAY2. Only WINLIST confirms a usable display.
+    fileprivate var secondPlace: CGRect? { second == nil ? nil : session?.secondDisplay.place }
+
     private func sizeSecond() {
         guard let second else { return }
         session?.secondDisplay.viewResized(to: second.points, scale: second.backingScale, settled: true)
@@ -234,7 +242,7 @@ final class HvfAppWindowsController {
     /// Where a drag that began in an app window is, when Windows has two displays: the display and its guest pixel, on
     /// the Mac screen under the pointer or the nearest one. The Mac's screens need not lie as Windows' displays do.
     func pointer(at point: CGPoint, from display: HvfGuestDisplay) -> (display: HvfGuestDisplay, pixel: CGPoint, size: CGSize)? {
-        guard let second else { return nil }
+        guard let second, secondPlace != nil else { return nil }
         func distance(_ desktop: HvfAppWindowsDesktop) -> CGFloat {
             let frame = desktop.visibleFrame
             return hypot(max(frame.minX - point.x, 0, point.x - frame.maxX), max(frame.minY - point.y, 0, point.y - frame.maxY))
@@ -252,7 +260,7 @@ final class HvfAppWindowsController {
     /// The windows that get a Mac window, each in the pixels of the display that has most of it.
     private func shown() -> [HvfAppWindow] {
         let windows = HvfAppWindows.shown(listed)
-        guard second != nil, let secondPlace = session?.secondDisplay.place else { return windows }
+        guard let secondPlace else { return windows }
         return windows.map { $0.on(second: secondPlace, first: desktop.pixels) }
     }
 
@@ -292,6 +300,8 @@ final class HvfAppWindowsController {
         if let session, let previousSecond {
             if let view = previousSecond.view {
                 session.secondDisplay.viewResized(to: view.points, scale: view.scale, settled: true)
+            } else {
+                session.secondDisplay.restoreWindowlessSize()
             }
             if previousSecond.open { session.secondDisplay.show() }
         }
@@ -305,10 +315,12 @@ final class HvfAppWindowsController {
     /// The session's run.log lines of one poll.
     func consume(_ lines: [String]) {
         guard isActive, let session else { return }
-        if lines.contains(where: GuestWindowWire.agentRestarted) { setUpRestartedAgent(); return }
+        if lines.contains(where: GuestWindowWire.agentRestarted) {
+            adoptSecondDisplayIfAvailable(session)
+            setUpRestartedAgent()
+            return
+        }
         if lines.contains(where: GuestWindowWire.watchStarted) { watchSeen = true }
-        // A display took its size: Windows may have moved its second display, which only a list tells.
-        if second != nil, lines.contains(where: { $0.contains("BVDISPLAY") }) { listAgain = true }
         for id in lines.compactMap(GuestWindowWire.boundsAnswered) { macWindows[id]?.windowsAnswered() }
         let now = session.guestNow()
         // In run.log's order: the agent reads a move's frame as it writes the notice, so a move before the list's
@@ -321,6 +333,10 @@ final class HvfAppWindowsController {
             if !move(GuestWindowWire.moves(in: line)) { listAgain = true }
         }
         guard listed(lines[from...], now: now) else { return }
+        // Use every move in the capabilities batch before remapping the windows to their framebuffers.
+        adoptSecondDisplayIfAvailable(session)
+        // A display took its size: Windows may have moved its second display, which only a list tells.
+        if second != nil, lines.contains(where: { $0.contains("BVDISPLAY") }) { listAgain = true }
         let due = now >= nextFallback
         if pending == nil, failedLists > 0 ? due : listAgain || (!watchSeen && due) { requestList() }
     }
@@ -402,7 +418,7 @@ final class HvfAppWindowsController {
             let to = pointer(at: middle, from: window.display)?.display ?? .first
             var frame = to == window.display ? from.guestFrame(for: window, macFrame: mac)
                 : (to == .second ? second ?? desktop : desktop).guestFrame(arriving: window, from: from, macFrame: mac)
-            if to == .second, let secondPlace = session.secondDisplay.place { frame = frame.offsetBy(dx: secondPlace.minX, dy: secondPlace.minY) }
+            if to == .second, let secondPlace { frame = frame.offsetBy(dx: secondPlace.minX, dy: secondPlace.minY) }
             let prefix = "WINBOUNDS \(window.id) "
             session.sendCtlAfterInput(prefix + "\(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height))") {
                 $0.hasPrefix(prefix)
@@ -633,7 +649,7 @@ extension HvfDisplayWindowState {
                                         retina: session.config.retinaResizeSetting)
         }
         controller.otherDisplay = { [weak controller] point in
-            if controller?.second != nil, secondScreen()?.frame.contains(point) == true { return nil } // it can stay
+            if controller?.secondPlace != nil, secondScreen()?.frame.contains(point) == true { return nil } // it can stay
             guard let other = NSScreen.screens.first(where: { $0.frame.contains(point) })?.deviceDescription[number]
                     as? NSNumber, other != display else { return nil }
             return { display = other }
