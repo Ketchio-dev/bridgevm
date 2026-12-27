@@ -143,6 +143,31 @@ final class NativeCLIReadinessTests: XCTestCase {
         XCTAssertEqual(try contents(root), before)
     }
 
+    func testInterruptedSaveNeedsTheInstalledMarkerAndStaysBlockedWithoutWrites() throws {
+        let (root, config) = try fixture(pending: true)
+        let files = HvfWindowsInstallFiles(bundlePath: config.bundlePath)
+        try FileManager.default.createDirectory(at: files.staging, withIntermediateDirectories: true)
+        // Inventory notices a dangling entry, but it isn’t an installed marker.
+        try FileManager.default.createSymbolicLink(at: files.installed, withDestinationURL: root.appendingPathComponent("missing"))
+        let pending = try NativeCLIReadiness.snapshot(rootURL: root, id: config.slug, repoRoot: root)
+        XCTAssertEqual(pending.recoveryObservations, ["install-finalization-record-present-or-unreadable"])
+        XCTAssertEqual(pending.launchBlockers.first?.summary, HvfWindowsInstallRequest.unfinished)
+
+        try FileManager.default.removeItem(at: files.installed)
+        try Data().write(to: files.installed)
+        let before = try contents(root)
+        let result = try NativeCLIReadiness.snapshot(rootURL: root, id: config.slug, repoRoot: root)
+        XCTAssertFalse(result.launchReady)
+        XCTAssertFalse(result.engineChecksPerformed)
+        XCTAssertEqual(result.runtimeState, "unobserved")
+        XCTAssertEqual(result.launchBlockers.map(\.code), ["installation-pending"])
+        let text = NativeCLI.render(result)
+        XCTAssertTrue(text.contains("Windows is installed"), text)
+        XCTAssertTrue(text.contains("Finish Saving"), text)
+        XCTAssertFalse(text.contains("New VM"), text)
+        XCTAssertEqual(try contents(root), before)
+    }
+
     func testOtherAndUnknownRawBackendsAreExplicitlyUnsupported() throws {
         for backend in ["fast-vz", "qemu-compat", "future-hvf", "HVF-ENGINE"] {
             let (root, config) = try fixture(backend: backend)

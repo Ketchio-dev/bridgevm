@@ -36,6 +36,8 @@ extension HvfWindowsInstallStage {
         }
     }
 
+    static let finishSaving = "Finish Saving"
+
     var primaryActionTitle: String {
         switch self {
         case .failed, .cancelled: return "Try Again"
