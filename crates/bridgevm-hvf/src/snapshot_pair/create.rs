@@ -60,6 +60,44 @@ fn capture(
     // Refused before anything is written, also while a runtime owns the media.
     let owner = powered_off(disk, vars, "create")?;
     let (disk, vars) = owner.pair.paths()?;
+    write_snapshot(dest, replacing, |staging| {
+        fill([&disk, &vars], staging, vm_id, copy)
+    })
+}
+
+/// Export the disk and boot variables of a saved snapshot, not the VM's active pair.
+/// Duplicates inherit snapshots, so the export belongs to the current VM even if
+/// the source manifest names its original VM. Check both staged members before publication.
+pub fn export_saved_snapshot(
+    source: &Path,
+    dest: &Path,
+    vm_id: &str,
+) -> Result<SnapshotManifest, SnapshotError> {
+    let disk = source.join(DISK_NAME);
+    let vars = source.join(VARS_NAME);
+    let _source = MediaLease::acquire([disk.as_path(), vars.as_path()])?;
+    let original = super::inspect_snapshot(source, false)?;
+    write_snapshot(dest, Some(vm_id), |staging| {
+        let copy = fill([&disk, &vars], staging, vm_id, copy_and_sync)?;
+        if copy.disk_bytes != original.disk_bytes || copy.disk_sha256 != original.disk_sha256 {
+            return Err(SnapshotError::HashMismatch {
+                file: DISK_NAME.into(),
+            });
+        }
+        if copy.vars_bytes != original.vars_bytes || copy.vars_sha256 != original.vars_sha256 {
+            return Err(SnapshotError::HashMismatch {
+                file: VARS_NAME.into(),
+            });
+        }
+        Ok(copy)
+    })
+}
+
+fn write_snapshot(
+    dest: &Path,
+    replacing: Option<&str>,
+    stage: impl FnOnce(&Path) -> Result<SnapshotManifest, SnapshotError>,
+) -> Result<SnapshotManifest, SnapshotError> {
     let name = dest
         .file_name()
         .ok_or_else(|| io::Error::other("snapshot destination needs a directory name"))?;
@@ -81,11 +119,19 @@ fn capture(
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error.into()),
         _ => own_members(&mut lease, &staging)?,
     }
+    // An export to `.backup.staging` is a valid backup in its own right. A later export
+    // to `backup` must not clear it as an interrupted copy, even for the same VM.
+    if replacing.is_some() && staging.join(MANIFEST_NAME).try_exists()? {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "The temporary folder for this export already holds a backup. Choose a different output name.",
+        ).into());
+    }
     clear(&staging)?;
-    if parent.ends_with("metadata/snapshots") {
+    if replacing.is_none() && parent.ends_with("metadata/snapshots") {
         clear_interrupted(&parent, &staging);
     }
-    let result = fill([&disk, &vars], &staging, vm_id, copy).and_then(|manifest| {
+    let result = stage(&staging).and_then(|manifest| {
         // Again: the copy can take minutes, and what is there now is deleted.
         admit_destination(&dest, replacing)?;
         publish(&staging, &dest)?;

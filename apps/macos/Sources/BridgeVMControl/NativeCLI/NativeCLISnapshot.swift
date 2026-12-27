@@ -10,7 +10,7 @@ struct NativeCLISnapshotResult: Encodable {
     let unavailableReason: String?
     /// The helper's own error text, when the reason above is the app's sentence for it.
     var detail: String? = nil
-    /// The snapshot’s ID on successful creation, verification or rename.
+    /// The snapshot’s ID on successful creation, verification, rename or selected export.
     var snapshotID: String? = nil
     /// A successful disk operation may still have lost the name or running session.
     var warning: String? = nil
@@ -21,9 +21,10 @@ struct NativeCLISnapshotResult: Encodable {
 
     var text: String {
         var lines = [
-            command == "rename" || command == "verify" ? "Snapshot \(command): \(vmID)" : "Powered-off snapshot \(command): \(vmID)",
+            command == "rename" || command == "verify" || (command == "export" && snapshotID != nil) ? "Snapshot \(command): \(vmID)" : "Powered-off snapshot \(command): \(vmID)",
             "Result: \(complete ? "complete" : cancelSignal == nil ? "refused" : "canceled")",
         ]
+        if command == "export", let snapshotID { lines.append("Source snapshot: \(snapshotID)") }
         if let snapshotPath { lines.append("Snapshot: \(snapshotPath)") }
         if let unavailableReason { lines.append("Reason: \(unavailableReason)") }
         if let warning { lines.append("Warning: \(warning)") }
@@ -94,7 +95,7 @@ enum NativeCLISnapshot {
     }
 
     // Only use a listed entry. Never build a path from user input or fall back to newest.
-    private static func selected(_ id: String, in bundle: URL?) throws -> URL {
+    fileprivate static func selected(_ id: String, in bundle: URL?) throws -> URL {
         guard let bundle, let entry = HvfWindowsSnapshotStore.list(bundle: bundle).first(where: { $0.id.utf8.elementsEqual(id.utf8) }) else {
             throw NativeCLIError.unavailable("No matching snapshot is available. Check the VM’s drive and use an ID from snapshot-list.")
         }
@@ -199,16 +200,25 @@ enum NativeCLISnapshotExport {
         do {
             let resolved = NativeCLISnapshotExportOptions(
                 id: options.id,
-                output: resolvedOutput(options.output)
+                output: resolvedOutput(options.output), snapshotID: options.snapshotID
             )
             let config = try NativeLibraryReader.readConfig(rootURL: rootURL, id: options.id)
             discardChanges = config.rollbackEnabled == true
             guard config.backendKind == "hvf-engine" else { throw unavailable("Powered-off snapshot export requires the saved own-HVF backend.") }
             guard config.installPending != true else { throw unavailable("Windows installation must finish before snapshot export.") }
             let engine = try NativeCLISnapshotAdmission.engine(config, rootURL: rootURL)
+            if let id = options.snapshotID {
+                let source = try NativeCLISnapshot.selected(id, in: HvfDiskGrow.bundle(config: engine))
+                try checkOutput(resolved.output, engine: engine)
+                let helper = try HvfWindowsSnapshotCommand.helper(in: repoRoot)
+                _ = try HvfWindowsSnapshotCommand.invoke(helper, ["export-saved", source.path, resolved.output.path, config.slug])
+                var saved = result(rootURL, resolved, complete: true, reason: nil)
+                saved.snapshotID = id
+                saved.warning = "Only the saved system disk and boot settings were exported, not memory, TPM state or data disks."
+                return saved
+            }
             let plan = try HvfWindowsSnapshotCommand.plan(config: engine, repoRoot: repoRoot, operation: .create)
-            let bundle = plan.disk.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL
-            guard !resolved.output.pathComponents.starts(with: bundle.pathComponents) else { throw unavailable("Snapshot export output must be outside the managed VM bundle.") }
+            try checkOutput(resolved.output, engine: engine)
             // Create hashes both members into the manifest; restore verifies them before use.
             _ = try HvfWindowsSnapshotCommand.invoke(plan.executable,
                 ["export", plan.disk.path, plan.vars.path, resolved.output.path, plan.vmID])
@@ -220,6 +230,8 @@ enum NativeCLISnapshotExport {
             // An export writes only to its destination, often another drive: that one is full, not the VM's.
             if reason == HvfWindowsSnapshotModel.knownMessage(for: CocoaError(.fileWriteOutOfSpace), operation: .create) {
                 reason = Self.destinationFull
+            } else if options.snapshotID != nil, let detail, detail.contains("does not match the hash") || detail.contains("unusable snapshot manifest") {
+                reason = "The saved snapshot failed verification. Check another snapshot before exporting."
             }
             var refused = result(rootURL, options, complete: false, reason: reason)
             refused.detail = detail
@@ -234,6 +246,13 @@ enum NativeCLISnapshotExport {
     }
 
     private static func unavailable(_ message: String) -> NativeCLIError { .unavailable(message) }
+
+    private static func checkOutput(_ output: URL, engine: HvfEngineConfig) throws {
+        guard let bundle = HvfDiskGrow.bundle(config: engine),
+              !output.pathComponents.starts(with: bundle.pathComponents) else {
+            throw unavailable("Snapshot export output must be outside the managed VM bundle.")
+        }
+    }
 
     private static func resolvedOutput(_ output: URL) -> URL {
         let output = output.standardizedFileURL
@@ -252,4 +271,5 @@ enum NativeCLISnapshotExport {
 struct NativeCLISnapshotExportOptions: Equatable {
     let id: String
     let output: URL
+    var snapshotID: String? = nil
 }

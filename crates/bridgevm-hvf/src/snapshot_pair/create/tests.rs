@@ -98,6 +98,45 @@ fn an_export_keeps_everything_in_its_way_that_is_not_a_snapshot() {
 }
 
 #[test]
+fn export_never_clears_a_completed_backup_named_like_its_staging() {
+    let s = Scratch::new("export-staging-name");
+    let (disk, vars) = (s.write("disk", b"one"), s.write("vars", b"boot"));
+    let backup = s.path("backup");
+    let hidden = staging_path(&backup);
+    let previous = export_snapshot(&disk, &vars, &hidden, "first").unwrap();
+    fs::write(&disk, b"two").unwrap();
+    assert!(export_snapshot(&disk, &vars, &backup, "second").is_err());
+    assert!(!backup.exists());
+    assert_eq!(verify_snapshot(&hidden).unwrap(), previous);
+}
+
+#[test]
+fn export_saved_checks_the_copy_before_replacing_an_earlier_backup() {
+    let s = Scratch::new("export-saved");
+    let (disk, vars) = (s.write("disk", b"then"), s.write("vars", b"boot"));
+    let saved = s.path("saved.snapshot");
+    let backup = s.path("backup");
+    let original = create_snapshot(&disk, &vars, &saved, "before-duplicate").unwrap();
+    fs::write(&disk, b"now!").unwrap();
+    let previous = export_snapshot(&disk, &vars, &backup, "copy").unwrap();
+    assert!(export_saved_snapshot(&saved, &backup, "another").is_err());
+    for (member, bytes) in [(DISK_NAME, b"then"), (VARS_NAME, b"boot")] {
+        fs::write(saved.join(member), b"bad!").unwrap();
+        assert!(matches!(export_saved_snapshot(&saved, &backup, "copy"),
+            Err(SnapshotError::HashMismatch { file }) if file == member));
+        assert_eq!(verify_snapshot(&backup).unwrap(), previous);
+        assert!(!staging_path(&backup).exists());
+        fs::write(saved.join(member), bytes).unwrap();
+    }
+    let copied = export_saved_snapshot(&saved, &backup, "copy").unwrap();
+    assert_eq!(verify_snapshot(&backup).unwrap(), copied);
+    assert_eq!(copied.vm_id, "copy");
+    assert_eq!(fs::read(backup.join(DISK_NAME)).unwrap(), b"then");
+    assert_eq!(fs::read(disk).unwrap(), b"now!");
+    assert_eq!(verify_snapshot(&saved).unwrap(), original);
+}
+
+#[test]
 fn export_checks_the_destination_id_again_after_copying() {
     let s = Scratch::new("export-id-changed");
     let (disk, vars) = (s.write("disk", b"d"), s.write("vars", b"v"));

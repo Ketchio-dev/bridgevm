@@ -39,8 +39,10 @@ extension NativeCLI {
       snapshot-restore ID [--snapshot SNAPSHOT_ID]
                            Replace the disk and boot settings. Default: newest snapshot.
                            Use an ID from snapshot-list, not the snapshot name.
-      snapshot-export ID FOLDER
-                           Copy the current disk and boot settings to a new folder.
+    Export a disk and boot settings. No saved memory, TPM state or data disks.
+      snapshot-export ID FOLDER [--snapshot SNAPSHOT_ID]
+                           Default: current disk, VM shut down. With an exact snapshot-list ID,
+                           copy that saved pair instead, even while the VM runs.
                            Reusing a folder replaces a backup with the same VM ID.
 
     Import Linux (experimental).

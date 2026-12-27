@@ -295,7 +295,7 @@ If **Discard changes at shutdown** is on, copy important files outside the VM be
 shutting down. A snapshot or export made afterward won't include the discarded changes.
 
 `snapshot-list` shows saved snapshots, newest first. Shut down before using
-`snapshot-create`, `snapshot-restore` or `snapshot-export`. The CLI saves the system disk
+`snapshot-create`, `snapshot-restore` or exporting the current disk. The CLI saves the system disk
 and UEFI settings, not memory, data disks or TPM state. Only the app can [take a live
 snapshot](install.md#snapshots). Restore replaces the system disk and boot settings,
 undoing any later disk expansion. By default it restores the newest snapshot.
@@ -339,8 +339,13 @@ tries to resume the saved session. It can’t resume with added data disks attac
 
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
   memory couldn't be copied, the disk is restored and the VM starts as after a power loss.
-- Export copies the **current** disk and boot settings, not an older snapshot. It writes
-  `disk.raw`, `vars.fd` and `manifest.json` to a folder outside the VM. Choose a new
+- `snapshot-export ID FOLDER` copies the **current** disk and boot settings from a shut-down VM.
+  To export an existing snapshot instead, use its exact listed ID:
+  `vmctl snapshot-export dev-vm /absolute/path/backup --snapshot 20261112-120000.snapshot`.
+  The VM can keep running or stay suspended. BridgeVM checks the exported disk and
+  boot settings against that snapshot’s manifest before publishing them. This is
+  **not** a resumable session: memory, TPM state and data disks aren’t exported.
+  Both modes write `disk.raw`, `vars.fd` and `manifest.json` outside the VM. Choose a new
   folder to keep an earlier backup. Export refuses a backup with a different VM ID,
   but **replaces a backup with the same ID**, even from another library. On an exFAT
   drive use a new folder each time.
