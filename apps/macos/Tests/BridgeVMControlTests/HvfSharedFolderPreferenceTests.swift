@@ -82,6 +82,60 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         return HvfSharedFolderSelection(hostPath: folder.path, guestPath: "C:\\bridgevm-share")
     }
 
+    func testShowInFinderRevealsOnlyTheSavedShareWhileEditingIsLocked() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let folder = try chosenFolder(fixture)
+        for linux in [false, true] {
+            var saved = fixture.config()
+            if linux { saved.bootMode = HvfLinuxGuest.bootMode }
+            saved.sharedFolderHostPath = folder.hostPath
+            saved.sharedFolderGuestPath = linux ? HvfLinuxGuest.sharedFolderPath : folder.guestPath
+            let config = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: fixture.root))
+            let session = HvfEngineSession(config: config, repoRoot: fixture.root)
+            var revealed: [URL] = []
+            session.revealInFinder = { revealed.append($0) }
+            session.connectionState = .connected(host: "fixture")
+            defer { session.connectionState = .stopped }
+            func settings(_ path: String, enabled: Bool = true) -> HvfSharedFolderSettings {
+                HvfSharedFolderSettings(session: session, enabled: .constant(enabled),
+                    hostDir: .constant(path), guestDir: .constant(session.defaultShareGuestDir),
+                    commit: { XCTFail("Showing a folder must not commit edits") })
+            }
+            let sharing = settings(folder.hostPath)
+            XCTAssertTrue(sharing.isDisabled)
+            XCTAssertEqual(sharing.savedHostPath, folder.hostPath)
+            XCTAssertNil(sharing.revealSharedFolder())
+            XCTAssertNil(settings(folder.hostPath, enabled: false).savedHostPath)
+            let draft = settings(fixture.root.path)
+            XCTAssertNil(draft.savedHostPath)
+            XCTAssertNotNil(draft.revealSharedFolder())
+            XCTAssertEqual(revealed, [URL(fileURLWithPath: folder.hostPath, isDirectory: true)])
+            XCTAssertEqual(session.config, config)
+        }
+    }
+
+    func testShowInFinderReportsMissingOrReplacedFolderWithoutCreatingIt() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.enableNewWindowsShare(otherRegistrations: [], home: fixture.root)
+        let folder = try XCTUnwrap(saved.sharedFolder)
+        let config = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: fixture.root))
+        let session = HvfEngineSession(config: config, repoRoot: fixture.root)
+        session.revealInFinder = { _ in XCTFail("Not a directory") }
+        let sharing = HvfSharedFolderSettings(session: session, enabled: .constant(true),
+            hostDir: .constant(folder.hostPath), guestDir: .constant(folder.guestPath))
+        let url = URL(fileURLWithPath: folder.hostPath)
+        XCTAssertTrue(try XCTUnwrap(sharing.revealSharedFolder()).contains(url.lastPathComponent))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("file".utf8).write(to: url)
+        XCTAssertNotNil(sharing.revealSharedFolder())
+        XCTAssertEqual(try Data(contentsOf: url), Data("file".utf8))
+        XCTAssertEqual(session.config, config)
+    }
+
     private func value(after flag: String, in arguments: [String]) -> String? {
         guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
         return arguments[index + 1]

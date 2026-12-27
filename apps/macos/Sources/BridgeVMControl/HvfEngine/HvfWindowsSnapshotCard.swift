@@ -8,7 +8,7 @@ struct HvfWindowsSnapshotCard: View {
         return try? HvfWindowsSnapshotStore.inventory(bundle: bundle)
     }
     @Environment(\.controlActiveState) private var controlActiveState
-    @State private var listedEntries: [HvfWindowsSnapshotStore.Entry]?
+    @State private var snapshots = SnapshotList()
     @State private var distinctLabels: [String: String] = [:]
     @State private var listUnavailable = false
     @ObservedObject private var model: HvfWindowsSnapshotModel
@@ -26,6 +26,34 @@ struct HvfWindowsSnapshotCard: View {
     private struct ListRequest: Equatable {
         let bundle: URL?
         let refreshID: Int
+    }
+
+    struct SnapshotList {
+        typealias Entry = HvfWindowsSnapshotStore.Entry
+        private(set) var entries: [Entry]?
+        var query = ""
+
+        var matches: [Entry] {
+            let entries = entries ?? []
+            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty else { return entries }
+            return entries.filter { $0.name?.localizedStandardContains(term) == true || $0.id.localizedStandardContains(term) }
+        }
+
+        mutating func refresh(_ updated: [Entry]?) {
+            // Keep searches across focus changes and checks, but reveal newly saved snapshots.
+            if !query.isEmpty {
+                let knownIDs = Set((entries ?? []).map(\.id))
+                let incoming = updated ?? []
+                if incoming.isEmpty || incoming.contains(where: { !knownIDs.contains($0.id) }) { query = "" }
+            }
+            entries = updated
+        }
+
+        func identifier(_ action: String, _ entry: Entry) -> String {
+            // The unsuffixed automation target is the newest snapshot, never the first search result.
+            "bridgevm.runtime.snapshot.\(action)" + (entry.id == entries?.first?.id ? "" : ".\(entry.id)")
+        }
     }
 
     // Two UTC timestamps can display the same local second when the clocks go back.
@@ -57,7 +85,7 @@ struct HvfWindowsSnapshotCard: View {
 
     var body: some View {
         let listRequest = ListRequest(bundle: HvfDiskGrow.bundle(config: config), refreshID: model.listRevision)
-        let entries = listedEntries ?? []
+        let matches = snapshots.matches
         let suspended = session.isSuspended
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -96,12 +124,18 @@ struct HvfWindowsSnapshotCard: View {
             if listUnavailable {
                 Text("Can’t list snapshots. Check the VM’s drive and snapshots folder, then reopen Settings.")
                     .font(.callout).foregroundStyle(.orange)
-            } else if listedEntries == nil {
+            } else if snapshots.entries == nil {
                 ProgressView("Loading snapshots…").controlSize(.small)
-            } else if entries.isEmpty {
+            } else if snapshots.entries?.isEmpty == true {
                 Text("No snapshots yet").font(.callout).foregroundStyle(.secondary)
+            } else {
+                searchField
+                if matches.isEmpty {
+                    Text("No matching snapshots").font(.callout).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("bridgevm.runtime.snapshot.search.empty")
+                }
             }
-            ForEach(entries) { entry in
+            ForEach(matches) { entry in
                 let label = distinctLabels[entry.id] ?? entry.label
                 Divider()
                 VStack(alignment: .leading, spacing: 6) {
@@ -116,33 +150,33 @@ struct HvfWindowsSnapshotCard: View {
                             .font(entry.name == nil ? .body : .caption)
                             .foregroundStyle(entry.name == nil ? .primary : .secondary)
                             .monospacedDigit()
-                        if distinctLabels[entry.id] != nil {
+                        if distinctLabels[entry.id] != nil || !snapshots.query.isEmpty {
                             Text(verbatim: entry.id).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier(identifier("date", entry, entries))
+                    .accessibilityIdentifier(snapshots.identifier("date", entry))
                     HStack {
                         Button("Verify") { model.verify(entry, session: session, configuration: config) }
                             .help("Check the saved disk and boot settings without restoring the snapshot.")
                             .accessibilityLabel("Verify \(label)")
-                            .accessibilityIdentifier(identifier("verify", entry, entries))
+                            .accessibilityIdentifier(snapshots.identifier("verify", entry))
                         Button("Export…") { chooseDestination(for: entry, label: label) }
                             .help(HvfSavedSnapshotExport.scope)
                             .accessibilityLabel("Export \(label)")
-                            .accessibilityIdentifier(identifier("export", entry, entries))
+                            .accessibilityIdentifier(snapshots.identifier("export", entry))
                         Button("Rename…") { newName = entry.name ?? ""; renaming = entry }
                             .accessibilityLabel("Rename \(label)")
-                            .accessibilityIdentifier(identifier("rename", entry, entries))
+                            .accessibilityIdentifier(snapshots.identifier("rename", entry))
                         Spacer()
                         Button("Restore…") { request(.restore, entry, label: label) }
                             .accessibilityLabel("Restore \(label)")
-                            .accessibilityIdentifier(identifier("restore", entry, entries))
+                            .accessibilityIdentifier(snapshots.identifier("restore", entry))
                             .disabled(suspended || session.hasActiveRuntimeWork)
                         // Deleting frees space while Windows runs (HvfWindowsSnapshotExecution.deleteSnapshot).
                         Button("Delete…", role: .destructive) { request(.delete, entry, label: label) }
                             .accessibilityLabel("Delete \(label)")
-                            .accessibilityIdentifier(identifier("delete", entry, entries))
+                            .accessibilityIdentifier(snapshots.identifier("delete", entry))
                     }
                 }
                 .disabled(model.busy)
@@ -155,7 +189,7 @@ struct HvfWindowsSnapshotCard: View {
                 return (entries, Self.labelsForCollisions(in: entries ?? []))
             }.value
             if !Task.isCancelled {
-                listedEntries = entries
+                snapshots.refresh(entries)
                 distinctLabels = collisions
                 listUnavailable = entries == nil
                 if entries != nil { model.didLoadList(revision: listRequest.refreshID) }
@@ -183,9 +217,22 @@ struct HvfWindowsSnapshotCard: View {
         }
     }
 
-    private func identifier(_ action: String, _ entry: HvfWindowsSnapshotStore.Entry,
-                            _ entries: [HvfWindowsSnapshotStore.Entry]) -> String {
-        "bridgevm.runtime.snapshot.\(action)" + (entry.id == entries.first?.id ? "" : ".\(entry.id)")
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            TextField("Search snapshots", text: $snapshots.query, prompt: Text("Search snapshots by name or ID"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("bridgevm.runtime.snapshot.search")
+            if !snapshots.query.isEmpty {
+                Button { snapshots.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear snapshot search")
+                .accessibilityIdentifier("bridgevm.runtime.snapshot.search.clear")
+                .help("Clear snapshot search")
+            }
+        }
     }
 
     private func chooseDestination(for entry: HvfWindowsSnapshotStore.Entry, label: String) {
