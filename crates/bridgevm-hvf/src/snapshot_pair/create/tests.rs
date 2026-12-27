@@ -84,7 +84,10 @@ fn restore_saving_never_reuses_a_snapshot_or_restores_after_a_failed_save() {
     assert_eq!(verify_snapshot(&source).unwrap(), original);
     assert_eq!(verify_snapshot(&old).unwrap(), original);
     let pair = LockedPair::open(&disk, &vars).unwrap();
-    assert_eq!(pair.paths().unwrap(), (disk, vars));
+    assert_eq!(
+        pair.paths().unwrap(),
+        (disk.canonicalize().unwrap(), vars.canonicalize().unwrap())
+    );
 }
 
 #[test]
@@ -104,7 +107,10 @@ fn restore_saving_keeps_a_verified_save_when_restore_fails() {
     verify_snapshot(&dest).unwrap();
     assert_eq!(fs::read(dest.join(DISK_NAME)).unwrap(), b"now");
     let pair = LockedPair::open(&disk, &vars).unwrap();
-    assert_eq!(pair.paths().unwrap(), (disk, vars));
+    assert_eq!(
+        pair.paths().unwrap(),
+        (disk.canonicalize().unwrap(), vars.canonicalize().unwrap())
+    );
 }
 
 #[test]
