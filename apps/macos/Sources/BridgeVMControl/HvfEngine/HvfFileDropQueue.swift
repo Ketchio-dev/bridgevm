@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// One session's Finder drops: staged, handed to the runtime in order, then followed through the
+/// One session's Finder drops: staged, handed to the runtime when ready, then followed through the
 /// runtime's `BVAGENT DROP start|progress|done|failed <id>` lines (agent_console/file_drop.rs) to
 /// a short notice. The runtime runs one drop at a time; a second one waits behind the first.
 @MainActor
@@ -313,7 +313,8 @@ final class HvfFileDropQueue: ObservableObject {
     }
 
     private func show() {
-        guard let job = jobs.first else { return }
+        // Drops stage concurrently. A later drop can be copying while the first is still preparing.
+        guard let job = jobs.first(where: \.started) ?? jobs.first(where: \.sent) ?? jobs.first else { return }
         let waiting = jobs.count > 1 ? " · \(jobs.count - 1) queued" : ""
         let text: String
         if job.waiting != nil {

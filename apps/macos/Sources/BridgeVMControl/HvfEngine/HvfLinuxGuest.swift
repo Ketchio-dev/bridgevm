@@ -13,9 +13,16 @@ enum HvfLinuxGuest {
     /// The app's sentences name Windows. The ones a Linux VM shares name Linux.
     static func text(_ sentence: String, linux: Bool) -> String {
         guard linux else { return sentence }
-        return sentence.replacingOccurrences(of: "Windows Defender Firewall", with: "the firewall in Linux")
-            .replacingOccurrences(of: "Windows", with: "Linux")
-            .replacingOccurrences(of: "Linux key", with: "Windows key")
+        func wording(_ text: Substring) -> String {
+            text.replacingOccurrences(of: "Windows Defender Firewall", with: "the firewall in Linux")
+                .replacingOccurrences(of: "Windows", with: "Linux")
+                .replacingOccurrences(of: "Linux key", with: "Windows key")
+        }
+        // Quoted names (drives, snapshots) come from the user, not from our guest wording.
+        if let start = sentence.firstIndex(of: "“"), let end = sentence.lastIndex(of: "”"), start < end {
+            return wording(sentence[..<start]) + sentence[start...end] + wording(sentence[sentence.index(after: end)...])
+        }
+        return wording(sentence[...])
     }
 
     /// A sparse disk to install on: it takes Mac storage only as Linux writes.

@@ -128,6 +128,22 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(queue.notice?.text, "Copied to the Windows desktop (1 file, 0 B).")
     }
 
+    func testLaterDropThatStagesFirstShowsItsProgressUntilItFinishes() {
+        let queue = HvfFileDropQueue(), root = scratch()
+        let first = queue.begin(in: root)
+        let second = queue.begin(in: root)
+        queue.staged(second.id, summary(files: 2, bytes: 0), sent: true)
+        XCTAssertEqual(queue.notice?.text, "Starting the copy to Windows… · 1 queued")
+        queue.consume(.unknown("BVAGENT DROP progress \(second.id) files=1/2 bytes=0/0"))
+        let progress = "Copying to Windows · 1 of 2 files · 0 B / 0 B · 1 queued"
+        XCTAssertEqual(queue.notice?.text, progress)
+
+        queue.staged(first.id, summary(files: 1, bytes: 0), sent: true)
+        XCTAssertEqual(queue.notice?.text, progress)
+        queue.consume(.unknown("BVAGENT DROP done \(second.id) files=2 bytes=0"))
+        XCTAssertEqual(queue.notice?.text, "Starting the copy to Windows…")
+    }
+
     func testASecondDropWaitsBehindTheFirstAndEachFailureSaysWhy() {
         let root = scratch()
         defer { try? FileManager.default.removeItem(at: root) }
