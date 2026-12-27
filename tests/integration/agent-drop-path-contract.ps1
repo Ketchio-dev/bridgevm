@@ -98,6 +98,23 @@ try {
     Assert (Exists (Join-Path $root 'race (2).txt')) 'the drop did not take the next free name'
     $cases++
 
+    # Keep a split surrogate pair out of the shortened stem and preserve the extension.
+    $prefix = 'u' * 246
+    $leaf = $prefix + [char]::ConvertFromUtf32(0x1F600) + 'abc.txt'
+    $original = Get-IoPath ([IO.Path]::Combine($root, $leaf))
+    [IO.File]::WriteAllText($original, 'mine')
+    $reply = Send 'DROPBEG' ((B64 $leaf) + ' 0')
+    Assert ($reply -ceq ('OK DROPBEG ' + (B64 ($prefix + ' (2).txt')))) 'maximum filename collision'
+    Assert ((Send 'DROPEND' '0') -ceq 'OK DROPEND 0') "maximum DROPEND: $script:sent"
+    Assert (Exists ([IO.Path]::Combine($root, $prefix + ' (2).txt'))) 'maximum second file missing'
+    Assert ([IO.File]::ReadAllText($original) -ceq 'mine') 'maximum original changed'
+    $cases++
+
+    $long = 'z' * 255
+    Assert ((Send 'DROPDIR' (B64 $long)) -ceq ('OK DROPDIR ' + (B64 $long))) 'maximum folder creation'
+    Assert ((Send 'DROPDIR' (B64 $long)) -ceq ('OK DROPDIR ' + (B64 (('z' * 251) + ' (2)')))) 'maximum directory collision'
+    $cases++
+
     # The agent stops mid-drop (a guest restart): nothing at the name, and the next job's DROPCAPS
     # clears the staged copy the new agent knows nothing about.
     Assert ((Send 'DROPBEG' ((B64 'cut.bin') + ' 5')) -clike 'OK DROPBEG *') "DROPBEG cut: $script:sent"
