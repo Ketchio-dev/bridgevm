@@ -144,6 +144,9 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        resize.viewClosed()
+        // SERVICE can precede display2 support on resume. Keep the first windowless request due.
+        if resize.sent == nil { resize.deviceRestarted() }
         (window?.contentView as? FBLayerView)?.teardown()
         window?.delegate = nil
         window = nil

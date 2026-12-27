@@ -128,6 +128,37 @@ final class HvfScreenPreviewsTests: XCTestCase {
         XCTAssertNil(previews.images[file])
     }
 
+    func testTurningOffDiscardChangesRestoresTheSavedPreviewWithoutReopeningTheLibrary() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        var saved = fixture.config(); saved.libraryScreenPreview = UUID(); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let file = try XCTUnwrap(HvfScreenPreviews.file(for: saved, root: fixture.root))
+        let previews = HvfScreenPreviews.shared
+        defer { previews.clear(file) }
+        func run(width: Int) async throws {
+            let runner = try HvfOwnedRuntimeControllerTests.Fixture(); defer { runner.clean() }
+            launchSession(session, using: runner)
+            try writeScreen(session, sequence: 2, width: width)
+            await previews.poll(session, at: 0)?.value
+            XCTAssertEqual(previews.images[file]?.width, width)
+            XCTAssertTrue(previews.isLive(file))
+            try await runner.exit()
+            session.ownedController?.receive(.complete(failure: nil))
+            session.markStopped()
+        }
+        try await run(width: 16)
+        let original = try Data(contentsOf: file)
+        XCTAssertTrue(session.applyRollbackToggle(true) == (true, nil))
+        try await run(width: 32)
+        XCTAssertFalse(previews.isLive(file))
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertTrue(session.applyRollbackToggle(false) == (false, nil))
+        // LibraryVMScreen only calls load when the preview URL changes.
+        XCTAssertEqual(HvfScreenPreviews.file(for: library.latestConfiguration(for: saved), root: fixture.root), file)
+        XCTAssertEqual(previews.images[file]?.width, 16)
+    }
+
     func testDiscardedScreenCannotReachTheNextRunEvenIfAReadFinishesLate() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
         var saved = fixture.config(); saved.libraryScreenPreview = UUID(); saved.rollbackEnabled = true; fixture.save(saved)
