@@ -55,6 +55,7 @@ enum HvfLinuxFileDrop {
         case 10: return .init(text: "Copied to your home folder in Linux (\(amount)).", failed: false)
         case 11: return .init(text: "Copied to \(shared(id)) in Linux (\(amount)).", failed: true) // It stays until closed.
         case 12: return .init(text: "Copied to \(shared(id)) in Linux (\(amount)). Only root can open it: use sudo.", failed: true)
+        case 3: return .init(text: "Some files may have been copied. Check the Linux desktop and your home folder, then copy only the missing files.", failed: true)
         case 4: return .init(text: "Linux needs the tar package to receive files. Install it, then try again.", failed: true)
         case nil: return .init(text: unconfirmed, failed: true)
         default: return .init(text: "Linux couldn’t save all the files. Check its free disk space, then try again.", failed: true)
