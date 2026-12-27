@@ -52,6 +52,31 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         XCTAssertFalse(controller(a).placement.fullScreen)
     }
 
+    /// Two VMs whose windows were never moved both open centred: the second one steps off the first.
+    func testANewWindowDoesNotOpenExactlyOnTopOfAnotherVMs() throws {
+        let a = config(), b = config(), c = config()
+        defer { forget(a, b, c) }
+        let first = controller(a), second = controller(b), third = controller(c)
+        defer { first.close(); second.close(); third.close() }
+        let one = try XCTUnwrap(first.window), two = try XCTUnwrap(second.window), three = try XCTUnwrap(third.window)
+        let centred = one.frame
+        XCTAssertEqual(two.frame, centred)
+        first.stepOff([])
+        XCTAssertEqual(one.frame, centred, "alone, it stays centred")
+        second.stepOff([one])
+        XCTAssertEqual(two.frame, centred.offsetBy(dx: 28, dy: -28))
+        third.stepOff([two, one])
+        XCTAssertEqual(three.frame, centred.offsetBy(dx: 56, dy: -56), "off both")
+
+        two.setFrame(moved, display: false)
+        second.stepOff([one, three])
+        XCTAssertEqual(two.frame, moved, "a place of its own is kept")
+        one.setFrame(moved, display: false)
+        UserDefaults.standard.set(true, forKey: second.placement.fullScreenKey)
+        second.stepOff([one])
+        XCTAssertEqual(two.frame, moved, "about to go full screen, it covers nothing")
+    }
+
     /// The display view fills the window's content, and only a shown view reports its size
     /// (FBLayerView.reportDisplaySize): the first RESIZE is the restored content size, not 1280x800.
     func testTheFirstResizeAsksForTheRestoredContentSize() throws {
@@ -125,8 +150,10 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         let saved = fixture.config("window-state-" + UUID().uuidString.prefix(8).lowercased())
         fixture.save(saved)
         let name = "BridgeVM display vm " + saved.slug
-        defer { NSWindow.removeFrame(usingName: name); UserDefaults.standard.removeObject(forKey: name + " full screen") }
+        defer { NSWindow.removeFrame(usingName: name); UserDefaults.standard.removeObject(forKey: name + " full screen")
+            UserDefaults.standard.removeObject(forKey: name + " second full screen") }
         UserDefaults.standard.set(true, forKey: name + " full screen")
+        UserDefaults.standard.set(true, forKey: name + " second full screen")
         UserDefaults.standard.set("0 0 800 600 0 0 1920 1080 ", forKey: "NSWindow Frame " + name)
         var pending: LibraryActionJob?
         let library = LibraryModel(rootURL: fixture.root, migrateLegacy: false,
@@ -140,6 +167,7 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         await job()
         XCTAssertTrue(library.vms.isEmpty)
         XCTAssertNil(UserDefaults.standard.object(forKey: name + " full screen"))
+        XCTAssertNil(UserDefaults.standard.object(forKey: name + " second full screen"))
         XCTAssertNil(UserDefaults.standard.object(forKey: "NSWindow Frame " + name))
     }
 

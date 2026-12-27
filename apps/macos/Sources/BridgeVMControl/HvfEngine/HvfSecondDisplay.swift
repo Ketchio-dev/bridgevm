@@ -32,6 +32,11 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     /// The window's points, or with Retina resolution its backing pixels, as the first display's.
     private(set) var resize = HvfDisplayResizeRequest()
     private(set) var window: NSWindow?
+    /// The open window's: where it is and whether it is full screen, apart from the VM window's.
+    private var placement: HvfDisplayWindowPlacement?
+    lazy var vmWindowPlacement: @MainActor () -> HvfDisplayWindowPlacement? = { [weak session] in
+        session.flatMap { HvfDisplayWindowController.placement(for: $0) }
+    }
     /// Where it is on Windows' desktop, in guest pixels, while App Windows lists the windows.
     var place: CGRect?
     /// Windows has drawn on the display in this run. Once is enough: a window the user closed stays closed.
@@ -79,6 +84,9 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         let view = FBLayerView(session: session, display: .second)
         let window = makeWindow(view)
         self.window = window
+        let placement = HvfDisplayWindowPlacement(config: session.config, display: .second)
+        self.placement = placement
+        placement.restore(window)
         window.delegate = self
         // The owner is set before `mouseCaptured` is published (captureMouse).
         captureObservation = session.$mouseCaptured.sink { [weak self, weak view] captured in
@@ -91,6 +99,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
                 if let self, let view { self.showPaused(paused, over: view) }
             }
         }
+        placement.reenterFullScreen(window, after: vmWindowPlacement)
         return window
     }
 
@@ -176,8 +185,6 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         if sent { resize.didSend(size) } else { resize.sendFailed() }
     }
 
-    private var frameName: String { HvfDisplayWindowPlacement(config: session.config).secondFrameName }
-
     private func makeWindow(_ view: FBLayerView) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.windowSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -187,7 +194,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.contentView = view
         // The Mac's other screen when there is one, else down and right of the VM window, which it would hide;
-        // afterwards where the user left it.
+        // afterwards where the user left it (HvfDisplayWindowPlacement).
         let first = session.frameSource.wholeView?.window
         if let screen = NSScreen.screens.first(where: { $0 != (first?.screen ?? NSScreen.main) }) {
             window.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - window.frame.width / 2,
@@ -197,8 +204,6 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         } else {
             window.center()
         }
-        window.setFrameUsingName(frameName)
-        window.setFrameAutosaveName(frameName)
         return window
     }
 
@@ -215,7 +220,21 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         HvfDisplayWindowController.openStates.first { $0.session === session }
     }
 
+    func windowDidMove(_ notification: Notification) { if let window { placement?.frameChanged(window) } }
+
+    func windowDidResize(_ notification: Notification) { if let window { placement?.frameChanged(window) } }
+
+    func windowWillEnterFullScreen(_ notification: Notification) { placement?.willEnterFullScreen() }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { placement?.didEnterFullScreen() }
+
+    func windowDidExitFullScreen(_ notification: Notification) { if let window { placement?.didExitFullScreen(window) } }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { placement?.didExitFullScreen(window) }
+
     func windowWillClose(_ notification: Notification) {
+        if let window { placement?.willClose(window) }
+        placement = nil
         resize.viewClosed()
         // SERVICE can precede display2 support on resume. Keep the first windowless request due.
         if resize.sent == nil { resize.deviceRestarted() }
