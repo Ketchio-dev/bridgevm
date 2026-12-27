@@ -127,11 +127,15 @@ extension EnvironmentValues {
 enum HvfVirtualMachineMenuAction {
     case ctrlAltDelete, screenCapture, saveScreenshot, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
+    case sendKey(String)
 }
 
 extension HvfDisplayWindowState {
     func perform(_ action: HvfVirtualMachineMenuAction) {
         switch action {
+        case .sendKey(let key):
+            guard HvfVirtualMachineMenuState(session: session).sendsKeys else { return }
+            if !session.sendToolbarKey(key) { tell("Couldn’t send the key to the VM. Try again in a moment.") }
         case .ctrlAltDelete:
             guard !session.controlAltDeleteWouldOnlyWake else { return }
             if !session.sendToolbarKey("ctrl+alt+delete") { tell(session.guestText("Couldn’t send Ctrl+Alt+Delete to Windows. Try again in a moment.")) }
@@ -323,6 +327,7 @@ private struct HvfVirtualMachineSessionMenuItems: View {
         let boot = session.guestBoot
         HvfVirtualMachineMenuItems(state: HvfVirtualMachineMenuState(session: session), startApps: display.startApps) {
             if case .startApp = $0, session.guestBoot != boot { return }
+            if case .sendKey = $0, session.guestBoot != boot { return }
             display.perform($0)
         }
     }
@@ -337,6 +342,27 @@ struct HvfVirtualMachineMenuItems: View {
         Button("Save Screenshot…") { perform(.saveScreenshot) }.disabled(!state.savesScreen)
             .accessibilityIdentifier("runtime.saveScreenshot")
         Button("Send Ctrl+Alt+Delete") { perform(.ctrlAltDelete) }.disabled(!state.sendsKeys)
+        Menu("Send Key") {
+            Button(state.linux ? "Super" : "Windows Key") { perform(.sendKey("win")) }
+            Button("Alt+Tab") { perform(.sendKey("alt+tab")) }
+            if !state.linux {
+                Button("Ctrl+Shift+Esc — Task Manager") { perform(.sendKey("ctrl+shift+esc")) }
+                Button("Windows+E — File Explorer") { perform(.sendKey("win+e")) }
+            }
+            Divider()
+            Button("Print Screen") { perform(.sendKey(HvfModifierChord.printScreen)) }
+            Button("Insert") { perform(.sendKey("insert")) }
+            Button("Delete") { perform(.sendKey("delete")) }
+            Button("Home") { perform(.sendKey("home")) }
+            Button("End") { perform(.sendKey("end")) }
+            Button("Page Up") { perform(.sendKey("pageup")) }
+            Button("Page Down") { perform(.sendKey("pagedown")) }
+            Menu("Function Keys") {
+                ForEach(1..<13, id: \.self) { n in Button("F\(n)") { perform(.sendKey("f\(n)")) } }
+            }
+        }
+        .disabled(!state.sendsKeys)
+        .accessibilityIdentifier("runtime.sendKey")
         if !state.linux { Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys) }
         Divider()
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)

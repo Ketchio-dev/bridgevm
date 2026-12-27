@@ -15,7 +15,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuContent())
         menu.update()
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), [
-            "Settings…", "Save Screenshot…", "Send Ctrl+Alt+Delete", "Open Snipping Tool", "Pause", "Suspend", "Restart", "Shut Down",
+            "Settings…", "Save Screenshot…", "Send Ctrl+Alt+Delete", "Send Key", "Open Snipping Tool", "Pause", "Suspend", "Restart", "Shut Down",
             "Insert Disc Image…", "Eject Disc Image",
             "Windows Apps", "Show Open Windows", "Enter App Windows"
         ])
@@ -233,6 +233,46 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
             XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("input.ctl"), encoding: .utf8),
                            "KEY win+shift+s\n", mode.rawValue)
         }
+    }
+
+    func testSendKeyMenuReachesTheGuestKeyboardWithoutHostShortcuts() throws {
+        guard #available(macOS 14.4, *) else { throw XCTSkip("Requires NSHostingMenu") }
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        defer { session.closeLiveInput() }
+        f.controller.receive(.ready)
+        session.beginOwnedInputBoot()
+        session.connectionState = .booting
+        let display = HvfDisplayWindowState(session: session)
+        func keys() throws -> NSMenu {
+            let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuItems(
+                state: HvfVirtualMachineMenuState(session: session), startApps: nil, perform: display.perform))
+            menu.update()
+            let keys = try XCTUnwrap(menu.item(withTitle: "Send Key")?.submenu)
+            keys.update()
+            return keys
+        }
+        let windows = try keys()
+        XCTAssertNotNil(windows.item(withTitle: "Windows Key"))
+        for title in ["Ctrl+Shift+Esc — Task Manager", "Print Screen", "Page Down"] {
+            let item = try XCTUnwrap(windows.item(withTitle: title))
+            windows.performActionForItem(at: windows.index(of: item))
+        }
+        let functions = try XCTUnwrap(windows.item(withTitle: "Function Keys")?.submenu)
+        functions.update()
+        XCTAssertEqual(functions.items.map(\.title), (1...12).map { "F\($0)" })
+        functions.performActionForItem(at: 11)
+        session.config.linuxGuest = true
+        let linux = try keys()
+        XCTAssertNotNil(linux.item(withTitle: "Super"))
+        XCTAssertNil(linux.item(withTitle: "Ctrl+Shift+Esc — Task Manager"))
+        session.guestAsleep = true
+        display.perform(.sendKey("delete"))
+        session.guestAsleep = false
+        session.pause = .paused
+        display.perform(.sendKey("enter"))
+        let path = session.config.evidenceDir + "/input.ctl"
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "KEY ctrl+shift+esc\nKEY printscreen\nKEY pagedown\nKEY f12\n")
     }
 
     private func config(_ root: URL) -> HvfEngineConfig {
