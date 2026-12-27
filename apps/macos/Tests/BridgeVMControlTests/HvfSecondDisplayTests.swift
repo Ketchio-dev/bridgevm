@@ -9,6 +9,16 @@ import XCTest
 @MainActor
 final class HvfSecondDisplayTests: XCTestCase {
     private typealias Encoding = HvfPointerInputEncoding
+    private static let windowName = "BridgeVM second display test \(getpid())"
+
+    override func setUp() async throws { HvfDisplayWindowPlacement.experimentalName = Self.windowName }
+
+    override func tearDown() async throws {
+        for name in [Self.windowName, Self.windowName + " second"] {
+            NSWindow.removeFrame(usingName: name)
+            UserDefaults.standard.removeObject(forKey: name + " full screen")
+        }
+    }
 
     /// A session whose agent route is ready, as in HvfPointerPressOutcomeTests; `sent` lists the pointer actions.
     private func withSession(negotiated: Bool = true, ready: String = "BVAGENT READY host=test display2 appwindows t=1\n", caps: String = "",
@@ -220,6 +230,97 @@ final class HvfSecondDisplayTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = view
         return window
+    }
+
+    /// Says it is visible, and counts the requests for full screen, without ever being shown.
+    private final class UnshownWindow: NSWindow {
+        var toggles = 0
+        override var isVisible: Bool { true }
+        override func toggleFullScreen(_ sender: Any?) { toggles += 1 }
+    }
+
+    private func unshownWindow(_ view: FBLayerView?) -> UnshownWindow {
+        let window = UnshownWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.resizable],
+                                   backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        if let view { window.contentView = view }
+        return window
+    }
+
+    private func turn() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+
+    func testItsWindowReopensInFullScreenApartFromTheVMWindows() throws {
+        try withSession { session, _, root in
+            let display = session.secondDisplay
+            defer { display.close() }
+            let saved = NSRect(x: 60, y: 120, width: 700, height: 500), full = NSRect(x: 0, y: 0, width: 1000, height: 700)
+            // As an earlier BridgeVM left it: AppKit's autosaved frame, and no full-screen flag.
+            let earlier = unshownWindow(FBLayerView(session: session, display: .second))
+            earlier.setFrame(saved, display: false)
+            earlier.saveFrame(usingName: Self.windowName + " second")
+            (earlier.contentView as? FBLayerView)?.teardown()
+            try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(HvfGuestDisplay.second.framebuffer))
+            display.poll()
+
+            let first = try XCTUnwrap(display.windowToShow(makeWindow: unshownWindow) as? UnshownWindow)
+            XCTAssertEqual(first.frame, saved)
+            turn()
+            XCTAssertEqual(first.toggles, 0, "never left in full screen")
+            let center = NotificationCenter.default
+            center.post(name: NSWindow.willEnterFullScreenNotification, object: first)
+            first.setFrame(full, display: false)
+            center.post(name: NSWindow.didEnterFullScreenNotification, object: first)
+            display.close()
+
+            let second = try XCTUnwrap(display.windowToShow(makeWindow: unshownWindow) as? UnshownWindow)
+            XCTAssertEqual(second.frame, saved, "its own frame, for when it leaves full screen")
+            turn()
+            XCTAssertEqual(second.toggles, 1)
+            XCTAssertTrue(display.windowToShow(makeWindow: unshownWindow) === second)
+            turn()
+            XCTAssertEqual(second.toggles, 1, "asked for again while open, it stays as it is")
+            let vmWindow = HvfDisplayWindowPlacement(config: session.config)
+            XCTAssertFalse(vmWindow.fullScreen)
+            XCTAssertNil(UserDefaults.standard.object(forKey: "NSWindow Frame " + vmWindow.frameName))
+
+            center.post(name: NSWindow.willEnterFullScreenNotification, object: second)
+            center.post(name: NSWindow.didEnterFullScreenNotification, object: second)
+            center.post(name: NSWindow.didExitFullScreenNotification, object: second)
+            display.close()
+            let third = try XCTUnwrap(display.windowToShow(makeWindow: unshownWindow) as? UnshownWindow)
+            turn()
+            XCTAssertEqual(third.toggles, 0, "left full screen before it closed")
+            third.setFrame(saved.offsetBy(dx: 40, dy: 30), display: false)
+            display.close()
+            XCTAssertEqual(display.windowToShow(makeWindow: unshownWindow)?.frame, saved.offsetBy(dx: 40, dy: 30))
+        }
+    }
+
+    /// macOS can refuse full screen to a window while another is on its way there.
+    func testItsFullScreenWaitsForTheVMWindows() throws {
+        try withSession { session, _, root in
+            let display = session.secondDisplay
+            defer { display.close() }
+            try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(HvfGuestDisplay.second.framebuffer))
+            display.poll()
+            for refused in [false, true] {
+                let vm = HvfDisplayWindowPlacement(config: session.config), vmWindow = unshownWindow(nil)
+                UserDefaults.standard.set(true, forKey: vm.fullScreenKey)
+                UserDefaults.standard.set(true, forKey: Self.windowName + " second full screen")
+                display.vmWindowPlacement = { vm }
+                vm.reenterFullScreen(vmWindow)
+                let second = try XCTUnwrap(display.windowToShow(makeWindow: unshownWindow) as? UnshownWindow)
+                turn()
+                XCTAssertEqual([vmWindow.toggles, second.toggles], [1, 0])
+                vm.willEnterFullScreen()
+                turn()
+                XCTAssertEqual(second.toggles, 0)
+                if refused { vm.didExitFullScreen(vmWindow) } else { vm.didEnterFullScreen() }
+                turn()
+                XCTAssertEqual(second.toggles, 1)
+                display.close()
+            }
+        }
     }
 
     func testPauseCoversOnlyWhileInputIsHeldAndReopensPaused() throws {

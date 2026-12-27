@@ -104,10 +104,21 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         let controller = HvfDisplayWindowController(session: session, title: title)
         controllers[identifier] = controller
         guard let window = controller.window else { return }
+        controller.stepOff(controllers.values.compactMap(\.window).filter { $0.isVisible && !$0.styleMask.contains(.fullScreen) })
         reveal(window)
         controller.placement.reenterFullScreen(window)
         controller.state.resumeRememberedAppWindows()
         session.secondDisplay.show()
+    }
+
+    /// Before the window is shown: not exactly on top of another VM's, which would look as if only one were open.
+    func stepOff(_ others: [NSWindow]) {
+        guard let window, !placement.fullScreen else { return }
+        window.setFrameOrigin(HvfDisplayWindowPlacement.origin(of: window.frame, clearOf: others.map(\.frame)))
+    }
+
+    static func placement(for session: HvfEngineSession) -> HvfDisplayWindowPlacement? {
+        controllers[ObjectIdentifier(session)]?.placement
     }
 
     /// The sessions of the open display windows, frontmost first; it holds while another app is

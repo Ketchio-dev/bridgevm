@@ -132,7 +132,7 @@ def saved_record(options, timeout):
 def wait_guest(options):
     deadline = time.monotonic() + options.timeout
     linux = saved_record(options, options.timeout).get("guestOS") == "linux"
-    identity = None
+    identity, restarted = None, options.after_boot is None
     while (remaining := deadline - time.monotonic()) > 0:
         current, session = owned_session(options, remaining)
         identity = identity or current
@@ -140,14 +140,19 @@ def wait_guest(options):
             raise ControlError(RUN_CHANGED)
         if session.get("connectionState") not in ("booting", "connected") and not guest_ready(session):
             raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
-        if linux:
-            if linux_agent_ready(session):
+        # The old boot's service stays ready until the guest resets, in the same run.
+        boot = session.get("guestBoot")
+        restarted = restarted or boot is not None and boot > options.after_boot
+        ready = linux_agent_ready(session) if linux else guest_ready(session)
+        if ready and restarted:
+            if linux:
                 return report(options, 0, output="BridgeVM last reported qemu-guest-agent ready in Linux.")
-        elif guest_ready(session):
             if "guestServiceStarted" not in session:
                 raise ControlError("This app doesn't report Guest Tools service startup. Update BridgeVM to use wait-guest.")
             return report(options, 0, output="Guest Tools command service started.")
         time.sleep(min(0.5, remaining))
+    if not restarted:
+        raise ControlError("The restart isn't confirmed yet. Check the VM for prompts or apps blocking it. It is safe to wait again.")
     if linux:
         raise ControlError("qemu-guest-agent hasn't answered yet. Linux may still be starting: it is safe to wait again. " + NO_LINUX_AGENT)
     raise ControlError("Guest Tools hasn't started yet. Windows may still be starting: it is safe to wait again. "
@@ -373,7 +378,9 @@ def plain_output(output):
 
 def exec_script(guest, options):
     # Universal newline translation would also change multiline literals.
-    script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
+    script = (options.file.read_bytes() if options.file else sys.stdin.buffer.read()).decode("utf-8-sig")
+    if guest.linux and not options.file:  # /bin/sh can't run lines that end in CR.
+        script = script.replace("\r\n", "\n").replace("\r", "\n")
     if not script.strip():
         raise ControlError("Supply a script on stdin or with --file.")
     if guest.linux:
@@ -1272,8 +1279,10 @@ def parser():
         return command
 
     window = dict(metavar="HWND:PID", help="Window from windows")
-    guest_command("wait-guest", "Wait for the Guest Tools command service to start in Windows or for qemu-guest-agent to answer "
-                  "in Linux. This checks BridgeVM’s status, not a live guest reply. Wake sleeping Linux first.")
+    command = guest_command("wait-guest", "Wait for the Guest Tools command service to start in Windows or for qemu-guest-agent to answer "
+                            "in Linux. This checks BridgeVM’s status, not a live guest reply. Wake sleeping Linux first.")
+    command.add_argument("--after-boot", type=int, metavar="N", help="After a restart, wait for a newer boot than N, "
+                         "the guestBoot that restart --json returned")
     command = guest_command("windows", "List the windows, and the controls of the front one or of the one you name")
     command.add_argument("target", nargs="?", **window)
     waiting = command.add_mutually_exclusive_group()

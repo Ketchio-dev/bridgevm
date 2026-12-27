@@ -150,6 +150,9 @@ final class HvfVMSettingsDraft: ObservableObject {
         return nameOK && shareOK && forwardsOK
     }
 
+    /// Brings this draft's Settings window forward at the field that could not be saved.
+    var revealProblem: (() -> Void)?
+
     /// The Settings sheets open now, in any window.
     private static let open = NSHashTable<HvfVMSettingsDraft>.weakObjects()
 
@@ -160,11 +163,12 @@ final class HvfVMSettingsDraft: ObservableObject {
 
     /// At Quit: the edits typed in open sheets are saved as Done would save them. A field saved only on
     /// Return or when it lost focus (the name, a folder, the port forwards) was dropped, and the sheet's
-    /// onDisappear does not run when the app quits.
-    @discardableResult static func saveOpenSheets() -> Bool {
-        var allSaved = true
-        for draft in open.allObjects where !draft.finish(confirmRename: false) { allSaved = false }
-        return allSaved
+    /// onDisappear does not run when the app quits. With `revealingProblem`, one sheet that could not be
+    /// saved comes forward; the next Quit shows another.
+    @discardableResult static func saveOpenSheets(revealingProblem: Bool = false) -> Bool {
+        let unsaved = open.allObjects.filter { !$0.finish(confirmRename: false) }
+        if revealingProblem { unsaved.first?.revealProblem?() }
+        return unsaved.isEmpty
     }
 
     /// The sheet can also close without Done (another VM gets selected, say). Its edits are still

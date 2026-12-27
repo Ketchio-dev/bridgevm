@@ -7,22 +7,25 @@ import AppKit
 /// guest's first RESIZE asks for that content size. AppKit fits a frame saved on a screen that is gone onto
 /// the screens there are, and keeps a shown window's title bar on screen. Full screen's frame is never saved,
 /// only the window's own before and after it. Whether the VM was last left in App Windows is kept beside them, and
-/// whether App Windows shows Windows' taskbar.
+/// whether App Windows shows Windows' taskbar. The second display's window (HvfSecondDisplay) has a frame and a flag of
+/// its own.
 @MainActor
 final class HvfDisplayWindowPlacement {
     let frameName: String
-    /// The second display's window (HvfSecondDisplay).
-    var secondFrameName: String { frameName + " second" }
     var fullScreenKey: String { frameName + " full screen" }
     var appWindowsKey: String { frameName + " app windows" }
     var taskbarKey: String { frameName + " taskbar" }
     /// From entering full screen until it is left again.
     private var inFullScreen = false
+    /// From asking for full screen until macOS has finished or refused it, and what waits for that.
+    private var entering = false
+    private var afterEntering: [@MainActor () -> Void] = []
     /// A closing window may still leave full screen; the state it was closed in is the one to keep.
     private var closed = false
 
-    init(config: HvfEngineConfig) {
-        frameName = config.libraryContext.map { Self.frameName(slug: $0.config.slug) } ?? Self.experimentalName
+    init(config: HvfEngineConfig, display: HvfGuestDisplay = .first) {
+        let name = config.libraryContext.map { Self.frameName(slug: $0.config.slug) } ?? Self.experimentalName
+        frameName = display == .first ? name : name + " second"
     }
 
     /// Tests set their own: the defaults are shared by every test process on the Mac.
@@ -36,6 +39,7 @@ final class HvfDisplayWindowPlacement {
         NSWindow.removeFrame(usingName: name)
         NSWindow.removeFrame(usingName: name + " second")
         UserDefaults.standard.removeObject(forKey: name + " full screen")
+        UserDefaults.standard.removeObject(forKey: name + " second full screen")
         UserDefaults.standard.removeObject(forKey: name + " app windows")
         UserDefaults.standard.removeObject(forKey: name + " taskbar")
     }
@@ -61,13 +65,36 @@ final class HvfDisplayWindowPlacement {
         window.setFrameUsingName(frameName)
     }
 
-    /// Once the window is shown: back to full screen if it was.
-    func reenterFullScreen(_ window: NSWindow) {
+    /// Where a window at `frame` opens: down and right of each window whose top left corner it has, so that every
+    /// title bar can be seen.
+    static func origin(of frame: NSRect, clearOf others: [NSRect]) -> NSPoint {
+        var frame = frame
+        while others.contains(where: { abs($0.minX - frame.minX) < 1 && abs($0.maxY - frame.maxY) < 1 }) {
+            frame = frame.offsetBy(dx: 28, dy: -28)
+        }
+        return frame.origin
+    }
+
+    /// Once the window is shown: back to full screen if it was. macOS can refuse a window while another one is on its
+    /// way, so the second display's waits for the VM window's (`vmWindow`).
+    func reenterFullScreen(_ window: NSWindow, after vmWindow: @escaping @MainActor () -> HvfDisplayWindowPlacement? = { nil }) {
         guard fullScreen else { return }
-        DispatchQueue.main.async { [weak window] in
-            guard let window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
+        entering = true
+        let enter: @MainActor () -> Void = { [weak self, weak window] in
+            guard let self else { return }
+            guard let window, window.isVisible, !inFullScreen, !window.styleMask.contains(.fullScreen) else { return enteringEnded() }
             window.toggleFullScreen(nil)
         }
+        DispatchQueue.main.async {
+            if let first = vmWindow(), first.entering { first.afterEntering.append(enter) } else { enter() }
+        }
+    }
+
+    private func enteringEnded() {
+        entering = false
+        let waiting = afterEntering
+        afterEntering = []
+        for next in waiting { DispatchQueue.main.async { next() } }
     }
 
     func frameChanged(_ window: NSWindow) {
@@ -75,9 +102,13 @@ final class HvfDisplayWindowPlacement {
         window.saveFrame(usingName: frameName)
     }
 
-    func willEnterFullScreen() { inFullScreen = true }
+    func willEnterFullScreen() {
+        inFullScreen = true
+        entering = true
+    }
 
     func didEnterFullScreen() {
+        enteringEnded()
         guard !closed else { return }
         UserDefaults.standard.set(true, forKey: fullScreenKey)
     }
@@ -85,6 +116,7 @@ final class HvfDisplayWindowPlacement {
     /// Left full screen, or failed to enter it.
     func didExitFullScreen(_ window: NSWindow) {
         inFullScreen = false
+        enteringEnded()
         guard !closed else { return }
         UserDefaults.standard.set(false, forKey: fullScreenKey)
         frameChanged(window)

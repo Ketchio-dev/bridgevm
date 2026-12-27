@@ -43,7 +43,18 @@ final class HvfRuntimeStartFeedbackTests: XCTestCase {
         let f = try HvfOwnedRuntimeFixture()
         defer { f.clean() }
         let session = f.session()
-        session.handle(.unknown("BVTPM failed: TPM state: the key does not match, or the file is damaged"))
+        let line = "BVTPM failed: TPM state: the key does not match, or the file is damaged"
+        session.handle(.unknown(line))
+        XCTAssertEqual(session.runtimeFailureText, HvfRuntimeStartOutcome.tpmFailed)
+        XCTAssertEqual(session.startRemedy, .advanced)
+
+        // The run can end before the first poll reads the line.
+        session.startRefusal = nil
+        let log = session.config.runLogURL
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((line + "\n").utf8).write(to: log)
+        session.connectionState = .booting
+        session.markStopped()
         XCTAssertEqual(session.runtimeFailureText, HvfRuntimeStartOutcome.tpmFailed)
         XCTAssertEqual(session.startRemedy, .advanced)
     }
