@@ -13,6 +13,7 @@ final class HvfFileDropQueue: ObservableObject {
     }
 
     static let notRunningText = "Windows isn’t running, so the files weren’t copied."
+    static let noGuestToolsText = "The files weren’t copied because Windows doesn’t have Guest Tools. Install Guest Tools, then copy the files again."
 
     @Published private(set) var notice: Notice?
     /// How long a finished drop's notice stays up.
@@ -107,6 +108,10 @@ final class HvfFileDropQueue: ObservableObject {
         -> [(id: String, staging: URL, open: Bool, at: HvfGuestPixel?, summary: HvfFileDropStaging.Summary)] {
         jobs.compactMap { job in job.waiting.map { (job.id, job.staging, job.open, job.at, $0) } }
     }
+
+    /// No Guest Tools will come to take them: the drops not sent yet end, also one still being prepared
+    /// (its staging then finds it gone, as after a stop).
+    func guestToolsMissing() { abandon(Self.noGuestToolsText) { !$0.sent } }
 
     func nothingToCopy(_ id: String, summary: HvfFileDropStaging.Summary) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
@@ -269,11 +274,11 @@ final class HvfFileDropQueue: ObservableObject {
 
     /// Copies a guest reset cut off end as failed ones do: a drop still being prepared carries them into its own
     /// final notice. Shown on its own, the restart's notice gave way to that drop's progress and “Copied…”.
-    private func abandon(_ text: String) {
-        let lost = jobs.filter(\.sent)
+    private func abandon(_ text: String, where isLost: (Job) -> Bool = \.sent) {
+        let lost = jobs.filter(isLost)
         guard !lost.isEmpty else { return }
         for job in lost { Self.discard(job.staging) }
-        jobs.removeAll(where: \.sent)
+        jobs.removeAll(where: isLost)
         let result = Notice(text: text, failed: true)
         guard jobs.isEmpty else {
             for job in lost { noteEarlierIssue(job, result) }

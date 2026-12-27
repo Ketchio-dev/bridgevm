@@ -11,7 +11,7 @@ extension HvfEngineSession {
     /// `open` (Finder's Open With, a drop on the Dock icon, HvfOpenFiles) it then opens each item
     /// there with its default Windows app; `at` (a drop on the display) then drops them on the window at
     /// that point, as a drag from Explorer would. While Windows is still starting, the staged items wait for
-    /// the agent's SERVICE start. Returns the staging work so tests can wait for it.
+    /// the agent's SERVICE start, or end once Guest Tools are known to be missing. Returns the staging work so tests can wait for it.
     @discardableResult
     func copyDroppedFiles(_ items: [URL], open: Bool = false, at: HvfGuestPixel? = nil) -> Task<Void, Never>? {
         guard !items.isEmpty else { return nil }
@@ -24,6 +24,7 @@ extension HvfEngineSession {
         let linux = isLinuxGuest
         let itemName = items.count == 1 ? items[0].lastPathComponent : nil
         if linux, let linuxDropRefusal { fileDrops.refuse(linuxDropRefusal, itemName: itemName); return nil }
+        if guestToolsMissing { fileDrops.refuse(HvfFileDropQueue.noGuestToolsText, itemName: itemName); return nil }
         fileDrops.linux = linux
         let root = URL(fileURLWithPath: (config.ctlFilePath as NSString).deletingLastPathComponent)
             .appendingPathComponent("drops", isDirectory: true)

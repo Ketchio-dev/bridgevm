@@ -453,6 +453,88 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(again.components(separatedBy: "BVDROP ").count - 1, 1, "sent once")
     }
 
+    /// A booting library VM with one source file, whose agent has not started on this boot.
+    private func waitingSession(root: URL, clock: @escaping () -> TimeInterval) throws -> (HvfEngineSession, URL) {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("metadata"), withIntermediateDirectories: true)
+        let session = session(root: root)
+        let vm = VMConfig(name: "imported", displayName: "imported", backendKind: "hvf-engine",
+            bundlePath: root.path, runnerPath: "", launchSpecPath: "", handoffPath: "",
+            sshKeyPath: "", sshUser: "", leasesPath: "", guestName: "imported", displayWidth: 1280, displayHeight: 800)
+        session.config.libraryContext = HvfLibraryLaunchContext(config: vm, rootURL: root)
+        session.ownedStartNow = clock
+        session.connectionState = .booting
+        let source = root.appendingPathComponent("a.txt")
+        try Data("a".utf8).write(to: source)
+        return (session, source)
+    }
+
+    /// Nothing sends these drops without Guest Tools: “The copy starts when Windows is ready…” stayed up, with no
+    /// close button, until the VM stopped and dropped them without a word.
+    func testDropsEndWithAdviceOnceGuestToolsAreKnownToBeMissing() async throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var now: TimeInterval = 1_000
+        let (session, source) = try waitingSession(root: root, clock: { now })
+        session.refreshAgentSilence()
+        await session.copyDroppedFiles([source])?.value
+        await session.copyDroppedFiles([source], open: true)?.value
+        now += HvfAgentSilenceNotice.readyTimeout - 1
+        session.refreshAgentSilence()
+        XCTAssertEqual(session.fileDrops.waitingForWindows().count, 2, "Windows may still be starting")
+        let preparing = session.copyDroppedFiles([source])
+        now += 1
+        session.refreshAgentSilence()
+        XCTAssertEqual(session.agentSilenceNotice.shown, .missingTools)
+        let advice = HvfFileDropQueue.Notice(
+            text: "The files weren’t copied because Windows doesn’t have Guest Tools. Install Guest Tools, then copy the files again.",
+            failed: true)
+        XCTAssertEqual(session.fileDrops.notice, advice, "said once for all of them")
+        await preparing?.value
+        XCTAssertEqual(session.fileDrops.notice, advice, "also for one that was still being prepared")
+        XCTAssertTrue(session.fileDrops.waitingForWindows().isEmpty)
+        let drops = root.appendingPathComponent("metadata/drops").path
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: drops)) ?? [], [], "no staged copy is left")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+
+        session.fileDrops.dismiss()
+        session.refreshAgentSilence()
+        XCTAssertNil(session.fileDrops.notice, "closed for good")
+        XCTAssertNil(session.copyDroppedFiles([source]))
+        XCTAssertEqual(session.fileDrops.notice, advice, "a new drop is refused with the same advice")
+
+        // Guest Tools were installed: the next drop goes, also before the next poll clears the conclusion.
+        session.handle(.ready(host: "WIN", tMs: 1))
+        await session.copyDroppedFiles([source])?.value
+        XCTAssertEqual(session.fileDrops.waitingForWindows().count, 1)
+        session.refreshAgentSilence()
+        session.handle(.serviceStart(tMs: 2))
+        XCTAssertEqual(session.fileDrops.notice?.text, "Starting the copy to Windows…")
+    }
+
+    /// Guest Tools that ran here before start at sign-in, and a new install brings them with its first sign-in,
+    /// which Windows' setup pages can put off past `firstConnectionTimeout`.
+    func testDropsKeepWaitingWhileGuestToolsMayStillStart() async throws {
+        for newInstall in [false, true] {
+            let root = scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            var now: TimeInterval = 1_000
+            let (session, source) = try waitingSession(root: root, clock: { now })
+            try Data().write(to: newInstall ? root.appendingPathComponent(HvfWindowsInstallRequest.doneFileName)
+                                            : session.agentSeenMarker)
+            session.refreshAgentSilence()
+            await session.copyDroppedFiles([source])?.value
+            now += HvfAgentSilenceNotice.firstConnectionTimeout
+            session.refreshAgentSilence()
+            XCTAssertEqual(session.agentSilenceNotice.shown, newInstall ? .missingToolsAfterInstall : .notConnected)
+            await session.copyDroppedFiles([source])?.value
+            XCTAssertEqual(session.fileDrops.waitingForWindows().count, 2)
+            XCTAssertEqual(session.fileDrops.notice?.failed, false)
+            session.handle(.serviceStart(tMs: 1))
+            let sent = try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8)
+            XCTAssertEqual(sent.components(separatedBy: "BVDROP ").count - 1, 2, "both go at sign-in")
+        }
+    }
+
     #if canImport(AppKit)
     func testFramebufferRefusesTheDragWhenWindowsIsNotRunning() {
         let root = scratch()

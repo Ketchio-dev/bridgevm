@@ -67,16 +67,9 @@ final class HvfNoticeStripAccessibilityTests: XCTestCase {
     func testAClosedInputNoticeReturnsWhenInputStopsAgain() async throws {
         let (spoken, restore) = listening()
         defer { restore() }
-        let config = HvfEngineConfig(targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: "/none", watchdogMs: nil,
-            ramMiB: 6144, smpCpus: 4, clipboardSync: true, shareHostDir: nil, shareGuestDir: nil, virtioNet: true,
-            virtioGpu3d: false, nvmeBufferedIO: true, ctlFilePath: "/none/agent.ctl")
-        func enhanced(_ on: Bool) {
-            _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
-                                             with: on as NSNumber, with: "AXEnhancedUserInterface")
-        }
         enhanced(true)
         defer { enhanced(false) }
-        let session = HvfEngineSession(config: config, repoRoot: URL(fileURLWithPath: "/")) { _ in false }
+        let session = session()
         session.inputStopped = true
         let host = await hosted(HvfDisplayNoticeStrips(session: session).environment(\.hvfAnnouncesNotices, true))
         defer { host.window?.contentView = nil }
@@ -88,6 +81,66 @@ final class HvfNoticeStripAccessibilityTests: XCTestCase {
         session.inputStopped = true; await settle(host)
         XCTAssertNotNil(element("bridgevm.display.input-stopped.close", in: host), "shown again")
         XCTAssertEqual(spoken.lines, [HvfDisplayNoticeStrips.inputStopped, HvfDisplayNoticeStrips.inputStopped])
+    }
+
+    /// The VM window said why a pause or suspend failed only on the paused overlay, which goes as Windows runs on.
+    func testAFailedSuspendOrPauseIsSaidOnceWhileTheVMRunsAndCloses() async throws {
+        let (spoken, restore) = listening()
+        defer { restore() }
+        enhanced(true)
+        defer { enhanced(false) }
+        let session = session()
+        let host = await hosted(ZStack {
+            HvfPausedDisplayOverlay(session: session)
+            HvfDisplayNoticeStrips(session: session)
+        }.environment(\.hvfAnnouncesNotices, true))
+        defer { host.window?.contentView = nil }
+        let id = "bridgevm.display.pause-failed.close"
+
+        session.pause = .suspending; await settle(host)
+        let failure = "BVSUSPEND failed: the Guest Tools drive is attached; restart Windows first"
+        session.suspendReported(failure); await settle(host)
+        let close = try XCTUnwrap(element(id, in: host), "the window says why")
+        XCTAssertEqual(spoken.lines, [HvfSuspend.failedNotice(failure)])
+        _ = close.perform(NSSelectorFromString("accessibilityPerformPress")); await settle(host)
+        XCTAssertNil(element(id, in: host), "closed")
+        XCTAssertNil(session.pauseNotice)
+
+        // The late reason replaces the timeout's sentence without the strip going away in between.
+        spoken.lines = []
+        session.pauseNotice = "No answer yet."; await settle(host)
+        session.suspendReported("BVSUSPEND failed: No space left on device"); await settle(host)
+        XCTAssertEqual(spoken.lines, ["No answer yet.", HvfSuspend.failedNotice("No space left")])
+
+        // Paused: the overlay says it, and only the overlay.
+        spoken.lines = []
+        session.pauseNotice = nil; await settle(host)
+        session.storageReported("BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data")
+        session.pauseReported("BVPAUSE paused"); await settle(host)
+        XCTAssertNil(element(id, in: host))
+        XCTAssertEqual(spoken.lines, [HvfEngineSession.diskFullNotice])
+
+        session.pauseReported("BVPAUSE refused: vCPUs did not park"); await settle(host)
+        XCTAssertNotNil(element(id, in: host))
+        XCTAssertEqual(spoken.lines.count, 2)
+
+        // Not a failure: it comes and goes with every Linux resume.
+        session.pauseNotice = HvfLinuxGuest.clockNotice; await settle(host)
+        XCTAssertNil(element(id, in: host))
+        XCTAssertEqual(spoken.lines.count, 2)
+    }
+
+    private func session() -> HvfEngineSession {
+        let config = HvfEngineConfig(targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: "/none", watchdogMs: nil,
+            ramMiB: 6144, smpCpus: 4, clipboardSync: true, shareHostDir: nil, shareGuestDir: nil, virtioNet: true,
+            virtioGpu3d: false, nvmeBufferedIO: true, ctlFilePath: "/none/agent.ctl")
+        return HvfEngineSession(config: config, repoRoot: URL(fileURLWithPath: "/")) { _ in false }
+    }
+
+    /// SwiftUI builds its accessibility tree only for an assistive client.
+    private func enhanced(_ on: Bool) {
+        _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                         with: on as NSNumber, with: "AXEnhancedUserInterface")
     }
 
     /// The element with identifier `id` in the SwiftUI accessibility tree under `root`.

@@ -15,7 +15,13 @@ extension HvfEngineSession {
             guestToolsSeen
         }
         ownedController?.guestAgentSilence(agentSilenceNotice.agentOverdue, pressPowerButton: pressGuestPowerButton)
+        if guestToolsMissing { fileDrops.guestToolsMissing() }
     }
+
+    /// No agent will come by itself to take dropped files. Not `.missingToolsAfterInstall`: Windows may still be at
+    /// its setup pages then, and the first sign-in installs the agent, which takes them. READY (`.connected`) comes
+    /// before the SERVICE start that clears the notice.
+    var guestToolsMissing: Bool { agentSilenceNotice.shown == .missingTools && connectionState == .booting }
 
     private var firstConnectionNotice: HvfAgentSilenceNotice.Kind? {
         guard let vm = config.libraryContext?.config, vm.installPending != true else { return nil }
