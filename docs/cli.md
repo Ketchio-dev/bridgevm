@@ -371,7 +371,8 @@ tries to resume the saved session. It can’t resume with added data disks attac
   The VM can keep running or stay suspended. BridgeVM checks the exported disk and
   boot settings against that snapshot’s manifest before publishing them. This is
   **not** a resumable session: memory, TPM state and data disks aren’t exported.
-  Both modes write `disk.raw`, `vars.fd` and `manifest.json` outside the VM. Choose a new
+  Both modes write `disk.raw`, `vars.fd` and `manifest.json`. Keep backups outside
+  all VM folders and library entries so deleting a VM won’t delete them. Choose a new
   folder to keep an earlier backup. Export refuses a backup with a different VM ID,
   but **replaces a backup with the same ID**, even from another library. On an exFAT
   drive use a new folder each time.

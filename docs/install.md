@@ -358,7 +358,8 @@ and can take several minutes. **Cancel Check** stops the check without changing
 the snapshot. Verification doesn’t check saved memory, TPM state or whether the
 VM will boot.
 
-Choose **Export…** next to a snapshot and select a folder outside the VM. BridgeVM
+Choose **Export…** next to a snapshot and select a folder outside all VM folders
+and library entries so deleting a VM won’t delete your backup. BridgeVM
 creates a new folder there with the saved system disk, UEFI variables and manifest.
 It checks the copy against the saved manifest and leaves earlier exports alone.
 **Cancel Export** stops the copy. This is not a complete VM backup: it excludes

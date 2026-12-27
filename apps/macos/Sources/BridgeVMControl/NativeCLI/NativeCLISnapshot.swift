@@ -248,9 +248,11 @@ enum NativeCLISnapshotExport {
     private static func unavailable(_ message: String) -> NativeCLIError { .unavailable(message) }
 
     private static func checkOutput(_ output: URL, engine: HvfEngineConfig) throws {
-        guard let bundle = HvfDiskGrow.bundle(config: engine),
-              !output.pathComponents.starts(with: bundle.pathComponents) else {
-            throw unavailable("Snapshot export output must be outside the managed VM bundle.")
+        guard let context = engine.libraryContext, HvfDiskGrow.bundle(config: engine) != nil else {
+            throw unavailable("Check the VM’s saved storage location before exporting.")
+        }
+        if let reason = HvfSavedSnapshotExport.destinationRefusal(output, context: context) {
+            throw unavailable(reason)
         }
     }
 

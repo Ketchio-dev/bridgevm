@@ -6,21 +6,39 @@ enum HvfSavedSnapshotExport {
 
     private struct Refusal: Error { let message: String }
 
+    /// Deleting a VM removes its entire library entry, even when the disk lives elsewhere.
+    /// A backup inside another VM would be moved or removed along with it, too.
+    static func destinationRefusal(_ output: URL, context: HvfLibraryLaunchContext) -> String? {
+        let outside = "Choose a folder outside all VMs and their library entries so the backup stays separate."
+        let registration = context.rootURL.appendingPathComponent(context.config.slug)
+        guard !LibraryDeletionPathReference.mayReference(output.path, removedEntry: registration),
+              !LibraryDeletionPathReference.mayReference(output.path, removedEntry: URL(fileURLWithPath: context.config.bundlePath)) else {
+            return outside
+        }
+        guard let saved = try? NativeLibraryReader.snapshot(rootURL: context.rootURL) else {
+            return "Couldn’t check the VM library. Reconnect its drive and try again."
+        }
+        for record in saved.records where record.id != context.config.slug {
+            let entry = URL(fileURLWithPath: record.configPath).deletingLastPathComponent()
+            let bundle = URL(fileURLWithPath: record.bundlePath)
+            if LibraryDeletionPathReference.mayReference(output.path, removedEntry: entry)
+                || (!record.bundlePath.isEmpty && FileManager.default.fileExists(atPath: bundle.path)
+                    && LibraryDeletionPathReference.mayReference(output.path, removedEntry: bundle)) {
+                return outside
+            }
+        }
+        return nil
+    }
+
     /// `source` is the selected, validated snapshot. Never give the helper a user's backup as its
     /// destination: export-saved can replace one belonging to the same VM, even after a long copy.
     static func copy(_ source: URL, to folder: URL, context: HvfLibraryLaunchContext, helper: URL) throws -> URL {
         let files = FileManager.default
         let parent = folder.resolvingSymlinksInPath().standardizedFileURL
-        let bundle = URL(fileURLWithPath: context.config.bundlePath, isDirectory: true)
-        let registration = context.rootURL.appendingPathComponent(context.config.slug, isDirectory: true)
         guard folder.isFileURL, HvfWindowsSnapshotCommand.regularDirectory(parent) else {
             throw Refusal(message: "Choose an existing folder on a connected drive, then export again.")
         }
-        // Deleting a VM removes its library entry too, even if the bundle lives on another drive.
-        guard !LibraryDeletionPathReference.mayReference(parent.path, removedEntry: bundle),
-              !LibraryDeletionPathReference.mayReference(parent.path, removedEntry: registration) else {
-            throw Refusal(message: "Choose a folder outside this VM’s folder so the backup stays separate.")
-        }
+        if let reason = destinationRefusal(parent, context: context) { throw Refusal(message: reason) }
         if let reason = HvfImportSpace.refusal(copying: source, into: parent, moving: false, available: HvfImportSpace.available) {
             throw Refusal(message: reason)
         }

@@ -92,6 +92,13 @@ final class HvfSavedSnapshotExportTests: XCTestCase {
         await model.export(selected, to: alias, session: session, configuration: config)?.value
         XCTAssertTrue(model.failed && model.status?.contains("outside") == true, model.status ?? "")
         XCTAssertEqual(try files.contentsOfDirectory(atPath: selected.url.path).sorted(), original)
+        let other = fixture.config("other")
+        fixture.save(other)
+        let entry = fixture.root.appendingPathComponent(other.slug)
+        let before = try files.contentsOfDirectory(atPath: entry.path).sorted()
+        await model.export(selected, to: entry, session: session, configuration: config)?.value
+        XCTAssertTrue(model.failed, "Deleting the other VM would delete this backup too")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: entry.path).sorted(), before)
         let missing = folder.appendingPathComponent("gone")
         await model.export(selected, to: missing, session: session, configuration: config)?.value
         XCTAssertTrue(model.failed)
