@@ -69,7 +69,7 @@ enum HvfFileDropStaging {
         let leaf = (source as NSString).lastPathComponent
         var info = stat()
         guard leaf != ".DS_Store" else { return }
-        // Linux keeps the leaf verbatim, so it must be a single ordinary path component.
+        // Linux skips Windows name repair, so the leaf must be a single ordinary path component.
         if walk.linux, leaf.isEmpty || leaf == "." || leaf == ".." || leaf.contains("/") || source.utf8.contains(0) {
             walk.summary.skipped += 1
             return
@@ -82,7 +82,7 @@ enum HvfFileDropStaging {
             return
         }
         let base = walk.linux ? leaf.precomposedStringWithCanonicalMapping : HvfFileDropNames.windowsName(leaf)
-        let name = HvfFileDropNames.unique(base, isDirectory: kind == S_IFDIR, taken: &taken)
+        let name = HvfFileDropNames.unique(base, isDirectory: kind == S_IFDIR, linux: walk.linux, taken: &taken)
         let target = (parent as NSString).appendingPathComponent(name)
         if kind == S_IFDIR {
             let children: [String]
@@ -143,18 +143,30 @@ enum HvfFileDropNames {
     }
 
     /// `name`, else `name (2).ext`, `name (3).ext`... (`name (2)` for a folder): the first that
-    /// `taken` does not already hold, ignoring case as Windows does.
-    static func unique(_ name: String, isDirectory: Bool, taken: inout Set<String>) -> String {
+    /// `taken` does not already hold after fitting it to the destination's component limit.
+    static func unique(_ name: String, isDirectory: Bool, linux: Bool = false, taken: inout Set<String>) -> String {
+        // APFS and NTFS allow 255 UTF-16 units; Linux counts UTF-8 bytes instead.
+        func length(_ text: String) -> Int { linux ? text.utf8.count : text.utf16.count }
         let dot = isDirectory ? nil : name.lastIndex(of: ".").flatMap { $0 == name.startIndex ? nil : $0 }
-        let stem = dot.map { String(name[..<$0]) } ?? name
-        let ext = dot.map { String(name[$0...]) } ?? ""
-        var candidate = name
+        var stem = dot.map { String(name[..<$0]) } ?? name
+        var ext = dot.map { String(name[$0...]) } ?? ""
+        var suffix = ""
         var number = 2
-        while taken.contains(candidate.lowercased()) {
-            candidate = "\(stem) (\(number))\(ext)"
+        while true {
+            // If the extension leaves no room for a stem, shorten the whole name like a folder.
+            if length(ext) + suffix.utf8.count >= 255 { stem = name; ext = "" }
+            var candidate = stem + suffix + ext
+            while length(candidate) > 255 {
+                stem.removeLast() // one whole character, including any combining marks
+                if stem.isEmpty { stem = "_" }
+                candidate = stem + suffix + ext
+                if !linux, suffix.isEmpty { candidate = windowsName(candidate) }
+            }
+            if candidate == "." || candidate == ".." { candidate = "_" }
+            // APFS treats e.g. Greek ς and σ as the same, unlike lowercased().
+            if taken.insert(candidate.folding(options: .caseInsensitive, locale: nil)).inserted { return candidate }
+            suffix = " (\(number))"
             number += 1
         }
-        taken.insert(candidate.lowercased())
-        return candidate
     }
 }
