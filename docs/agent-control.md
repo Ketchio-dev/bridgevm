@@ -75,7 +75,12 @@ screenshot without `changedSince`.
 
 For a second Windows display, call `bridgevm_screenshot` with `display: 2` and
 an optional `crop`. Pass only its `frameId` as `changedSince` to watch that area.
-This image is view only: take a new primary screenshot before using `bridgevm_pointer`.
+This image is view only. On Windows, moves, clicks and drags with `bridgevm_pointer`
+require **one active display**, even with a fresh primary screenshot. Closing the
+second window leaves its display active. Use named controls or ask the user to
+click in the VM window. Once Windows has one active display, take a new primary
+screenshot and check the target before acting. Scrolling uses a separate check
+on the primary display.
 
 Try: **“Open Calculator, multiply 7 by 6 by pressing its buttons, and tell me the result.”**
 

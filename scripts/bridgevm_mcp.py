@@ -135,6 +135,7 @@ TOOLS = {
         "changedSince": {**FRAME, "description": "Wait for a change in the last screenshot’s area. Use its frameId alone. "
                          "After a resize or restart, take a new screenshot without changedSince. Do the same before pointer input."}}),
     "pointer": (("input", "screen"), "Use the latest primary screenshot once. x and y are pixels of that image, from its top left. "
+                "On Windows, moves, clicks and drags require one active display. "
                 "To aim at a control, subtract the image's cropX and cropY from its at. drag needs toX and toY; scroll needs ticks, "
                 "positive up. A click may only wake Linux, or reach an app if already awake. Take a new screenshot to see the result.",
                 {"frameId": FRAME, "action": {"type": "string", "enum": [
@@ -550,7 +551,8 @@ async def pointer(options, args, frames):
     vm, action = args["vm"], args["action"]
     frame = frames.get(vm)
     if frame is None or frame["frameId"] != args["frameId"]:
-        return failure("This frameId can't be used for the pointer (any more). Take a new screenshot of the primary display without changedSince and use its frameId.")
+        return failure("This frameId can't be used for the pointer. On Windows, moves, clicks and drags require one active display. "
+                       "Take a new screenshot of the primary display without changedSince and use its frameId.")
     if {"toX", "toY", "ticks"} & args.keys() != {"drag": {"toX", "toY"}, "scroll": {"ticks"}}.get(action, set()):
         return failure("Only drag takes toX and toY, and needs both. Only scroll takes ticks, and needs it. Nothing was sent.")
     # Checked here too, so that a slip doesn't cost the frame.

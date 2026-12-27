@@ -140,7 +140,13 @@ before Windows handles the scroll.
 To see the second Windows display, use `vmctl screenshot dev-vm second.png --display 2`.
 You can add `--crop`. Its ref remembers the display for `--after-change`; pass the ref
 alone. This display is view only in vmctl: use the VM window to click there.
-`--window` and pointer input still use the primary display.
+`--window` captures from the primary display.
+
+On Windows, moves, clicks and drags with `--on` require **one active display**.
+A fresh primary screenshot isn't enough while both displays are active, even if
+mirrored. Closing the [second window](install.md#second-display) leaves its display
+active. Use the VM window or named controls instead. Once only one display is
+active, take a new screenshot and check the target before acting.
 
 A screenshot is the last picture the VM published, without the mouse pointer.
 `--window` crops the screen, so anything on top of the window is in it too.

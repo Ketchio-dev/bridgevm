@@ -840,7 +840,9 @@ class InputTests(Run):
     def test_move_on_a_mismatched_display_asks_for_a_current_screenshot(self):
         self.answer = lambda _: (1, 'BVINPUT_FAILED req Exception calling "BuildPointer" with "1" argument(s): "pointer-input-display"')
         result = self.result("pointer", "move:1x0", "--on", self.capture(), status=1)
-        self.assertEqual(result["error"], "Nothing was sent. Use one display and take a new screenshot at the current size.")
+        self.assertIn("Nothing was sent", result["error"])
+        self.assertIn("one active display", result["error"])
+        self.assertIn("new screenshot at the current size", result["error"])
         self.assertEqual(self.verbs(), ["POINTERINPUT"])
 
     def test_drag_reports_what_may_have_happened_and_is_never_repeated(self):
