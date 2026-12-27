@@ -139,8 +139,9 @@ extension HvfEngineSession {
             return true
         }
         let command = "scroll:\(scroll.vertical / HvfScrollAccumulator.notch)" + at
-        if inputDriver.route(.pointer(command + held), binding: inputBinding) == .legacy, !mouseCaptured, display == .first {
-            appendLiveInput("POINTER " + command)
+        if inputDriver.route(.pointer(command + held), binding: inputBinding) == .legacy, !mouseCaptured, display == .first,
+           appendLiveInput("POINTER " + command) {
+            lastLegacyPlace = "\(point.x)x\(point.y)"
         }
         return true
     }
@@ -160,9 +161,10 @@ extension HvfEngineSession {
         // The VMM's mouse has no `here`; a button the agent still holds goes up through its cleanup.
         if admission != .legacy || mouseCaptured { return admission == .queued ? "queued" : "refused-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess) }
         // The VMM's mouse stays on the first display; a drag let go on the second goes up where it left the first.
-        guard display == .first || action.releasesButton else { return "refused-second-display" }
-        if display == .first { lastLegacyPlace = "\(point.x)x\(point.y)" }
-        guard appendLiveInput("POINTER \(action.legacyVerb):\(lastLegacyPlace)") else { return "refused-write" }
+        guard display == .first || canReleaseLegacyDrag(action.orderedVerb) else { return "refused-second-display" }
+        let target = display == .first ? place : lastLegacyPlace
+        guard appendLiveInput("POINTER \(action.legacyVerb):\(target)") else { return "refused-write" }
+        lastLegacyPlace = target
         return "legacy-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess)
     }
 

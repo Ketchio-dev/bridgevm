@@ -183,6 +183,39 @@ final class HvfInputRouteSwitchTests: XCTestCase {
         }
     }
 
+    func testFallbackReplaysACrossDisplayReleaseAtTheLastPrimaryMoveAndRecovers() throws {
+        try withClockedSession(negotiated: true) { session, fixture, clock in
+            XCTAssertTrue(session.sendKey("tab"))
+            let failed = try XCTUnwrap(try fixture.commands().last)
+            XCTAssertEqual(session.sendPointerPress(location: point, viewSize: size, imageSize: size), "queued")
+            session.sendPointerMove(location: CGPoint(x: 75, y: 25), viewSize: size, imageSize: size)
+            session.sendPointerRelease(location: point, viewSize: size, imageSize: size, display: .second)
+            try fixture.appendLog(notInserted(failed, verb: "InsertKey")); session.poll()
+            XCTAssertEqual(try legacy(fixture), ["KEY tab", "POINTER press:16384x16384", "POINTER move:24575x8192",
+                                                 "POINTER release:24575x8192"])
+            try fixture.probeTakes(); session.poll()
+            clock.advance(1); session.poll()
+            XCTAssertTrue(session.sendKey("esc"))
+            XCTAssertEqual(try payload(try fixture.commands().last), "KEYINPUT esc")
+        }
+    }
+
+    func testFallbackSkipsASecondaryButtonPairWithoutReleasingThePrimaryRightDrag() throws {
+        try withClockedSession(negotiated: true) { session, fixture, _ in
+            XCTAssertTrue(session.sendKey("tab"))
+            let failed = try XCTUnwrap(try fixture.commands().last)
+            XCTAssertEqual(session.sendPointerRightPress(location: .zero, viewSize: size, imageSize: size), "queued")
+            XCTAssertEqual(session.sendPointerPress(location: point, viewSize: size, imageSize: size, display: .second), "queued")
+            session.sendPointerRelease(location: point, viewSize: size, imageSize: size, display: .second)
+            XCTAssertEqual(session.inputDriver.route(.pointer("click:2/12x34"), binding: session.inputBinding), .queued)
+            session.sendPointerClick(location: point, viewSize: size, imageSize: size)
+            try fixture.appendLog(notInserted(failed, verb: "InsertKey")); session.poll()
+            XCTAssertEqual(try legacy(fixture), ["KEY tab", "POINTER right-press:0x0", "POINTER click:16384x16384"])
+            session.sendPointerRelease(location: .zero, viewSize: size, imageSize: size, display: .second, button: 1)
+            XCTAssertEqual(try legacy(fixture).last, "POINTER release:16384x16384", "a left click leaves the right button down")
+        }
+    }
+
     func testAFallbackReplayStopsAtTextItCannotResendSoALaterEnterNeverActsOnIt() throws {
         try withClockedSession(negotiated: true) { session, fixture, _ in
             XCTAssertTrue(session.sendKey("esc"))
