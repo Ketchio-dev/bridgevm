@@ -124,6 +124,21 @@ class FixtureTest(unittest.TestCase):
         self.assertIn("rejected", self.cli("key", "nokey", success=False))
         self.assertEqual(f.commands, [])
 
+    def test_linux_pointer_waits_for_a_published_picture_after_the_display_resets(self):
+        f = self.fixture
+        (f.library / f.vm / "linux").touch()
+        ref = json.loads(self.cli("screenshot", f.library.parent / "linux.png"))["ref"]
+        display = f.library / f.vm / "logs/hvf/display.fb"
+        frame = bytearray(display.read_bytes())
+        frame[24:32] = bytes(8)  # Valid size, no picture yet.
+        display.write_bytes(frame)
+        self.assertIn("screenshot", self.cli("pointer", "click:1x0", "--on", ref, success=False))
+        self.assertEqual(f.live, [])
+        frame[24] = 4
+        display.write_bytes(frame)
+        self.cli("pointer", "click:1x0", "--on", ref)
+        self.assertEqual(f.live, ["POINTER click:24576x16384"])
+
     def test_sleeping_linux_needs_a_wake_not_an_agent_install(self):
         f = self.fixture
         bundle = f.library / f.vm

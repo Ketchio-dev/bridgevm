@@ -1034,14 +1034,23 @@ def linux_text(guest, options, text):
     return report(options, 0, output=LINUX_SENT, confirmedCodepoints=sent)
 
 
+def check_pointer_frame(guest, size):
+    # The VMM can recreate the framebuffer at the same size before publishing any pixels.
+    try:
+        with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
+            current = dimensions(source, min(guest.remaining(), 5), require_published=True)
+    except (ValueError, FileNotFoundError):
+        raise ControlError("Could not check the screen size. Take a new screenshot.") from None
+    if current != size:
+        raise ControlError("The screen size changed. Take a new screenshot.")
+
+
 def linux_pointer(guest, options):
     value = options.value
     if options.on:
         run, size, crop, *_ = read_ref(options.on)
         value = ":".join(aim(value, size, crop))
-        with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
-            if dimensions(source, min(guest.remaining(), 5)) != size:
-                raise ControlError("The screen size changed. Take a new screenshot.")
+        check_pointer_frame(guest, size)
         guest.resume(run)
     match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick|drag|scroll):([0-9x@,-]+)", value, re.ASCII)
     if not match:
@@ -1094,13 +1103,7 @@ def pointer(guest, options):
             guest.scroll_size = b"%dx%d" % size
             if window != "-" and window_bounds(guest, window) != crop:
                 raise ControlError("The window moved or resized. Take a new screenshot.")
-            try:
-                with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
-                    current = dimensions(source, min(guest.remaining(), 5), require_published=True)
-            except (ValueError, FileNotFoundError):
-                raise ControlError("Could not check the screen size. Take a new screenshot.") from None
-            if current != size:
-                raise ControlError("The screen size changed. Take a new screenshot.")
+            check_pointer_frame(guest, size)
             value = f"scroll:{points}"
         else:  # Guest Tools checks the size and window just before sending.
             value = f"{action}:{size[0]}x{size[1]}/{points}"
