@@ -239,7 +239,10 @@ final class HvfLinuxGuestTests: XCTestCase {
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         try Data("new".utf8).write(to: mac.appendingPathComponent("a $x's 한글.txt"))
-        try Data("deep".utf8).write(to: mac.appendingPathComponent("My.folder/inner/b"))
+        let nested = ["CON.txt": "a", "_CON.txt": "b", "report?.txt": "cd"]
+        for (name, contents) in nested {
+            try Data(contents.utf8).write(to: mac.appendingPathComponent("My.folder/inner/\(name)"))
+        }
         try Data("old".utf8).write(to: desktop.appendingPathComponent("a $x's 한글.txt"))
         for (name, body) in ["loginctl": "[ $1 = list-sessions ] && echo 1 || case $4 in Class) echo c=user ;; Remote) echo c=no ;; *) echo c=yes ;; esac",
                              "getent": "echo me:x:1:1::\(home.path):/bin/sh", "runuser": "shift 3; exec \"$@\"",
@@ -250,7 +253,7 @@ final class HvfLinuxGuestTests: XCTestCase {
         }
 
         await session.copyDroppedFiles([mac.appendingPathComponent("a $x's 한글.txt"), mac.appendingPathComponent("My.folder")])?.value
-        XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 2 files, \(size)…")
+        XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 4 files, \(size)…")
         let lines = try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).split(separator: "\n").map { $0.split(separator: " ").map(String.init) }
         XCTAssertEqual(lines.map { $0[1] }, ["exec", "put", "exec"])
         func text(_ field: String) throws -> String {
@@ -279,7 +282,11 @@ final class HvfLinuxGuestTests: XCTestCase {
                        ["My.folder", "My.folder (2)", "a $x's 한글 (2).txt", "a $x's 한글.txt"])
         XCTAssertEqual(try String(contentsOf: desktop.appendingPathComponent("a $x's 한글.txt"), encoding: .utf8), "old")
         XCTAssertEqual(try String(contentsOf: desktop.appendingPathComponent("a $x's 한글 (2).txt"), encoding: .utf8), "new")
-        XCTAssertEqual(try String(contentsOf: desktop.appendingPathComponent("My.folder (2)/inner/b"), encoding: .utf8), "deep")
+        let inner = desktop.appendingPathComponent("My.folder (2)/inner")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: inner.path).sorted(), nested.keys.sorted())
+        for (name, contents) in nested {
+            XCTAssertEqual(try String(contentsOf: inner.appendingPathComponent(name), encoding: .utf8), contents, name)
+        }
         XCTAssertFalse(files.fileExists(atPath: (staged as NSString).deletingLastPathComponent))
         XCTAssertEqual(try dash(text(lines[2][4])), 2, "nothing arrived")
 
@@ -308,15 +315,15 @@ final class HvfLinuxGuestTests: XCTestCase {
         }
 
         for event in BvAgentEvent.parse(lines: ["BVAGENT CMD BVQGA \(lines[0][2]) exit=0", "| ", "BVAGENT END BVQGA \(lines[0][2])"]) { session.handle(event) }
-        XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 2 files, \(size)…")
+        XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 4 files, \(size)…")
         for (copied, shown) in [(3, 3), (10_240, 7)] { // The tar file is larger than what was dropped.
             for event in BvAgentEvent.parse(lines: ["BVQGA progress \(lines[1][2]) bytes=\(copied)"]) { session.handle(event) }
             XCTAssertEqual(session.fileDrops.notice?.text,
-                "Copying to Linux · 2 files · \(ByteCountFormatter.string(fromByteCount: Int64(shown), countStyle: .file)) / \(size)")
+                "Copying to Linux · 4 files · \(ByteCountFormatter.string(fromByteCount: Int64(shown), countStyle: .file)) / \(size)")
         }
         for event in BvAgentEvent.parse(lines: ["BVAGENT CMD BVQGA \(lines[2][2]) exit=0"]
             + printed.components(separatedBy: "\n").map { "| " + $0 } + ["BVAGENT END BVQGA \(lines[2][2])"]) { session.handle(event) }
-        XCTAssertEqual(session.fileDrops.notice, .init(text: "Copied to the Linux desktop (2 files, \(size)).", failed: false))
+        XCTAssertEqual(session.fileDrops.notice, .init(text: "Copied to the Linux desktop (4 files, \(size)).", failed: false))
     }
 
     func testSleepingLinuxRefusesDropsEvenIfTheAgentAnsweredBeforeStaging() async throws {

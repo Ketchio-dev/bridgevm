@@ -24,12 +24,12 @@ enum HvfFileDropStaging {
         }
     }
 
-    /// Stages `items` into `root` (created here) under Windows-safe, case-insensitively unique
-    /// names. Only regular files and folders are copied; a symlink anywhere, even a dropped item
-    /// itself, is skipped and never followed.
-    static func stage(_ items: [URL], into root: URL, clone: @escaping (String, String) -> Bool = cloneFile) throws -> Summary {
+    /// Stages regular files and folders under case-insensitively unique NFC names. Only Windows
+    /// drops need Windows-safe names. Symlinks are skipped and never followed.
+    static func stage(_ items: [URL], into root: URL, linux: Bool = false,
+                      clone: @escaping (String, String) -> Bool = cloneFile) throws -> Summary {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        var walk = Walk(clone: clone)
+        var walk = Walk(linux: linux, clone: clone)
         // A dropped folder may contain the VM bundle (the home folder, say), and with it this
         // staging folder: skip it and its drops/ parent, by identity, or the copy feeds itself.
         for path in [root.path, root.deletingLastPathComponent().path] {
@@ -53,6 +53,7 @@ enum HvfFileDropStaging {
     }
 
     private struct Walk {
+        let linux: Bool
         let clone: (String, String) -> Bool
         var excluded = Set<Identity>()
         var summary = Summary()
@@ -68,6 +69,11 @@ enum HvfFileDropStaging {
         let leaf = (source as NSString).lastPathComponent
         var info = stat()
         guard leaf != ".DS_Store" else { return }
+        // Linux keeps the leaf verbatim, so it must be a single ordinary path component.
+        if walk.linux, leaf.isEmpty || leaf == "." || leaf == ".." || leaf.contains("/") || source.utf8.contains(0) {
+            walk.summary.skipped += 1
+            return
+        }
         guard lstat(source, &info) == 0 else { return walk.summary.couldNotRead(leaf) }
         guard !walk.excluded.contains(Identity(info)) else { return }
         let kind = info.st_mode & S_IFMT
@@ -75,8 +81,8 @@ enum HvfFileDropStaging {
             walk.summary.skipped += 1
             return
         }
-        let name = HvfFileDropNames.unique(HvfFileDropNames.windowsName(leaf),
-                                           isDirectory: kind == S_IFDIR, taken: &taken)
+        let base = walk.linux ? leaf.precomposedStringWithCanonicalMapping : HvfFileDropNames.windowsName(leaf)
+        let name = HvfFileDropNames.unique(base, isDirectory: kind == S_IFDIR, taken: &taken)
         let target = (parent as NSString).appendingPathComponent(name)
         if kind == S_IFDIR {
             let children: [String]

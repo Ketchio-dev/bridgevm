@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import BridgeVMControl
 
-/// Staging copies only regular files and folders, never through a symlink, under Windows names.
+/// Staging copies only regular files and folders, never through a symlink, under guest-safe names.
 final class HvfFileDropStagingTests: XCTestCase {
     private func scratch() throws -> URL {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("bvdrop-\(UUID().uuidString)")
@@ -45,6 +45,27 @@ final class HvfFileDropStagingTests: XCTestCase {
         XCTAssertEqual(stagedNFD.map { Array($0.unicodeScalars) },
                        Array("자모.txt".precomposedStringWithCanonicalMapping.unicodeScalars))
         XCTAssertEqual(try Data(contentsOf: staging.appendingPathComponent("My Folder/inner/a.txt")), Data("hi".utf8))
+    }
+
+    func testLinuxKeepsNamesInNFCAndNumbersCaseInsensitiveCollisions() throws {
+        let base = try scratch()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+        let first = base.appendingPathComponent("a/AUX?"), second = base.appendingPathComponent("b/aux?")
+        for folder in [first, second] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let hidden = ".한글?.txt"
+        try Data("one".utf8).write(to: first.appendingPathComponent(hidden.decomposedStringWithCanonicalMapping))
+        try Data().write(to: first.appendingPathComponent(".DS_Store"))
+        try fm.createSymbolicLink(at: first.appendingPathComponent("link"), withDestinationURL: base)
+        let staging = base.appendingPathComponent("staging")
+        let items = [first, second, first.appendingPathComponent("..")]
+        let summary = try HvfFileDropStaging.stage(items, into: staging, linux: true)
+        XCTAssertEqual(summary.skipped, 2) // the link and the parent reference
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: staging.path).sorted(), ["AUX?", "aux? (2)"])
+        let entries = try fm.contentsOfDirectory(atPath: staging.appendingPathComponent("AUX?").path)
+        XCTAssertEqual(entries.map { Array($0.utf8) }, [Array(hidden.utf8)])
     }
 
     func testAPlainCopyStandsInWhenTheVolumeCannotClone() throws {
