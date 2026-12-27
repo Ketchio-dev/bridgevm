@@ -117,6 +117,11 @@ pub struct ShareSync {
     listed: bool,
     /// Guest listings applied this session; only the first one is adopted from.
     listings: u32,
+    /// The Mac folder is not there (its drive is unplugged): a listing has no Mac files to be
+    /// compared with, so it neither plans anything nor counts as this session's first.
+    host_away: bool,
+    /// The next first listing follows such an absence (keep_unsynced_guest_copies).
+    host_was_away: bool,
     /// Synced versions and unconfirmed PUTs across sessions (share_synced.rs).
     synced: HashMap<String, share_synced::SyncedFile>,
     /// Marked names: an unconfirmed PUT or a loaded mark (None), or a settling copy (until when).
@@ -164,6 +169,43 @@ impl ShareSync {
     pub fn note_guest_root_lost(&mut self) {
         self.guest_root_lost = true;
         self.pass_changed = true;
+    }
+
+    /// The Mac folder is away. Files that have not synced this session wait for a listing made
+    /// after it is back, as at a start: until then an edit on either side cannot be told.
+    pub fn note_host_away(&mut self) {
+        self.host_away = true;
+        self.host_was_away = true;
+        self.listed = false;
+        self.listings = 0;
+        self.pass_changed = true;
+    }
+
+    /// The Mac folder was scanned.
+    pub fn note_host_back(&mut self) {
+        self.host_away = false;
+    }
+
+    /// Both sides may have changed or made a file while the Mac folder was away, and no clock says
+    /// which is newer: the Mac's is sent, and a Windows file that is no synced version stays beside
+    /// it. So does the synced one where the drive lost it and holds an older file.
+    fn keep_unsynced_guest_copies(&mut self) {
+        for (name, entry) in &self.guest_file_entries_scratch {
+            let Some(host) = self.host_files_scratch.get(name) else { continue };
+            if self.records.contains_key(name) || self.guest_changed.contains_key(name) {
+                continue;
+            }
+            let guest = share_mtime::guest_mtime_ms(&entry.mtime)
+                .map(|mtime_ms| share_synced::SyncedVersion { size: entry.size, mtime_ms });
+            let old = self.synced.get(name).is_some_and(|synced| {
+                let lost_on_mac = host.mtime_ms < synced.mac_mtime_ms.unwrap_or(synced.last.mtime_ms);
+                guest.is_some() && !lost_on_mac && (guest == Some(synced.last) || guest == synced.prev)
+            });
+            let same = guest.is_some_and(|guest| guest.size == host.size && guest.mtime_ms == host.mtime_ms);
+            if !same && !old {
+                self.new_puts.insert(name.clone());
+            }
+        }
     }
 
     /// The folder that came back need not be the one that went: a file it lacks was not deleted in
@@ -246,7 +288,12 @@ impl ShareSync {
         files.retain(|name, _| !self.guest_unseen_covers(name));
         self.guest_file_entries_scratch = files;
         self.alias_guest_renames();
-        self.prefer_changed_guest_copies();
+        if !self.host_away {
+            self.prefer_changed_guest_copies();
+            if std::mem::take(&mut self.host_was_away) {
+                self.keep_unsynced_guest_copies();
+            }
+        }
         if std::mem::take(&mut self.guest_root_lost) {
             self.forget_files_not_as_synced();
         }
@@ -318,8 +365,13 @@ impl ShareSync {
             }
             actions.push(SyncAction::DeleteHost { name: name.clone() });
         }
-        self.listed = true;
-        self.listings = self.listings.saturating_add(1);
+        if self.host_away {
+            // A later listing plans these again.
+            actions.retain(|action| matches!(action, SyncAction::Skip { .. }));
+        } else {
+            self.listed = true;
+            self.listings = self.listings.saturating_add(1);
+        }
         self.end_pass(&actions, flagged);
 
         actions

@@ -152,6 +152,7 @@ impl ShareState {
         let matches = self.root.matches(&self.host_dir);
         self.note_root_returned();
         if !matches {
+            self.engine.note_host_away();
             self.report_root_state(true);
         }
         matches
@@ -176,6 +177,8 @@ impl ShareState {
             self.host_watch = HostWatch::Pending;
         }
         self.returned_files = Some(HashSet::new());
+        // Also when no scan noticed that it was away.
+        self.engine.note_host_away();
     }
 
     /// The shared folder's drive is unplugged: its descriptor is dead from here on.
@@ -191,6 +194,11 @@ impl ShareState {
             Some(volume) => self.root.identity.as_mut().unwrap().volume = volume,
             None => self.root.identity = None,
         }
+    }
+
+    /// The last word on the root was `blocked`.
+    pub(in crate::agent_console) fn root_blocked(&self) -> bool {
+        self.root_blocked
     }
 
     /// Prints only a changed state; repeated checks add no log line.

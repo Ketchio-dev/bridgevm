@@ -59,6 +59,7 @@ pub(in crate::agent_console) fn scan_share_host_dir(share: &mut ShareState, now:
 /// Publish an accepted scan, then announce recovery from a root deferral.
 fn accept_scan(share: &mut ShareState, listed: bool, unseen: Vec<String>, now: Instant) -> bool {
     if !listed || !share.root_held_through_walk() {
+        share.engine.note_host_away();
         share.report_root_state(true);
         return false;
     }
@@ -68,6 +69,11 @@ fn accept_scan(share: &mut ShareState, listed: bool, unseen: Vec<String>, now: I
     let all_seen = unseen.is_empty();
     share.engine.for_pass().set_host_unseen(unseen);
     share.engine.for_pass().retry_refused_puts(now);
+    // Missing when the session began, and back before any scan missed it.
+    if share.root_blocked() {
+        share.engine.note_host_away();
+    }
+    share.engine.for_pass().note_host_back();
     settle_returned_root(share, all_seen);
     share.report_root_state(false);
     true
