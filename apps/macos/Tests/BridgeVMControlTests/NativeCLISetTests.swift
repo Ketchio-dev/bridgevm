@@ -136,6 +136,37 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertEqual(limits["memoryChoicesMiB"] as? [Int], CreateVMMemoryOptions.current.choicesMiB)
     }
 
+    func testSetFindsANewRegistrationWithoutManualRefresh() async throws {
+        let model = f.library(probe: probe), root = f.root
+        let owner = try NativeRuntimeControlTestSupport.owner(model)
+        defer { owner.close() }
+        let vm = try installedVM("imported")
+        HvfOpenFilesAtLaunch.resetForTests()
+        XCTAssertEqual(try send(.toggle(.network, false), vm, model), .modelUnavailable)
+        XCTAssertTrue(model.vms.isEmpty)
+        HvfOpenFilesAtLaunch.libraryDidStart()
+
+        let result = await Task.detached {
+            NativeCLISetPreference.run(rootURL: root, id: vm.slug, setting: .toggle(.network, false))
+        }.value
+        XCTAssertEqual(result.changed, true, result.text)
+        let saved = try NativeLibraryReader.readConfig(rootURL: root, id: vm.slug)
+        XCTAssertEqual(saved.networkEnabled, false)
+        XCTAssertEqual(model.vms, [saved])
+    }
+
+    func testSetStillRefusesAnExistingRegistrationChangedOutsideTheApp() throws {
+        let vm = try installedVM(), model = f.library(probe: probe)
+        var changed = vm
+        changed.memMiB = 4096
+        f.save(changed)
+        for request in [vm, changed] {
+            XCTAssertEqual(try send(.toggle(.network, false), request, model), .configurationChanged)
+        }
+        XCTAssertEqual(model.vms, [vm])
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: vm.slug), changed)
+    }
+
     func testLinuxCanSetStartupResolutionButCannotEnableRetina() throws {
         let vm = try installedVM("fedora") {
             $0.bootMode = HvfLinuxGuest.bootMode
@@ -249,7 +280,6 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertEqual(try send(.toggle(.retina, true), replacement, model), .saved)
 
         let waiting = try installedVM("waiting") { $0.waitingDisplayDriver = .init(use3D: true) }
-        model.reload()
         XCTAssertNil(model.hvfRuntimeSessions.existingSession(for: waiting))
         XCTAssertEqual(try send(.toggle(.hardwareCursor, true), waiting, model), .pendingSetting)
     }
