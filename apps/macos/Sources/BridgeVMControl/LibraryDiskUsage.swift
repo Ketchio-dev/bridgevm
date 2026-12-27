@@ -46,18 +46,24 @@ struct LibraryDiskUsage: Sendable {
 
     static func read(_ config: VMConfig) -> Self? {
         let media = HvfMediaLeaseSession.finalMediaPaths(config)
-        guard media.disk.hasPrefix("/"), !media.disk.utf8.contains(0), let original = measure(media.disk) else { return nil }
-        guard media.disk == config.bundlePath + "/disks/hvf-target.raw" else { return original }
+        guard media.disk.hasPrefix("/"), !media.disk.utf8.contains(0) else { return nil }
+        guard media.disk == config.bundlePath + "/disks/hvf-target.raw" else { return measure(media.disk) }
+        return readManaged(disk: media.disk, vars: media.vars)
+    }
+
+    /// The dashboard and Expand Disk must agree on the selected generation.
+    static func readManaged(disk: String, vars: String) -> Self? {
+        guard let original = measure(disk) else { return nil }
 
         // After a restore the logical file is a placeholder. Inspect only the bundle's disks
         // directory, never snapshots or the contents of the disk. Don't guess from an orphan.
-        let folder = config.bundlePath + "/disks"
+        let folder = URL(fileURLWithPath: disk).deletingLastPathComponent().path
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return nil }
         let pairs = names.filter { $0.hasPrefix(".bridgevm-pair-") }
         guard let name = pairs.first else { return original }
         guard pairs.count == 1,
-              name == ".bridgevm-pair-v2-" + pairID("hvf-target.raw", "../metadata/hvf-vars.fd")
-              || name == ".bridgevm-pair-" + pairID(media.disk, media.vars) else { return nil }
+              name == managedPairName
+              || name == ".bridgevm-pair-" + pairID(disk, vars) else { return nil }
         let pair = folder + "/" + name
         var info = stat()
         guard lstat(pair, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
@@ -70,6 +76,8 @@ struct LibraryDiskUsage: Sendable {
               info.st_mode & S_IFMT == S_IFREG, info.st_size == 0 else { return nil }
         return original
     }
+
+    static let managedPairName = ".bridgevm-pair-v2-" + pairID("hvf-target.raw", "../metadata/hvf-vars.fd")
 
     // snapshot_pair/managed.rs: length-prefixed paths, relative for v2 and absolute for legacy pairs.
     private static func pairID(_ disk: String, _ vars: String) -> String {
