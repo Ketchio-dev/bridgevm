@@ -115,7 +115,8 @@ final class HvfFileDropQueue: ObservableObject {
            let index = jobs.firstIndex(where: { $0.id == ended.id && $0.sent }) {
             let job = jobs[index]
             let done = HvfLinuxFileDrop.result(job.id, exit: ended.exit, amount: amount(job.files.total, job.bytes.total))
-            return finish(index, Notice(text: done.text + left(job.staged), failed: done.failed || job.staged.unreadable > 0))
+            let receipt = Notice(text: done.text + left(job.staged), failed: done.failed || job.staged.unreadable > 0)
+            return finish(index, receipt, hasFallbackFolder: ended.exit == 11 || ended.exit == 12)
         }
         guard case let .unknown(raw) = event else { return }
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
@@ -271,12 +272,17 @@ final class HvfFileDropQueue: ObservableObject {
         notice = withEarlierIssue(result)
     }
 
-    private func finish(_ index: Int, _ result: Notice) {
+    private func finish(_ index: Int, _ result: Notice, hasFallbackFolder: Bool = false) {
         let job = jobs.remove(at: index)
         Self.discard(job.staging)
         guard jobs.isEmpty else {
             // Queued progress replaces this notice before the user can see what was skipped.
-            if result.failed || job.staged.skipped > 0 { noteEarlierIssue(job, result) }
+            if hasFallbackFolder, earlierIssue != nil {
+                // Each Linux fallback has its own folder and access instructions. A count loses both.
+                earlierIssue?.message += "\n" + result.text
+            } else if result.failed || job.staged.skipped > 0 {
+                noteEarlierIssue(job, result)
+            }
             return show()
         }
 
