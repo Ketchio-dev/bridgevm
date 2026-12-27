@@ -141,17 +141,13 @@ extension VMLibrary {
         guard (try? FileManager.default.attributesOfItem(atPath: destination)) == nil else { return false }
         var flags = COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_DATA_SPARSE
         if clone { flags |= COPYFILE_CLONE }
-        // Duplicate cleans up its own reservation after checking that it still belongs to this job.
+        // Duplicate and Install Windows clean up their own reservations after checking that they still own them.
         if let job { return job.copy(from: source, to: destination, flags: copyfile_flags_t(flags)) }
         guard copyfile(source, destination, nil, copyfile_flags_t(flags)) == 0 else {
             try? FileManager.default.removeItem(atPath: destination)
             return false
         }
         return true
-    }
-
-    static func cloneOrCopyDirectory(from source: String, to destination: String) -> Bool {
-        cloneOrCopyFile(from: source, to: destination)
     }
 
     static func isReadableRegularFile(_ path: String) -> Bool {

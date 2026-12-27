@@ -7,9 +7,10 @@ struct CreateVMSheet: View {
     @Binding var draft: NewVMDraft
     @Environment(\.dismiss) private var dismiss
     @State private var showAdvanced = false
-    /// The driver download's percent while it runs; only then can a creation be cancelled.
+    /// The driver download's percent while it runs.
     @State private var downloadPercent: Int?
     @State private var creation: Task<Void, Never>?
+    @State private var creationJob: VMCloneJob?
     @State var error = ""
     @State var creationFailureCode = ""
     @State var creationState = CreateVMCreationState()
@@ -23,12 +24,15 @@ struct CreateVMSheet: View {
             Divider()
             resourceSummary.padding(.horizontal, 20).padding(.top, 12)
             VMPreparationQuitStatus(library: library).padding(.horizontal, 20)
-            CreateVMCreationFooter(working: working, downloadPercent: downloadPercent, error: error, failureCode: creationFailureCode,
-                canCreate: canCreate, hint: footerHint, cancel: { if working { creation?.cancel() } else { dismiss() } }, create: create,
+            CreateVMCreationFooter(working: working, downloadPercent: downloadPercent,
+                canCancel: !working || creationJob?.canCancel == true, cancelling: working && creationJob?.isCancelled == true,
+                error: error, failureCode: creationFailureCode,
+                canCreate: canCreate, hint: footerHint, cancel: { if working { cancelCreation() } else { dismiss() } }, create: create,
                 recoveryAvailable: !creationState.permitsCreation, recover: recoverCreatedVM)
         }
         .frame(width: 540, height: 640)
         .interactiveDismissDisabled(working)
+        .onChange(of: usedSlugs, initial: true) { draft.usedSlugs = usedSlugs }
         .onChange(of: draft.storageDir) { clearInputError() }
         .task(id: [draft.kind.identifier, draft.installerToRead]) {
             guard let path = draft.installerToRead else { return }
@@ -172,6 +176,11 @@ struct VMStorageLocation: View {
 }
 
 extension CreateVMSheet {
+    /// Includes entries the library can’t read: they keep their IDs too.
+    private var usedSlugs: Set<String> {
+        Set(library.vms.map(\.slug) + library.libraryIssues.map { VMConfig.slugify($0.entry.lastPathComponent) })
+    }
+
     private var importWaits: Bool { draft.kind != .installWindows && library.firstRunImportBusy }
 
     /// Create was greyed out with no reason until drivers were chosen.
@@ -188,6 +197,11 @@ extension CreateVMSheet {
         error = ""
         // If Return just cleared the previous disk’s files, show the change before importing.
         if draft.kind == .importDisk, let typed = draft.editingWindowsDisk, draft.chooseWindowsDisk(typed) { return }
+        if let refusal = VMLibrary.storageLocationRefusal(draft.storageDir, libraryRoot: library.rootURL) {
+            creationFailureCode = "hvf-import-invalid"
+            error = refusal
+            return
+        }
         if let inputs = draft.importInputs { startImport(inputs) } else { prepareInstallation(name) }
     }
 
@@ -207,13 +221,15 @@ extension CreateVMSheet {
     }
 
     private func prepareInstallation(_ name: String) {
+        let job = VMCloneJob()
+        creationJob = job
         library.preparingNewVM = true
         let draft = draft
         let e2eUnattendedPath = library.e2eUnattendedPath
         let libraryRoot = library.rootURL
         creation = Task.detached {
             let current = HvfWindowsInstallISOCheck.inspect(isoPath: draft.isoPath)
-            if let problem = await MainActor.run(body: { self.draft.confirmWindowsISO(current) }) {
+            if let problem = await MainActor.run(body: { job.isCancelled ? "" : self.draft.confirmWindowsISO(current) }) {
                 await completeCreation(.refused(problem))
                 return
             }
@@ -230,7 +246,7 @@ extension CreateVMSheet {
                     storageDir: draft.storageDir, width: 1440, height: 900,
                     memMiB: draft.memMiB, cpuCount: draft.cpuCount, networkEnabled: draft.network,
                     shareClipboard: draft.shareClipboard, shareFolder: draft.shareFolder,
-                    libraryRoot: libraryRoot)
+                    libraryRoot: libraryRoot, job: job)
             } catch is CancellationError {
                 outcome = .refused("")
             } catch {
@@ -238,6 +254,13 @@ extension CreateVMSheet {
             }
             await completeCreation(outcome)
         }
+    }
+
+    /// Too late once the VM is being saved: Create then finishes and shows that VM.
+    private func cancelCreation() {
+        creationJob?.cancel()
+        if creationJob?.isCancelled == true { creation?.cancel() }
+        library.objectWillChange.send() // the job isn’t observable; the footer reads it again
     }
 
     private nonisolated func downloadDrivers() async throws -> HvfWindowsDriverPayloadFetch.Prepared {
