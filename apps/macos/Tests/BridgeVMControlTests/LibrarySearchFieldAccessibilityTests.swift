@@ -53,6 +53,32 @@ final class LibrarySearchFieldAccessibilityTests: XCTestCase {
         XCTAssertEqual(model.query, "Typed", "typing still reaches the query")
     }
 
+    func testEscapeClearsAnExistingFilterButLeavesMarkedTextToTheInputMethod() async throws {
+        let model = Model()
+        model.query = "서울"
+        let host = NSHostingView(rootView: Host(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 80),
+                              styleMask: [], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        await settle(host)
+        let field = try XCTUnwrap(editable(host).first)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let cancel = #selector(NSResponder.cancelOperation(_:))
+        editor.doCommand(by: cancel)
+        await settle(host)
+        XCTAssertEqual(model.query, "")
+        XCTAssertEqual(editor.string, "")
+        XCTAssertTrue(window.firstResponder === editor)
+
+        editor.setMarkedText("서", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(editor.hasMarkedText())
+        XCTAssertEqual(field.delegate?.control?(field, textView: editor, doCommandBy: cancel), false)
+        XCTAssertEqual(editor.string, "서")
+    }
+
     private func editable(_ view: NSView) -> [NSTextField] {
         ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap(editable)
     }

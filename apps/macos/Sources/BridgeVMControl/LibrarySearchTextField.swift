@@ -52,6 +52,14 @@ struct LibrarySearchTextField: NSViewRepresentable {
         func controlTextDidChange(_ notification: Notification) {
             if let field = notification.object as? NSTextField { changed(field.stringValue) }
         }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.cancelOperation(_:)),
+                  !textView.hasMarkedText(), !textView.string.isEmpty else { return false }
+            control.stringValue = ""
+            changed("")
+            return true
+        }
     }
 }
 
