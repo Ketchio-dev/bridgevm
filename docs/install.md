@@ -641,6 +641,15 @@ resolution** under **Settings** → **Display**. It is experimental and off by
 default: on a Retina display, Windows uses the window's native pixels with 200%
 scaling, which uses more CPU.
 
+### Keep the guest resolution
+
+In a running Windows or Linux VM, choose **View › Keep Guest Resolution**
+to scale the picture as you resize the Mac window instead of asking the guest
+to resize its desktop. Choose it again to request the current window size.
+The guest can still change its own resolution. This option is for a single
+2D virtio display. Restarting the guest, changing Retina resolution or
+entering App Windows turns automatic resizing back on.
+
 ### Open a Windows app
 
 With Guest Tools connected, choose **Virtual Machine › Windows Apps › All Apps…**

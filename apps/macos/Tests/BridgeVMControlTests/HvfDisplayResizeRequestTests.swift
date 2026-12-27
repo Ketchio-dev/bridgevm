@@ -221,6 +221,65 @@ final class HvfDisplayResizeRequestTests: XCTestCase {
     }
 
     @MainActor
+    func testKeepResolutionScalesLocallyAndReleasesOnlyTheLatestRequest() throws {
+        for linux in [false, true] {
+            let fixture = try HvfRuntimeKeyboardDraftFixture()
+            defer { fixture.remove() }
+            try fixture.withSession { session in
+                try fixture.negotiateOrderedInput(session)
+                session.config.virtioGpu2d = true
+                session.config.linuxGuest = linux
+                let boot = session.guestBoot
+                session.displayViewResized(to: .init(width: 1280, height: 800), settled: true)
+                session.displayViewResized(to: .init(width: 1360, height: 850), settled: false)
+                session.setKeepGuestResolution(true, boot: boot)
+                XCTAssertTrue(session.keepsGuestResolution)
+                session.displayViewResized(to: .init(width: 1440, height: 900), settled: true)
+                session.displayViewResized(to: .init(width: 1600, height: 1000), settled: false)
+                session.flushDisplayResize()
+                session.setKeepGuestResolution(false, boot: boot - 1)
+                XCTAssertTrue(session.keepsGuestResolution)
+                XCTAssertEqual(try fixture.bytes(fixture.input), Data("RESIZE 1280x800\n".utf8))
+                session.setKeepGuestResolution(false, boot: boot)
+                session.flushDisplayResize()
+                XCTAssertEqual(try fixture.bytes(fixture.input), Data("RESIZE 1280x800\nRESIZE 1600x1000\n".utf8))
+                session.setKeepGuestResolution(true, boot: boot)
+                session.setKeepGuestResolution(false, boot: boot)
+                XCTAssertEqual(try fixture.bytes(fixture.input), Data("RESIZE 1280x800\nRESIZE 1600x1000\nRESIZE 1600x1000\n".utf8),
+                               "An external mode change must not prevent returning to the window size")
+                session.setKeepGuestResolution(true, boot: boot)
+                session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+                XCTAssertFalse(session.keepsGuestResolution)
+                session.setKeepGuestResolution(true, boot: boot)
+                XCTAssertFalse(session.keepsGuestResolution)
+            }
+        }
+    }
+
+    @MainActor
+    func testEnteringAppWindowsAndChangingRetinaReturnToAutomaticSizing() throws {
+        let rig = try HvfAppWindowsRig.Rig(); defer { rig.clean() }
+        let session = rig.session
+        session.config.virtioGpu2d = true
+        session.config.secondDisplay = true
+        XCTAssertFalse(session.canKeepGuestResolution)
+        session.config.secondDisplay = false
+        session.setKeepGuestResolution(true, boot: session.guestBoot)
+        XCTAssertTrue(session.keepsGuestResolution)
+        session.config.retinaResolution = true
+        session.displayResizeSettingChanged()
+        XCTAssertFalse(session.keepsGuestResolution)
+        XCTAssertEqual(rig.input.last, "RESIZE 2560x1600@200")
+        session.setKeepGuestResolution(true, boot: session.guestBoot)
+        XCTAssertTrue(rig.controller.enter())
+        XCTAssertFalse(session.keepsGuestResolution)
+        XCTAssertFalse(session.canKeepGuestResolution)
+        XCTAssertEqual(rig.input.last, "RESIZE 2880x1750@200")
+        rig.controller.leave()
+        XCTAssertEqual(rig.input.last, "RESIZE 2560x1600@200")
+    }
+
+    @MainActor
     func testWindowSizeIsSentAgainAfterGuestServiceStart() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }

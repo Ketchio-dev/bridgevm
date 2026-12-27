@@ -98,13 +98,22 @@ private struct HvfMouseCaptureMenuItem: View {
     @ObservedObject var target = HvfVirtualMachineMenuTarget.shared
 
     var body: some View {
-        if let session = target.display?.session { Item(session: session) } else { Button("Capture Mouse") {}.disabled(true) }
+        if let session = target.display?.session { Item(session: session) } else {
+            Button("Keep Guest Resolution") {}.disabled(true)
+            Button("Capture Mouse") {}.disabled(true)
+        }
     }
 
     private struct Item: View {
         @ObservedObject var session: HvfEngineSession
 
         var body: some View {
+            let boot = session.guestBoot
+            Toggle("Keep Guest Resolution", isOn: Binding(get: { session.keepsGuestResolution }, set: {
+                session.setKeepGuestResolution($0, boot: boot)
+            }))
+            .disabled(!session.canKeepGuestResolution)
+            .accessibilityIdentifier("runtime.keepGuestResolution")
             let reason = session.mouseCaptured ? nil : session.mouseCaptureUnavailable
             Button(session.mouseCaptured ? "Release Mouse" : "Capture Mouse" + (reason.map { " (\($0))" } ?? "")) {
                 guard let view = session.captureView else { return }
