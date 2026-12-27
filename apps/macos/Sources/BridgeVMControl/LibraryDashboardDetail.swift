@@ -33,7 +33,9 @@ struct LibraryDashboardDetail: View {
     @State private var announcedStatus: String?
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var diskRefresh = 0
-    @State private var diskReading: (request: DiskRequest, usage: LibraryDiskUsage?)?
+    @State private var diskReading: (request: DiskRequest, usage: LibraryDiskUsage?, dataDisks: LibraryDiskUsage.DataDisks?)?
+
+    private var diskRequest: DiskRequest { DiskRequest(config: config, status: statusText, refresh: diskRefresh) }
 
     private struct DiskRequest: Equatable {
         let config: VMConfig
@@ -84,6 +86,10 @@ struct LibraryDashboardDetail: View {
                         Text(note).font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
+                    }
+                    if diskReading?.request == diskRequest, let warning = diskReading?.dataDisks?.warning {
+                        Label(warning, systemImage: "exclamationmark.triangle")
+                            .font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
                     // A Quit waits for this VM's move, duplicate or delete; it can be called off here.
                     if library.fileOperationTitle(for: config.slug) != nil { VMPreparationQuitStatus(library: library) }
@@ -147,7 +153,7 @@ struct LibraryDashboardDetail: View {
     }
 
     private var configurationCard: some View {
-        let request = DiskRequest(config: config, status: statusText, refresh: diskRefresh)
+        let request = diskRequest
         let reading = diskReading?.request == request ? diskReading : nil
         let placeholder = reading == nil ? "Loading…" : "Unavailable"
         let capacity = reading?.usage.map { LibraryDiskUsage.sizeText($0.capacity) } ?? placeholder
@@ -170,6 +176,10 @@ struct LibraryDashboardDetail: View {
                         .accessibilityLabel("System disk space allocated on Mac").accessibilityValue(allocated)
                         .help("Space allocated to the system disk file. APFS can share blocks with snapshots and copies.")
                 }
+            }
+            if let dataDisks = reading?.dataDisks {
+                Label(dataDisks.summary, systemImage: "externaldrive").font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Divider()
             HStack(spacing: 12) {
@@ -199,8 +209,10 @@ struct LibraryDashboardDetail: View {
         }
         .task(id: request) {
             guard request.config.engineKind == .hvfEngine else { return }
-            let result = await Task.detached(priority: .utility) { LibraryDiskUsage.read(request.config) }.value
-            if !Task.isCancelled { diskReading = (request, result) }
+            let result = await Task.detached(priority: .utility) {
+                (request, LibraryDiskUsage.read(request.config), LibraryDiskUsage.readDataDisks(request.config))
+            }.value
+            if !Task.isCancelled { diskReading = result }
         }
     }
 
