@@ -103,8 +103,8 @@ enum HvfImportSpace {
         return max(free, values.volumeAvailableCapacityForImportantUsage ?? 0)
     }
 
-    /// A new Linux disk is a hole on APFS, but truncating a file on HFS+ or exFAT allocates the entire disk.
-    static func linuxDiskRefusal(gib: Int, into directory: URL) -> String? {
+    /// A new blank disk is a hole on APFS, but truncating a file on HFS+ or exFAT allocates the entire disk.
+    static func blankDiskRefusal(gib: Int, into directory: URL) -> String? {
         guard let volume = try? directory.resourceValues(forKeys: [.volumeSupportsSparseFilesKey, .volumeNameKey,
                                                                    .volumeMaximumFileSizeKey]) else { return nil }
         let bytes = Int64(gib) << 30
@@ -113,7 +113,7 @@ enum HvfImportSpace {
             return "“\(name)” can’t hold a \(gib) GiB disk file. Choose an APFS drive."
         }
         guard volume.volumeSupportsSparseFiles == false, tooLittle(bytes, into: directory, available: available) else { return nil }
-        return "“\(name)” needs space for the entire \(gib) GiB Linux disk. Choose a smaller disk or another drive."
+        return "“\(name)” needs space for the entire \(gib) GiB disk. Choose a smaller disk or another drive."
     }
 
     struct FileTooLarge: Error {}

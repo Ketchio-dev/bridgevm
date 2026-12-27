@@ -32,7 +32,7 @@ enum HvfDataDisks {
         return "data-\(number).raw"
     }
 
-    /// A sparse file: it takes Mac space only as Windows writes. Never replaces a file.
+    /// On a sparse volume, the file takes Mac space only as the guest writes. Never replaces a file.
     @discardableResult
     static func create(at url: URL, gib: Int) throws -> Removal {
         let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
@@ -135,6 +135,7 @@ extension HvfEngineSession {
         guard names.count < HvfDataDisks.maximum else { return "A VM can have up to \(HvfDataDisks.maximum) data disks." }
         let name = HvfDataDisks.nextName(saved: names, bundlePath: saved.bundlePath)
         let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
+        if let problem = HvfImportSpace.blankDiskRefusal(gib: gib, into: url.deletingLastPathComponent()) { return problem }
         let created: HvfDataDisks.Removal
         do { created = try HvfDataDisks.create(at: url, gib: gib) } catch {
             NSLog("Data disk: couldn’t create %@: %@", url.path, String(describing: error))
