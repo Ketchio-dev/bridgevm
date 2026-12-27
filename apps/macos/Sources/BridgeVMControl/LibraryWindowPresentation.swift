@@ -11,6 +11,11 @@ struct LibraryWindowPresentation {
         var section: HvfVMSettingsSheet.Destination? = nil
     }
     var settingsRequest: SettingsRequest?
+    var searchPreviewID: String?
+
+    func previewingAnotherVM(_ selected: String?) -> Bool {
+        searchPreviewID != nil && searchPreviewID != selected
+    }
     var newVMDraft = NewVMDraft()
     /// Any sheet on the library window: a form, Settings or an alert.
     private(set) var sheetOpen = false

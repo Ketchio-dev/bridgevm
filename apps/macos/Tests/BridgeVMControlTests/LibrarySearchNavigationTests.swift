@@ -56,7 +56,11 @@ final class LibrarySearchNavigationTests: XCTestCase {
         let post = HvfNoticeAnnouncement.post
         HvfNoticeAnnouncement.post = { spoken.append($0) }
         defer { HvfNoticeAnnouncement.post = post }
-        let host = NSHostingView(rootView: ListHost(library: library) { opened.append(library.selectedID ?? "") })
+        var presentation = LibraryWindowPresentation()
+        let binding = Binding(get: { presentation }, set: { presentation = $0 })
+        let menu = try XCTUnwrap(LibraryVirtualMachineMenuItems(library: library, presentation: binding))
+        let host = NSHostingView(rootView: ListHost(library: library) { opened.append(library.selectedID ?? "") }
+            .environment(\.libraryWindowPresentation, binding))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 760),
                               styleMask: [], backing: .buffered, defer: true)
         window.contentView = host
@@ -80,9 +84,18 @@ final class LibrarySearchNavigationTests: XCTestCase {
         editor.doCommand(by: up)
         XCTAssertEqual(library.selectedID, "other")
         XCTAssertTrue(opened.isEmpty)
+        XCTAssertEqual(presentation.searchPreviewID, "a", "Commands can arrive before SwiftUI redraws")
+        XCTAssertNil(LibraryVirtualMachineMenuItems(library: library, presentation: binding))
+        menu.requestSettings()
+        XCTAssertNil(presentation.settingsRequest, "A preview must not open the previously selected VM’s settings")
         XCTAssertTrue(window.firstResponder === editor)
         editor.doCommand(by: enter)
         XCTAssertEqual(opened, ["a"])
+        XCTAssertNil(presentation.searchPreviewID)
+        let committed = try XCTUnwrap(LibraryVirtualMachineMenuItems(library: library, presentation: binding))
+        XCTAssertEqual(committed.config.slug, "a")
+        committed.requestSettings()
+        XCTAssertEqual(presentation.settingsRequest?.slug, "a")
 
         editor.doCommand(by: down)
         field.cell?.setAccessibilityValue("La") // Still matches both Labs, but the old choice is gone.
