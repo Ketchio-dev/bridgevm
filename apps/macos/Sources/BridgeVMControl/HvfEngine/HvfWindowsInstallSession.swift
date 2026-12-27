@@ -111,14 +111,14 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
 
     func failUnlessCancelled(_ message: String, replacing input: Replacement? = nil) {
         guard !acknowledgeCancellation(cleanup: true) else { return }
-        HvfWindowsInstallStaging.discardMedia(plan)
+        HvfWindowsInstallStaging.discardMedia(plan, admittedBundle: admittedBundle)
         replacement = diskFull ? nil : input
         finish(.failed(diskFull ? Self.diskFullMessage : message))
     }
 
     func acknowledgeCancellation(cleanup: Bool = false) -> Bool {
         guard cancelled, !commitStarted else { return false }
-        if cleanup { HvfWindowsInstallStaging.discardMedia(plan) }
+        if cleanup { HvfWindowsInstallStaging.discardMedia(plan, admittedBundle: admittedBundle) }
         finish(.cancelled)
         return true
     }

@@ -38,6 +38,36 @@ final class HvfWindowsInstallCancellationTests: XCTestCase {
         XCTAssertEqual(fixture.process.requests, 2)
     }
 
+    func testCancelPreservesStagedMediaInAReplacementBundle() async throws {
+        let fixture = try HvfWindowsInstallCancellationFixture(boundary: .install)
+        defer { fixture.clean() }
+        let files = fixture.plan.files
+        try await fixture.whilePaused { session in
+            let original = fixture.plan.repoRoot.appendingPathComponent("original")
+            try FileManager.default.moveItem(at: files.bundle, to: original)
+            try FileManager.default.createDirectory(at: files.staging, withIntermediateDirectories: true)
+            for file in [files.stagedDisk, files.stagedVars] { try fixture.sentinel.write(to: file) }
+            fixture.cancelAndAssertReserved(session)
+        }
+        fixture.assertCancelled()
+        for file in [files.stagedDisk, files.stagedVars] {
+            XCTAssertEqual(try Data(contentsOf: file), fixture.sentinel)
+        }
+    }
+
+    func testCancelPreservesAnInstallationNowWaitingToBeSaved() async throws {
+        let fixture = try HvfWindowsInstallCancellationFixture(boundary: .install)
+        defer { fixture.clean() }
+        let files = fixture.plan.files
+        try await fixture.whilePaused { session in
+            try Data().write(to: files.installed)
+            fixture.cancelAndAssertReserved(session)
+        }
+        fixture.assertCancelled()
+        XCTAssertEqual(try Data(contentsOf: files.stagedDisk), fixture.sentinel)
+        XCTAssertEqual(try Data(contentsOf: files.stagedVars), Data("owned-prepared-vars".utf8))
+    }
+
     func testCancelDoesNotChangeIdleOrFailedSession() async throws {
         let queue = HvfWindowsInstallPipelineQueue()
         defer { queue.discard() }
