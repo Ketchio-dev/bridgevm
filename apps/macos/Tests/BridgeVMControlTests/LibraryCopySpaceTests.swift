@@ -58,6 +58,21 @@ final class LibraryCopySpaceTests: XCTestCase {
         try f.assets.assertReadable(f.source)
     }
 
+    func testLinuxInstallerWarnsBeforeCreatingAFullSizeDiskOnANonsparseDrive() throws {
+        let drive = try LibraryCopySpaceDrive()
+        defer { drive.detach() }
+        let f = try FirstRunImportTransactionFixture(); defer { f.remove() }
+        try (Data(count: 0x8001) + Data("CD001".utf8)).write(to: f.disk)
+        let inputs = FirstRunImport.Inputs(displayName: "Live", diskPath: f.disk.path, memMiB: 4096,
+            cpuCount: 2, linux: true, expectsInstaller: true, diskGiB: 16, storageDir: drive.mount)
+        let result = FirstRunImportWorker.run(inputs, libraryRoot: f.library)
+        guard case .failed(let message) = result else { return XCTFail("16 GiB cannot fit in 16 MiB") }
+        XCTAssertTrue(message.contains(LibraryCopySpaceDrive.name), message)
+        XCTAssertTrue(message.contains("16 GiB"), message)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: drive.mount.appendingPathComponent("live").path))
+        XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
+    }
+
     func testMoveAndDuplicateAcrossDrivesSayTheDriveIsFullBeforeCopying() async throws {
         let drive = try LibraryCopySpaceDrive()
         defer { drive.detach() }
