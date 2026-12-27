@@ -501,7 +501,9 @@ class ReplyTests(Run):
         record = dict(backendKind="hvf-engine", guestOS="linux", bundlePath=str(self.root))
         publish(0)
         with patch.object(vmctl, "saved_record", return_value=record):
-            self.assertIn("screenshot", self.result("resize", "800x600", status=1)["error"])
+            missing = self.result("resize", "800x600", status=1)
+            self.assertIn("screenshot", missing["error"])
+            self.assertNotIn("lastPublishedSize", missing)
             # The next request gets a picture after its receipt, not when the header arrives.
             def deliver(delay):
                 if len(self.sent) == 2:
@@ -511,6 +513,28 @@ class ReplyTests(Run):
             with patch.object(vmctl.time, "sleep", side_effect=deliver):
                 self.assertIn("800x600", self.result("resize", "800x600")["output"])
             self.assertEqual(self.sent, ["RESIZE 800x600"] * 2)
+
+    def test_linux_resize_reports_the_last_published_size_not_a_new_runs_picture(self):
+        header = struct.pack("<6IQ32x", 0x42564642, 1, 800, 600, 3200, 0x34325258, 2)
+        self.display.write_bytes(header + bytes(3200 * 600))
+        self.answer = lambda command: self.write("live input accepted: resize=" + command.split()[1] + "\n")
+        record = dict(backendKind="hvf-engine", guestOS="linux", bundlePath=str(self.root))
+        with patch.object(vmctl, "saved_record", return_value=record):
+            mismatch = self.result("resize", "1280x800", status=1)
+            with self.subTest("unconfirmed size"):
+                self.assertIn("800x600", mismatch["error"])
+                self.assertIn("1280x800", mismatch["error"])
+                self.assertEqual(mismatch["lastPublishedSize"], "800x600")
+
+            def replace_after_dispatch(command):
+                self.session["ownedProcess"]["token"] = "replacement"
+                self.write("live input accepted: resize=800x600\n")
+
+            self.answer = replace_after_dispatch
+            changed = self.result("resize", "800x600", status=1)
+            self.assertEqual(changed["error"], vmctl.RUN_CHANGED)
+            self.assertNotIn("lastPublishedSize", changed)
+            self.assertEqual(self.sent, ["RESIZE 1280x800", "RESIZE 800x600"])
 
     def test_resize_requires_the_requested_size_to_be_read_back(self):
         for after, status in (("1280x800", 1), ("2560x1600", 0)):
