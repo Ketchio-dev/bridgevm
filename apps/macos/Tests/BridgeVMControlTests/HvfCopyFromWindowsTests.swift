@@ -114,4 +114,45 @@ final class HvfCopyFromWindowsTests: XCTestCase {
             }
         }
     }
+
+    /// The copy reached the Mac and is being saved when the VM stops: Quit waits, and the notice says how it ended.
+    func testQuitWaitsWhileTheFileIsSavedAndTheResultIsStillSaid() async throws {
+        let f = try HvfRuntimeSessionStoreFixture(), files = FileManager.default
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        for url in [URL(fileURLWithPath: session.config.ctlFilePath), session.config.runLogURL] {
+            try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+        }
+        session.guestFilesFolder = f.root
+        session.connectionState = .connected(host: "WIN")
+        session.serviceStarted = true
+        session.guestDragOut = true
+        XCTAssertNil(session.copyFromWindows(#"C:\d\a.txt"#, boot: session.guestBoot))
+        let asked = try XCTUnwrap(session.dragOutAsked)
+        try files.createDirectory(at: asked.folder.appendingPathComponent("0"), withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: asked.folder.appendingPathComponent("0/a.txt"))
+        try "f 0/a.txt\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+        session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=3")
+        let release = DispatchSemaphore(value: 0)
+        try XCTUnwrap(session.dragOuts[asked.id]).place = { release.wait(); try HvfDragOutOffer.place($0, at: $1) }
+        session.dragOutReported("BVAGENT DRAGOUT done \(asked.id) files=1 bytes=3 t=1")
+        session.markStopped()
+
+        var replies: [Bool] = []
+        let termination = ControlAppTermination(sessions: { [session] }, presenter: .init(
+            confirmQuit: { _ in XCTFail("asked"); return false },
+            decideAtDeadline: { _, _, _ in XCTFail("asked"); return .keepWaiting }), reply: { replies.append($0) })
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateLater)
+        termination.poll()
+        XCTAssertEqual(replies, [])
+        release.signal()
+        for _ in 0..<500 where HvfDragOutOffer.savingFiles { try await Task.sleep(for: .milliseconds(10)) }
+        termination.poll()
+        XCTAssertEqual(replies, [true])
+        XCTAssertEqual(try String(contentsOf: f.root.appendingPathComponent("a.txt"), encoding: .utf8), "new")
+        XCTAssertEqual(session.dragOutNotice, "Copied “a.txt” to Downloads on your Mac.")
+    }
 }

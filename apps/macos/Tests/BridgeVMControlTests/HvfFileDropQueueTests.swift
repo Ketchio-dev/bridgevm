@@ -602,6 +602,86 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(session.fileDrops.notice?.text, "Starting the copy to Windows…")
     }
 
+    /// A file from another volume is a full copy: 80 GB dropped with 50 GB free filled the VM's drive and paused it.
+    func testACopyFromAnotherVolumeIsRefusedWhenTheDriveWouldFillButACloneNeedsNoSpace() async throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = session(root: root)
+        session.serviceStarted = true
+        session.connectionState = .connected(host: "WIN")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let here = root.appendingPathComponent("here.txt")
+        try Data("here".utf8).write(to: here)
+        // Always on the Mac's read-only system volume.
+        let other = URL(fileURLWithPath: "/System/Library/CoreServices/SystemVersion.plist")
+        let size = Int64(try Data(contentsOf: other).count), margin = HvfFileDropStaging.margin
+        func drops() -> Int {
+            ((try? String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8)) ?? "").components(separatedBy: "BVDROP ").count - 1
+        }
+        session.freeSpace = { _ in margin + size - 1 }
+        await session.copyDroppedFiles([here, other])?.value
+        let missing = ByteCountFormatter.string(fromByteCount: 1, countStyle: .file) // in the Mac's language
+        XCTAssertEqual(session.fileDrops.notice, .init(
+            text: "The files weren’t copied because the drive that holds this VM needs \(missing) more free space.", failed: true))
+        XCTAssertEqual(drops(), 0)
+        let staged = root.appendingPathComponent("metadata/drops").path
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: staged)) ?? [], [])
+
+        session.freeSpace = { _ in 0 }
+        await session.copyDroppedFiles([here])?.value
+        XCTAssertEqual(drops(), 1, "a clone")
+        session.freeSpace = { _ in margin + size }
+        await session.copyDroppedFiles([other])?.value
+        XCTAssertEqual(drops(), 2)
+    }
+
+    /// Nothing is copied before the whole drop is known to fit; Linux's tar file is a full copy too.
+    func testTheSpaceForAllFilesIsCheckedBeforeTheFirstCopy() throws {
+        let root = scratch(), files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Folder")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["a", "b"] { try Data(count: 100).write(to: folder.appendingPathComponent(name)) }
+        let margin = HvfFileDropStaging.margin
+        for (linux, clones, needed) in [(false, false, 200), (true, true, 200), (true, false, 400)] as [(Bool, Bool, Int64)] {
+            let staging = root.appendingPathComponent("staging-\(linux)-\(clones)")
+            let stage = { (free: Int64) in
+                try HvfFileDropStaging.stage([folder], into: staging, linux: linux, free: free,
+                                             clone: { clones && HvfFileDropStaging.cloneFile($0, $1) })
+            }
+            XCTAssertThrowsError(try stage(margin + needed - 1)) {
+                XCTAssertEqual(($0 as? HvfFileDropStaging.NotEnoughSpace)?.missing, 1)
+            }
+            if !clones { XCTAssertEqual(try files.contentsOfDirectory(atPath: staging.appendingPathComponent("Folder").path), []) }
+            try files.removeItem(at: staging)
+            XCTAssertEqual(try stage(margin + needed).files, 2)
+        }
+        // Too large for Linux: counted, so its own message is shown, but never copied.
+        let large = root.appendingPathComponent("large.bin"), staging = root.appendingPathComponent("large")
+        XCTAssertTrue(files.createFile(atPath: large.path, contents: nil))
+        XCTAssertEqual(truncate(large.path, HvfLinuxFileDrop.maxBytes + 1), 0)
+        let summary = try HvfFileDropStaging.stage([large], into: staging, linux: true, free: 0, clone: { _, _ in false })
+        XCTAssertEqual([Int64(summary.files), summary.bytes], [1, HvfLinuxFileDrop.maxBytes + 1])
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: staging.path), [])
+    }
+
+    func testCopiesLeftByACrashGoWhenARunStartsButNotFromARunAlreadyInProgress() throws {
+        let root = scratch(), files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let session = session(root: root), metadata = root.appendingPathComponent("metadata")
+        let left = ["drops/old", "drag-out/old"].map(metadata.appendingPathComponent)
+        for folder in left {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("partial".utf8).write(to: folder.appendingPathComponent("a.bin"))
+        }
+        session.attachedToExistingProcess = true
+        session.clearLeftoverCopies()
+        XCTAssertEqual(left.map { files.fileExists(atPath: $0.path) }, [true, true])
+        session.attachedToExistingProcess = false
+        session.clearLeftoverCopies()
+        XCTAssertEqual(left.map { files.fileExists(atPath: $0.path) }, [false, false])
+    }
+
     func testAStagingThatFinishesAfterTheVMStoppedIsDiscarded() async throws {
         let root = scratch()
         defer { try? FileManager.default.removeItem(at: root) }
