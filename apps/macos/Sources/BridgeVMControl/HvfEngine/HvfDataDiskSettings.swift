@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Disk: the VM's data disks, added and removed while Windows is shut down.
+/// Settings › Disk: the VM's data disks, added and removed while the VM is shut down.
 struct HvfDataDiskSettings: View {
     @ObservedObject var session: HvfEngineSession
     @State private var sizeText = "64"
@@ -66,7 +66,7 @@ struct HvfDataDiskSettings: View {
                 if disk.action == .forget {
                     Text("“\(disk.name)” is missing. To keep this disk, cancel and restore the file to the VM’s disks folder. Forgetting it removes it from Settings without moving any files.")
                 } else {
-                    Text("Windows loses this drive. The disk file, with everything on it, moves to the Trash.")
+                    Text("The VM loses this drive. The disk file, with everything on it, moves to the Trash.")
                 }
             }
             .settingAlert("Data disks", $message)
@@ -74,7 +74,10 @@ struct HvfDataDiskSettings: View {
     }
 
     private func note(editable: Bool) -> String {
-        if !editable { return session.isSuspended ? session.resumeFirstNotice : session.settingsWait(HvfDataDisks.stopFirst) }
+        if !editable { return session.isSuspended ? session.resumeFirstNotice : session.settingsWait(session.guestText(HvfDataDisks.stopFirst)) }
+        if session.isLinuxGuest {
+            return "New data disks are blank. Use Linux’s disk utility to partition and format the new drive after startup. Snapshots don’t include data disks."
+        }
         return "Windows shows each data disk as another drive, and Guest Tools formats a new one the next time Windows starts. Disks use Mac storage only as Windows writes to them. Snapshots don’t include data disks."
     }
 }

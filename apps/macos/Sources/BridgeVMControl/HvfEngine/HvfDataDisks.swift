@@ -127,7 +127,7 @@ extension HvfEngineSession {
     /// Creates a blank disk and saves it in vm.json; returns a message only when something went wrong.
     func addDataDisk(gib: Int, publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         guard let saved = config.libraryContext?.config else { return nil }
-        guard machineSettingsEditable else { return isSuspended ? resumeFirstNotice : settingsWait(HvfDataDisks.stopFirst) }
+        guard machineSettingsEditable else { return isSuspended ? resumeFirstNotice : settingsWait(guestText(HvfDataDisks.stopFirst)) }
         guard HvfDataDisks.sizeRange.contains(gib) else {
             return "Enter a size from \(HvfDataDisks.sizeRange.lowerBound) to \(HvfDataDisks.sizeRange.upperBound) GiB."
         }
@@ -156,7 +156,7 @@ extension HvfEngineSession {
                         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) },
                         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> String? {
         guard let saved = config.libraryContext?.config else { return nil }
-        guard machineSettingsEditable else { return isSuspended ? resumeFirstNotice : settingsWait(HvfDataDisks.stopFirst) }
+        guard machineSettingsEditable else { return isSuspended ? resumeFirstNotice : settingsWait(guestText(HvfDataDisks.stopFirst)) }
         let names = HvfDataDisks.names(saved.dataDisks)
         guard names.contains(name) else { return nil }
         let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
@@ -183,12 +183,13 @@ extension HvfEngineSession {
 
     func dataDiskReported(_ line: String) {
         if let disk = HvfDataDisks.attached(line) { attachedDataDisks[disk.path] = disk.nsid }
-        if let notice = HvfDataDisks.offNotice(line) { dataDiskNotice = notice }
+        if let notice = HvfDataDisks.offNotice(line) { dataDiskNotice = guestText(notice) }
     }
 
     /// At every Guest Tools start: have Windows format the attached disks nothing was ever written to.
     @discardableResult
     func formatNewDataDisks(runner: HvfDisplayDriverInstall.Runner? = nil) -> Task<Void, Never>? {
+        guard !isLinuxGuest else { return nil }
         let blank = attachedDataDisks.filter { HvfDataDisks.isUnwritten(URL(fileURLWithPath: $0.key)) }.map(\.value).sorted()
         guard !blank.isEmpty, !dataDiskFormatInFlight else { return nil }
         dataDiskFormatInFlight = true
