@@ -153,6 +153,7 @@ enum NativeRuntimeSetting: Codable, Equatable, Sendable {
     /// "auto" clears the saved override.
     case resolution(String)
     case commandKey(String)
+    case portForwards(String?)
     case name(String)
     /// Nil detaches the installer, even if its drive is offline.
     case installerISO(String?, inspected: InstallerFile? = nil)

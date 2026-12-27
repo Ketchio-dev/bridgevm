@@ -323,6 +323,13 @@ port forwards (`dataDiskCount`, `portForwardCount`) and, for Linux, whether an
 installer ISO is configured (`installerISOConfigured`). It doesn’t open the
 media or check which ports are listening. Turning networking off keeps the rules.
 
+To replace **all** TCP port forwards on a stopped VM, close its Settings, keep
+BridgeVM open and run `vmctl set dev-vm port-forwards=8080:80,2222:22`. Each
+pair is a Mac port on `127.0.0.1` and a guest port. Use each Mac port only once,
+from 1024 up. Use `port-forwards=none` to clear all rules. Saving rules doesn’t
+turn networking on or reserve any ports. Check **Settings › Network** for the
+saved list and the VM window for any ports that couldn’t open at startup.
+
 To rename the VM in the library, keep BridgeVM open, shut down the VM and close
 Settings. Run `vmctl set dev-vm 'name=Development VM'`. The name changes immediately;
 the VM ID, disk location and guest computer name stay the same. Check the new name

@@ -39,6 +39,8 @@ final class NativeCLISetTests: XCTestCase {
         var commands: [([String], NativeRuntimeSetting)] = [
             (["cpus=1", "memory-mib=2048"], .resources(cpuCount: 1, memoryMiB: 2048)),
             (["installer-iso=none"], .installerISO(nil)),
+            (["port-forwards=8080:80,2222:22"], .portForwards("8080:80, 2222:22")),
+            (["port-forwards=none"], .portForwards(nil)),
             (["command-key=mac"], .commandKey("mac")), (["command-key=windows"], .commandKey("windows"))]
         for mode in ["auto"] + HvfGuestResolutionPicker.resolutions { commands.append((["resolution=" + mode], .resolution(mode))) }
         for (name, toggle) in [("network", NativeRuntimeSetting.Toggle.network), ("durable-disk-writes", .durableDiskWrites),
@@ -56,7 +58,8 @@ final class NativeCLISetTests: XCTestCase {
                 XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: bad), "Accepted \(bad)")
             }
         }
-        for bad in ["network", "network=", "network=auto", "retina=true", "command-key=Mac", "resolution=1600x900", "cpus=2", "other=on"] {
+        for bad in ["port-forwards=, ", "port-forwards=80:80", "port-forwards=8000:65536", "port-forwards=5000:2,5000:3",
+                    "port-forwards=8080:0", "port-forwards=0.0.0.0:2222:22", "network", "network=", "network=auto", "retina=true", "command-key=Mac", "resolution=1600x900", "cpus=2", "other=on"] {
             XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: ["set", "vm", bad]), "Accepted \(bad)")
         }
     }
@@ -125,6 +128,10 @@ final class NativeCLISetTests: XCTestCase {
         let rows: [Row] = [
             (.toggle(.network, true), nil),
             (.toggle(.network, false), ("networkEnabled", false)),
+            (.portForwards("2222:22, 8080:80"), ("portForwards", "2222:22, 8080:80")),
+            (.portForwards("2222:22,8080:80"), nil),
+            (.portForwards("9090:90"), ("portForwards", "9090:90")),
+            (.portForwards(nil), ("portForwards", nil)),
             (.toggle(.durableDiskWrites, false), nil),
             (.toggle(.durableDiskWrites, true), ("durableDiskWritesEnabled", true)),
             (.toggle(.durableDiskWrites, false), ("durableDiskWritesEnabled", nil)),
@@ -313,7 +320,7 @@ final class NativeCLISetTests: XCTestCase {
         session.connectionState = .stopped
         XCTAssertNotNil(HvfHostSettingLiveSave.saveIfStopped(session, publish: { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) }))
         for setting in [NativeRuntimeSetting.toggle(.autoStart, false), .toggle(.autoStart, true), .toggle(.retina, false),
-                        .toggle(.hardwareCursor, true), .commandKey("mac")] {
+                        .toggle(.hardwareCursor, true), .commandKey("mac"), .portForwards(nil)] {
             XCTAssertEqual(try send(setting, vm, model), .pendingSetting)
         }
         XCTAssertTrue(session.startsWithBridgeVM)
@@ -328,6 +335,27 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertEqual(try send(.toggle(.retina, true), latest, model), .pendingSetting)
         XCTAssertEqual(try send(.toggle(.retina, false), latest, model), .unchanged)
         XCTAssertNil(HvfDisplayDriverFlag.saveIfStopped(session))
+    }
+
+    func testLinuxPortForwardSaveUsesTheSameOwnerChecksAndBindsOnlyAtNextStart() throws {
+        let vm = try installedVM("linux") { $0.bootMode = HvfLinuxGuest.bootMode; $0.portForwards = "2222:22" }
+        let model = f.library(probe: probe)
+        let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: vm))
+        let original = try Data(contentsOf: f.registration(vm))
+        for bad in ["", " , ", "80:80", "2222:22,2222:23", "2222:0", "8080:80,bad"] {
+            XCTAssertEqual(try send(.portForwards(bad), vm, model), .saveRefused)
+        }
+        session.connectionState = .booting
+        XCTAssertEqual(try send(.portForwards(nil), vm, model), .busy)
+        session.connectionState = .stopped
+        XCTAssertEqual(try Data(contentsOf: f.registration(vm)), original)
+        XCTAssertEqual(try send(.portForwards("8080:80"), vm, model), .saved)
+        XCTAssertEqual(session.config.portForwards, [.init(host: 8080, guest: 80)])
+        XCTAssertEqual(try send(.portForwards(nil), vm, model), .configurationChanged)
+        XCTAssertEqual(try NativeCLISettings(rootURL: f.root, id: vm.slug).portForwardCount, 1)
+        XCTAssertEqual(try send(.portForwards(nil), model.latestConfiguration(for: vm), model), .saved)
+        XCTAssertTrue(session.config.portForwards.isEmpty)
+        XCTAssertNil(model.latestConfiguration(for: vm).portForwards)
     }
 
     func testDriverAdmissionFollowsTheSessionOrTheRegistrationAfterReplacement() throws {

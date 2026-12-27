@@ -23,6 +23,7 @@ extension HvfEngineSession {
         case .resolution(let mode): return applyGuestResolution(mode == "auto" ? nil : mode, publish: publish).message
         case .name(let name): return saveVMName(name, publish: publish)
         case .installerISO(let path, _): return applyInstallerISO(path, publish: publish)
+        case .portForwards(let rules): return applyPortForwards(rules ?? "", publish: publish).message
         case .commandKey(let mode): return applyCommandKeyMode(.init(saved: mode), publish: publish).message
         case .toggle(.network, let on): return applyNetworkToggle(on, publish: publish).message
         case .toggle(.durableDiskWrites, let on): return applyDurableDiskWritesToggle(on, publish: publish).message
@@ -63,6 +64,9 @@ extension LibraryModel {
             pending = hostSettingPending || driverPending != nil
         case .installerISO:
             guard saved.isLinux else { return .unsupportedTarget }
+        case .portForwards(let rules):
+            if let rules, HvfPortForwards.parse(rules)?.isEmpty != false { return .saveRefused }
+            pending = hostSettingPending
         case .commandKey, .toggle(.autoStart, _): pending = hostSettingPending
         case .resolution, .toggle, .name: break
         }

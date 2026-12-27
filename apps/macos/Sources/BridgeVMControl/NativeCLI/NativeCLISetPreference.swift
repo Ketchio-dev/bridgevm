@@ -116,6 +116,14 @@ extension NativeRuntimeSetting {
                 guard let trimmed = VMLibrary.normalizedDisplayName(value) else { throw NativeCLIError.invalid(HvfEngineSession.invalidVMName) }
                 return .name(trimmed)
             }
+            if name == "port-forwards" {
+                if value == "none" { return .portForwards(nil) }
+                guard let rules = HvfPortForwards.parse(value), !rules.isEmpty,
+                      !HvfPortForwards.repeatsMacPort(rules), rules.allSatisfy({ $0.host >= HvfPortForwards.firstOpenMacPort }) else {
+                    throw NativeCLIError.invalid("Use Mac:guest TCP ports such as 8080:80,2222:22, each Mac port once from 1024 up, or none to clear all rules.")
+                }
+                return .portForwards(HvfPortForwards.text(rules))
+            }
             if name == "installer-iso" {
                 if value == "none" { return .installerISO(nil) }
                 return .installerISO(try NativeCLICreateWindowsParser.isoPath(value, linux: true))
@@ -131,6 +139,9 @@ extension NativeRuntimeSetting {
           name=NAME                  Rename the VM without changing its ID or files.
           cpus=N memory-mib=N        Always together.
           network=on|off
+          port-forwards=8080:80,2222:22
+                                     Replace all TCP rules (127.0.0.1 only).
+          port-forwards=none         Clear all rules. Does not change network=on|off.
           installer-iso=/absolute/path.iso
                                      Linux only. Keep the ARM64 installer ISO in place.
           installer-iso=none         Detach the Linux installer without deleting it.
