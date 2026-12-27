@@ -215,7 +215,7 @@ extension LibraryModel {
     /// A Move, Duplicate or Delete counts too: quitting mid-copy left a moved VM hidden from the
     /// library at the next launch, a half-made duplicate, or a half-deleted entry.
     var vmPreparationInProgress: Bool {
-        preparingNewVM || firstRunImportBusy || !movingSlugs.isEmpty || !cloningConfigurations.isEmpty
+        preparingNewVM || firstRunImportBusy || !movingSlugs.isEmpty || !cloneJobs.isEmpty
             || !deletingSlugs.isEmpty || appRuntimeSessions().contains { $0.preparingSnapshot || $0.dataDiskExport != nil || $0.dataDiskImport != nil }
     }
 

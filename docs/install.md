@@ -453,6 +453,10 @@ Shut down the VM and choose **Duplicate…** in its library menu. Give the copy 
 name. Current source builds let you choose **Location › Choose Folder…** to put
 its files directly on another drive. The default is the VM library. Choose a
 folder outside other VMs and keep the drive connected until the copy finishes.
+To stop a long copy, select the original VM and choose **Cancel Duplicate**
+while the files are being copied. Wait for the cancellation to finish before
+disconnecting the drive. Once BridgeVM starts registering the copy it’s too
+late to cancel.
 
 The duplicate gets its own disks, boot settings and copies of the snapshots.
 It doesn’t inherit the shared Mac folder, port forwards or automatic startup.

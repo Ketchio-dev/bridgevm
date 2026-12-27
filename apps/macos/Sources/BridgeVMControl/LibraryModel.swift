@@ -25,7 +25,7 @@ final class LibraryModel: ObservableObject {
     @Published var preparingNewVM = false
     @Published var quitAfterVMPreparation: VMPreparationQuit?
     @Published private(set) var deletingSlugs: Set<String> = []
-    @Published private(set) var cloningConfigurations: [String: VMConfig] = [:]
+    @Published private(set) var cloneJobs: [String: VMCloneJob] = [:]
     @Published private(set) var movingSlugs: Set<String> = []
     @Published private(set) var libraryIssues: [VMLibraryIssue] = []
     private var modelCache: [String: ControlModel] = [:]
@@ -130,24 +130,25 @@ final class LibraryModel: ObservableObject {
             return
         }
         if backend.diskHelperIsRunning() { cloneError = VMDiskHelper.busy; return }
-        cloningConfigurations[cfg.slug] = cfg
+        let job = VMCloneJob()
+        cloneJobs[cfg.slug] = job
         let libraryRoot = self.libraryRoot
         let storageDir = storageDir?.resolvingSymlinksInPath().standardizedFileURL
         let copy: LibraryCloneOperation = operation ?? {
-            HvfProtectedTransfers.clone(name: $0, template: $1, libraryRoot: $2, storageDir: storageDir)
+            HvfProtectedTransfers.clone(name: $0, template: $1, libraryRoot: $2, storageDir: storageDir, job: job)
         }
         let selectionAtAdmission = selectedID
         actionScheduler {
             let refusal = VMLibrary.storageLocationRefusal(storageDir, libraryRoot: libraryRoot)
                 ?? HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
                                           into: storageDir ?? libraryRoot, moving: false, available: available)
-            let clone = refusal == nil && VMLibrary.isCurrentRegistration(cfg, rootURL: libraryRoot)
+            let clone = refusal == nil && !job.isCancelled && VMLibrary.isCurrentRegistration(cfg, rootURL: libraryRoot)
                 ? copy(name, cfg, libraryRoot) : nil
             await MainActor.run {
-                self.cloningConfigurations[cfg.slug] = nil
+                self.cloneJobs[cfg.slug] = nil
                 if let clone {
                     self.reload(revealing: clone.slug, ifSelectionIs: selectionAtAdmission)
-                } else {
+                } else if !job.isCancelled {
                     // The copy's half-made bundle is already gone; say what the source is missing, if
                     // that is why, and show a copy whose vm.json was written but not confirmed.
                     self.cloneError = refusal
@@ -362,14 +363,20 @@ extension LibraryModel {
 typealias LibraryCloneOperation = @Sendable (String, VMConfig, URL) -> VMConfig?
 
 extension LibraryModel {
-    var cloningSlugs: Set<String> { Set(cloningConfigurations.keys) }
+    var cloningSlugs: Set<String> { Set(cloneJobs.keys) }
+
+    func cancelDuplicate(_ job: VMCloneJob, of slug: String) {
+        guard cloneJobs[slug] === job else { return }
+        job.cancel()
+        objectWillChange.send()
+    }
 
     /// What the row and the dashboard say while a delete, move or duplicate of this VM runs: a large
     /// copy takes minutes, and without it the VM read "Stopped" until Start was refused.
     func fileOperationTitle(for slug: String) -> String? {
         if deletingSlugs.contains(slug) { return "Deleting…" }
         if movingSlugs.contains(slug) { return "Moving…" }
-        if cloningSlugs.contains(slug) { return "Duplicating…" }
+        if let job = cloneJobs[slug] { return job.isCancelled ? "Canceling duplicate…" : "Duplicating…" }
         return nil
     }
 }

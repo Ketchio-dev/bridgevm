@@ -34,6 +34,25 @@ final class LibraryCopySpaceTests: XCTestCase {
         try f.assets.assertReadable(f.source)
     }
 
+    func testACopyThatRunsOutOfSpaceDoesNotPublishAPartialDuplicate() async throws {
+        let drive = try LibraryCopySpaceDrive()
+        defer { drive.detach() }
+        let f = try LibraryMoveSelectionFixture(), keys = VTPMDeletionTestKeyStore()
+        let large = URL(fileURLWithPath: f.source.bundlePath).appendingPathComponent("disks/data-1.raw")
+        try Data(repeating: 42, count: 18 << 20).write(to: large)
+        let folder = drive.mount
+        f.library.cloneWindowsHVF(f.source, name: "copy", storageDir: folder, operation: { name, source, library in
+            HvfProtectedTransfers.clone(name: name, template: source, libraryRoot: library, storageDir: folder, keyStore: keys)
+        }, available: { _ in 1 << 40 }) // The free space reported at preflight is no longer available.
+        try await f.finish()
+        XCTAssertNotNil(f.library.cloneError)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("copy").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.assets.libraryRoot.appendingPathComponent("copy").path))
+        XCTAssertTrue(keys.calls.isEmpty)
+        try f.assets.assertReadable(f.source)
+        XCTAssertEqual(try Data(contentsOf: large), Data(repeating: 42, count: 18 << 20))
+    }
+
     func testDuplicateRegistersAnIndependentCopyOnTheChosenDrive() async throws {
         let drive = try LibraryCopySpaceDrive()
         defer { drive.detach() }
