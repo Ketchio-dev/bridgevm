@@ -15,10 +15,11 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuContent())
         menu.update()
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), [
-            "Settings…", "Send Ctrl+Alt+Delete", "Open Snipping Tool", "Pause", "Suspend", "Restart", "Shut Down",
+            "Settings…", "Save Screenshot…", "Send Ctrl+Alt+Delete", "Open Snipping Tool", "Pause", "Suspend", "Restart", "Shut Down",
             "Insert Disc Image…", "Eject Disc Image",
             "Windows Apps", "Show Open Windows", "Enter App Windows"
         ])
+        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Save Screenshot…")).isEnabled)
         let settings = try XCTUnwrap(menu.items.first)
         XCTAssertEqual(settings.keyEquivalent, ",")
         XCTAssertEqual(settings.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask), .command)

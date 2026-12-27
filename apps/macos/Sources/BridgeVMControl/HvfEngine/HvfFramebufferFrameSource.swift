@@ -170,6 +170,21 @@ final class HvfFramebufferFrameSource {
         for view in views.allObjects { view.invalidateDisplay() }
     }
 
+    /// Freeze the displayed pixels now, before the save panel opens. The next ticks reuse the surface.
+    func screenshot() -> CGImage? {
+        guard let surface = frame?.contents, lastProcessedSeq != 0, lastProcessedSeq != .max,
+              IOSurfaceLock(surface, .readOnly, nil) == 0 else { return nil }
+        defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+        let width = IOSurfaceGetWidth(surface), height = IOSurfaceGetHeight(surface)
+        let stride = IOSurfaceGetBytesPerRow(surface)
+        let bytes = Data(bytes: IOSurfaceGetBaseAddress(surface), count: stride * height)
+        guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
+                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: [.byteOrder32Little,
+                           CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)],
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
     /// Reads the newest frame into one of the display's IOSurfaces.
     private func readFrame(_ mapping: HvfFramebufferMapping) -> (HvfFramebufferFrameReader.Outcome, IOSurfaceRef?) {
         func read() -> HvfFramebufferFrameReader.Outcome {

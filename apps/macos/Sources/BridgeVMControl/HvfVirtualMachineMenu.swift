@@ -61,6 +61,7 @@ final class HvfVirtualMachineMenuTarget: ObservableObject {
 /// off without a VM window in front.
 struct HvfVirtualMachineMenuState: Equatable {
     var sendsKeys = false
+    var savesScreen = false
     var pauses = false
     var paused = false
     var suspends = false
@@ -102,6 +103,7 @@ extension HvfVirtualMachineMenuState {
         secondDisplay = session.config.usesSecondDisplay
         secondDisplayAvailable = session.secondDisplay.drawn && session.appWindows == nil
         appWindowsOn = session.appWindows != nil || session.appWindowsPending != nil
+        savesScreen = !appWindowsOn && !session.config.virtioGpu3d && session.canSaveScreen
         appWindowsAvailable = appWindowsOn
             || (HvfAppWindowsController.makeFactory != nil && HvfAppWindowsController.canEnter(session))
         taskbarShown = (session.appWindows ?? session.appWindowsPending)?.showsTaskbar ?? false
@@ -123,7 +125,7 @@ extension EnvironmentValues {
 }
 
 enum HvfVirtualMachineMenuAction {
-    case ctrlAltDelete, screenCapture, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
+    case ctrlAltDelete, screenCapture, saveScreenshot, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
 }
 
@@ -133,6 +135,8 @@ extension HvfDisplayWindowState {
         case .ctrlAltDelete:
             guard !session.controlAltDeleteWouldOnlyWake else { return }
             if !session.sendToolbarKey("ctrl+alt+delete") { tell(session.guestText("Couldn’t send Ctrl+Alt+Delete to Windows. Try again in a moment.")) }
+        case .saveScreenshot:
+            saveScreenshot()
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
@@ -330,6 +334,8 @@ struct HvfVirtualMachineMenuItems: View {
     let perform: @MainActor (HvfVirtualMachineMenuAction) -> Void
 
     var body: some View {
+        Button("Save Screenshot…") { perform(.saveScreenshot) }.disabled(!state.savesScreen)
+            .accessibilityIdentifier("runtime.saveScreenshot")
         Button("Send Ctrl+Alt+Delete") { perform(.ctrlAltDelete) }.disabled(!state.sendsKeys)
         if !state.linux { Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys) }
         Divider()

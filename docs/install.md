@@ -277,6 +277,14 @@ the VM to sleep. Use [**Suspend** in BridgeVM](#suspend) instead.
 Linux VMs have no BridgeVM Guest Tools, virtual TPM or **Insert Disc Image…**
 command. For automated text input, select the US keyboard layout in Linux.
 
+### Save a screenshot
+
+Bring a running Windows or Linux display to the front and choose **Virtual Machine ›
+Save Screenshot…**. Pick a location on your Mac for the PNG. The picture shows
+that display at guest resolution when you chose the command, even while paused.
+It doesn’t include Mac window borders or alerts. No Guest Tools or library
+previews are needed. Leave App Windows first. Not available with 3D graphics.
+
 ### Library previews
 
 With the VM stopped, open **Settings › General** and turn on **Show screen in
