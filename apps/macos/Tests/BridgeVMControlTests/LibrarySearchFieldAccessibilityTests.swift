@@ -13,7 +13,11 @@ final class LibrarySearchFieldAccessibilityTests: XCTestCase {
     private final class Model: ObservableObject { @Published var query = "" }
     private struct Host: View {
         @ObservedObject var model: Model
-        var body: some View { LibrarySearchField(query: $model.query) }
+        var body: some View {
+            LibrarySearchField(query: $model.query, navigate: { action in
+                if action != .endEditing { XCTFail("Unexpected search command: \(action)") }
+            })
+        }
     }
 
     func testAnAccessibilityValueSetOnTheFieldReachesTheQuery() async throws {
@@ -75,7 +79,10 @@ final class LibrarySearchFieldAccessibilityTests: XCTestCase {
         editor.setMarkedText("서", selectedRange: NSRange(location: 1, length: 0),
                              replacementRange: NSRange(location: 0, length: 0))
         XCTAssertTrue(editor.hasMarkedText())
-        XCTAssertEqual(field.delegate?.control?(field, textView: editor, doCommandBy: cancel), false)
+        for command in [cancel, #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)),
+                        #selector(NSResponder.insertNewline(_:))] {
+            XCTAssertEqual(field.delegate?.control?(field, textView: editor, doCommandBy: command), false)
+        }
         XCTAssertEqual(editor.string, "서")
     }
 

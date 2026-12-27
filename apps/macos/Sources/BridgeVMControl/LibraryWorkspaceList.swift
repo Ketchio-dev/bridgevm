@@ -16,6 +16,8 @@ struct LibraryWorkspaceList: View {
     @Binding var query: String
     var focusesSearchOnAppear = false
     var didSelect: (() -> Void)?
+    // Committing a selection opens the dashboard and dismisses the compact list. Arrows only preview.
+    @State private var searchID: String?
 
     func matchingVMs(pinned: Set<String>) -> [VMConfig] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -28,6 +30,32 @@ struct LibraryWorkspaceList: View {
         return matches.filter { pinned.contains($0.slug) } + matches.filter { !pinned.contains($0.slug) }
     }
 
+    private func navigate(_ action: LibrarySearchTextField.Action) {
+        if action == .endEditing {
+            searchID = nil
+            return
+        }
+        // A command can arrive before SwiftUI redraws after an edit or a pin change.
+        let matches = matchingVMs(pinned: library.pinnedSlugs)
+        guard !matches.isEmpty else { return }
+        if action == .submit {
+            // A single match needs no arrow press. Don't guess between matches.
+            let slug = searchID ?? (matches.count == 1 ? matches.first?.slug : nil)
+            guard let slug, matches.contains(where: { $0.slug == slug }) else { return }
+            searchID = slug
+            library.selectedID = slug
+            didSelect?()
+            return
+        }
+        let current = matches.firstIndex { $0.slug == searchID }
+        let next = action == .down ? min((current ?? -1) + 1, matches.count - 1)
+                                   : max((current ?? matches.count) - 1, 0)
+        let config = matches[next]
+        searchID = config.slug
+        let id = library.disambiguatingID(for: config)
+        HvfNoticeAnnouncement.post(id.map { "\(config.name), VM ID \($0)" } ?? config.name)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -35,26 +63,34 @@ struct LibraryWorkspaceList: View {
             if library.vms.isEmpty {
                 emptyState
             } else {
-                LibrarySearchField(query: $query, focusesOnAppear: focusesSearchOnAppear)
+                LibrarySearchField(query: Binding(get: { query }, set: { searchID = nil; query = $0 }),
+                                   focusesOnAppear: focusesSearchOnAppear, navigate: navigate)
                     .padding(.horizontal, 22).padding(.vertical, 16)
                 let pinned = library.pinnedSlugs
                 let results = matchingVMs(pinned: pinned)
                 let nameCounts = library.vmNameCounts
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(results) { config in
-                            LibraryWorkspaceRow(
-                                library: library,
-                                config: config,
-                                model: library.model(for: config),
-                                selected: library.selectedID == config.slug,
-                                didSelect: didSelect,
-                                registrationID: nameCounts[config.name, default: 0] > 1 ? config.slug : nil,
-                                pinned: pinned.contains(config.slug)
-                            )
+                let previewIndex = searchID.flatMap { id in results.firstIndex { $0.slug == id } }
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(results, id: \.slug) { config in
+                                LibraryWorkspaceRow(
+                                    library: library,
+                                    config: config,
+                                    model: library.model(for: config),
+                                    selected: (searchID ?? library.selectedID) == config.slug,
+                                    didSelect: { searchID = nil; didSelect?() },
+                                    registrationID: nameCounts[config.name, default: 0] > 1 ? config.slug : nil,
+                                    pinned: pinned.contains(config.slug)
+                                )
+                            }
                         }
+                        .padding(.horizontal, 22).padding(.bottom, 22)
                     }
-                    .padding(.horizontal, 22).padding(.bottom, 22)
+                    .onChange(of: previewIndex) { _, index in
+                        if let index { reader.scrollTo(results[index].slug) }
+                        else { searchID = nil }
+                    }
                 }
                 .overlay {
                     if results.isEmpty {
@@ -245,12 +281,13 @@ private struct LibraryObservedWorkspaceRow: View {
 struct LibrarySearchField: View {
     @Binding var query: String
     var focusesOnAppear = false
+    var navigate: ((LibrarySearchTextField.Action) -> Void)?
     @State private var focusRequests = 0
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            LibrarySearchTextField(query: $query, focusRequests: focusRequests)
+            LibrarySearchTextField(query: $query, focusRequests: focusRequests, navigate: navigate)
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
