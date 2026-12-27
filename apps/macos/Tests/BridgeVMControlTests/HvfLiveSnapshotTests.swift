@@ -179,6 +179,101 @@ final class HvfLiveSnapshotTests: XCTestCase {
         XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [])
     }
 
+    /// The helper goes on without a killed app and publishes the snapshot. The memory followed only afterwards, so the
+    /// snapshot was listed as a powered-off one and the next start deleted its memory.
+    func testAnAppKilledWhileTheHelperWorksLeavesASnapshotWithItsMemory() throws {
+        let f = try PublishFixture()
+        defer { f.remove() }
+        // What is on the disk when the helper has finished is what a killed app leaves.
+        try f.helper("\"$REAL\" \"$@\" && cp -R \"$BUNDLE\" \"$CRASHED\"")
+        let saved = try HvfLiveSnapshot.publish(plan: f.plan, hasTPM: true)
+        XCTAssertNil(saved.warning)
+        for bundle in [f.crashed, f.bundle] {
+            try? FileManager.default.removeItem(at: HvfLiveSnapshot.stagingURL(bundle: bundle))
+            HvfWindowsSnapshotStore.removeLeftovers(bundle: bundle)
+            let entry = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
+            XCTAssertTrue(entry.live, bundle.lastPathComponent)
+            XCTAssertEqual(entry.name, "Open work")
+            XCTAssertEqual(try Data(contentsOf: HvfLiveSnapshot.tpmFile(entry.url)), Data("pcrs".utf8))
+        }
+    }
+
+    func testAFailedHelperLeavesNoMemoryUnlessItPublishedTheSnapshot() throws {
+        let failed = try PublishFixture()
+        defer { failed.remove() }
+        try failed.helper("exit 1")
+        XCTAssertThrowsError(try HvfLiveSnapshot.publish(plan: failed.plan, hasTPM: true))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: failed.store.path), [])
+
+        let published = try PublishFixture()
+        defer { published.remove() }
+        try published.helper("\"$REAL\" \"$@\"; exit 1")
+        XCTAssertThrowsError(try HvfLiveSnapshot.publish(plan: published.plan, hasTPM: true))
+        XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: published.bundle).map(\.live), [true])
+    }
+
+    /// A Mac that stopped, or a killed helper, leaves the reserved folder empty beside a file as large as the memory.
+    func testAStartRemovesTheMemoryOfAnUnfinishedSnapshotOnceNoHelperNeedsIt() throws {
+        let f = try PublishFixture()
+        defer { f.remove() }
+        let files = FileManager.default, id = "20261224-120000.snapshot"
+        let unfinished = f.store.appendingPathComponent(id), other = f.store.appendingPathComponent("20261224-110000.snapshot")
+        for folder in [unfinished, other] { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try Data("{}".utf8).write(to: other.appendingPathComponent("manifest.json"))
+        for file in [HvfLiveSnapshot.stateFile(unfinished), HvfLiveSnapshot.tpmFile(unfinished), HvfWindowsSnapshotStore.nameFile(unfinished)] {
+            try Data([1]).write(to: file)
+        }
+        func left() throws -> Int { try files.contentsOfDirectory(atPath: f.store.path).filter { $0.hasPrefix(id) }.count }
+
+        // Another snapshot's delete, from the CLI, can come before the helper starts.
+        try HvfWindowsSnapshotStore.delete(other, bundle: f.bundle)
+        XCTAssertEqual(try left(), 4)
+
+        // A real helper process that names this snapshot.
+        let work = f.root.appendingPathComponent(id)
+        try files.createDirectory(at: work, withIntermediateDirectories: true)
+        for name in ["disk.raw", "vars.fd"] { try Data([1]).write(to: work.appendingPathComponent(name)) }
+        let helper = try HvfMediaLeaseSession(executable: HvfMediaImportTestSupport.helper,
+            disk: work.appendingPathComponent("disk.raw").path, vars: work.appendingPathComponent("vars.fd").path)
+        defer { helper.abort() }
+        HvfWindowsSnapshotStore.removeLeftovers(bundle: f.bundle)
+        XCTAssertEqual(try left(), 4)
+        try helper.finish()
+        HvfWindowsSnapshotStore.removeLeftovers(bundle: f.bundle)
+        XCTAssertEqual(try left(), 0)
+    }
+
+    /// A bundle as it is after `BVSAVE saved`, and a helper that runs a script around the real one.
+    private struct PublishFixture {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("publish-" + UUID().uuidString)
+        var bundle: URL { root.appendingPathComponent("bundle.vmbridge") }
+        var crashed: URL { root.appendingPathComponent("crashed.vmbridge") }
+        var store: URL { HvfWindowsSnapshotStore.directory(bundle: bundle) }
+        private var executable: URL { root.appendingPathComponent("helper") }
+        var plan: HvfWindowsSnapshotCommand.Plan {
+            .init(executable: executable, disk: bundle.appendingPathComponent("disks/hvf-target.raw"),
+                  vars: bundle.appendingPathComponent("metadata/hvf-vars.fd"),
+                  snapshot: store.appendingPathComponent("20261224-120000.snapshot"), vmID: "vm", name: "Open work")
+        }
+
+        init() throws {
+            let staging = HvfLiveSnapshot.stagingURL(bundle: bundle)
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            for (name, text) in [("disk.raw", "disk"), ("vars.fd", "vars"), ("suspend.state", "memory"), ("tpm", "pcrs")] {
+                try Data(text.utf8).write(to: staging.appendingPathComponent(name))
+            }
+        }
+
+        func helper(_ script: String) throws {
+            let text = "#!/bin/sh\nREAL='\(HvfMediaImportTestSupport.helper.path)'\nBUNDLE='\(bundle.path)'\nCRASHED='\(crashed.path)'\n\(script)\n"
+            try Data(text.utf8).write(to: executable)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+    }
+
     /// An app crash or force quit after `SAVE` left a file as large as Windows' memory, and a disk clone, for good.
     func testAStartClearsWhatAnInterruptedSnapshotLeftButNotOneStillBeingMade() async throws {
         let f = try HvfGUIStartFixture()

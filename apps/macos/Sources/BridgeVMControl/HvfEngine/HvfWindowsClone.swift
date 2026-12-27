@@ -11,6 +11,7 @@ extension VMLibrary {
         libraryRoot: URL = root,
         keyStore: VTPMStateKeyManaging = KeychainVTPMStateKeyStore(),
         job: VMCloneJob = VMCloneJob(),
+        sync: (URL) throws -> Void = DurableFile.sync,
         beforeCopy: () -> Bool = { true },
         afterCopy: () -> Bool = { true }
     ) -> VMConfig? {
@@ -53,6 +54,20 @@ extension VMLibrary {
         }
         let bundle = destinationRoot.appendingPathComponent("bundle.vmbridge", isDirectory: true)
         guard beforeCopy(), stillReserved(), cloneOrCopyFile(from: template.bundlePath, to: bundle.path, job: job) else { return nil }
+        /// Files first, then the folders that name them. A drive pulled after the duplicate is listed must hold all of it.
+        func syncCopy() throws {
+            let paths = [""] + (try FileManager.default.subpathsOfDirectory(atPath: bundle.path))
+            let items = paths.reversed().map { $0.isEmpty ? bundle : bundle.appendingPathComponent($0) }
+            for item in items + [destinationRoot, storageBase] {
+                if job.isCancelled { throw CancellationError() }
+                let type = try FileManager.default.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType
+                if type == .typeRegular || type == .typeDirectory { try sync(item) }
+            }
+        }
+        do {
+            if !template.isLinux { try HvfLiveSnapshot.dropMemory(bundle: bundle) }
+            try syncCopy()
+        } catch { return nil }
         guard afterCopy(), stillReserved(), !FileManager.default.fileExists(atPath: entry.appendingPathComponent("vm.json").path),
               job.beginPublication()
         else { return nil }
@@ -67,6 +82,8 @@ extension VMLibrary {
         } catch { return nil }
 
         guard archiveCopiedEvidence(in: bundle) else { return nil }
+        // Again for the new TPM folder; what is already on the drive takes no time.
+        do { try syncCopy() } catch { return nil }
 
         let cfg = template.windowsCloneRegistration(slug: slug, name: name, bundle: bundle)
         guard createRegistration(cfg, rootURL: libraryRoot, preserving: { succeeded = true }) else { return nil }

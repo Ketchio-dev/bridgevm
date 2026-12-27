@@ -78,6 +78,73 @@ final class HvfCloneLeaseFailureTests: XCTestCase {
         try f.assertOnlySourceRemains()
     }
 
+    /// The memory's TPM state is sealed with the original's key: restored in the duplicate, it could not start.
+    func testAWindowsDuplicateStartsAfterRestoringACopiedLiveSnapshot() throws {
+        for linux in [false, true] {
+            let f = try Fixture(), keys = VTPMDeletionTestKeyStore()
+            var config = f.config
+            config.bootMode = linux ? HvfLinuxGuest.bootMode : "windows-hvf"
+            func snapshot(_ bundle: URL) -> URL { HvfWindowsSnapshotStore.directory(bundle: bundle).appendingPathComponent("20261224-120000.snapshot") }
+            let source = snapshot(f.source)
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: source.appendingPathComponent("manifest.json"))
+            XCTAssertNil(CloneWindowsHVFSheet.snapshotNote(for: config))
+            try Data("memory".utf8).write(to: HvfLiveSnapshot.stateFile(source))
+            if !linux { try Data("pcrs".utf8).write(to: HvfLiveSnapshot.tpmFile(source)) }
+            XCTAssertEqual(CloneWindowsHVFSheet.snapshotNote(for: config) == nil, linux)
+
+            let copy = try XCTUnwrap(VMLibrary.cloneWindowsHVF(name: "Copy", template: config, libraryRoot: f.library, keyStore: keys))
+            XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: f.source).map(\.live), [true], "the original keeps its memory")
+            XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: f.copied).map(\.live), [linux])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: HvfLiveSnapshot.tpmFile(snapshot(f.copied)).path))
+            let notice = HvfLiveSnapshot.restoreMemory(snapshot: snapshot(f.copied), bundle: f.copied, rollback: false, hasDataDisks: false)
+            XCTAssertEqual(notice, linux ? nil : HvfLiveSnapshot.memoryLost)
+            XCTAssertEqual(HvfSuspend.isSuspended(bundlePath: f.copied.path), linux)
+            let engine = try XCTUnwrap(HvfEngineConfig.libraryVM(copy, rootURL: f.library))
+            XCTAssertNoThrow(try VTPMRuntimeKey.withKey(for: engine, provider: keys) { _ in })
+        }
+    }
+
+    /// A drive pulled after the duplicate was shown as finished could hold only part of its disk.
+    func testADuplicateIsOnItsDriveBeforeItIsListedAndAFailureOrCancelLeavesNothing() throws {
+        let f = try Fixture(), storage = f.root.appendingPathComponent("drive")
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        let bundle = storage.appendingPathComponent("copy/bundle.vmbridge")
+        let disk = bundle.appendingPathComponent("disks/hvf-target.raw")
+        func duplicate(job: VMCloneJob = VMCloneJob(), sync: (URL) throws -> Void) -> VMConfig? {
+            VMLibrary.cloneWindowsHVF(name: "Copy", template: f.config, storageDir: storage, libraryRoot: f.library,
+                                      keyStore: VTPMDeletionTestKeyStore(), job: job, sync: sync)
+        }
+        func assertNothingLeft() throws {
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.path), [])
+            try f.assertOnlySourceRemains()
+        }
+        for failing in ["/disks/hvf-target.raw", "/metadata/vtpm-lifecycle"] {
+            XCTAssertNil(duplicate { if $0.path == bundle.path + failing { throw POSIXError(.EIO) } }, failing)
+            try assertNothingLeft()
+        }
+
+        let job = VMCloneJob()
+        var afterCancel = 0
+        XCTAssertNil(duplicate(job: job) { _ in
+            if job.isCancelled { afterCancel += 1 }
+            job.cancel()
+        })
+        XCTAssertTrue(job.isCancelled)
+        XCTAssertEqual(afterCancel, 0)
+        try assertNothingLeft()
+
+        // The new TPM folder is made after the copy: without it on the drive, the copy would hold the original's TPM.
+        var synced: [String] = []
+        XCTAssertNotNil(duplicate {
+            XCTAssertTrue(VMLibrary.list(rootURL: f.library).isEmpty)
+            synced.append($0.path)
+        })
+        XCTAssertTrue(synced.contains(disk.path))
+        XCTAssertTrue(synced.contains { $0.contains("/metadata/vtpm-lifecycle/clone-reset-") })
+        XCTAssertEqual(synced.last, storage.path)
+    }
+
     func testReleaseFailureRemovesCopiedCloneBeforePublication() throws {
         try assertFailedSessionCleansCopy(abortBeforeValidation: false)
     }

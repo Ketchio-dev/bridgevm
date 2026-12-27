@@ -45,25 +45,61 @@ enum HvfLiveSnapshot {
         let copies = HvfWindowsSnapshotCommand.Plan(
             executable: plan.executable, disk: staging.appendingPathComponent("disk.raw"),
             vars: staging.appendingPathComponent("vars.fd"), snapshot: plan.snapshot, vmID: plan.vmID, name: plan.name)
-        let created = try HvfWindowsSnapshotCommand.create(plan: copies, bundle: plan.bundle,
-                                                           arguments: copies.arguments(for: .create))
+        var reserved: URL?, warning: String?
         do {
-            if hasTPM { try files.moveItem(at: tpm, to: tpmFile(created.snapshot)) }
-            try files.moveItem(at: staging.appendingPathComponent("suspend.state"), to: stateFile(created.snapshot))
+            // The helper outlives a killed app and publishes the snapshot, so its memory must already be beside it.
+            let created = try HvfWindowsSnapshotCommand.create(plan: copies, bundle: plan.bundle,
+                                                               arguments: copies.arguments(for: .create)) { claimed in
+                reserved = claimed.snapshot
+                if hasTPM { try files.moveItem(at: tpm, to: tpmFile(claimed.snapshot)) }
+                try files.moveItem(at: staging.appendingPathComponent("suspend.state"), to: stateFile(claimed.snapshot))
+                warning = HvfWindowsSnapshotCommand.nameCreated(claimed)
+            }
+            return Saved(id: created.snapshot.lastPathComponent, warning: warning)
         } catch {
-            try? HvfWindowsSnapshotStore.delete(created.snapshot, bundle: plan.bundle)
+            // The helper can fail after it published: that snapshot keeps its memory.
+            if let reserved, !files.fileExists(atPath: reserved.path) {
+                for file in [stateFile(reserved), tpmFile(reserved), HvfWindowsSnapshotStore.nameFile(reserved)] {
+                    try? files.removeItem(at: file)
+                }
+            }
             throw error
         }
-        return Saved(id: created.snapshot.lastPathComponent, warning: HvfWindowsSnapshotCommand.nameCreated(created))
+    }
+
+    /// Whether a snapshot has memory and a TPM state beside it: a delete from the CLI can remove them during a restore.
+    struct Expected {
+        var memory = false, tpm = false
+        init() {}
+        init(_ snapshot: URL) {
+            memory = memoryFile(stateFile(snapshot)) != .absent
+            tpm = memory && FileManager.default.fileExists(atPath: tpmFile(snapshot).path)
+        }
+    }
+
+    /// A duplicate has its own TPM key, and the saved TPM state opens only with the original's. An empty memory file
+    /// stays, so that restoring the snapshot says that open apps were not restored.
+    static func dropMemory(bundle: URL) throws {
+        let files = FileManager.default, directory = HvfWindowsSnapshotStore.directory(bundle: bundle)
+        guard files.fileExists(atPath: directory.path) else { return }
+        for name in try files.contentsOfDirectory(atPath: directory.path) {
+            let file = directory.appendingPathComponent(name)
+            if name.hasSuffix(".snapshot.tpm") { try files.removeItem(at: file) }
+            if name.hasSuffix(".snapshot.state") {
+                try files.removeItem(at: file)
+                try Data().write(to: file)
+            }
+        }
     }
 
     static let dataDiskWarning = "Windows can’t resume with the added data disks attached. To start without saved memory, choose Discard Suspended State, then Start. This loses unsaved work, like a power loss."
 
     /// Once the disk has been restored, publish its saved memory last and whole.
-    static func restoreMemory(snapshot: URL, bundle: URL, rollback: Bool, hasDataDisks: Bool) -> String? {
+    static func restoreMemory(snapshot: URL, bundle: URL, rollback: Bool, hasDataDisks: Bool,
+                              expected: Expected = Expected()) -> String? {
         let files = FileManager.default, state = stateFile(snapshot)
         switch memoryFile(state) {
-        case .absent: return nil
+        case .absent: return expected.memory ? memoryLost : nil
         case .unavailable: return memoryLost
         case .present: break
         }
@@ -75,7 +111,7 @@ enum HvfLiveSnapshot {
         // The name the VMM clears away at a start (saved_vm.rs staged_path).
         let staged = destination.deletingPathExtension().appendingPathExtension("saving")
         do {
-            if files.fileExists(atPath: tpmFile(snapshot).path) {
+            if expected.tpm || files.fileExists(atPath: tpmFile(snapshot).path) {
                 let tpm = savedTPM(bundle: bundle)
                 try? files.removeItem(at: tpm)
                 try files.copyItem(at: tpmFile(snapshot), to: tpm)

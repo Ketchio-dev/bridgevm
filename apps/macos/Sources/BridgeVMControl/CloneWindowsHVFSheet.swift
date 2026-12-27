@@ -7,6 +7,7 @@ struct CloneWindowsHVFSheet: View {
     @State private var name: String
     @State private var storageDir: URL?
     @State private var includeSnapshots = true
+    @State private var snapshotNote: String?
 
     init(library: LibraryModel, config: VMConfig) {
         self.library = library
@@ -56,6 +57,8 @@ struct CloneWindowsHVFSheet: View {
                     : "The duplicate gets its own disk, boot settings and a new TPM. The original VM doesn’t change.")
                 if !includeSnapshots {
                     Text("The duplicate starts with the current disks and no snapshot history.")
+                } else if let snapshotNote {
+                    Text(snapshotNote)
                 }
                 if config.rollbackEnabled == true {
                     Text("Discard changes at shutdown stays on. The duplicate starts from the original system disk, not the temporary copy.")
@@ -87,6 +90,13 @@ struct CloneWindowsHVFSheet: View {
         }
         .padding(22)
         .frame(width: 480, alignment: .leading)
+        .task { snapshotNote = await Task.detached { [config] in Self.snapshotNote(for: config) }.value }
+    }
+
+    nonisolated static func snapshotNote(for config: VMConfig) -> String? {
+        guard !config.isLinux,
+              HvfWindowsSnapshotStore.list(bundle: URL(fileURLWithPath: config.bundlePath)).contains(where: \.live) else { return nil }
+        return "In the duplicate, snapshots taken while Windows was running won’t restore open apps."
     }
 
     private static func suggestedName(for source: String) -> String {
