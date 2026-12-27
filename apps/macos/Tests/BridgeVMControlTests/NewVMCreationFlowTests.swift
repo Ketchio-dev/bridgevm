@@ -169,7 +169,11 @@ final class NewVMCreationFlowTests: XCTestCase {
         let before = try contents(URL(fileURLWithPath: outer.bundlePath))
         let disk = root.appendingPathComponent("disk.raw")
         try Data([1, 2, 3, 4]).write(to: disk)
+        let refusal = "Choose the VM library itself or a folder outside the library and other VMs."
+        let (spoken, restore) = listening()
+        defer { restore() }
         for kind in NewVMDraft.Kind.allCases {
+            spoken.lines = []
             let library = fixture.library()
             library.selectedID = outer.slug
             var draft = NewVMDraft.new(kind, file: disk)
@@ -180,8 +184,11 @@ final class NewVMCreationFlowTests: XCTestCase {
                 XCTAssertTrue(try FirstRunOptionalRecoveryFixture.pressReturn(host))
                 await FirstRunOptionalRecoveryFixture.settle(host)
                 XCTAssertFalse(closed(), "\(kind)")
-                XCTAssertEqual(text("bridgevm.create.error.hvf-import-invalid", in: host),
-                               "Choose the VM library itself or a folder outside the library and other VMs.", "\(kind)")
+                XCTAssertEqual(text("bridgevm.create.error.hvf-import-invalid", in: host), refusal, "\(kind)")
+                XCTAssertEqual(spoken.lines, [refusal], "\(kind)")
+                XCTAssertTrue(try FirstRunOptionalRecoveryFixture.pressReturn(host))
+                await FirstRunOptionalRecoveryFixture.settle(host)
+                XCTAssertEqual(spoken.lines, [refusal, refusal], "\(kind): the same failure again")
                 XCTAssertFalse(library.preparingNewVM, "\(kind)")
                 XCTAssertNil(library.firstRunImport.stage, "\(kind)")
                 XCTAssertEqual(library.selectedID, outer.slug, "\(kind)")
@@ -191,7 +198,112 @@ final class NewVMCreationFlowTests: XCTestCase {
         }
     }
 
+    /// Create fails after the sheet has shown its progress, as a failed driver download or copy does.
+    func testAFailureWhilePreparingIsSaidOnceForEachTry() async throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let library = fixture.library()
+        let iso = try bootableImage()
+        var draft = NewVMDraft.new(.installWindows, file: iso)
+        draft.iso = HvfWindowsInstallISOCheck.inspect(isoPath: iso.path)
+        draft.driverFolder = root.appendingPathComponent("missing").path
+        draft.driverManifest = root.appendingPathComponent("missing.sha256").path
+        draft.shareFolder = false
+        XCTAssertTrue(draft.ready, draft.hint ?? "")
+        let (spoken, restore) = listening()
+        defer { restore() }
+        try await withSheet(library, draft) { host, _, closed in
+            for tries in 1...2 {
+                XCTAssertTrue(try FirstRunOptionalRecoveryFixture.pressReturn(host))
+                XCTAssertTrue(library.preparingNewVM)
+                for _ in 0..<3000 where library.preparingNewVM { try await Task.sleep(nanoseconds: 10_000_000) }
+                await FirstRunOptionalRecoveryFixture.settle(host)
+                XCTAssertFalse(closed())
+                let shown = try XCTUnwrap(text("bridgevm.create.error.hvf-import-invalid", in: host))
+                XCTAssertEqual(spoken.lines, Array(repeating: shown, count: tries))
+            }
+        }
+    }
+
+    /// An import goes on after the sheet closes. Two windows show its status, and one opened later shows it again.
+    func testAnImportFailingAfterTheSheetClosedIsSaidOnceForEachTry() async throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let library = fixture.library()
+        let disk = root.appendingPathComponent("disk.raw")
+        try Data([1, 2, 3, 4]).write(to: disk)
+        let files = FileManager.default
+        try files.createDirectory(at: fixture.root, withIntermediateDirectories: true)
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: fixture.root.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fixture.root.path) }
+        func status() -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 400),
+                                  styleMask: [], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: FirstRunImportStatusView(library: library, editAction: {}, newAction: {}))
+            return window
+        }
+        var windows = [status(), status()]
+        defer { windows.forEach { $0.contentView = nil } }
+        let (spoken, restore) = listening()
+        defer { restore() }
+        for tries in 1...2 {
+            try await withSheet(library, NewVMDraft.new(.importDisk, file: disk)) { host, _, closed in
+                XCTAssertTrue(try FirstRunOptionalRecoveryFixture.pressReturn(host))
+                await FirstRunOptionalRecoveryFixture.settle(host)
+                XCTAssertTrue(closed(), "the import goes on without the sheet")
+                for _ in 0..<3000 where library.firstRunImportBusy || library.firstRunImportError == nil {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
+                windows.append(status())
+                let failure = try XCTUnwrap(library.firstRunImportError)
+                for window in windows {
+                    let view = try XCTUnwrap(window.contentView)
+                    await FirstRunOptionalRecoveryFixture.settle(view)
+                    XCTAssertEqual(text("bridgevm.first-run.import.error", in: view), failure)
+                }
+                XCTAssertEqual(spoken.lines, Array(repeating: failure, count: tries))
+            }
+        }
+        XCTAssertTrue(library.vms.isEmpty)
+    }
+
+    // MARK: Small screen
+
+    func testOnAShortScreenTheFooterStaysInTheSheet() async throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let outer = fixture.config("outer")
+        try fixture.save(outer)
+        let (_, restore) = listening()
+        defer { restore() }
+        var draft = NewVMDraft.new(.installWindows, file: root.appendingPathComponent("Windows.iso"))
+        draft.iso = .init()
+        draft.storageDir = URL(fileURLWithPath: outer.bundlePath)
+        try await withSheet(fixture.library(), draft, height: 480) { host, _, _ in
+            XCTAssertTrue(try FirstRunOptionalRecoveryFixture.pressReturn(host))
+            await FirstRunOptionalRecoveryFixture.settle(host)
+            XCTAssertEqual(host.fittingSize.height, 480)
+            let sheet = try XCTUnwrap(host.window).convertToScreen(host.convert(host.bounds, to: nil))
+            for id in ["bridgevm.create.commit", "bridgevm.create.cancel", "bridgevm.create.error.hvf-import-invalid"] {
+                let element = try XCTUnwrap(element(id, in: host), id)
+                let frame = try XCTUnwrap(element.value(forKey: "accessibilityFrame") as? NSValue).rectValue
+                XCTAssertFalse(frame.isEmpty, id)
+                XCTAssertTrue(sheet.contains(frame), "\(id) \(frame) is outside \(sheet)")
+            }
+        }
+    }
+
     // MARK: Support
+
+    private final class Spoken { var lines: [String] = [] }
+
+    /// Records the announcements instead of posting them.
+    private func listening() -> (Spoken, () -> Void) {
+        let spoken = Spoken(), original = HvfNoticeAnnouncement.post
+        HvfNoticeAnnouncement.post = { spoken.lines.append($0) }
+        return (spoken, { HvfNoticeAnnouncement.post = original })
+    }
 
     private final class FormState: ObservableObject {
         @Published var draft: NewVMDraft
@@ -201,15 +313,20 @@ final class NewVMCreationFlowTests: XCTestCase {
     private struct Form: View {
         let library: LibraryModel
         @ObservedObject var state: FormState
-        var body: some View { CreateVMSheet(library: library, draft: $state.draft) }
+        let height: CGFloat
+        var body: some View {
+            var sheet = CreateVMSheet(library: library, draft: $state.draft)
+            sheet.captureHeight = height
+            return sheet
+        }
     }
 
     /// Without a sheet around it, the form's dismiss closes this window.
-    private func withSheet(_ library: LibraryModel, _ draft: NewVMDraft,
+    private func withSheet(_ library: LibraryModel, _ draft: NewVMDraft, height: CGFloat = 640,
                            _ body: (NSView, FormState, () -> Bool) async throws -> Void) async throws {
         let state = FormState(draft)
-        let host = NSHostingView(rootView: Form(library: library, state: state))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 640),
+        let host = NSHostingView(rootView: Form(library: library, state: state, height: height))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: height),
                               styleMask: [], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -234,19 +351,24 @@ final class NewVMCreationFlowTests: XCTestCase {
             charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 0x35)))
     }
 
+    private func get(_ object: NSObject, _ name: String) -> Any? {
+        let selector = NSSelectorFromString(name)
+        return object.responds(to: selector) ? object.perform(selector)?.takeUnretainedValue() : nil
+    }
+
     /// The text of the accessibility element with `identifier`.
     private func text(_ identifier: String, in host: NSView) -> String? {
-        func get(_ object: NSObject, _ name: String) -> Any? {
-            let selector = NSSelectorFromString(name)
-            return object.responds(to: selector) ? object.perform(selector)?.takeUnretainedValue() : nil
+        element(identifier, in: host).flatMap {
+            get($0, "accessibilityValue") as? String ?? get($0, "accessibilityLabel") as? String
         }
+    }
+
+    private func element(_ identifier: String, in host: NSView) -> NSObject? {
         var pending: [NSObject] = [host]
         var seen = Set<ObjectIdentifier>()
         while let object = pending.popLast(), seen.count < 5_000 {
             guard seen.insert(ObjectIdentifier(object)).inserted else { continue }
-            if get(object, "accessibilityIdentifier") as? String == identifier {
-                return get(object, "accessibilityValue") as? String ?? get(object, "accessibilityLabel") as? String
-            }
+            if get(object, "accessibilityIdentifier") as? String == identifier { return object }
             pending.append(contentsOf: (get(object, "accessibilityChildren") as? [Any] ?? []).compactMap { $0 as? NSObject })
         }
         return nil

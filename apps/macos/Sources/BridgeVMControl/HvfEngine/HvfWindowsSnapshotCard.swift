@@ -95,11 +95,11 @@ struct HvfWindowsSnapshotCard: View {
                     .accessibilityIdentifier("bridgevm.runtime.snapshot.name")
                 Button("Create Snapshot") {
                     let chosenName = name
-                    model.create { [session, config] operation in
+                    announceResult(of: model.create { [session, config] operation in
                         let notice = try await session.runSnapshot(operation, configuration: config, name: chosenName)
                         name = ""
                         return notice
-                    }
+                    })
                 }
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.create")
                 // The status line below says what is under way.
@@ -113,7 +113,7 @@ struct HvfWindowsSnapshotCard: View {
                         panel.prompt = "Export"
                         panel.message = "Choose where to save a new folder with the current system disk and boot settings. No memory, TPM state or data disks are included."
                         FileSelection.present(panel, directories: true) { [session, config] folder in
-                            session.snapshotModel.exportCurrent(to: folder, session: session, configuration: config)
+                            announceResult(of: session.snapshotModel.exportCurrent(to: folder, session: session, configuration: config))
                         }
                     }
                     .disabled(!session.machineSettingsEditable || model.busy)
@@ -178,7 +178,7 @@ struct HvfWindowsSnapshotCard: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(snapshots.identifier("date", entry))
                     HStack {
-                        Button("Verify") { model.verify(entry, session: session, configuration: config) }
+                        Button("Verify") { announceResult(of: model.verify(entry, session: session, configuration: config)) }
                             .help("Check the saved disk and boot settings without restoring the snapshot.")
                             .accessibilityLabel("Verify \(label)")
                             .accessibilityIdentifier(snapshots.identifier("verify", entry))
@@ -223,7 +223,10 @@ struct HvfWindowsSnapshotCard: View {
                presenting: renaming) { entry in
             TextField("Snapshot name", text: $newName)
             Button("Rename") {
-                if let bundle = HvfDiskGrow.bundle(config: config) { model.rename(entry.url, to: newName, bundle: bundle, session: session) }
+                if let bundle = HvfDiskGrow.bundle(config: config) {
+                    model.rename(entry.url, to: newName, bundle: bundle, session: session)
+                    announceResult(of: nil)
+                }
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -231,14 +234,24 @@ struct HvfWindowsSnapshotCard: View {
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), titleVisibility: .visible, presenting: confirmation) { confirmation in
             if confirmation.saveFirst != nil {
-                Button("Save Current and Restore") { model.confirm(confirmation, savingCurrent: true) }
+                Button("Save Current and Restore") { announceResult(of: model.confirm(confirmation, savingCurrent: true)) }
                     .accessibilityIdentifier("bridgevm.runtime.snapshot.saveAndRestore")
             }
-            Button(confirmation.action, role: .destructive) { model.confirm(confirmation) }
+            Button(confirmation.action, role: .destructive) { announceResult(of: model.confirm(confirmation)) }
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.confirm")
             Button("Cancel", role: .cancel) {}
         } message: { confirmation in
             Text(session.guestText(confirmation.message(hasDataDisks: !config.dataDisks.isEmpty)))
+        }
+    }
+
+    /// Said by the card whose button started it, not by each open card, and not for a snapshot from the Virtual
+    /// Machine menu, which the display's strip says. Without `work`, a refusal or a failed rename is already there.
+    private func announceResult(of work: Task<Void, Never>?) {
+        Task { [session] in
+            await work?.value
+            guard !session.snapshotModel.busy, let status = session.snapshotModel.status else { return }
+            HvfNoticeAnnouncement.post(session.guestText(status))
         }
     }
 
@@ -265,7 +278,7 @@ struct HvfWindowsSnapshotCard: View {
         panel.prompt = "Export"
         panel.message = "Choose where to create a new folder for “\(label)”. \(HvfSavedSnapshotExport.scope)"
         FileSelection.present(panel, directories: true) { [session, config] folder in
-            session.snapshotModel.export(entry, to: folder, session: session, configuration: config)
+            announceResult(of: session.snapshotModel.export(entry, to: folder, session: session, configuration: config))
         }
     }
 

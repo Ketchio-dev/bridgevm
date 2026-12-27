@@ -191,6 +191,70 @@ final class HvfSnapshotListRefreshTests: XCTestCase {
         XCTAssertEqual(probe.names, [["latest.snapshot"], ["External checkpoint"]])
     }
 
+    /// Settings can be open in the library and over the VM window at once: one press, one announcement.
+    func testAResultIsSaidOnceForEachPressWithTwoCardsOpen() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config()
+        fixture.save(saved)
+        let library = fixture.library()
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved)), model = session.snapshotModel
+        let entry = HvfWindowsSnapshotStore.Entry(url: URL(fileURLWithPath: "/latest.snapshot"), date: .now, name: "Before")
+        var spoken: [String] = []
+        let post = HvfNoticeAnnouncement.post
+        HvfNoticeAnnouncement.post = { spoken.append($0) }
+        defer { HvfNoticeAnnouncement.post = post }
+        func enhanced(_ on: Bool) {
+            _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                             with: on as NSNumber, with: "AXEnhancedUserInterface")
+        }
+        enhanced(true)
+        defer { enhanced(false) }
+        var card = HvfWindowsSnapshotCard(config: session.config, session: session)
+        card.listEntries = { _ in [entry] }
+        let windows = (0..<2).map { _ in
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 360),
+                                  styleMask: [.titled], backing: .buffered, defer: true)
+            window.contentView = NSHostingView(rootView: card.environment(\.controlActiveState, .inactive))
+            return window
+        }
+        defer { windows.forEach { $0.contentView = nil } }
+        let host = try XCTUnwrap(windows[0].contentView)
+        for action in ["create", "create", "verify"] {
+            let id = "bridgevm.runtime.snapshot." + action
+            for _ in 0..<200 where element(id, in: host) == nil { try await settle(windows) }
+            let button = try XCTUnwrap(element(id, in: host), id)
+            spoken = []
+            _ = button.perform(NSSelectorFromString("accessibilityPerformPress"))
+            XCTAssertTrue(model.busy, id)
+            for _ in 0..<500 where model.busy { try await settle(windows) }
+            for _ in 0..<5 { try await settle(windows) }
+            XCTAssertTrue(model.failed, "\(id): the fixture has no snapshot helper")
+            XCTAssertEqual(spoken, [try XCTUnwrap(model.status)], id)
+        }
+
+        // The display's strip says a menu snapshot.
+        spoken = []
+        await model.create { _ in nil }?.value
+        for _ in 0..<5 { try await settle(windows) }
+        XCTAssertEqual(spoken, [])
+    }
+
+    private func settle(_ windows: [NSWindow]) async throws {
+        windows.forEach { $0.contentView?.layoutSubtreeIfNeeded() }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+
+    private func element(_ id: String, in root: NSObject) -> NSObject? {
+        func get(_ name: String) -> Any? {
+            let selector = NSSelectorFromString(name)
+            return root.responds(to: selector) ? root.perform(selector)?.takeUnretainedValue() : nil
+        }
+        if get("accessibilityIdentifier") as? String == id { return root }
+        return (get("accessibilityChildren") as? [Any] ?? []).lazy.compactMap { $0 as? NSObject }
+            .compactMap { self.element(id, in: $0) }.first
+    }
+
     private func waitForReads(_ count: Int, probe: ReadProbe, host: NSView) async throws {
         let deadline = ContinuousClock.now + .seconds(2)
         while probe.names.count < count, ContinuousClock.now < deadline {
