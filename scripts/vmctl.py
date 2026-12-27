@@ -1066,16 +1066,28 @@ def linux_pointer(guest, options):
 def linux_resize(guest, options):
     linux_send(guest, "RESIZE " + options.value)
     deadline = time.monotonic() + min(guest.remaining(), 10)
+    published = None
     while (left := deadline - time.monotonic()) > 0:
         # A resize can replace the file or set its dimensions before publishing the first picture.
         try:
             with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
                 size = dimensions(source, min(left, 0.2), require_published=True)
         except (FileNotFoundError, ValueError):
-            size = None
-        if size and "{}x{}".format(*size) == options.value:
-            return report(options, 0, output=f"Linux now shows {options.value}.")
+            pass
+        else:
+            published = "{}x{}".format(*size)
+            if published == options.value:
+                break
         time.sleep(max(0, min(deadline - time.monotonic(), 0.2)))
+    # A new run can publish a matching picture at the same path.
+    guest.check()
+    guest.catch_up()
+    if published == options.value:
+        return report(options, 0, output=f"Linux now shows {published}.")
+    if published:
+        return report(options, 1, lastPublishedSize=published,
+                      error=f"Could not confirm {options.value}. The last Linux picture was {published}. "
+                            "Take a new screenshot before using the pointer.")
     raise ControlError("Could not confirm the new Linux display size. Take a screenshot to see its size.")
 
 
