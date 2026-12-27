@@ -24,6 +24,10 @@ extension NativeCLI {
           --force          Force shutdown. The command waits up to a minute for confirmation.
                            Unsaved work and updates can be lost.
 
+    Label a saved snapshot. The VM may be running.
+      snapshot-rename ID --snapshot SNAPSHOT_ID --name TITLE
+                           Use the exact ID from snapshot-list. An empty title clears the name.
+
     Change a VM that is shut down.
       set ID NAME=VALUE    Save one setting for the next start. BridgeVM must be open.
     \(NativeRuntimeSetting.usage)

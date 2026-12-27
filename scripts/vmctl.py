@@ -33,7 +33,7 @@ class ControlError(Exception):
 # Passed through as they are: the native CLI has its own options, checks and exit codes.
 NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
                    "start", "pause", "resume", "suspend", "stop", "set", "install", "install-cancel",
-                   "snapshot-create", "snapshot-restore", "snapshot-export", "windows-editions", "create-windows", "import-windows")
+                   "snapshot-create", "snapshot-restore", "snapshot-rename", "snapshot-export", "windows-editions", "create-windows", "import-windows")
 OPERATION_ERRORS = (ControlError, OSError, ValueError, LookupError)
 RUN_CHANGED = "BridgeVM or the VM may have started again. Check the VM’s status and take a new screenshot first."
 # The guest may still act on these after an error, so none is ever repeated.

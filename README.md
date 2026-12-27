@@ -171,7 +171,8 @@ python3 scripts/vmctl.py --bridgevm "$cli" status dev-vm --json
 
 The [command-line guide](docs/cli.md) goes from starting a VM to stopping it:
 open apps, press controls by name (experimental), send input, run scripts, copy
-files and take screenshots.
+files and take screenshots. You can also [list and rename saved snapshots](docs/cli.md#snapshots)
+without shutting down the VM.
 
 For an AI client, [connect the local MCP server](docs/agent-control.md). It is
 read-only until you allow more; input can run commands, so use a disposable VM
