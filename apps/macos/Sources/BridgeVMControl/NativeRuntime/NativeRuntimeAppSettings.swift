@@ -22,6 +22,7 @@ extension HvfEngineSession {
         case let .resources(cpus, memory): return applyResources(memMiB: memory, cpus: cpus, publish: publish).message
         case .resolution(let mode): return applyGuestResolution(mode == "auto" ? nil : mode, publish: publish).message
         case .name(let name): return saveVMName(name, publish: publish)
+        case .installerISO(let path, _): return applyInstallerISO(path, publish: publish)
         case .commandKey(let mode): return applyCommandKeyMode(.init(saved: mode), publish: publish).message
         case .toggle(.network, let on): return applyNetworkToggle(on, publish: publish).message
         case .toggle(.durableDiskWrites, let on): return applyDurableDiskWritesToggle(on, publish: publish).message
@@ -60,6 +61,8 @@ extension LibraryModel {
         case .toggle(.hardwareCursor, _):
             guard saved.virtioDisplayDriverInstalled == true else { return .unsupportedTarget }
             pending = hostSettingPending || driverPending != nil
+        case .installerISO:
+            guard saved.isLinux else { return .unsupportedTarget }
         case .commandKey, .toggle(.autoStart, _): pending = hostSettingPending
         case .resolution, .toggle, .name: break
         }
@@ -73,6 +76,9 @@ extension LibraryModel {
             path.hasPrefix("/") && HvfWindowsSnapshotCommand.regularFile(URL(fileURLWithPath: path))
         }) else { return .mediaUnavailable }
         guard !Shell.isDiskHelperRunning(matching: media.disk), !session.processIsRunning(media.disk) else { return .busy }
+        if case let .installerISO(path?, inspected) = setting {
+            guard let inspected, NativeRuntimeSetting.InstallerFile(path) == inspected else { return .invalidInstallerISO }
+        }
         var published = false
         let message = session.apply(setting) { data, url in
             let outcome = VMRegistrationWriter.commit(data, to: url)

@@ -291,7 +291,8 @@ bridgevm app create-linux "Linux test" --iso "/absolute/path/linux-arm64.iso" \
 This creates a VM with an empty disk and fresh UEFI settings. It doesn’t install or
 start Linux. Keep the ISO in place: the VM reads it there. Use `start` with the
 returned ID, not the Windows `install` command. Follow the installer in the VM
-window, then [remove the ISO](install.md#install-or-import-linux-experimental).
+window, then [remove the ISO](install.md#install-or-import-linux-experimental)
+or shut down Linux and run `vmctl set linux-lab installer-iso=none` with the VM’s ID.
 
 Disk sizes are 16, 32, 64 (default), 96, 128, 256, 512, 1024 or 2048 GiB.
 CPU and memory choices follow **New VM**. Networking and clipboard sharing are
@@ -326,6 +327,11 @@ To rename the VM in the library, keep BridgeVM open, shut down the VM and close
 Settings. Run `vmctl set dev-vm 'name=Development VM'`. The name changes immediately;
 the VM ID, disk location and guest computer name stay the same. Check the new name
 with `vmctl list`. Continue to use `dev-vm` for commands.
+
+For a stopped Linux VM, `vmctl set linux-lab 'installer-iso=/absolute/path/Linux Arm.iso'`
+attaches an ARM64 installer in place. Keep it there while attached. Use
+`installer-iso=none` to detach it, even if the drive is offline. Neither command
+changes the ISO file. Keep BridgeVM open and close the VM’s Settings first.
 
 `bridgevm app set dev-vm network=off` saves one setting for the next start; `cpus` and
 `memory-mib` go together. Shut down the VM and close Settings; suspension is not enough. `settings` shows what is

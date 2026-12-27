@@ -38,6 +38,7 @@ final class NativeCLISetTests: XCTestCase {
     func testSetTakesOneVMAndOneSetting() throws {
         var commands: [([String], NativeRuntimeSetting)] = [
             (["cpus=1", "memory-mib=2048"], .resources(cpuCount: 1, memoryMiB: 2048)),
+            (["installer-iso=none"], .installerISO(nil)),
             (["command-key=mac"], .commandKey("mac")), (["command-key=windows"], .commandKey("windows"))]
         for mode in ["auto"] + HvfGuestResolutionPicker.resolutions { commands.append((["resolution=" + mode], .resolution(mode))) }
         for (name, toggle) in [("network", NativeRuntimeSetting.Toggle.network), ("durable-disk-writes", .durableDiskWrites),
@@ -203,6 +204,33 @@ final class NativeCLISetTests: XCTestCase {
         }
         XCTAssertEqual(model.vms, [vm])
         XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: vm.slug), changed)
+    }
+
+    func testOnlyStoppedLinuxCanDetachAnInstallerEvenWhenTheISOIsMissing() throws {
+        let missing = f.root.appendingPathComponent("missing.iso").path
+        let windows = try installedVM("windows") { $0.isoPath = missing }
+        let linux = try installedVM("linux") { $0.bootMode = HvfLinuxGuest.bootMode; $0.isoPath = missing }
+        let model = f.library(probe: probe), file = f.registration(linux)
+        let before = try Data(contentsOf: file)
+        for path in [nil, missing] {
+            XCTAssertEqual(try send(.installerISO(path), windows, model), .unsupportedTarget)
+        }
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: windows.slug), windows)
+        let detach = NativeRuntimeSetting.installerISO(nil)
+        probe.running = true
+        XCTAssertEqual(try send(detach, linux, model), .busy)
+        probe.running = false
+        let state = HvfSuspend.stateURL(bundlePath: linux.bundlePath)
+        try Data([1]).write(to: state)
+        XCTAssertEqual(try send(detach, linux, model), .suspended)
+        try FileManager.default.removeItem(at: state)
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        XCTAssertEqual(try send(detach, linux, model), .saved)
+        XCTAssertEqual(try send(detach, linux, model), .configurationChanged)
+        var expected = linux
+        expected.isoPath = nil
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: linux.slug), expected)
+        XCTAssertEqual(try send(detach, expected, model), .unchanged)
     }
 
     func testLinuxCanSetStartupResolutionButCannotEnableRetina() throws {

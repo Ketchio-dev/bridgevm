@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// What `bridgevm app` asks the running app, one per connection.
@@ -153,11 +154,27 @@ enum NativeRuntimeSetting: Codable, Equatable, Sendable {
     case resolution(String)
     case commandKey(String)
     case name(String)
+    /// Nil detaches the installer, even if its drive is offline.
+    case installerISO(String?, inspected: InstallerFile? = nil)
+
+    /// The CLI inspects the image before sending the save. Don't attach a replacement at the same path.
+    struct InstallerFile: Codable, Equatable, Sendable {
+        let device: dev_t, inode: ino_t, size: off_t
+        let modifiedSeconds: Int, modifiedNanoseconds: Int
+
+        init?(_ path: String) {
+            var info = stat()
+            guard path.hasPrefix("/"), !path.utf8.contains(0), !(path as NSString).pathComponents.contains(".."),
+                  lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            device = info.st_dev; inode = info.st_ino; size = info.st_size
+            modifiedSeconds = info.st_mtimespec.tv_sec; modifiedNanoseconds = info.st_mtimespec.tv_nsec
+        }
+    }
 }
 
 enum NativeRuntimeSettingOutcome: String, Codable, Sendable {
     case saved, unchanged, hostResourceLimit, modelUnavailable, configurationChanged
-    case unsupportedTarget, busy, suspended, mediaUnavailable, pendingSetting, saveRefused, unconfirmed
+    case unsupportedTarget, busy, suspended, mediaUnavailable, invalidInstallerISO, pendingSetting, saveRefused, unconfirmed
 }
 
 enum NativeRuntimeError: String, Error, LocalizedError, Sendable {
