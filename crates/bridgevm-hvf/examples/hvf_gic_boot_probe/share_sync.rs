@@ -187,9 +187,49 @@ impl ShareSync {
         self.host_away = false;
     }
 
+    /// The names that have synced this session.
+    pub fn synced_names(&self) -> HashSet<String> {
+        self.records.keys().cloned().collect()
+    }
+
+    /// After an unplugged drive came back: `waiting` are synced names not yet looked for on it,
+    /// `files` this scan's. A file the drive lacks is not a deletion, and one older than the synced
+    /// version (a lost last write) is not an edit. Both are forgotten, and returned: a missing one is
+    /// fetched again, an older one is sent with Windows' file, if any, kept beside it. Names below
+    /// one that cannot be read go on waiting; any other is deleted and edited as ever from here on.
+    pub fn settle_returned_files(&mut self, waiting: &mut HashSet<String>, files: &[HostFile]) -> Vec<String> {
+        let older = |sync: &Self, name: &str, mtime_ms: u128| {
+            (sync.records.get(name).and_then(|record| record.host_mtime_ms)).is_some_and(|synced| synced > mtime_ms)
+        };
+        let mut lost: Vec<String> = (files.iter())
+            .filter(|file| waiting.remove(&file.name) && older(self, &file.name, file.mtime_ms))
+            .map(|file| file.name.clone())
+            .collect();
+        let absent: Vec<String> = waiting.iter().filter(|name| !self.host_unseen_covers(name)).cloned().collect();
+        if !absent.is_empty() {
+            // Under another spelling (a case-only rename) it is there.
+            let spelled: HashMap<String, u128> =
+                files.iter().map(|file| (share_host_unseen::unseen_key(&file.name), file.mtime_ms)).collect();
+            for name in absent {
+                waiting.remove(&name);
+                let there = spelled.get(&share_host_unseen::unseen_key(&name));
+                if there.is_none_or(|mtime_ms| older(self, &name, *mtime_ms)) {
+                    lost.push(name);
+                }
+            }
+        }
+        for name in &lost {
+            self.on_guest_deleted(name);
+            self.new_puts.insert(name.clone());
+            self.pass_changed = true;
+        }
+        lost
+    }
+
     /// Both sides may have changed or made a file while the Mac folder was away, and no clock says
     /// which is newer: the Mac's is sent, and a Windows file that is no synced version stays beside
-    /// it. So does the synced one where the drive lost it and holds an older file.
+    /// it, unless it does already. So does the synced one where the drive lost it and holds an older
+    /// file.
     fn keep_unsynced_guest_copies(&mut self) {
         for (name, entry) in &self.guest_file_entries_scratch {
             let Some(host) = self.host_files_scratch.get(name) else { continue };
@@ -203,7 +243,7 @@ impl ShareSync {
                 guest.is_some() && !lost_on_mac && (guest == Some(synced.last) || guest == synced.prev)
             });
             let same = guest.is_some_and(|guest| guest.size == host.size && guest.mtime_ms == host.mtime_ms);
-            if !same && !old {
+            if !same && !old && !guest.is_some_and(|guest| self.kept_beside(name, guest)) {
                 self.new_puts.insert(name.clone());
             }
         }

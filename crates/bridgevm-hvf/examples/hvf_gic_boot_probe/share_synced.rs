@@ -221,13 +221,15 @@ impl ShareSync {
     }
 
     /// The Mac folder already has this Windows version as "<stem> (Windows copy)<ext>" or a numbered
-    /// one: with Discard changes on, every start brings the same old Windows file back.
-    fn kept_beside(&self, name: &str, guest: SyncedVersion) -> bool {
+    /// one: with Discard changes on, every start brings the same old Windows file back. exFAT rounds
+    /// the copy's time down to 10 ms and FAT to 2 s.
+    pub(super) fn kept_beside(&self, name: &str, guest: SyncedVersion) -> bool {
         let leaf = name.rfind('/').map_or(0, |slash| slash + 1);
         let dot = name[leaf..].rfind('.').map_or(name.len(), |dot| leaf + dot);
         let (stem, extension) = (format!("{} (Windows copy", &name[..dot]), &name[dot..]);
         self.host_files_scratch.iter().any(|(copy, file)| {
-            file.size == guest.size && file.mtime_ms == guest.mtime_ms && copy.starts_with(&stem) && copy.ends_with(extension)
+            let same_time = [1, 10, 2_000].iter().any(|step| file.mtime_ms == guest.mtime_ms / step * step);
+            file.size == guest.size && same_time && copy.starts_with(&stem) && copy.ends_with(extension)
         })
     }
 
