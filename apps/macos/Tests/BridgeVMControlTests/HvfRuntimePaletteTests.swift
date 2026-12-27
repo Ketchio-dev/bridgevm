@@ -227,7 +227,7 @@ final class HvfRuntimePaletteTests: XCTestCase {
         session.ownedController = owned.controller
         XCTAssertTrue(HvfVirtualMachineMenuState(session: session).stops)
         assertCommands(library, fixture: fixture, slug: config.slug, runtime: ["Open Display for Windows", "Shut Down Windows"])
-        let shutDown = try XCTUnwrap(library.selectedPaletteCommands(dismiss: {}).first { $0.id == "stop.\(config.slug)" })
+        let shutDown = try XCTUnwrap(library.selectedPaletteCommands(dismiss: {}).first { $0.id.hasPrefix("stop.") })
         XCTAssertEqual(shutDown.subtitle, "Ask Windows to shut down")
 
         // A name alone no longer identifies which Windows will shut down.
@@ -242,6 +242,54 @@ final class HvfRuntimePaletteTests: XCTestCase {
             "Start this VM and open its window · other-windows",
         ])
         XCTAssertEqual(fixture.creations, [0, 1, 0], "listing creates no model; the session was created above")
+    }
+
+    func testStaleShutDownDoesNotStopAReplacementOrSwitchVMs() throws {
+        let fixture = Fixture(); defer { fixture.clean() }
+        let vm = fixture.config(); fixture.save(vm)
+        let library = fixture.library(); library.selectedID = vm.slug
+        let session = try XCTUnwrap(library.hvfRuntimeSession(for: vm))
+        let first = try HvfOwnedRuntimeControllerTests.Fixture(), next = try HvfOwnedRuntimeControllerTests.Fixture()
+        defer { first.clean(); next.clean() }
+        var dismissals = 0
+        func shutdown() throws -> PaletteCommand {
+            try XCTUnwrap(library.selectedPaletteCommands { dismissals += 1 }.first { $0.title == "Shut Down Windows" })
+        }
+        first.bind(session)
+        let previous = try shutdown()
+        next.bind(session)
+        let current = try shutdown()
+        XCTAssertNotEqual(current.id, previous.id, "Return must not follow a replacement VM run")
+        previous.action()
+        XCTAssertNil(next.controller.operation)
+        library.selectedID = "other"
+        current.action()
+        XCTAssertEqual(library.selectedID, "other")
+        XCTAssertNil(next.controller.operation)
+        XCTAssertEqual(dismissals, 0)
+        library.selectedID = vm.slug
+        let beforeReset = try XCTUnwrap(library.selectedPaletteCommands {
+            session.guestBootChanged()
+        }.first { $0.title == "Shut Down Windows" })
+        beforeReset.action()
+        XCTAssertNil(next.controller.operation, "The VM rebooted during dismissal")
+        XCTAssertNotEqual(try shutdown().id, beforeReset.id)
+        XCTAssertEqual(fixture.creations, [0, 1, 0])
+    }
+
+    func testOpenDisplayDoesNotTurnIntoStartWhenTheGuestStops() throws {
+        let fixture = Fixture(); defer { fixture.clean() }
+        let vm = fixture.config(); fixture.save(vm)
+        let library = fixture.library(); library.selectedID = vm.slug
+        let session = try XCTUnwrap(library.hvfRuntimeSession(for: vm))
+        session.connectionState = .booting
+        let open = try XCTUnwrap(library.selectedPaletteCommands(dismiss: {}).first)
+        session.connectionState = .stopped
+        let start = try XCTUnwrap(library.selectedPaletteCommands(dismiss: {}).first)
+        XCTAssertNotEqual(open.id, start.id)
+        open.action()
+        XCTAssertEqual(fixture.creations, [0, 1, 0])
+        XCTAssertEqual(session.connectionState, .stopped)
     }
 
     func testAllActiveRuntimeStatesKeepNavigationAfterMetadataChanges() throws {

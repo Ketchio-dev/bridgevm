@@ -561,28 +561,44 @@ extension LibraryModel {
     private func paletteRuntimeCommands(_ config: VMConfig, dismiss: @escaping () -> Void) -> [PaletteCommand] {
         guard config.engineKind == .hvfEngine, config.installPending != true else { return [] }
         let session = hvfRuntimeSessions.existingRecord(slug: config.slug)?.session
-        let active = session?.runnerDiedWithoutCleanup != true
-            && (session?.hasActiveRuntimeWork == true || cachedControlModels[config.slug]?.running == true)
-        // Shows the VM's dashboard, where a refusal is reported, then acts.
-        let run = { (act: @escaping (ControlModel) -> Void) in {
-            self.selectedID = config.slug
+        func primaryAction() -> String {
+            let current = hvfRuntimeSessions.existingRecord(slug: config.slug)?.session
+            if current?.runnerDiedWithoutCleanup != true,
+               current?.hasActiveRuntimeWork == true || cachedControlModels[config.slug]?.running == true { return "Open Display" }
+            return HvfSuspend.isSuspended(bundlePath: config.bundlePath) ? "Resume" : "Start"
+        }
+        // The command list may change while the palette is open or as it dismisses. Open Display
+        // must not start a stopped VM, and a stale Shut Down must not reach another run.
+        func perform(ifCurrent current: () -> Bool, _ action: (ControlModel) -> Void) {
+            func matches() -> Bool { selectedID == config.slug && vms.contains(config) && current() }
+            guard matches() else { return }
             dismiss()
-            act(self.model(for: config))
-        } }
+            guard matches() else { return }
+            action(model(for: config))
+        }
         // Match “Go to” when more than one VM has this name.
         let ambiguous = vms.contains { $0.name == config.name && $0.slug != config.slug }
         let suffix = ambiguous ? " · \(config.slug)" : ""
-        let start = !active && HvfSuspend.isSuspended(bundlePath: config.bundlePath) ? "Resume" : "Start"
-        var commands = [PaletteCommand(id: "run.\(config.slug)",
-            title: active ? "Open Display for \(config.name)" : "\(start) \(config.name)",
-            subtitle: (active ? "Show this VM’s window" : "\(start) this VM and open its window") + suffix,
-            systemImage: active ? "macwindow" : "play.fill",
-            action: run { LibraryDashboardPrimaryAction.perform(config: config, model: $0, library: self) })]
-        if let session, HvfVirtualMachineMenuState(session: session).stops {
-            commands.append(.init(id: "stop.\(config.slug)", title: session.config.rollback
+        let primary = primaryAction(), active = primary == "Open Display"
+        var commands = [PaletteCommand(id: "run.\(primary).\(config.slug)",
+            title: active ? "Open Display for \(config.name)" : "\(primary) \(config.name)",
+            subtitle: (active ? "Show this VM’s window" : "\(primary) this VM and open its window") + suffix,
+            systemImage: active ? "macwindow" : "play.fill") {
+                perform(ifCurrent: { primaryAction() == primary }) {
+                    LibraryDashboardPrimaryAction.perform(config: config, model: $0, library: self)
+                }
+            }]
+        if let session, let owner = session.ownedProcessIdentity, HvfVirtualMachineMenuState(session: session).stops {
+            let boot = session.guestBoot
+            commands.append(.init(id: "stop.\(owner.token).\(boot).\(config.slug)", title: session.config.rollback
                 ? "Shut Down \(config.name) and Discard Changes" : "Shut Down \(config.name)",
-                subtitle: HvfLinuxGuest.text("Ask Windows to shut down", linux: config.isLinux) + suffix, systemImage: "stop.fill",
-                action: run { LibraryDashboardPrimaryAction.stop(config: config, model: $0, library: self) }))
+                subtitle: HvfLinuxGuest.text("Ask Windows to shut down", linux: config.isLinux) + suffix, systemImage: "stop.fill") {
+                    perform(ifCurrent: {
+                        self.hvfRuntimeSessions.existingRecord(slug: config.slug)?.session === session
+                            && session.ownedProcessIdentity == owner && session.guestBoot == boot
+                            && HvfVirtualMachineMenuState(session: session).stops
+                    }) { LibraryDashboardPrimaryAction.stop(config: config, model: $0, library: self) }
+                })
         }
         return commands
     }
