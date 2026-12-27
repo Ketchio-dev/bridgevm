@@ -485,6 +485,12 @@ disconnected, check the shared folder on both sides for the Windows copy. It
 may not have synced to the other side yet. BridgeVM shows up to three recent
 copy names for the current run.
 
+To copy without dragging, choose **Virtual Machine › Copy Files to VM…** in a
+running VM’s display. Select files or folders on your Mac and choose **Copy**.
+BridgeVM uses the same transfer as a drop, without opening the copies. Windows
+needs Guest Tools; Linux needs `qemu-guest-agent`. Check the VM window for progress
+and the destination. You don’t need to share a folder.
+
 Files you drop on the VM window are copied into Windows: on a folder window they move into
 that folder, apps that accept drops can open them, and anywhere else they stay
 on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the

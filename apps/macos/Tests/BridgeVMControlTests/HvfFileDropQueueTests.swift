@@ -29,6 +29,48 @@ final class HvfFileDropQueueTests: XCTestCase {
         return HvfEngineSession(config: config, repoRoot: root) { _ in false }
     }
 
+    func testMenuCopiesFilesAndFoldersWithoutOpeningThemOrSendingToAnotherBoot() async throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let item = root.appendingPathComponent("Notes.txt")
+        try Data([1]).write(to: item)
+        try Data([2]).write(to: folder.appendingPathComponent("inside"))
+        let session = session(root: root)
+        session.connectionState = .connected(host: "WIN")
+        XCTAssertFalse(HvfVirtualMachineMenuState(session: session).copiesFiles)
+        session.serviceStarted = true
+        let boot = session.guestBoot
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).copiesFiles)
+        XCTAssertNil(session.copySelectedFiles([], boot: boot))
+        session.pause = .paused
+        XCTAssertNil(session.copySelectedFiles([item], boot: boot))
+        session.pause = .running
+        session.guestAsleep = true
+        XCTAssertNil(session.copySelectedFiles([item], boot: boot))
+        session.guestAsleep = false
+        session.guestBootChanged()
+        session.serviceStarted = true
+        XCTAssertNil(session.copySelectedFiles([item], boot: boot))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.config.ctlFilePath))
+        let work = try XCTUnwrap(session.copySelectedFiles([item, folder], boot: session.guestBoot))
+        await work.value
+        let lines = try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 1)
+        let parts = try XCTUnwrap(lines.first).split(separator: " ")
+        XCTAssertEqual(parts.first, "BVDROP")
+        XCTAssertEqual(parts.count, 3, "no open or drop-at flag")
+        let path = try XCTUnwrap(Data(base64Encoded: String(try XCTUnwrap(parts.last))))
+        let staged = URL(fileURLWithPath: String(decoding: path, as: UTF8.self))
+        XCTAssertEqual(try Data(contentsOf: staged.appendingPathComponent("Notes.txt")), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: staged.appendingPathComponent("Folder/inside")), Data([2]))
+        session.config.linuxGuest = true
+        XCTAssertFalse(session.canCopyFilesFromMac)
+        session.linuxAgentReady = true
+        XCTAssertTrue(session.canCopyFilesFromMac)
+    }
+
     func testRuntimeLinesBecomeProgressThenDoneAndTheStagingFolderGoes() throws {
         let root = scratch()
         defer { try? FileManager.default.removeItem(at: root) }
