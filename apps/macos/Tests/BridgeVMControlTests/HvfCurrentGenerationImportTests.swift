@@ -73,6 +73,37 @@ final class HvfCurrentGenerationImportTests: XCTestCase {
         } catch { fixture.remove(); throw error }
     }
 
+    func testDuplicateCanLeaveHistoryBehindWithoutLosingTheRestoredPair() throws {
+        let f = try LibraryMoveSelectionAssets()
+        let vm = try f.configuration("dev", kind: "hvf-engine")
+        let bundle = URL(fileURLWithPath: vm.bundlePath)
+        let disk = try XCTUnwrap(vm.diskPath), vars = bundle.appendingPathComponent("metadata/hvf-vars.fd")
+        let snapshot = bundle.appendingPathComponent("metadata/snapshots/then.snapshot")
+        try invoke(["create", disk, vars.path, snapshot.path, vm.slug])
+        try Data("placeholder".utf8).write(to: URL(fileURLWithPath: disk))
+        try Data("placeholder".utf8).write(to: vars)
+        try invoke(["restore", snapshot.path, disk, vars.path])
+        let memory = snapshot.appendingPathExtension("state")
+        try Data("memory".utf8).write(to: memory)
+        try Data("data".utf8).write(to: bundle.appendingPathComponent("disks/data-1.raw"))
+        for omit in [false, true] {
+            let job = omit ? VMCloneJob(omittingSnapshotsIn: bundle) : VMCloneJob()
+            let copy = VMLibrary.cloneWindowsHVF(name: omit ? "Current" : "Everything", template: vm,
+                libraryRoot: f.libraryRoot, keyStore: VTPMDeletionTestKeyStore(), job: job)
+            let target = URL(fileURLWithPath: try XCTUnwrap(copy?.bundlePath))
+            let saved = target.appendingPathComponent("metadata/snapshots/then.snapshot")
+            XCTAssertEqual(FileManager.default.fileExists(atPath: saved.path), !omit)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: saved.appendingPathExtension("state").path), !omit)
+            XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("disks/data-1.raw")), Data("data".utf8))
+            let check = target.appendingPathComponent("check")
+            try invoke(["create", try XCTUnwrap(copy?.diskPath), target.appendingPathComponent("metadata/hvf-vars.fd").path,
+                        check.path, vm.slug])
+            XCTAssertEqual(try Data(contentsOf: check.appendingPathComponent("disk.raw")), f.diskBytes)
+            XCTAssertEqual(try Data(contentsOf: check.appendingPathComponent("vars.fd")), f.varsBytes)
+        }
+        XCTAssertEqual(try Data(contentsOf: memory), Data("memory".utf8))
+    }
+
     private func assertOriginals(_ fixture: Fixture) throws {
         XCTAssertEqual(try prefix(fixture.disk), "disk-new")
         XCTAssertEqual(try prefix(fixture.vars), "vars-new")

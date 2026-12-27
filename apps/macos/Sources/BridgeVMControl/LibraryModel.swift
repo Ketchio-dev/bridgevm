@@ -120,7 +120,7 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    func cloneWindowsHVF(_ cfg: VMConfig, name: String, storageDir: URL? = nil,
+    func cloneWindowsHVF(_ cfg: VMConfig, name: String, storageDir: URL? = nil, includeSnapshots: Bool = true,
                          operation: LibraryCloneOperation? = nil,
                          available: @escaping @Sendable (URL) -> Int64? = { HvfImportSpace.available($0) }) {
         guard admitLibraryAction(cfg, action: .clone), !cloningSlugs.contains(cfg.slug) else { return }
@@ -130,7 +130,7 @@ final class LibraryModel: ObservableObject {
             return
         }
         if backend.diskHelperIsRunning() { cloneError = VMDiskHelper.busy; return }
-        let job = VMCloneJob()
+        let job = VMCloneJob(omittingSnapshotsIn: includeSnapshots ? nil : URL(fileURLWithPath: cfg.bundlePath))
         cloneJobs[cfg.slug] = job
         let libraryRoot = self.libraryRoot
         let storageDir = storageDir?.resolvingSymlinksInPath().standardizedFileURL
@@ -141,7 +141,7 @@ final class LibraryModel: ObservableObject {
         actionScheduler {
             let refusal = VMLibrary.storageLocationRefusal(storageDir, libraryRoot: libraryRoot)
                 ?? HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
-                                          into: storageDir ?? libraryRoot, moving: false, available: available)
+                                          into: storageDir ?? libraryRoot, moving: false, skipping: job.omittedSnapshots, available: available)
             let clone = refusal == nil && !job.isCancelled && VMLibrary.isCurrentRegistration(cfg, rootURL: libraryRoot)
                 ? copy(name, cfg, libraryRoot) : nil
             await MainActor.run {

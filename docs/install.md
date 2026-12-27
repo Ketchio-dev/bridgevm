@@ -458,7 +458,10 @@ while the files are being copied. Wait for the cancellation to finish before
 disconnecting the drive. Once BridgeVM starts registering the copy it’s too
 late to cancel.
 
-The duplicate gets its own disks, boot settings and copies of the snapshots.
+The duplicate gets its own disks and boot settings. By default it also gets copies
+of the snapshots. Turn off **Include snapshots** to leave the snapshot history
+and its saved memory on the original VM. The copy still uses the current system
+disk, including changes since the last restore, and copies attached data disks.
 It doesn’t inherit the shared Mac folder, port forwards or automatic startup.
 For Windows, have your password and any BitLocker recovery key ready: the copy
 has a different TPM identity. For Linux, the copied system has the same host
