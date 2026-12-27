@@ -53,8 +53,11 @@ enum HvfLinuxFileDrop {
         switch exit {
         case 0: return .init(text: "Copied to the Linux desktop (\(amount)).", failed: false)
         case 10: return .init(text: "Copied to your home folder in Linux (\(amount)).", failed: false)
-        case 11: return .init(text: "Copied to \(shared(id)) in Linux (\(amount)).", failed: true) // It stays until closed.
-        case 12: return .init(text: "Copied to \(shared(id)) in Linux (\(amount)). Only root can open it: use sudo.", failed: true)
+        case 11, 12:
+            let path = shared(id)
+            let access = exit == 12 ? " Only root can open it: use sudo." : ""
+            // Keep the destination visible until the user closes the notice.
+            return .init(text: "Copied to \(path) in Linux (\(amount)).\(access)", failed: true, linuxPaths: [path])
         case 3: return .init(text: "Some files may have been copied. Check the Linux desktop and your home folder, then copy only the missing files.", failed: true)
         case 4: return .init(text: "Linux needs the tar package to receive files. Install it, then try again.", failed: true)
         case nil: return .init(text: unconfirmed, failed: true)

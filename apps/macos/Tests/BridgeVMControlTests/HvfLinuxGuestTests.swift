@@ -361,6 +361,45 @@ final class HvfLinuxGuestTests: XCTestCase {
             text: "Some files may have been copied. Check the Linux desktop and your home folder, then copy only the missing files.", failed: true))
     }
 
+    func testCopyPathWritesOnlyTheChosenLinuxFallbackWhileItsNoticeIsCurrent() throws {
+        let queue = HvfFileDropQueue()
+        queue.linux = true
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var writes: [String] = []
+        let view = HvfFileDropNoticeView(drops: queue, writePath: { writes.append($0) })
+        let jobs = (1...3).map { _ in queue.begin(in: root) }
+        for (job, code) in zip(jobs, [11, 12, 10]) {
+            queue.staged(job.id, .init(files: 1), sent: true)
+            queue.consume(.commandOutput(label: "BVQGA \(job.id)", body: "path=\(job.staging.path)\ndrop=\(code)"))
+        }
+        let notice = try XCTUnwrap(queue.notice)
+        let paths = jobs.prefix(2).map { "/var/tmp/bridgevm/\($0.id.prefix(8))" }
+        XCTAssertEqual(notice.linuxPaths, paths)
+        XCTAssertTrue(notice.text.contains("Only root"))
+        view.copyLinuxPath(jobs[0].staging.path, from: notice)
+        XCTAssertTrue(writes.isEmpty)
+        view.copyLinuxPath(paths[1], from: notice)
+        XCTAssertEqual(writes, [paths[1]])
+        XCTAssertEqual(queue.notice, notice)
+
+        queue.refuse(notice.text) // A matching message alone must never offer a path.
+        XCTAssertEqual(queue.notice?.linuxPaths, [])
+        view.copyLinuxPath(paths[0], from: notice)
+        XCTAssertEqual(writes, [paths[1]])
+
+        let job = queue.begin(in: root)
+        queue.staged(job.id, .init(files: 1), sent: true)
+        queue.consume(.commandOutput(label: "BVQGA \(job.id)", body: "drop=11"))
+        let single = try XCTUnwrap(queue.notice)
+        let path = "/var/tmp/bridgevm/\(job.id.prefix(8))"
+        XCTAssertEqual(single.linuxPaths, [path])
+        view.copyLinuxPath(path, from: single)
+        queue.dismiss()
+        XCTAssertNil(queue.notice)
+        view.copyLinuxPath(path, from: single)
+        XCTAssertEqual(writes, [paths[1], path])
+    }
+
     func testSleepingLinuxRefusesDropsEvenIfTheAgentAnsweredBeforeStaging() async throws {
         let f = try Owned(inputFile: true); defer { f.clean() }
         let session = try linuxSession(f)

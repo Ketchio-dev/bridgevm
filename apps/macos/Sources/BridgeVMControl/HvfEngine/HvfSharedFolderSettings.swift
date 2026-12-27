@@ -27,7 +27,39 @@ struct HvfSharedFolderSettings: View {
         hostDir.isEmpty || guestDir.isEmpty ? nil : HvfSharedFolderSelection(hostPath: hostDir, guestPath: guestDir)
     }
 
+    // A refused edit or a change in another window can leave a different pair on screen.
+    var savedHostPath: String? {
+        guard enabled, let saved = session.config.libraryContext?.config.sharedFolder,
+              saved == draft, saved.hostPath.hasPrefix("/"),
+              !saved.guestPath.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return saved.hostPath
+    }
+
+    func revealSharedFolder() -> String? {
+        guard let path = savedHostPath else { return "Save the shared folder before showing it in Finder." }
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
+            return "The shared folder “\((path as NSString).lastPathComponent)” is unavailable. Check the Mac folder path or reconnect its drive."
+        }
+        session.revealInFinder(URL(fileURLWithPath: path, isDirectory: true))
+        return nil
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            editor.disabled(isDisabled)
+            if enabled, session.persistsLibraryPreferences {
+                Button("Show in Finder", systemImage: "folder") { message = revealSharedFolder() }
+                    .accessibilityLabel("Show shared Mac folder in Finder")
+                    .accessibilityIdentifier("bridgevm.runtime.share.host.reveal")
+                    .disabled(savedHostPath == nil)
+            }
+        }
+        .onChange(of: focusedField) { old, _ in if old != nil { commitDraft() } }
+        .settingAlert("Shared folder settings", $message)
+    }
+
+    private var editor: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("Share a folder", isOn: Binding(get: { enabled }, set: setEnabled))
@@ -64,9 +96,6 @@ struct HvfSharedFolderSettings: View {
                 } }
             }
         }
-        .disabled(isDisabled)
-        .onChange(of: focusedField) { old, _ in if old != nil { commitDraft() } }
-        .settingAlert("Shared folder settings", $message)
     }
 
     /// Turning sharing on only reveals the fields; nothing is shared until a folder is chosen.

@@ -262,7 +262,8 @@ With `qemu-guest-agent` you can also drop files and folders, up to 4 GB at a tim
 the VM window. They go to the desktop or home folder of the user signed in at the
 screen. If Linux doesn't allow that (its SELinux rules may not), they go to a new
 folder in `/var/tmp/bridgevm` that only this user can open, or only root if nobody is
-signed in. The notice names the folder. Nothing in Linux is replaced.
+signed in. Choose **Copy Path** in the notice to put the Linux folder path on
+your Mac’s clipboard. Nothing in Linux is replaced.
 
 Copied text goes both ways between your Mac and a Linux desktop that has
 `spice-vdagent`, which Fedora Workstation and Ubuntu Desktop install by default. Turn
@@ -365,6 +366,7 @@ set the original values in **Settings**, then restore that same snapshot again *
 starting. Restoring replaces the system disk again. Discarding loses open work
 but doesn’t delete the named snapshot. Without a separate snapshot, you can’t
 get that work back. You can rename, verify, export or delete snapshots while the VM runs.
+Use **Search snapshots** to find one by name or by part of its ID from `snapshot-list`.
 
 Choose **Verify** next to a snapshot to check its saved system disk and boot
 settings against the manifest before restoring. This reads the entire copy
@@ -495,6 +497,9 @@ folder. If you no longer need it, choose **Remove…** and then **Forget Missing
 Disk**. This removes the entry from Settings without moving any files.
 
 ### Shared folder and dropped files
+
+In **Settings › Sharing**, choose **Show in Finder** to locate the saved Mac
+folder, even while Windows or Linux is running.
 
 By default, a new Windows installation or disk import shares
 `~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows.

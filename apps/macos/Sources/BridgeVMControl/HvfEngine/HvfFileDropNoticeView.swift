@@ -5,6 +5,11 @@ struct HvfFileDropNoticeView: View {
     @ObservedObject var drops: HvfFileDropQueue
     /// Around the capsule; an app window (App Windows) keeps its gap itself.
     var margin: CGFloat = 12
+    var writePath: (String) -> Void = { path in
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(path, forType: .string)
+    }
 
     var body: some View {
         if let notice = drops.notice {
@@ -17,6 +22,23 @@ struct HvfFileDropNoticeView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("bridgevm.runtime.filedrop.notice")
+                if let path = notice.linuxPaths.first {
+                    Group {
+                        if notice.linuxPaths.count == 1 {
+                            Button("Copy Path") { copyLinuxPath(path, from: notice) }
+                                .accessibilityValue(path)
+                        } else {
+                            Menu("Copy Path") {
+                                ForEach(notice.linuxPaths, id: \.self) { folder in
+                                    Button(folder) { copyLinuxPath(folder, from: notice) }
+                                }
+                            }
+                        }
+                    }
+                    .fixedSize()
+                    .help("Copy the Linux folder path to the Mac clipboard")
+                    .accessibilityIdentifier("bridgevm.runtime.filedrop.copyPath")
+                }
                 // A failed notice stays until it is closed or the next drop replaces it.
                 if notice.failed {
                     Button { drops.dismiss() } label: { Image(systemName: "xmark.circle.fill") }
@@ -36,5 +58,11 @@ struct HvfFileDropNoticeView: View {
             // It sits over the Windows taskbar: clicks on a progress notice go to Windows.
             .allowsHitTesting(notice.failed)
         }
+    }
+
+    func copyLinuxPath(_ path: String, from notice: HvfFileDropQueue.Notice) {
+        // The menu can still be open after another drop replaces the notice.
+        guard drops.notice == notice, notice.linuxPaths.contains(path) else { return }
+        writePath(path)
     }
 }
