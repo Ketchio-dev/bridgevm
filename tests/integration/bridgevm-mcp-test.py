@@ -541,6 +541,21 @@ sys.exit(0 if report['complete'] else 1)
             self.assertEqual(changed["display"], 2)
             self.assertEqual(self.fixture.commands, [])
 
+    async def test_second_display_window_needs_window_access_and_is_view_only(self):
+        logs = self.fixture.library / self.vm / "logs/hvf"
+        (logs / "display2.fb").write_bytes((logs / "display.fb").read_bytes())
+        self.fixture.window = "123 456 3 0 1 1"
+        self.fixture.window_flags = "fg=1 d2=2,0,2,1"
+        args = dict(window="123:456", display=2)
+        async with self.client("--vm", self.vm, "--allow", "screen") as client:
+            await self.call(client, "screenshot", error=True, **args)
+            self.assertEqual(self.fixture.commands, [])
+        async with self.client("--vm", self.vm, "--allow", "screen", "windows", "input") as client:
+            shot = await self.call(client, "screenshot", **args)
+            self.assertEqual((shot["display"], shot["cropX"], shot["width"]), (2, 1, 1))
+            await self.call(client, "pointer", error=True, action="click", x=0, y=0, frameId=shot["frameId"])
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["WINLIST", "WINLIST"])
+
     async def test_primary_click_needs_one_active_windows_display_and_a_new_frame(self):
         self.fixture.active_displays = 2
         async with self.client("--vm", self.vm, "--allow", "screen", "input") as client:

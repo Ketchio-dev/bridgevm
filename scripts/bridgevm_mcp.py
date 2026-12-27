@@ -129,7 +129,7 @@ TOOLS = {
     "focus_window": (("input", "windows"), "Bring a window from bridgevm_windows to the front, for keys, text or a window screenshot.",
                      {"window": WINDOW}, {}),
     "screenshot": (("screen",), "See the VM's screen, or part of it, as an image.", {}, {
-        "display": {"type": "integer", "enum": [1, 2], "description": "1: primary (default); 2: second Windows display, view only. Works with crop."},
+        "display": {"type": "integer", "enum": [1, 2], "description": "1: primary (default); 2: second Windows display, view only. Works with crop or a foreground window."},
         "crop": {**record(x=COORDINATE, y=COORDINATE, width={"type": "integer", "minimum": 1}, height={"type": "integer", "minimum": 1}),
                  "description": "Guest pixels"},
         "changedSince": {**FRAME, "description": "Wait for a change in the last screenshot’s area. Use its frameId alone. "
@@ -180,7 +180,7 @@ def tools(allow, vms):
     for name, (_, description, required, optional) in offered.items():
         optional = dict(optional)
         if name == "screenshot" and "windows" in allow:
-            optional["window"] = {**WINDOW, "description": "Only this window, which must be in front"}
+            optional["window"] = {**WINDOW, "description": "Only this foreground window, fully on the selected display"}
         fields = required | optional
         needed = list(required)
         if name != "list":

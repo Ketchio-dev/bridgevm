@@ -1006,8 +1006,6 @@ class CaptureTests(Run):
         missing = self.result("screenshot", path, "--display", "2", status=1)
         self.assertIn("second display", missing["error"])
         self.assertFalse(path.exists())
-        window = self.result("screenshot", path, "--display", "2", "--window", "1:2", status=1)
-        self.assertIn("not --window", window["error"])
         other = self.logs / "display2.fb"
         other.write_bytes(frame(8))
         first = self.result("screenshot", path, "--display", "2", "--crop", "0,0,1,1")["metadata"]
@@ -1026,6 +1024,33 @@ class CaptureTests(Run):
                 self.assertIn("view only", error)
         self.assertEqual(self.ctl.read_bytes(), b"")
         self.assertEqual(self.vmm.read_bytes(), b"")
+
+    def test_second_display_window_uses_its_desktop_origin_and_confirms_the_crop(self):
+        path = self.root / "tile.png"
+        (self.logs / "display2.fb").write_bytes(frame(8))
+        box = "d2=-2,-1,2,1"
+        def answer(command):
+            self.write(f"BVAGENT {command} WIN 1 8 0 0 2 1 QQ== {place}\n"
+                       f"BVAGENT {command} WIN 7 9 -1 -1 1 1 Qg== fg=1\nBVAGENT {command} WINEND\n")
+        self.answer = answer
+        for place in ["", "d2=bad", "d2=-2,-1,3,1", "d2=2,0,2,1"]:
+            self.result("screenshot", path, "--display", "2", "--window", "7:9", status=1)
+            self.assertFalse(path.exists())
+        place = box
+        shot = self.result("screenshot", path, "--display", "2", "--window", "7:9")["metadata"]
+        self.assertEqual((shot["sequence"], shot["cropX"], shot["cropY"], shot["display"]), (8, 1, 0, 2))
+        self.assertIn("/1,0,1,1/7:9/", shot["ref"])
+        self.assertIn("view only", self.result("pointer", "click:0x0", "--on", shot["ref"], status=1)["error"])
+        path.unlink()
+        def moved(command):
+            nonlocal place
+            answer(command)
+            place = "d2=-1,-1,2,1"
+        self.answer = moved
+        self.result("screenshot", path, "--display", "2", "--window", "7:9", status=1)
+        self.assertFalse(path.exists())
+        self.assertEqual(set(self.verbs()), {"WINLIST"})
+        self.assertFalse(self.vmm.read_bytes())
 
     def test_crop_metadata_and_exclusive_write(self):
         path = self.root / "secret.png"
