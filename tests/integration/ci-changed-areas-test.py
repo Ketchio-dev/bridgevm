@@ -35,11 +35,12 @@ CASES = {
 def areas(files, event="pull_request"):
     with tempfile.TemporaryDirectory() as directory:
         work = pathlib.Path(directory)
-        (work / "git").write_text("#!/bin/sh\nprintf '%s\\n' $FILES\n")
-        (work / "git").chmod(0o755)
+        if event == "pull_request":
+            (work / "git").write_text("#!/bin/sh\nprintf '%s\\n' $FILES\n")
+            (work / "git").chmod(0o755)
         env = dict(os.environ, PATH=f"{work}{os.pathsep}{os.environ['PATH']}", EVENT=event, FILES=files,
                    GITHUB_OUTPUT=str(work / "output"))
-        subprocess.run(["bash", "-e", "-c", STEP], env=env, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["bash", "-e", "-c", STEP], cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)
         values = dict(line.split("=") for line in (work / "output").read_text().splitlines())
     return " ".join(sorted(name for name, value in values.items() if value == "true"))
 
@@ -49,7 +50,11 @@ class ChangedAreas(unittest.TestCase):
         for files, expected in CASES.items():
             with self.subTest(files):
                 self.assertEqual(areas(files), expected)
-        self.assertEqual(areas("README.md", "push"), CASES[".github/workflows/ci.yml"])
+
+    def test_non_pr_runs_every_area_without_checkout(self):
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event):
+                self.assertEqual(areas("", event), CASES[".github/workflows/ci.yml"])
 
     def test_every_include_target_is_a_rust_build_input(self):
         targets = set()
