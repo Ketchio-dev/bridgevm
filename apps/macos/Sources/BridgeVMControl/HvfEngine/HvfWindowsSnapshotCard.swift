@@ -90,8 +90,8 @@ struct HvfWindowsSnapshotCard: View {
                 .foregroundColor(model.failed ? .red : .secondary)
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.status")
             if model.checkHandle != nil {
-                Button("Cancel Check") { model.cancelCheck() }
-                    .accessibilityIdentifier("bridgevm.runtime.snapshot.cancel-check")
+                Button(model.exporting ? "Cancel Export" : "Cancel Check") { model.cancelCheck() }
+                    .accessibilityIdentifier(model.exporting ? "bridgevm.runtime.snapshot.cancel-export" : "bridgevm.runtime.snapshot.cancel-check")
             }
             if listUnavailable {
                 Text("Can’t list snapshots. Check the VM’s drive and snapshots folder, then reopen Settings.")
@@ -101,10 +101,10 @@ struct HvfWindowsSnapshotCard: View {
             } else if entries.isEmpty {
                 Text("No snapshots yet").font(.callout).foregroundStyle(.secondary)
             }
-            if !entries.isEmpty { Divider() }
             ForEach(entries) { entry in
                 let label = distinctLabels[entry.id] ?? entry.label
-                HStack {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 3) {
                         if let name = entry.name {
                             Text(name)
@@ -122,22 +122,28 @@ struct HvfWindowsSnapshotCard: View {
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(identifier("date", entry, entries))
-                    Spacer()
-                    Button("Verify") { model.verify(entry, session: session, configuration: config) }
-                        .help("Check the saved disk and boot settings without restoring the snapshot.")
-                        .accessibilityLabel("Verify \(label)")
-                        .accessibilityIdentifier(identifier("verify", entry, entries))
-                    Button("Rename…") { newName = entry.name ?? ""; renaming = entry }
-                        .accessibilityLabel("Rename \(label)")
-                        .accessibilityIdentifier(identifier("rename", entry, entries))
-                    Button("Restore…") { request(.restore, entry, label: label) }
-                        .accessibilityLabel("Restore \(label)")
-                        .accessibilityIdentifier(identifier("restore", entry, entries))
-                        .disabled(suspended || session.hasActiveRuntimeWork)
-                    // Deleting frees space while Windows runs (HvfWindowsSnapshotExecution.deleteSnapshot).
-                    Button("Delete…", role: .destructive) { request(.delete, entry, label: label) }
-                        .accessibilityLabel("Delete \(label)")
-                        .accessibilityIdentifier(identifier("delete", entry, entries))
+                    HStack {
+                        Button("Verify") { model.verify(entry, session: session, configuration: config) }
+                            .help("Check the saved disk and boot settings without restoring the snapshot.")
+                            .accessibilityLabel("Verify \(label)")
+                            .accessibilityIdentifier(identifier("verify", entry, entries))
+                        Button("Export…") { chooseDestination(for: entry, label: label) }
+                            .help(HvfSavedSnapshotExport.scope)
+                            .accessibilityLabel("Export \(label)")
+                            .accessibilityIdentifier(identifier("export", entry, entries))
+                        Button("Rename…") { newName = entry.name ?? ""; renaming = entry }
+                            .accessibilityLabel("Rename \(label)")
+                            .accessibilityIdentifier(identifier("rename", entry, entries))
+                        Spacer()
+                        Button("Restore…") { request(.restore, entry, label: label) }
+                            .accessibilityLabel("Restore \(label)")
+                            .accessibilityIdentifier(identifier("restore", entry, entries))
+                            .disabled(suspended || session.hasActiveRuntimeWork)
+                        // Deleting frees space while Windows runs (HvfWindowsSnapshotExecution.deleteSnapshot).
+                        Button("Delete…", role: .destructive) { request(.delete, entry, label: label) }
+                            .accessibilityLabel("Delete \(label)")
+                            .accessibilityIdentifier(identifier("delete", entry, entries))
+                    }
                 }
                 .disabled(model.busy)
             }
@@ -180,6 +186,15 @@ struct HvfWindowsSnapshotCard: View {
     private func identifier(_ action: String, _ entry: HvfWindowsSnapshotStore.Entry,
                             _ entries: [HvfWindowsSnapshotStore.Entry]) -> String {
         "bridgevm.runtime.snapshot.\(action)" + (entry.id == entries.first?.id ? "" : ".\(entry.id)")
+    }
+
+    private func chooseDestination(for entry: HvfWindowsSnapshotStore.Entry, label: String) {
+        let panel = NSOpenPanel()
+        panel.prompt = "Export"
+        panel.message = "Choose where to create a new folder for “\(label)”. \(HvfSavedSnapshotExport.scope)"
+        FileSelection.present(panel, directories: true) { [session, config] folder in
+            session.snapshotModel.export(entry, to: folder, session: session, configuration: config)
+        }
     }
 
     private func request(_ operation: HvfWindowsSnapshotCommand.Operation, _ entry: HvfWindowsSnapshotStore.Entry, label: String) {
