@@ -368,6 +368,13 @@ This applies to single-display VMs started by the app, outside App Windows.
 It doesn’t change what happens when you close a window. A VM you paused
 manually stays paused, as does one paused because its drive filled up.
 
+### Pause or resume from the Dock
+
+With the VM display open, Control-click BridgeVM in the Dock and choose **Pause**
+or **Resume**. If several VM displays are open, use the action under the VM’s name.
+Pausing keeps the VM in memory. It doesn’t shut down the guest or bring its window
+to the front.
+
 ### Suspend
 
 **Pause** keeps the VM in Mac memory. **Suspend** in the VM's library menu or
