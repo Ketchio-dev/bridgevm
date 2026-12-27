@@ -184,6 +184,20 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(try lastLine().last, "open")
     }
 
+    func testQueuedLinuxCopiesKeepEachFallbackFolder() throws {
+        let queue = HvfFileDropQueue(), root = scratch().appendingPathComponent("staging")
+        queue.linux = true
+        let jobs = (1...3).map { queue.begin(in: root, itemName: "Report \($0)") }
+        for job in jobs { queue.staged(job.id, summary(files: 1, bytes: 0), sent: true) }
+        for (job, code) in zip(jobs, [11, 12, 11]) {
+            queue.consume(.commandOutput(label: "BVQGA \(job.id)", body: "drop=\(code)"))
+        }
+        let notice = try XCTUnwrap(queue.notice)
+        XCTAssertTrue(notice.failed)
+        for job in jobs { XCTAssertTrue(notice.text.contains("/var/tmp/bridgevm/\(job.id.prefix(8))")) }
+        XCTAssertTrue(notice.text.contains("Only root"))
+    }
+
     func testQueuedSuccessKeepsTheEarlierDestinationAndSkippedItems() throws {
         for linux in [false, true] {
             let queue = HvfFileDropQueue(), root = scratch().appendingPathComponent("staging")
