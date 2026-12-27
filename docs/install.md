@@ -277,6 +277,14 @@ the VM to sleep. Use [**Suspend** in BridgeVM](#suspend) instead.
 Linux VMs have no BridgeVM Guest Tools, virtual TPM or **Insert Disc Image…**
 command. For automated text input, select the US keyboard layout in Linux.
 
+### Send a key to the VM
+
+With the display in front, choose **Virtual Machine › Send Key**. You can send
+Insert, Print Screen, Page Up, Page Down or F1–F12 without changing the Mac’s
+keyboard settings. In Windows, use **Ctrl+Shift+Esc** for Task Manager or
+**Windows+E** for File Explorer. **Print Screen** sends a key to the guest;
+use **Save Screenshot…** to save an image on your Mac instead.
+
 ### Save a screenshot
 
 Bring a running Windows or Linux display to the front and choose **Virtual Machine ›
