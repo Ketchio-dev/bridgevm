@@ -43,9 +43,11 @@ enum HvfWindowsInstallStaging {
     }
 
     /// Cancelled or failed fresh attempts drop the large media; the evidence stays for diagnosis.
-    static func discardMedia(_ plan: HvfWindowsInstallPlan) {
-        let files = HvfWindowsInstallFiles(bundlePath: plan.bundlePath)
-        guard owned(files.staging) else { return }
+    static func discardMedia(_ plan: HvfWindowsInstallPlan, admittedBundle: NativeRuntimeFileIdentity?) {
+        let files = plan.files
+        // The user may have moved the VM and put another bundle at this path while Setup ran.
+        guard let admittedBundle, NativeRuntimeFileIdentity(directoryAt: plan.bundlePath) == admittedBundle,
+              owned(files.staging), !files.isInterrupted else { return }
         for url in [files.setupDisk, files.stagedDisk, files.stagedVars] { try? FileManager.default.removeItem(at: url) }
     }
 
