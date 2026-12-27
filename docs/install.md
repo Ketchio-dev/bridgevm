@@ -540,6 +540,13 @@ The app opens in Windows. Press Escape to close the list without opening an app.
 The Windows Apps and Dock menus put up to five recently opened apps first.
 This list resets when Windows restarts. **All Apps…** stays alphabetical.
 
+### Switch to an open Windows window
+
+Choose **Virtual Machine › Show Open Windows**. Search by title or application,
+select a window with ↑ or ↓, then press **Return** or click **Bring to Front**.
+This can also restore a minimized window. If Windows keeps another window in
+front, check for a dialog and choose **Refresh**. Requires current Guest Tools.
+
 ### App Windows
 
 This is experimental: it was tried on one Mac with a non-Retina display, at 100%
