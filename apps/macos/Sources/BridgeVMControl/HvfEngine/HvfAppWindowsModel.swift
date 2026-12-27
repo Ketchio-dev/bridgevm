@@ -52,15 +52,15 @@ enum HvfAppWindows {
                        intent: .defaultIntent)
     }
 
-    /// The guest verb for what the user did to a Mac window. A miniaturize or restore the Mac window made to follow
-    /// the guest (its last listed state already says so) sends nothing.
-    static func verb(for action: HvfAppWindowAction, on window: HvfAppWindow) -> String? {
+    /// Ignore a minimize or restore that follows Windows or repeats the Mac's last request.
+    static func verb(for action: HvfAppWindowAction, on window: HvfAppWindow, requestedMinimized: Bool? = nil) -> String? {
+        let minimized = requestedMinimized ?? window.minimized
         switch action {
-        // A minimized window: Windows refuses it the foreground, and its restore (deminiaturize) brings it forward.
-        case .becameKey: return window.minimized ? nil : "WINFOCUS \(window.id)"
+        // The Dock makes the window key before restoring it. The restore itself brings it forward.
+        case .becameKey: return minimized || window.minimized ? nil : "WINFOCUS \(window.id)"
         case .close: return "WINCLOSE \(window.id)"
-        case .miniaturize: return window.minimized ? nil : "WINMIN \(window.id)"
-        case .deminiaturize: return window.minimized ? "WINRESTORE \(window.id)" : nil
+        case .miniaturize: return minimized ? nil : "WINMIN \(window.id)"
+        case .deminiaturize: return minimized ? "WINRESTORE \(window.id)" : nil
         case .moved, .dragged: return nil // HvfAppWindowsController.act: it takes the desktop
         }
     }

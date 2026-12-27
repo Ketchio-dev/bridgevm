@@ -78,6 +78,9 @@ final class HvfAppWindowsController {
     private var listed: [HvfAppWindow] = [] // every window of the last list, with the moves since
     private var windows: [HvfAppWindow] = [] // the shown ones (HvfAppWindows.shown)
     private var macWindows: [String: any HvfAppMacWindow] = [:]
+    /// The Mac can reverse a minimize or restore before Windows lists it. Keep the last request until the
+    /// Mac window follows Windows again, without changing the guest state used to diff the next list.
+    private var requestedMinimized: [String: Bool] = [:]
     /// While a list is applied, and whether AppKit picked a key window meanwhile: it does when the key one closes. The
     /// user chose nothing, so Windows is told nothing (a WINFOCUS took the keys from the window Windows had just put
     /// in front, such as an app's main window after its splash screen), and Windows' foreground window is made key.
@@ -286,6 +289,7 @@ final class HvfAppWindowsController {
         }
         for window in macWindows.values { window.close() }
         macWindows = [:]
+        requestedMinimized = [:]
         wasListed = false
         iconsAsked = []; iconTries = [:]
         listed = []
@@ -425,9 +429,12 @@ final class HvfAppWindowsController {
             }
             return
         }
-        guard let verb = HvfAppWindows.verb(for: action, on: window) else { return }
+        guard let verb = HvfAppWindows.verb(for: action, on: window, requestedMinimized: requestedMinimized[id]) else { return }
         let focus = action == .becameKey
-        session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }
+        let sent = session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }
+        if sent, action == .miniaturize || action == .deminiaturize {
+            requestedMinimized[id] = action == .miniaturize
+        }
     }
 
     /// The user took a window to another Mac display: the notice panel says why it comes back and offers to move
@@ -502,6 +509,7 @@ final class HvfAppWindowsController {
                 place(window)
             case let .close(id):
                 discardPendingMove(id)
+                requestedMinimized[id] = nil
                 macWindows.removeValue(forKey: id)?.close()
                 iconsAsked.remove(id); iconTries[id] = nil
             }
@@ -574,6 +582,7 @@ final class HvfAppWindowsController {
     }
 
     private func place(_ window: HvfAppWindow) {
+        requestedMinimized[window.id] = nil
         let desktop = desktop(of: window), crop = desktop.crop(for: window)
         macWindows[window.id]?.update(window, frame: desktop.macFrame(for: crop), crop: crop)
     }

@@ -1481,6 +1481,36 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(keyWindows, 0)
     }
 
+    func testReversingAMinimizeOrRestoreBeforeTheNextWindowList() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        let mail = ("42", 0, 0, 640, 480, "Mail")
+        try rig.answer([mail], foreground: "42")
+        let window = try XCTUnwrap(rig.factory.window("42"))
+        let sent = rig.agent.count
+        window.act(.miniaturize)
+        window.act(.becameKey) // the Dock makes it key before restoring it
+        window.act(.deminiaturize)
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINMIN 42", "WINRESTORE 42"])
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([mail], tokens: ["42": "min=1"])
+        let minimized = rig.agent.count
+        window.act(.deminiaturize)
+        window.act(.miniaturize)
+        XCTAssertEqual(Array(rig.agent.dropFirst(minimized)), ["WINRESTORE 42", "WINMIN 42"])
+
+        rig.controller.leave()
+        XCTAssertTrue(window.closed)
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([mail], foreground: "42") // restored on the Windows desktop
+        let reopened = try XCTUnwrap(rig.factory.window("42"))
+        let back = rig.agent.count
+        reopened.act(.miniaturize)
+        XCTAssertEqual(Array(rig.agent.dropFirst(back)), ["WINMIN 42"], "the old request does not follow the window")
+    }
+
     func testMacWindowActionsSendVerbs() throws {
         let rig = try Rig(); defer { rig.clean() }
         var keyWindows = 0
