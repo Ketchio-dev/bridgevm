@@ -48,6 +48,10 @@ extension NativeCLI {
                            copy that saved pair instead, even while the VM runs.
                            Reusing a folder replaces a backup with the same VM ID.
 
+    Storage for create-windows, create-linux, import-windows and import-linux.
+      --location FOLDER    Keep the new VM’s files in this existing folder (absolute path).
+                           Registration stays in the library. Default: store both in the library.
+
     Create or import Linux (experimental).
       create-linux NAME --iso ABSOLUTE_PATH [--disk-gib N]
                            Create an empty disk (default 64 GiB). Keep the ARM64 ISO in place.

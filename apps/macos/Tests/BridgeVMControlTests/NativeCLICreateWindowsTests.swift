@@ -31,6 +31,51 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         XCTAssertTrue(result.text.contains("bridgevm app install \(result.id)"))
     }
 
+    func testLocationKeepsTheLibraryAndExistingMediaIndependent() throws {
+        let f = try Fixture(); defer { f.remove() }
+        let files = FileManager.default
+        let first = try NativeCLICreateWindows.create(f.request(name: "Work"), drivers: .synthetic, libraryRoot: f.library)
+        let entry = f.library.appendingPathComponent(first.id)
+        let registration = entry.appendingPathComponent("vm.json")
+        let before = try Data(contentsOf: registration)
+        let storage = f.root.appendingPathComponent("외장 드라이브")
+        let occupied = storage.appendingPathComponent("work-2")
+        try files.createDirectory(at: occupied, withIntermediateDirectories: true)
+        let keep = occupied.appendingPathComponent("keep.txt")
+        try Data([3]).write(to: keep)
+        let alias = f.root.appendingPathComponent("alias")
+        try files.createSymbolicLink(at: alias, withDestinationURL: storage)
+        let libraryAlias = f.root.appendingPathComponent("library-alias")
+        try files.createSymbolicLink(at: libraryAlias, withDestinationURL: f.library)
+        func parse(_ location: URL) throws -> NativeCLIOptions {
+            try NativeCLIOptions.parse(arguments: ["create-windows", "Work", "--iso", f.iso.path,
+                "--location", location.path, "--library", libraryAlias.path]).resolvingLibrarySymlinks()
+        }
+        let options = try parse(alias)
+        guard case let .createWindows(request) = options.command else { return XCTFail("wrong command") }
+        let second = try NativeCLICreateWindows.create(request, drivers: .synthetic, libraryRoot: options.libraryRoot)
+        XCTAssertEqual(second.id, "work-3")
+        let saved = try NativeLibraryReader.readConfig(rootURL: options.libraryRoot, id: second.id)
+        let target = storage.resolvingSymlinksInPath().appendingPathComponent("work-3/bundle.vmbridge")
+        XCTAssertEqual(saved.bundlePath, target.path)
+        let pending = try XCTUnwrap(HvfWindowsInstallRequest.load(bundlePath: saved.bundlePath))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: pending.isoPath)), f.isoBytes)
+        XCTAssertFalse(files.fileExists(atPath: storage.appendingPathComponent("work-3/vm.json").path))
+        XCTAssertEqual(try Data(contentsOf: registration), before)
+        XCTAssertEqual(try Data(contentsOf: keep), Data([3]))
+        XCTAssertEqual(try Data(contentsOf: f.iso), f.isoBytes)
+        let missing = storage.appendingPathComponent("missing")
+        XCTAssertThrowsError(try parse(missing))
+        XCTAssertFalse(files.fileExists(atPath: missing.path))
+        XCTAssertThrowsError(try parse(entry))
+        let differentlyCasedEntry = f.library.appendingPathComponent("WORK")
+        if files.fileExists(atPath: differentlyCasedEntry.path) { XCTAssertThrowsError(try parse(differentlyCasedEntry)) }
+        XCTAssertThrowsError(try parse(alias.appendingPathComponent("work-3/bundle.vmbridge/metadata")))
+        let otherCase = storage.appendingPathComponent("WORK-3/BUNDLE.VMBRIDGE")
+        if files.fileExists(atPath: otherCase.path) { XCTAssertThrowsError(try parse(otherCase)) }
+        XCTAssertNoThrow(try parse(libraryAlias))
+    }
+
     func testSharingCanBeDisabledIndependentlyBeforeInstallation() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

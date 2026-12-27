@@ -1156,7 +1156,15 @@ function Get-FreeDropPath([string]$Dir, [string]$Leaf, [bool]$IsDir) {
     $target = [System.IO.Path]::Combine($Dir, $Leaf)
     $n = 2
     while ([System.IO.File]::Exists((Get-IoPath $target)) -or [System.IO.Directory]::Exists((Get-IoPath $target))) {
-        $target = [System.IO.Path]::Combine($Dir, ('{0} ({1}){2}' -f $stem, $n, $ext))
+        # NTFS limits each component to 255 UTF-16 units, even with an extended path.
+        $suffix = ' ({0})' -f $n
+        if ($ext.Length + $suffix.Length -ge 255) { $stem = $Leaf; $ext = '' }
+        $cut = 255 - $ext.Length - $suffix.Length
+        if ($stem.Length -gt $cut) {
+            if ([char]::IsHighSurrogate($stem[$cut - 1])) { $cut-- }
+            $stem = $stem.Substring(0, $cut)
+        }
+        $target = [System.IO.Path]::Combine($Dir, $stem + $suffix + $ext)
         $n++
     }
     return $target

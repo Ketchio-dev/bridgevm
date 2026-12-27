@@ -75,9 +75,17 @@ struct HvfDataDiskSettings: View {
 
     private func note(editable: Bool) -> String {
         if !editable { return session.isSuspended ? session.resumeFirstNotice : session.settingsWait(session.guestText(HvfDataDisks.stopFirst)) }
-        if session.isLinuxGuest {
-            return "New data disks are blank. Use Linux’s disk utility to partition and format the new drive after startup. Snapshots don’t include data disks."
-        }
-        return "Windows shows each data disk as another drive, and Guest Tools formats a new one the next time Windows starts. Disks use Mac storage only as Windows writes to them. Snapshots don’t include data disks."
+        let directory = URL(fileURLWithPath: session.config.targetDiskPath).deletingLastPathComponent()
+        return Self.newDiskNote(linux: session.isLinuxGuest, directory: directory)
+    }
+
+    static func newDiskNote(linux: Bool, directory: URL) -> String {
+        let sparse = (try? directory.resourceValues(forKeys: [.volumeSupportsSparseFilesKey]))?.volumeSupportsSparseFiles
+        let setup: String
+        if linux { setup = "Use Linux’s disk utility to partition and format the new drive after startup." }
+        else if sparse == false { setup = "Set up the new blank disk in Windows Disk Management." }
+        else { setup = "Guest Tools can format a new blank disk the next time Windows starts." }
+        let allocation = sparse == false ? "This drive uses the full disk size immediately. " : ""
+        return allocation + setup + " Snapshots don’t include data disks."
     }
 }

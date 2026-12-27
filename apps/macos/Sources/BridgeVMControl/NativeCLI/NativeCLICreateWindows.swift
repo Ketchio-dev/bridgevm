@@ -59,8 +59,11 @@ enum NativeCLICreateWindows {
 
     static func create(_ request: NativeCLICreateWindowsOptions, edition: HvfWindowsEdition? = nil, drivers: HvfWindowsDriverPayloadFetch.Prepared,
                        libraryRoot: URL) throws -> NativeCLICreateWindowsOutput {
+        if let refusal = VMLibrary.storageLocationRefusal(request.storageDir, libraryRoot: libraryRoot) {
+            throw NativeCLIError.unavailable(refusal)
+        }
         let saved = try requireCreated(VMLibrary.createWindowsHVFInstall(name: request.name, isoPath: request.isoPath, edition: edition,
-            diskGiB: request.diskGiB, drivers: drivers, width: request.resolution.width, height: request.resolution.height,
+            diskGiB: request.diskGiB, drivers: drivers, storageDir: request.storageDir, width: request.resolution.width, height: request.resolution.height,
             guestResolution: request.resolution.text, memMiB: request.memoryMiB, cpuCount: request.cpuCount,
             networkEnabled: request.networkEnabled, shareClipboard: request.shareClipboard,
             shareFolder: request.shareFolder, libraryRoot: libraryRoot))
@@ -120,6 +123,7 @@ struct NativeCLICreateWindowsOptions: Equatable {
     var editionIndex: Int?
     var shareClipboard = true
     var shareFolder = true
+    var storageDir: URL?
 
     static let diskChoices = [64, 96, 128, 256, 512]
     static let memoryChoices = [2_048, 4_096, 6_144, 8_192, 12_288, 16_384, 24_576, 32_768]
@@ -149,7 +153,7 @@ enum NativeCLICreateWindowsParser {
                       hostCPU: Int = ProcessInfo.processInfo.activeProcessorCount,
                       hostMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) throws -> NativeCLIOptions {
         var name: String?, iso: String?, edition: String?, editionIndex: Int?, library: URL?
-        var command: String?, diskPath: String?, varsPath: String?
+        var command: String?, diskPath: String?, varsPath: String?, storageDir: URL?
         // The Create sheet's recommendation: 6 GiB, or 4 GiB on an 8 GiB Mac.
         let maximumCPUs = max(1, hostCPU - 1)
         var cpus = min(VMResourceLimits.defaultCPU, maximumCPUs)
@@ -176,6 +180,9 @@ enum NativeCLICreateWindowsParser {
                     throw NativeCLIError.invalid("Unsupported --resolution value.")
                 }
                 resolution = selected
+            case "--location":
+                let path = try value(argument, arguments, index: &index, seen: &seen)
+                storageDir = try NativeCLIOptions.absolute(path, label: argument).resolvingSymlinksInPath()
             case "--library":
                 let path = try value(argument, arguments, index: &index, seen: &seen)
                 guard absolute(path) else { throw NativeCLIError.invalid("--library requires an absolute path without '..'.") }
@@ -194,6 +201,9 @@ enum NativeCLICreateWindowsParser {
         guard let command else { throw NativeCLIError.invalid("Expected create-windows, create-linux, import-windows or import-linux.") }
         guard let name, VMLibrary.normalizedVMName(name) == name else {
             throw NativeCLIError.invalid("Enter a short VM name without surrounding whitespace or control characters.")
+        }
+        if let refusal = VMLibrary.storageLocationRefusal(storageDir, libraryRoot: library ?? defaultLibrary) {
+            throw NativeCLIError.invalid(refusal)
         }
         if let editionIndex {
             guard editionIndex > 0 else { throw NativeCLIError.invalid("--edition-index needs a positive image number from windows-editions.") }
@@ -221,14 +231,15 @@ enum NativeCLICreateWindowsParser {
                 throw NativeCLIError.invalid("Use --disk and optional --vars with absolute paths without '..'.")
             }
             let inputs = FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: varsPath ?? "",
-                vtpmStateDir: nil, memMiB: memory, cpuCount: cpus, linux: linux, expectsInstaller: installingLinux, diskGiB: disk,
+                vtpmStateDir: nil, memMiB: memory, cpuCount: cpus, linux: linux, expectsInstaller: installingLinux, diskGiB: disk, storageDir: storageDir,
                 networkEnabled: !seen.contains("--no-network"), shareClipboard: !seen.contains("--no-clipboard"),
                 shareFolder: !linux && !seen.contains("--no-shared-folder"))
             return .init(command: .importDisk(inputs), libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
         }
         let request = NativeCLICreateWindowsOptions(name: name, isoPath: try isoPath(iso), diskGiB: disk,
             memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: !seen.contains("--no-network"),
-            edition: edition, editionIndex: editionIndex, shareClipboard: !seen.contains("--no-clipboard"), shareFolder: !seen.contains("--no-shared-folder"))
+            edition: edition, editionIndex: editionIndex, shareClipboard: !seen.contains("--no-clipboard"), shareFolder: !seen.contains("--no-shared-folder"),
+            storageDir: storageDir)
         return .init(command: .createWindows(request), libraryRoot: library ?? defaultLibrary,
                      json: json, showHelp: false)
     }
