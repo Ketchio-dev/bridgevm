@@ -174,8 +174,11 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         XCTAssertNil(session.sharedFolderNotice)
         session.append(.unknown("BVAGENT SHARE root-state blocked"))
         XCTAssertEqual(session.sharedFolderNotice?.text, missing)
-        XCTAssertTrue(try XCTUnwrap(session.sharedFolderNotice).help.contains("Reconnect"))
-        XCTAssertTrue(try XCTUnwrap(session.sharedFolderNotice).help.contains("/media/Mac"))
+        let help = try XCTUnwrap(session.sharedFolderNotice).help
+        XCTAssertTrue(help.contains("Reconnect"))
+        XCTAssertTrue(help.contains("/media/Mac"))
+        XCTAssertTrue(help.contains("file you had open before the VM was suspended"))
+        XCTAssertTrue(help.contains("close and reopen it"))
         session.append(.unknown("BVAGENT SHARE root-state ready"))
         XCTAssertNil(session.sharedFolderNotice)
     }
