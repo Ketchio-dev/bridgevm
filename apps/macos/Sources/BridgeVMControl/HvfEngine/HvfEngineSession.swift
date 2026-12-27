@@ -197,6 +197,8 @@ final class HvfEngineSession: ObservableObject {
     @Published var dataDiskNotice: String? // a new data disk's drive letter, or one Windows started without (HvfDataDisks)
     var attachedDataDisks: [String: Int] = [:] // this run's data disks: path to NVMe namespace ID
     var dataDiskFormatInFlight = false
+    @Published var dataDiskExport: HvfHelperProcess.CancelHandle?
+    @Published var dataDiskExportStatus: String?
     @Published var disc: String? { // Reinserting the same ISO also invalidates the old drive letter.
         didSet {
             discInsertion += 1

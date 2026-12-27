@@ -216,7 +216,7 @@ extension LibraryModel {
     /// library at the next launch, a half-made duplicate, or a half-deleted entry.
     var vmPreparationInProgress: Bool {
         preparingNewVM || firstRunImportBusy || !movingSlugs.isEmpty || !cloningConfigurations.isEmpty
-            || !deletingSlugs.isEmpty || appRuntimeSessions().contains(where: \.preparingSnapshot)
+            || !deletingSlugs.isEmpty || appRuntimeSessions().contains { $0.preparingSnapshot || $0.dataDiskExport != nil }
     }
 
     func finishVMPreparation(succeeded: Bool) {

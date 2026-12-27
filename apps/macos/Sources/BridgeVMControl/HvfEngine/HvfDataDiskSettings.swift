@@ -27,6 +27,19 @@ struct HvfDataDiskSettings: View {
                         Spacer()
                         Text(HvfDataDisks.bytes(HvfDataDisks.url(name, bundlePath: saved.bundlePath)).map(HvfDiskGrow.gibText) ?? "Missing: \(name)")
                             .foregroundStyle(.secondary)
+                        Button("Export…") {
+                            let source = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
+                            guard let identity = HvfDataDisks.removal(at: source), identity != .forget else {
+                                message = HvfDataDisks.unavailable
+                                return
+                            }
+                            FileSelection.choose(directories: true) { folder in
+                                session.exportDataDisk(name, identity: identity, to: folder)
+                            }
+                        }
+                        .disabled(!editable)
+                        .accessibilityLabel("Export \(Self.title(name).lowercased())")
+                        .accessibilityIdentifier("bridgevm.runtime.data-disk.export.\(name)")
                         Button("Remove…") {
                             let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
                             if let action = HvfDataDisks.removal(at: url) { removing = (name, action) }
@@ -52,6 +65,15 @@ struct HvfDataDiskSettings: View {
                     }
                     .disabled(!editable)
                 }
+                if let status = session.dataDiskExportStatus {
+                    HStack {
+                        Text(status).font(.callout).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("bridgevm.runtime.data-disk.export-status")
+                        if let handle = session.dataDiskExport {
+                            Button("Cancel Export") { handle.cancel() }
+                        }
+                    }
+                }
                 Text(note(editable: editable)).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("bridgevm.runtime.data-disk.status")
             }
@@ -74,6 +96,7 @@ struct HvfDataDiskSettings: View {
     }
 
     private func note(editable: Bool) -> String {
+        if session.dataDiskExport != nil { return "The original disk stays attached to this VM." }
         if !editable { return session.isSuspended ? session.resumeFirstNotice : session.settingsWait(session.guestText(HvfDataDisks.stopFirst)) }
         let directory = URL(fileURLWithPath: session.config.targetDiskPath).deletingLastPathComponent()
         return Self.newDiskNote(linux: session.isLinuxGuest, directory: directory)
