@@ -13,11 +13,13 @@ final class HvfPointerModifierInputTests: XCTestCase {
     private final class PointerEvent: NSEvent {
         private let flags: NSEvent.ModifierFlags, button: Int, location: NSPoint
         private let wheel: CGFloat, precise: Bool, momentum: Bool, clicks: Int, moved: CGVector
+        private let pinch: CGFloat, step: NSEvent.Phase
         init(_ flags: NSEvent.ModifierFlags = [], button: Int = 0, at location: NSPoint = NSPoint(x: 160, y: 100),
              wheel: CGFloat = 1, precise: Bool = false, momentum: Bool = false, clicks: Int = 1,
-             moved: CGVector = .zero) {
+             moved: CGVector = .zero, pinch: CGFloat = 0, phase: NSEvent.Phase = []) {
             self.flags = flags; self.button = button; self.location = location; self.wheel = wheel
             self.precise = precise; self.momentum = momentum; self.clicks = clicks; self.moved = moved
+            self.pinch = pinch; self.step = phase
             super.init()
         }
         required init?(coder: NSCoder) { nil }
@@ -29,7 +31,8 @@ final class HvfPointerModifierInputTests: XCTestCase {
         override var scrollingDeltaX: CGFloat { 0 }
         override var scrollingDeltaY: CGFloat { wheel }
         override var hasPreciseScrollingDeltas: Bool { precise }
-        override var phase: NSEvent.Phase { [] }
+        override var phase: NSEvent.Phase { step }
+        override var magnification: CGFloat { pinch }
         override var momentumPhase: NSEvent.Phase { momentum ? .changed : [] }
         override var clickCount: Int { clicks }
     }
@@ -234,6 +237,78 @@ final class HvfPointerModifierInputTests: XCTestCase {
         try withOrderedDisplay(pointer: ["MODIFIERS"]) { view, session, fixture in
             view.scrollWheel(with: PointerEvent(.shift))
             XCTAssertEqual(try deliver(fixture, session), ["scroll:1@16384x16384:s"])
+        }
+    }
+
+    /// A pinch is Ctrl+wheel, a whole notch per 10%. What is left over counts within its gesture only.
+    func testAPinchZoomsWithCtrlAndTheWheel() throws {
+        for (pointer, notch, out) in [(["SCROLL_UNITS", "MODIFIERS"], "scrollunits:120,0", "scrollunits:-360,0"),
+                                      (["MODIFIERS"], "scroll:1", "scroll:-3")] {
+            try withOrderedDisplay(pointer: pointer) { view, session, fixture in
+                view.magnify(with: PointerEvent(pinch: 0.06, phase: .began))
+                XCTAssertEqual(try deliver(fixture, session), [], "less than a notch")
+                view.magnify(with: PointerEvent(pinch: 0.06, phase: .changed))
+                XCTAssertEqual(try deliver(fixture, session), [notch + "@16384x16384:c"])
+                negotiated = try fixture.commands().count
+                view.magnify(with: PointerEvent(pinch: 0.09, phase: .changed))
+                XCTAssertEqual(try deliver(fixture, session), [notch + "@16384x16384:c"], "0.02 was left over")
+                negotiated = try fixture.commands().count
+                view.magnify(with: PointerEvent(pinch: 0.09, phase: .began))
+                XCTAssertEqual(try deliver(fixture, session), [], "a new gesture starts from nothing")
+                view.magnify(with: PointerEvent(pinch: -0.35, phase: .began))
+                XCTAssertEqual(try deliver(fixture, session), [out + "@16384x16384:c"])
+            }
+        }
+    }
+
+    func testAPinchReachesTheSecondDisplayAndAppWindows() throws {
+        try withOrderedDisplay(pointer: ["SCROLL_UNITS", "MODIFIERS"]) { main, session, fixture in
+            session.config.virtioGpu2d = true
+            session.config.secondDisplay = true
+            for (view, place) in [(FBLayerView(session: session, display: .second), "2/16384x16384"),
+                                  (FBLayerView(session: session, crop: CGRect(x: 0, y: 0, width: 160, height: 100)), "8192x8192")] {
+                defer { view.teardown() }
+                view.frame = main.frame
+                view.show(NSImage(size: main.frame.size), guestSize: main.frame.size)
+                negotiated = try fixture.commands().count
+                view.magnify(with: PointerEvent(pinch: 0.1, phase: .began))
+                XCTAssertEqual(try deliver(fixture, session), ["scrollunits:120,0@\(place):c"])
+            }
+        }
+    }
+
+    /// Without its Ctrl a pinch would scroll the page, so then nothing goes.
+    func testAPinchSendsNothingWhereItCannotZoom() throws {
+        let pinch = PointerEvent(pinch: 0.5, phase: .began)
+        try withOrderedDisplay(pointer: ["SCROLL_UNITS"]) { view, session, fixture in
+            view.magnify(with: pinch)
+            XCTAssertEqual(try deliver(fixture, session), [], "no MODIFIERS marker")
+        }
+        try withOrderedDisplay(pointer: Self.capturing) { view, session, fixture in
+            capture(view, session)
+            view.magnify(with: pinch)
+            XCTAssertEqual(try deliver(fixture, session), [], "captured mouse")
+        }
+        try withOrderedDisplay(pointer: ["SCROLL_UNITS", "MODIFIERS"]) { view, session, fixture in
+            session.config.virtioGpu2d = true
+            view.magnify(with: PointerEvent(pinch: 0.09, phase: .began))
+            XCTAssertEqual(session.requestPause(), .requested)
+            view.magnify(with: PointerEvent(pinch: 0.5, phase: .changed))
+            session.pauseReported("BVPAUSE paused")
+            XCTAssertEqual(session.requestResume(), .requested)
+            session.pauseReported("BVPAUSE resumed")
+            view.magnify(with: PointerEvent(pinch: 0.05, phase: .changed))
+            XCTAssertEqual(try deliver(fixture, session), [], "paused")
+        }
+        for linux in [false, true] { // the VMM's HID mouse
+            let fixture = try HvfRuntimeKeyboardDraftFixture()
+            defer { fixture.remove() }
+            try withDisplay(fixture) { view, session in
+                session.config.linuxGuest = linux
+                try fixture.connect(session)
+                view.magnify(with: pinch)
+                XCTAssertNil(try fixture.bytes(fixture.input), "linux: \(linux)")
+            }
         }
     }
 

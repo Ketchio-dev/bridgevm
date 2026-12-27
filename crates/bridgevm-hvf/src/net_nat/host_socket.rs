@@ -39,6 +39,8 @@ pub struct HostSocketOutboundIpv4Handler {
     /// Host listeners of the inbound port forwards.
     pub(crate) forwards: Vec<ForwardListener>,
     pub(crate) forward_source_cursor: u16,
+    /// When to try the rules that are off again; None when there are none to try.
+    pub(crate) forward_retry_ms: Option<u64>,
     /// `DNS_UNREACHABLE_LINE` was printed since the last DNS reply or unplug.
     pub(crate) dns_unreachable: bool,
     #[cfg(test)]
@@ -120,7 +122,7 @@ impl HostSocketOutboundIpv4Handler {
         Self::with_resolv_conf("/etc/resolv.conf")
     }
 
-    /// Guest DNS follows the first nameserver in `path` as the file changes.
+    /// Guest DNS follows the nameservers in `path` as the file changes.
     pub fn with_resolv_conf(path: impl Into<PathBuf>) -> Self {
         Self::with_dns(DnsUpstream::from_resolv_conf(path.into()))
     }
@@ -154,6 +156,7 @@ impl HostSocketOutboundIpv4Handler {
             forward_rules: Vec::new(),
             forwards: Vec::new(),
             forward_source_cursor: 0,
+            forward_retry_ms: None,
             dns_unreachable: false,
             #[cfg(test)]
             idle_sweep_count: 0,
@@ -242,7 +245,7 @@ impl HostSocketOutboundIpv4Handler {
         let now = self.now_ms();
         let dns = packet.dst == DNS_IP && udp.dst_port == 53;
         let socket_dst = if dns {
-            self.dns.server_at(now)
+            self.dns.server_for_query(now)
         } else {
             SocketAddr::from((packet.dst, udp.dst_port))
         };
@@ -268,7 +271,7 @@ impl HostSocketOutboundIpv4Handler {
                 }) {
                     Ok(socket) => socket,
                     Err(error) => {
-                        if dns {
+                        if dns && self.dns.on_last_server() {
                             self.note_dns_send_error(&error, socket_dst);
                         }
                         return;
@@ -296,7 +299,7 @@ impl HostSocketOutboundIpv4Handler {
                 if !would_block(&error) && error.raw_os_error() != Some(libc::ENOBUFS) {
                     self.udp_flows.remove(&key);
                 }
-                if dns {
+                if dns && self.dns.on_last_server() {
                     self.note_dns_send_error(&error, socket_dst);
                 }
             }
@@ -307,7 +310,8 @@ impl HostSocketOutboundIpv4Handler {
     /// macOS refuses a send to a local network address with EHOSTUNREACH ("No
     /// route to host") while BridgeVM's Local Network access is off (TN3179).
     /// With the Mac's DNS server on that network, Windows then resolves no
-    /// names and nothing said why: say it once, until a reply comes back.
+    /// names and nothing said why: say it once, until a reply comes back. Callers
+    /// ask only on the last server the Mac lists: before it, another may answer.
     pub(crate) fn note_dns_send_error(&mut self, error: &io::Error, server: SocketAddr) {
         if self.dns_unreachable
             || error.raw_os_error() != Some(libc::EHOSTUNREACH)
@@ -344,7 +348,7 @@ impl HostSocketOutboundIpv4Handler {
         {
             let our_seq = self.next_tcp_isn();
             let target = if dns {
-                self.dns.server_at(now)
+                self.dns.server_for_query(now)
             } else {
                 SocketAddr::from((packet.dst, tcp.dst_port))
             };
@@ -466,6 +470,7 @@ impl HostSocketOutboundIpv4Handler {
         let now = self.now_ms();
         let recv_scratch = &mut self.udp_recv_scratch;
         let dns_unreachable = &mut self.dns_unreachable;
+        let dns = &mut self.dns;
         let answered = &mut self.dns_answered_scratch;
         for (key, flow) in &mut self.udp_flows {
             while flow.readable && !reply_queue_full(reply_queue) {
@@ -482,6 +487,7 @@ impl HostSocketOutboundIpv4Handler {
                             &recv_scratch[..len],
                         );
                         if key.public_dst == DNS_IP && key.public_dst_port == 53 {
+                            dns.replied(key.socket_dst);
                             if std::mem::take(dns_unreachable) {
                                 crate::host_log::out(DNS_REACHABLE_LINE);
                             }
@@ -649,7 +655,14 @@ impl HostSocketOutboundIpv4Handler {
                         now,
                     ) {
                         HostRead::Idle => {}
-                        HostRead::Sent => active = true,
+                        HostRead::Sent => {
+                            active = true;
+                            if key.dst_ip == DNS_IP && key.dst_port == 53 {
+                                if let Ok(server) = flow.stream.peer_addr() {
+                                    self.dns.replied(server);
+                                }
+                            }
+                        }
                         HostRead::Failed(error) => {
                             let reason = TcpResetReason::HostRead;
                             reset_flow(reply_queue, guest_mac, key, flow, stats, reason, error);
@@ -715,6 +728,18 @@ impl HostSocketOutboundIpv4Handler {
     }
 }
 
+impl HostSocketOutboundIpv4Handler {
+    /// When the NAT next has work no socket event announces: a TCP timer or a port forward to
+    /// try again. An idle guest makes no exits, so the wake thread asks for that poll.
+    pub(crate) fn next_deadline_ms(&self) -> Option<u64> {
+        self.tcp_flows
+            .values()
+            .filter_map(|flow| flow.send.deadline_ms())
+            .chain(self.forward_retry_ms)
+            .min()
+    }
+}
+
 impl OutboundIpv4Handler for HostSocketOutboundIpv4Handler {
     fn handle_outbound_ipv4(&mut self, packet: &Ipv4Packet<'_>) {
         match packet.protocol {
@@ -756,19 +781,19 @@ impl OutboundIpv4Handler for HostSocketOutboundIpv4Handler {
         if let Some(forwards) = super::port_forward::take_requested_forwards() {
             self.set_forwards(&forwards);
         }
+        self.retry_forwards(now);
         self.poll_udp(guest_mac, reply_queue, stats);
         if let Some(guest_mac) = guest_mac {
             self.accept_forwarded(guest_mac, reply_queue);
+            if self.forward_retry_ms.is_some() {
+                self.wake.get_or_init(HostWake::start);
+            }
         }
         self.poll_tcp(guest_mac, reply_queue, stats);
         self.poll_icmp(guest_mac, reply_queue, stats);
         self.evict_idle_flows();
         if let Some(Some(wake)) = self.wake.get() {
-            let deadline = self
-                .tcp_flows
-                .values()
-                .filter_map(|flow| flow.send.deadline_ms())
-                .min();
+            let deadline = self.next_deadline_ms();
             wake.set_deadline(deadline.map(|ms| self.epoch + std::time::Duration::from_millis(ms)));
         }
     }

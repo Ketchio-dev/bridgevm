@@ -534,6 +534,27 @@ final class FBLayerView: HvfFramebufferTextInput {
         pointerMoves.reset()
     }
 
+    /// The part of a wheel notch the current pinch has not sent yet.
+    private var pinchNotches = 0.0
+
+    /// A pinch is Ctrl+wheel, which zooms in most Windows apps: one notch per 10%. Whole notches only, since some
+    /// apps zoom a step for any wheel event. An agent that can't hold Ctrl gets nothing: it would scroll the page.
+    override func magnify(with event: NSEvent) {
+        cancelModifierTap()
+        if event.phase.contains(.began) { pinchNotches = 0 }
+        guard let session, hasGuestSize, !session.mouseCaptured, !session.pause.holdsInput,
+              session.inputDriver.router.takes(.pointerModifiers) else { pinchNotches = 0; return }
+        pinchNotches += event.magnification * 10
+        let notches = pinchNotches.rounded(.towardZero)
+        guard notches != 0 else { return }
+        pinchNotches -= notches
+        // `beginsGesture`: a fraction an earlier Ctrl+scroll left over is not part of the pinch.
+        guard session.sendPointerScroll(.init(x: 0, y: notches, precise: false, beginsGesture: true), location: point(event),
+                                        viewSize: bounds.size, imageSize: guestSize, crop: crop, display: display,
+                                        modifiers: "c") else { return }
+        pointerMoves.reset() // as after a scroll
+    }
+
     // Finder drops: files and folders are copied to the guest Desktop, then dropped on the window at the drop's
     // point (HvfEngineSessionFileDrop.swift).
     private static let fileURLsOnly: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]

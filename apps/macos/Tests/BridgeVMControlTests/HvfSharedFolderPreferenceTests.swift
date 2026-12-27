@@ -126,6 +126,7 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         session.revealInFinder = { _ in XCTFail("Not a directory") }
         let sharing = HvfSharedFolderSettings(session: session, enabled: .constant(true),
             hostDir: .constant(folder.hostPath), guestDir: .constant(folder.guestPath))
+        XCTAssertTrue(sharing.caption.contains("files already in the Windows folder are copied to it"))
         let url = URL(fileURLWithPath: folder.hostPath)
         XCTAssertTrue(try XCTUnwrap(sharing.revealSharedFolder()).contains(url.lastPathComponent))
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))

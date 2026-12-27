@@ -338,7 +338,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         if text.contains("does not match the hash") || text.contains("unusable snapshot manifest") {
             return operation == .create
                 ? "The new snapshot failed verification, so create it again."
-                : "This snapshot is damaged, so create a new snapshot."
+                : "This snapshot is damaged, so choose another snapshot to restore."
         }
         return nil
     }

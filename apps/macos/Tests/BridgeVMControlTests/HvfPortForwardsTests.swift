@@ -201,6 +201,8 @@ final class HvfPortForwardsTests: XCTestCase {
         XCTAssertNil(session.portForwardNotice.text, "no rule for Mac port 8080 is left")
         session.handle(.unknown("BVNET forward-off host=2222 guest=22"))
         XCTAssertNotNil(session.portForwardNotice.text)
+        session.handle(.unknown("BVNET forward-on host=2222 guest=22"))
+        XCTAssertNil(session.portForwardNotice.text, "the port became free and opened")
 
         // A control file that can't be written: the message names Linux, and the rules stay.
         try FileManager.default.removeItem(at: control)
@@ -229,7 +231,7 @@ final class HvfPortForwardsTests: XCTestCase {
         XCTAssertNil(library.latestConfiguration(for: saved).portForwards)
         session.handle(.unknown("BVNET forward-off host=80 guest=80"))
         XCTAssertEqual(session.portForwardNotice.text,
-            "Mac port 80 doesn’t reach Windows port 80 because macOS keeps ports below 1024 for itself. Choose a Mac port from 1024 up in Settings, then restart Windows.")
+            "Mac port 80 doesn’t reach Windows port 80 because macOS keeps ports below 1024 for itself. Choose a Mac port from 1024 up in Settings.")
         session.resetObservedRuntimeState(clearEvents: false)
 
         // The line net_nat/port_forward.rs forward_off_line writes (its test checks the same text).
@@ -237,11 +239,17 @@ final class HvfPortForwardsTests: XCTestCase {
             session.handle(.unknown(line))
         }
         XCTAssertEqual(session.portForwardNotice.text,
-            "Another app or another BridgeVM VM is using Mac port 8080, so it doesn’t reach Windows port 80. Quit that app or shut down that VM, or choose another Mac port in Settings, then restart Windows.")
+            "Another app or another BridgeVM VM is using Mac port 8080, so it doesn’t reach Windows port 80. Quit that app or shut down that VM, and BridgeVM opens the port within a few seconds. Or choose another Mac port in Settings.")
         session.handle(.unknown("BVNET forward-off host=3390 guest=3389"))
         session.handle(.unknown("BVNET forward-off host=x guest=1"))
         XCTAssertEqual(session.portForwardNotice.text,
-            "Other apps or other BridgeVM VMs are using Mac ports 8080, 3390, so they don’t reach Windows. Quit those apps or shut down those VMs, or choose other Mac ports in Settings, then restart Windows.")
+            "Other apps or other BridgeVM VMs are using Mac ports 8080, 3390, so they don’t reach Windows. Quit those apps or shut down those VMs, and BridgeVM opens the ports within a few seconds. Or choose other Mac ports in Settings.")
+        // The VMM opened one on a later try (forward_on_line; its test checks the same text), then the other.
+        session.handle(.unknown("BVNET forward-on host=8080 guest=80\r"))
+        XCTAssertEqual(session.portForwardNotice.off, [HvfPortForward(host: 3390, guest: 3389)])
+        session.handle(.unknown("BVNET forward-on host=3390 guest=3389"))
+        XCTAssertNil(session.portForwardNotice.text, "both ports are open")
+        session.handle(.unknown("BVNET forward-off host=8080 guest=80"))
         session.resetObservedRuntimeState(clearEvents: false)
         XCTAssertNil(session.portForwardNotice.text, "a new run opens the ports again")
 
@@ -277,7 +285,7 @@ final class HvfPortForwardsTests: XCTestCase {
         session.connectionState = .stopped; session.markStopped()
     }
 
-    /// The notice says to shut down the other VM and restart Windows. That restart recreates the helper (exit 42),
+    /// A Windows restart recreates the helper (exit 42),
     /// whose new NAT opens every forward again and says forward-off only for a port it still can't open; the
     /// notice stayed until the VM was shut down. A reboot inside the same helper keeps its NAT, and the notice.
     func testAForwardNoticeGoesWhenWindowsRestartsInANewHelper() throws {

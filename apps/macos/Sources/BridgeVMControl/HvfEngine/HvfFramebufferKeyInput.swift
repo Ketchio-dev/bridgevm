@@ -30,9 +30,10 @@ enum HvfFramebufferKeyInput {
 }
 
 extension HvfEngineSession {
-    /// The VM's 'Command key' setting, and whether generic chords reach the guest on the current route.
+    /// The VM's 'Command key' setting, whether generic chords reach the guest on the current route, and its redo key.
     var keyMapping: HvfHostKeyMapping {
-        HvfHostKeyMapping(commandKey: config.commandKeyMode, modifierChords: inputDriver.router.modifierChords)
+        HvfHostKeyMapping(commandKey: config.commandKeyMode, modifierChords: inputDriver.router.modifierChords,
+                          redoIsCtrlY: !isLinuxGuest)
     }
 }
 #endif

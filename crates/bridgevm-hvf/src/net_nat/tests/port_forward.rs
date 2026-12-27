@@ -3,7 +3,8 @@
 #![cfg(unix)]
 
 use super::super::port_forward::{
-    forward_answered_line, forward_off_line, forward_unanswered_line, parse_forwards,
+    forward_answered_line, forward_off_line, forward_on_line, forward_unanswered_line,
+    parse_forwards,
 };
 use super::super::*;
 use super::helpers::*;
@@ -202,6 +203,64 @@ fn a_host_port_another_app_holds_turns_only_that_forward_off() {
     );
 }
 
+/// A rule whose Mac port was busy stayed off until the rules or the cable changed, even with the port free.
+#[test]
+fn a_busy_mac_port_opens_by_itself_once_it_is_free() {
+    let held = TcpListener::bind((StdIpv4Addr::LOCALHOST, 0)).unwrap();
+    let busy = held.local_addr().unwrap().port();
+    let rule = PortForward {
+        host: busy,
+        guest: GUEST_PORT,
+    };
+    let handler = HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST)
+        .with_forwards(&[rule]);
+    let mut nat = NatBackend::with_outbound_handler(handler);
+    // The wake thread asks an idle guest's vCPU for the poll that tries again.
+    let due = nat.outbound_ipv4.next_deadline_ms().expect("a retry");
+    assert!((5_000..10_000).contains(&due), "{due}");
+    let retry = |nat: &mut Nat| {
+        nat.outbound_ipv4.forward_retry_ms = Some(0);
+        nat.poll_host_sockets();
+        nat.outbound_ipv4.forward_host_ports()
+    };
+    for _ in 0..3 {
+        assert!(retry(&mut nat).is_empty(), "still held");
+        assert!(nat.outbound_ipv4.next_deadline_ms() > Some(0));
+    }
+    drop(held);
+    eventually(|| retry(&mut nat) == [busy]);
+    assert_eq!(nat.outbound_ipv4.next_deadline_ms(), None, "none left");
+    assert_eq!(
+        forward_on_line(&PortForward {
+            host: 8080,
+            guest: 80
+        }),
+        "BVNET forward-on host=8080 guest=80",
+        "the line HvfPortForwardsTests reads"
+    );
+}
+
+#[test]
+fn a_removed_rule_or_a_port_macos_reserves_is_not_tried_again() {
+    let held = TcpListener::bind((StdIpv4Addr::LOCALHOST, 0)).unwrap();
+    let busy = held.local_addr().unwrap().port();
+    let rule = |host| PortForward { host, guest: 80 };
+    let mut handler = HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST)
+        .with_forwards(&[rule(busy)]);
+    assert!(handler.forward_retry_ms.is_some());
+    handler.set_forwards(&[]);
+    assert_eq!(handler.forward_retry_ms, None);
+    drop(held);
+    handler.forward_retry_ms = Some(0);
+    handler.retry_forwards(0);
+    assert!(handler.forwards.is_empty(), "removed");
+
+    handler.forward_rules = vec![rule(80)];
+    handler.forward_retry_ms = Some(0);
+    handler.retry_forwards(0);
+    assert_eq!(handler.forward_retry_ms, None, "macOS never allows it");
+}
+
 /// A port no listener holds now.
 fn free_port() -> u16 {
     let probe = TcpListener::bind((StdIpv4Addr::LOCALHOST, 0)).unwrap();
@@ -357,7 +416,15 @@ fn reconnect_uses_live_forward_edits_including_removal_of_the_last_rule() {
     assert!(p.set_virtio_net_connected(true));
     assert!(listening(changed));
 
+    // A rule that is off is not tried again while the cable is disconnected.
     assert!(p.set_virtio_net_connected(false));
+    eventually(|| !listening(changed));
+    let PlatformNetBackend::Nat(nat) = p.virtio_net.as_mut().unwrap().backend_mut() else {
+        unreachable!()
+    };
+    nat.outbound_ipv4.forward_retry_ms = Some(0);
+    p.poll_virtio_net(&mut mem);
+    assert!(!listening(changed), "no retry while unplugged");
     request_forwards(vec![]);
     assert!(p.set_virtio_net_connected(true));
     let PlatformNetBackend::Nat(nat) = p.virtio_net.as_ref().unwrap().backend() else {

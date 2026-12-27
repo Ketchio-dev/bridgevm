@@ -38,6 +38,25 @@ final class ControlModelRefreshGenerationTests: XCTestCase {
         XCTAssertEqual(changes, started, "still running")
     }
 
+    func testHiddenLibraryDefersIdleChecksUntilVisible() {
+        let backend = DelayedRefreshBackend()
+        backend.releaseFirstQuery.signal()
+        let model = ControlModel(config: makeConfig(), backend: backend, startsAutomatically: false)
+        var visible = false
+        model.libraryVisible = { visible }
+        for _ in 0..<9 { model.pollTick() }
+        XCTAssertEqual(model.refreshGeneration, 0, "nobody can see the rows")
+        visible = true
+        model.pollTick()
+        XCTAssertEqual(model.refreshGeneration, 1, "a late check runs at once")
+        model.pollTick()
+        XCTAssertEqual(model.refreshGeneration, 1)
+        visible = false
+        model.running = true
+        model.pollTick()
+        XCTAssertEqual(model.refreshGeneration, 2, "a running VM is always followed")
+    }
+
     private func waitUntil(timeout: TimeInterval = 1, _ condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline {

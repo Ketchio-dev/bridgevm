@@ -4045,8 +4045,17 @@ while ($true) {
                     # Chunks are 24 KiB raw so each base64 line stays reasonable.
                     try {
                         $path = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($arg))
-                        $bytes = [System.IO.File]::ReadAllBytes((Get-IoPath $path))
-                        $total = $bytes.Length
+                        # As GETRANGE: ReadAllBytes refuses a file another app has open for writing.
+                        $fs = [System.IO.File]::Open((Get-IoPath $path), [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+                        try {
+                            $bytes = New-Object byte[] $fs.Length
+                            $total = 0
+                            while ($total -lt $bytes.Length) {
+                                $n = $fs.Read($bytes, $total, $bytes.Length - $total)
+                                if ($n -le 0) { break }
+                                $total += $n
+                            }
+                        } finally { $fs.Close() }
                         $chunk = 24576
                         $n = [int][System.Math]::Ceiling($total / [double]$chunk)
                         Write-Line $h ('GETBEG ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($path)) + ' ' + $total + ' ' + $n) 'GETBEG'

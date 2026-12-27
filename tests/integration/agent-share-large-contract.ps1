@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $source = [IO.File]::ReadAllText((Join-Path $repo 'scripts/win-assets/bvagent.ps1'))
 $verbs = @{}
-foreach ($verb in @('GETRANGE', 'LPUTBEG', 'LPUTDATA', 'LPUTEND', 'LPUTABORT', 'LSR')) {
+foreach ($verb in @('GET', 'GETRANGE', 'LPUTBEG', 'LPUTDATA', 'LPUTEND', 'LPUTABORT', 'LSR')) {
     $one = [regex]::Matches($source, "(?s)\n                '$verb' \{(?<body>.*?)\r?\n                \}\r?\n")
     if ($one.Count -ne 1) { throw "expected exactly one $verb implementation" }
     $body = $one[0].Groups['body'].Value
@@ -73,10 +73,40 @@ function Get-Range([string]$path, [long]$offset, [long]$length) {
               Offset = [long]$head[4]; Size = [long]$head[5]; Time = $head[6]; Data = $data.ToArray() }
 }
 
+# GET of `path`: the reassembled bytes, or the error line.
+function Get-Whole([string]$path) {
+    $script:sent = New-Object System.Collections.ArrayList
+    $arg = B64 $path
+    & $verbs['GET']
+    $head = $script:sent[0].Split(' ')
+    if ($head[0] -cne 'GETBEG') { return $script:sent[0] }
+    $data = New-Object IO.MemoryStream
+    for ($i = 1; $i -lt $script:sent.Count - 1; $i++) {
+        $b = [Convert]::FromBase64String($script:sent[$i].Split(' ')[2])
+        $data.Write($b, 0, $b.Length)
+    }
+    Assert ([long]$head[2] -eq $data.Length -and [int]$head[3] -eq $script:sent.Count - 2) "GET header $($script:sent[0])"
+    Assert ($script:sent[$script:sent.Count - 1] -ceq "GETEND $($head[3])") 'GETEND'
+    return [Convert]::ToBase64String($data.ToArray())
+}
+
 $root = Join-Path ([IO.Path]::GetTempPath()) ('bv-large-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
 $cases = 0
 try {
+    # A document open in the app that writes it: copied from Explorer it must still reach the Mac.
+    $open = [IO.Path]::Combine($root, 'open ' + [char]0xD55C + '.log')
+    $content = New-Object byte[] 60000
+    (New-Object Random 7).NextBytes($content)
+    [IO.File]::WriteAllBytes($open, $content)
+    $writer = [IO.File]::Open($open, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite)
+    try { $got = Get-Whole $open } finally { $writer.Close() }
+    Assert ($got -ceq [Convert]::ToBase64String($content)) "GET of a file open for writing: $($got.Substring(0, [Math]::Min(120, $got.Length)))"
+    [IO.File]::WriteAllBytes($open, (New-Object byte[] 0))
+    Assert ((Get-Whole $open) -ceq '') 'GET of an empty file'
+    [IO.File]::Delete($open)
+    Assert ((Get-Whole $open) -clike 'ERR GET *') 'GET of a missing file'
+    $cases += 3
     $path = [IO.Path]::Combine($root, 'big ' + [char]0xD55C + '.bin')
     $want = New-Object byte[] (3 * 1024 * 1024 + 5)
     (New-Object Random 7).NextBytes($want)

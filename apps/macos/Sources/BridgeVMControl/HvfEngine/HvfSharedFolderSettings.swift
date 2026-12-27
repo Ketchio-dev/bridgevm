@@ -14,7 +14,7 @@ struct HvfSharedFolderSettings: View {
 
     private var linux: Bool { session.isLinuxGuest }
     var caption: String {
-        guard linux else { return "Files sync both ways. Windows can delete or replace files in the shared folder on your Mac." }
+        guard linux else { return "Files sync both ways. Windows can delete or replace files in the shared folder on your Mac. If you choose another Mac folder, files already in the Windows folder are copied to it. To keep them apart, enter a new Windows folder too." }
         guard session.isSuspended else { return HvfLinuxGuest.sharedFolderText }
         return "To resume Linux, match the saved session’s sharing setting (on or off). If it was on, we recommend choosing the same folder."
     }

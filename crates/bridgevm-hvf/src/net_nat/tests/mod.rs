@@ -31,25 +31,27 @@ mod tcp_upload;
 mod udp_fragments;
 
 #[test]
-fn the_resolver_is_the_first_ipv4_nameserver_then_the_first_ipv6_one() {
+fn the_resolvers_are_the_ipv4_nameservers_then_the_ipv6_ones() {
     let path = temp_resolv_path("contents");
     let server = |contents: &[u8]| {
         std::fs::write(&path, contents).unwrap();
-        nameserver_from_path(&path)
+        nameservers_from_path(&path)
     };
     let v4 = server(b"# generated\nnameserver 2001:db8::1\nnameserver 9.8.7.6\n");
-    assert_eq!(v4, Some(SocketAddr::from(([9, 8, 7, 6], 53))));
+    let v6_only = "[2001:db8::1]:53".parse().unwrap();
+    assert_eq!(v4, [SocketAddr::from(([9, 8, 7, 6], 53)), v6_only]);
     let v6 = server(b"search example.net\nnameserver fe80::1%1\nnameserver 2001:db8::53\n");
     let link_local = "fe80::1".parse().unwrap();
-    assert_eq!(v6, Some(SocketAddrV6::new(link_local, 53, 0, 1).into()));
+    let second = "[2001:db8::53]:53".parse().unwrap();
+    assert_eq!(v6, [SocketAddrV6::new(link_local, 53, 0, 1).into(), second]);
     assert_eq!(
         server(b"# no network\nsearch example.net\nnameserver\n"),
-        None
+        []
     );
-    assert_eq!(server(&[0xff, 0xfe]), None);
+    assert_eq!(server(&[0xff, 0xfe]), []);
     let file = std::fs::File::create(&path).unwrap();
     file.set_len(512 << 20).unwrap();
-    assert_eq!(nameserver_from_path(&path), None, "too large to read");
+    assert_eq!(nameservers_from_path(&path), [], "too large to read");
     std::fs::remove_file(&path).unwrap();
     let dns = DnsUpstream::from_resolv_conf(path);
     assert_eq!(dns.server, FALLBACK_DNS_SERVER);
@@ -103,6 +105,135 @@ fn resolv_conf_is_rechecked_at_most_once_a_second_and_counts_real_changes() {
     assert_eq!(dns.server_at(5 * RESOLV_CONF_RECHECK_MS), first);
     let _ = std::fs::remove_file(&path);
     assert_eq!(dns.changes, 3);
+}
+
+/// With the Mac's first DNS server down, every name failed in the guest while the Mac used its second.
+#[test]
+fn guest_dns_moves_to_the_next_listed_server_only_after_two_unanswered_queries() {
+    let path = temp_resolv_path("failover");
+    let both = "nameserver 192.0.2.1\nnameserver 198.51.100.7\n";
+    std::fs::write(&path, both).unwrap();
+    let first = SocketAddr::from(([192, 0, 2, 1], 53));
+    let second = SocketAddr::from(([198, 51, 100, 7], 53));
+    let mut dns = DnsUpstream::from_resolv_conf(path.clone());
+
+    // One lost query, then two sent together: the second has had no time to be answered.
+    for ms in [0, 5_000, 5_001] {
+        assert_eq!(dns.server_for_query(ms), first, "at {ms} ms");
+    }
+    // Any reply keeps the server.
+    dns.replied(first);
+    // As Windows retries: after one second, then another.
+    for ms in [6_000, 7_000] {
+        assert_eq!(dns.server_for_query(ms), first, "at {ms} ms");
+    }
+    assert!(!dns.on_last_server());
+    assert_eq!(dns.server_for_query(8_000), second);
+    assert!(dns.on_last_server());
+    assert_eq!(dns.changes, 0, "no DNS flush in Windows");
+    dns.replied(second);
+
+    // Back to the first after a minute, and to the second again if it is still silent.
+    let back = 8_000 + DNS_FIRST_AGAIN_MS;
+    assert_eq!(dns.server_at(back - 1), second);
+    assert_eq!(dns.server_at(back + RESOLV_CONF_RECHECK_MS), first);
+    let again = back + RESOLV_CONF_RECHECK_MS;
+    for (ms, server) in [(0, first), (1_000, first), (2_000, second)] {
+        assert_eq!(dns.server_for_query(again + ms), server);
+    }
+    // A rewritten file starts at its first server; the same first server is no network change.
+    replace_resolv_conf(&path, &format!("search example.net\n{both}"));
+    let rewritten = again + 2_000 + RESOLV_CONF_RECHECK_MS;
+    assert_eq!(dns.server_at(rewritten), first);
+    assert_eq!(dns.changes, 0);
+
+    // Queries lost long ago say nothing about the server now.
+    for ms in [0, 1_000, 60_000] {
+        assert_eq!(dns.server_for_query(rewritten + ms), first);
+    }
+
+    // With one server listed there is no other to try.
+    replace_resolv_conf(&path, "nameserver 192.0.2.1\n");
+    let only = rewritten + 70_000;
+    for ms in [0, 1_000, 2_000, 4_000, 8_000] {
+        assert_eq!(dns.server_for_query(only + ms), first);
+    }
+    assert_eq!(dns.changes, 0);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The same through the NAT's sockets, with two servers on loopback.
+#[test]
+fn guest_queries_reach_the_second_server_when_the_first_never_replies() {
+    let (Some(first), Some(second)) = (loopback_udp_socket(), loopback_udp_socket()) else {
+        return;
+    };
+    let timeout = Some(std::time::Duration::from_secs(5));
+    first.set_read_timeout(timeout).unwrap();
+    let addresses = [first.local_addr().unwrap(), second.local_addr().unwrap()];
+    let mut nat = NatBackend::with_outbound_handler(
+        HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST),
+    );
+    nat.outbound_ipv4.dns.servers = addresses.to_vec();
+    nat.outbound_ipv4.dns.server = addresses[0];
+    let query = |nat: &mut NatBackend<HostSocketOutboundIpv4Handler>, port| {
+        // One second later on the handler's clock.
+        nat.outbound_ipv4.epoch -= std::time::Duration::from_secs(1);
+        nat.transmit(&udp_guest_frame(DNS_IP, 53, port, b"query"));
+        let flows = &nat.outbound_ipv4.udp_flows;
+        let mut sent = flows.keys().filter(|key| key.guest_port == port);
+        sent.next().unwrap().socket_dst
+    };
+    // Two unanswered queries, then a reply: whatever it says, the server is alive.
+    assert_eq!(query(&mut nat, 53000), addresses[0]);
+    assert_eq!(query(&mut nat, 53001), addresses[0]);
+    let (_, peer) = first.recv_from(&mut [0; 64]).unwrap();
+    first.send_to(b"SERVFAIL", peer).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while nat.pending_receive_len() == 0 {
+        assert!(std::time::Instant::now() < deadline, "no reply");
+        nat.poll_host_sockets();
+    }
+    for (port, server) in [
+        (53002, addresses[0]),
+        (53003, addresses[0]),
+        (53004, addresses[1]),
+    ] {
+        assert_eq!(query(&mut nat, port), server, "query from {port}");
+    }
+    assert_eq!(nat.stats().dns_server_changes, 0);
+}
+
+/// An answer over TCP shows the server is alive too.
+#[test]
+fn a_dns_answer_over_tcp_keeps_the_server() {
+    let Some(upstream) = loopback_tcp_listener() else {
+        return;
+    };
+    let address = upstream.local_addr().unwrap();
+    let mut nat = NatBackend::with_outbound_handler(
+        HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST),
+    );
+    let other = SocketAddr::from(([127, 0, 0, 1], 9));
+    nat.outbound_ipv4.dns.servers = vec![address, other];
+    nat.outbound_ipv4.dns.server = address;
+    nat.transmit(&tcp_guest_frame(DNS_IP, 53, 49300, 1, 0, TCP_FLAG_SYN, &[]));
+    nat.outbound_ipv4.dns.server_for_query(100);
+    let (mut stream, _) = upstream.accept().unwrap();
+    stream.write_all(b"answer").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        assert!(std::time::Instant::now() < deadline, "no answer");
+        nat.poll_host_sockets();
+        let Some(frame) = nat.poll_receive() else {
+            continue;
+        };
+        let (_, _, tcp) = parse_ipv4_tcp(&frame);
+        if !tcp.payload.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(nat.outbound_ipv4.dns.server_for_query(9_000), address);
 }
 
 #[test]

@@ -31,9 +31,9 @@ struct HvfSystemMicrophonePermission: HvfMicrophonePermission {
 
 /// Why a VM whose microphone setting is on still records silence. The VM starts either way.
 enum HvfMicrophoneNotice {
-    static let denied = "Windows has no microphone because macOS denied access. Allow BridgeVM in System Settings > Privacy & Security > Microphone, then restart the VM."
+    static let denied = "Windows has no microphone because macOS denied access. Allow BridgeVM in System Settings > Privacy & Security > Microphone, then shut down the VM if it’s running and start it again."
     static let undetermined = "Windows has no microphone yet. macOS asks for access the next time you start this VM from BridgeVM."
-    static let restart = "macOS now allows the microphone. Restart the VM so Windows gets it."
+    static let restart = "macOS now allows the microphone. Shut down the VM and start it again so Windows gets it."
 
     /// `runHasMicrophone`: what the current run started with (nil while no run of this app's is going). Windows'
     /// microphone is fixed at the start, so the notice follows that, not a permission changed since.
@@ -57,6 +57,8 @@ enum HvfMicrophoneNotice {
 extension HvfEngineSession {
     /// While the VM's microphone setting is on but macOS has not allowed access.
     func microphoneNotice(_ permission: any HvfMicrophonePermission = HvfSystemMicrophonePermission()) -> String? {
-        config.microphoneEnabled ? HvfMicrophoneNotice.text(permission.status, runHasMicrophone: ownedController?.microphone) : nil
+        guard config.microphoneEnabled,
+              let notice = HvfMicrophoneNotice.text(permission.status, runHasMicrophone: ownedController?.microphone) else { return nil }
+        return config.rollback && ownedController?.microphone == false ? notice + " " + HvfRollback.shutdownWarning : notice
     }
 }

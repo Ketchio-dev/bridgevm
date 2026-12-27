@@ -73,9 +73,7 @@ struct HvfWindowsSnapshotCard: View {
         if let status = model.status { return status }
         if session.isSuspended { return session.resumeFirstNotice }
         if session.liveSnapshotAvailable {
-            if config.virtioGpu3d { return HvfLiveSnapshot.failedText("3D graphics") }
-            if !config.dataDisks.isEmpty { return HvfLiveSnapshot.failedText("data disks") }
-            if session.guestToolsDriveAttached { return HvfLiveSnapshot.failedText("Guest Tools drive") }
+            if let blocker = session.liveSnapshotBlocker { return blocker }
             return "Windows pauses while BridgeVM saves your open apps. To restore a snapshot, shut down Windows first."
         }
         return session.hasActiveRuntimeWork

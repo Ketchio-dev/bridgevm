@@ -15,6 +15,12 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// macOS keeps a held letter's repeats for its accent menu, so Windows got one letter. AppKit has no public way to turn
+    /// that off for one view, so BridgeVM's own text fields lose the menu too. A user's own setting still wins.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.activate()
         HvfDriveDisconnect.watch { NativeRuntimeAppOwner.sessions }

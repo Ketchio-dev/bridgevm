@@ -6,6 +6,7 @@
 use super::*;
 
 use std::collections::VecDeque;
+use std::io;
 use std::net::{Ipv4Addr as StdIpv4Addr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 
@@ -30,6 +31,11 @@ pub(crate) struct ForwardListener {
 
 /// The gateway ports forwarded connections come from, as the guest sees them.
 const FORWARD_SOURCE_PORTS: std::ops::RangeInclusive<u16> = 40_000..=49_151;
+
+/// How often a rule whose Mac port was busy is tried again.
+const FORWARD_RETRY_MS: u64 = 5_000;
+/// macOS refuses 127.0.0.1 listeners below this port, so those rules are not tried again.
+const FIRST_OPEN_MAC_PORT: u16 = 1024;
 
 /// `BRIDGEVM_NET_FORWARD`: comma-separated `HOST:GUEST` TCP port pairs.
 pub fn forwards_from_env() -> Vec<PortForward> {
@@ -100,6 +106,14 @@ pub(crate) fn forward_off_line(forward: &PortForward) -> String {
     )
 }
 
+/// A forward that was off opened on a later try: its notice goes.
+pub(crate) fn forward_on_line(forward: &PortForward) -> String {
+    format!(
+        "BVNET forward-on host={} guest={}",
+        forward.host, forward.guest
+    )
+}
+
 /// The lines the app turns into its notice (HvfPortForwardNotice.swift): Windows refused, or never
 /// answered, a forwarded connection on `guest`, so the Mac client got only a closed connection; and
 /// a later one opened.
@@ -132,12 +146,14 @@ impl HostSocketOutboundIpv4Handler {
     }
 
     /// Listens on 127.0.0.1 for each forward. A port another app holds turns
-    /// that forward off, said once in the log; the others and the VM go on.
+    /// that forward off, said once in the log, until a retry opens it; the
+    /// others and the VM go on.
     pub fn with_forwards(mut self, forwards: &[PortForward]) -> Self {
         self.forward_rules.extend_from_slice(forwards);
         for forward in forwards {
             self.open_forward(forward);
         }
+        self.schedule_forward_retry();
         self
     }
 
@@ -183,34 +199,67 @@ impl HostSocketOutboundIpv4Handler {
                 self.open_forward(forward);
             }
         }
+        self.schedule_forward_retry();
+    }
+
+    /// The current rules another try could open.
+    fn forwards_to_retry(&self) -> impl Iterator<Item = &PortForward> {
+        self.forward_rules.iter().filter(|rule| {
+            rule.host >= FIRST_OPEN_MAC_PORT
+                && !self
+                    .forwards
+                    .iter()
+                    .any(|open| open.host_port == rule.host && open.guest_port == rule.guest)
+        })
+    }
+
+    fn schedule_forward_retry(&mut self) {
+        let due = self.now_ms().saturating_add(FORWARD_RETRY_MS);
+        let any = self.forwards_to_retry().next().is_some();
+        self.forward_retry_ms = any.then_some(due);
+    }
+
+    /// Opens the rules whose Mac port has become free. One that still fails says nothing: its
+    /// forward-off is in the log already. The NAT is not polled while the cable is disconnected.
+    pub(crate) fn retry_forwards(&mut self, now: u64) {
+        if self.forward_retry_ms.is_none_or(|due| now < due) {
+            return;
+        }
+        let rules: Vec<_> = self.forwards_to_retry().copied().collect();
+        for rule in &rules {
+            if self.listen(rule).is_ok() {
+                crate::host_log::out(forward_on_line(rule));
+            }
+        }
+        self.schedule_forward_retry();
     }
 
     fn open_forward(&mut self, forward: &PortForward) {
-        let bound = TcpListener::bind((StdIpv4Addr::LOCALHOST, forward.host))
-            .and_then(|listener| listener.set_nonblocking(true).map(|()| listener));
-        match bound {
-            Ok(listener) => {
-                println!(
-                    "virtio-net NAT port forward 127.0.0.1:{} -> guest port {}",
-                    forward.host, forward.guest
-                );
-                self.forwards.push(ForwardListener {
-                    listener,
-                    host_port: forward.host,
-                    guest_port: forward.guest,
-                    readable: true,
-                    watched: false,
-                    unanswered: false,
-                });
-            }
-            Err(error) => {
-                crate::host_log::out(forward_off_line(forward));
-                eprintln!(
-                    "virtio-net NAT port forward 127.0.0.1:{} -> guest port {} is off: {error}",
-                    forward.host, forward.guest
-                );
-            }
+        if let Err(error) = self.listen(forward) {
+            crate::host_log::out(forward_off_line(forward));
+            eprintln!(
+                "virtio-net NAT port forward 127.0.0.1:{} -> guest port {} is off: {error}",
+                forward.host, forward.guest
+            );
         }
+    }
+
+    fn listen(&mut self, forward: &PortForward) -> io::Result<()> {
+        let listener = TcpListener::bind((StdIpv4Addr::LOCALHOST, forward.host))?;
+        listener.set_nonblocking(true)?;
+        crate::host_log::out(format_args!(
+            "virtio-net NAT port forward 127.0.0.1:{} -> guest port {}",
+            forward.host, forward.guest
+        ));
+        self.forwards.push(ForwardListener {
+            listener,
+            host_port: forward.host,
+            guest_port: forward.guest,
+            readable: true,
+            watched: false,
+            unanswered: false,
+        });
+        Ok(())
     }
 
     #[cfg(test)]
