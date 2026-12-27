@@ -34,6 +34,7 @@ jobs:
       windows: ${{ steps.diff.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
       - id: diff
@@ -214,7 +215,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: swift build --package-path apps/macos
       - name: Native app CLI and runtime contracts (no GUI or VM)
-        run: bash scripts/check-native-runtime.sh "$(swift build --package-path apps/macos --show-bin-path)/BridgeVMControl"
+        id: native
+        run: |
+          cli="$(swift build --package-path apps/macos --show-bin-path)/BridgeVMControl"
+          bash scripts/check-native-runtime.sh "$cli"
+          echo "cli=$cli" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: 1.97.0
@@ -223,6 +228,8 @@ jobs:
           key: ${{ matrix.os }}
       - run: bash scripts/run-swift-tests.sh
       - name: XCTest suites under the thread sanitizer (no live VM)
+        env:
+          BRIDGEVM_TEST_NATIVE_CLI: ${{ steps.native.outputs.cli }}
         run: bash scripts/run-app-tests.sh --scratch-path apps/macos/.build/tsan --sanitize=thread
       - name: Native-to-Swift input receipt contract (no live VM)
         run: bash scripts/check-input-receipt-transcript.sh
