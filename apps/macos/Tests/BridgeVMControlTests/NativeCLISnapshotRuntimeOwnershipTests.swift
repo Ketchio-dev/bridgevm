@@ -38,6 +38,33 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
         XCTAssertTrue(restored.complete, restored.unavailableReason ?? "")
     }
 
+    func testVerifyReadsTheSelectedSnapshotWithoutRestoringOrLockingTheCurrentDisk() throws {
+        let f = try Fixture(); defer { f.remove() }
+        let id = try XCTUnwrap(f.run(.create).snapshotID)
+        let older = f.snapshot
+        let current = Data(repeating: 3, count: 64)
+        try current.write(to: f.disk)
+        let newer = try XCTUnwrap(f.run(.create).snapshotID)
+        let lock = try RuntimeWriterLock(f.disk); defer { lock.release() }
+        func verify(_ selected: String) -> NativeCLISnapshotResult {
+            NativeCLISnapshot.verify(rootURL: f.library, id: f.id, snapshotID: selected, repoRoot: f.repo)
+        }
+        let args = ["snapshot-verify", f.id]
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args))
+        XCTAssertEqual(try NativeCLIOptions.parse(arguments: args + ["--snapshot", id]).command,
+                       .snapshotVerify(f.id, snapshot: id))
+        XCTAssertEqual(verify(id).snapshotID, id)
+        // Same length, different bytes: a list or a size check would miss this.
+        try Data(repeating: 1, count: 4).write(to: older.appendingPathComponent("vars.fd"))
+        let failed = verify(id)
+        XCTAssertFalse(failed.complete)
+        XCTAssertTrue(failed.text.contains("vars.fd"), failed.text)
+        XCTAssertFalse(verify("missing").complete)
+        XCTAssertTrue(verify(newer).complete)
+        XCTAssertEqual(try Data(contentsOf: f.disk), current)
+        XCTAssertEqual(try Data(contentsOf: f.vars), Data(repeating: 9, count: 4))
+    }
+
     func testDiscardModeWarnsBeforeRecommendingShutdown() throws {
         let fixture = try Fixture(rollback: true)
         defer { fixture.remove() }

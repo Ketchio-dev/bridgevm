@@ -313,6 +313,18 @@ vmctl snapshot-rename dev-vm --snapshot 20261112-120000.snapshot --name "Before 
 The VM can keep running. Only the label changes, not the ID, disk or saved memory.
 Use `--name ""` to show the date without a label.
 
+Before restoring, you can check a listed copy without shutting down or changing the VM:
+
+```sh
+vmctl snapshot-verify dev-vm --snapshot 20261112-120000.snapshot --json
+```
+
+Use an exact ID from `snapshot-list`. This reads the entire saved system disk and UEFI
+variables and compares their sizes and hashes with the saved manifest. It can take
+several minutes. It does not check memory, TPM state, data disks, or whether the VM
+will boot. If the check fails, read `unavailableReason` and check another copy before
+restoring. A matching manifest is not proof of who created the backup.
+
 To restore a specific snapshot, run `vmctl snapshot-list dev-vm` and copy the exact
 snapshot ID, not its display name. For example, if that ID is `20261112-120000.snapshot`,
 use `vmctl snapshot-restore dev-vm --snapshot 20261112-120000.snapshot`. If the ID isn’t

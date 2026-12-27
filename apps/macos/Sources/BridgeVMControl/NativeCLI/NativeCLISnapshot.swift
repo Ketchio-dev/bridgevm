@@ -10,7 +10,7 @@ struct NativeCLISnapshotResult: Encodable {
     let unavailableReason: String?
     /// The helper's own error text, when the reason above is the app's sentence for it.
     var detail: String? = nil
-    /// The snapshot's ID on successful creation or rename.
+    /// The snapshot’s ID on successful creation, verification or rename.
     var snapshotID: String? = nil
     /// A successful disk operation may still have lost the name or running session.
     var warning: String? = nil
@@ -21,7 +21,7 @@ struct NativeCLISnapshotResult: Encodable {
 
     var text: String {
         var lines = [
-            command == "rename" ? "Snapshot rename: \(vmID)" : "Powered-off snapshot \(command): \(vmID)",
+            command == "rename" || command == "verify" ? "Snapshot \(command): \(vmID)" : "Powered-off snapshot \(command): \(vmID)",
             "Result: \(complete ? "complete" : cancelSignal == nil ? "refused" : "canceled")",
         ]
         if let snapshotPath { lines.append("Snapshot: \(snapshotPath)") }
@@ -46,6 +46,7 @@ struct NativeCLISnapshotResult: Encodable {
                           libraryPath: String) -> Self {
         let reason: String
         switch command {
+        case "verify": reason = "Verification canceled. The VM and snapshot are unchanged."
         case "restore": reason = "Canceled; the VM's disk and UEFI vars are either unchanged or fully restored from the snapshot."
         case "export": reason = "Canceled; the VM is unchanged, and the export destination holds either its previous contents or a complete export."
         default: reason = "Canceled; the VM's disk and UEFI vars are unchanged, and no partial snapshot was added."
@@ -56,6 +57,26 @@ struct NativeCLISnapshotResult: Encodable {
 }
 
 enum NativeCLISnapshot {
+    /// Hash the selected backup, never the active pair. The helper checks only the two manifest members.
+    static func verify(rootURL: URL, id: String, snapshotID: String,
+                       repoRoot: URL = HvfEngineSession.defaultRepoRoot()) -> NativeCLISnapshotResult {
+        do {
+            let config = try NativeLibraryReader.readConfig(rootURL: rootURL, id: id)
+            let engine = try NativeCLISnapshotAdmission.engine(config, rootURL: rootURL)
+            let target = try selected(snapshotID, in: HvfDiskGrow.bundle(config: engine))
+            let helper = try HvfWindowsSnapshotCommand.helper(in: repoRoot)
+            _ = try HvfWindowsSnapshotCommand.invoke(helper, ["verify", target.path])
+            return .init(command: "verify", vmID: id, libraryPath: rootURL.path, snapshotPath: target.path,
+                         complete: true, unavailableReason: nil, snapshotID: snapshotID,
+                         warning: "Only the system disk and boot settings matched the manifest. Saved memory and TPM state weren’t checked.")
+        } catch let cancel as HvfHelperProcess.Cancelled {
+            return .cancelled(cancel, command: "verify", vmID: id, libraryPath: rootURL.path)
+        } catch {
+            return .init(command: "verify", vmID: id, libraryPath: rootURL.path, snapshotPath: nil,
+                         complete: false, unavailableReason: error.localizedDescription)
+        }
+    }
+
     /// Like the app, update only the display name. No helper or guest shutdown is needed.
     static func rename(rootURL: URL, id: String, snapshotID: String, name: String) -> NativeCLISnapshotResult {
         do {

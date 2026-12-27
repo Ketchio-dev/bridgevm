@@ -93,6 +93,9 @@ extension NativeCLI {
         case .snapshotExport(let export):
             let result = NativeCLISnapshotExport.run(rootURL: root, options: export)
             return try report(result, result.text, result.exitStatus)
+        case .snapshotVerify(let id, let snapshotID):
+            let result = NativeCLISnapshot.verify(rootURL: root, id: id, snapshotID: snapshotID)
+            return try report(result, result.text, result.exitStatus)
         case .snapshotList(let id):
             let result = NativeCLISnapshotList(rootURL: root, id: id)
             return try report(result, result.text, result.complete ? 0 : 1)

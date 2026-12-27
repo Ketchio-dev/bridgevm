@@ -309,6 +309,7 @@ class Run(unittest.TestCase):
 class NativeCommandTests(unittest.TestCase):
     def test_native_commands_pass_through_once_with_their_exit_code(self):
         for args in (["list"], ["pause", "개발-vm", "--json"], ["status", "--help"], ["set", "work", "cpus=3", "memory-mib=4096"],
+                     ["snapshot-verify", "work", "--snapshot", "20261112-120000.snapshot", "--json"],
                      ["snapshot-create", "work", "--name", "업데이트 전", "--json"],
                      ["snapshot-rename", "work", "--snapshot", "20261112-120000.snapshot", "--name", "", "--json"],
                      ["import-linux", "Fedora", "--disk", "/media/test disk.raw", "--no-clipboard", "--json"],
