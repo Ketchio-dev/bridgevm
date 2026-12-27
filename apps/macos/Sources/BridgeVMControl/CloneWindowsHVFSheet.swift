@@ -6,6 +6,7 @@ struct CloneWindowsHVFSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var storageDir: URL?
+    @State private var includeSnapshots = true
 
     init(library: LibraryModel, config: VMConfig) {
         self.library = library
@@ -47,10 +48,15 @@ struct CloneWindowsHVFSheet: View {
                 Text("Location").font(.callout.weight(.medium))
                 VMStorageLocation(folder: $storageDir)
             }
+            Toggle("Include snapshots", isOn: $includeSnapshots)
+                .accessibilityIdentifier("bridgevm.clone.snapshots")
             VStack(alignment: .leading, spacing: 6) {
                 Text(config.isLinux
-                    ? "The duplicate gets its own disk, boot settings and copies of any snapshots. The original VM doesn’t change."
-                    : "The duplicate gets its own disk, boot settings, copies of any snapshots and a new TPM. The original VM doesn’t change.")
+                    ? "The duplicate gets its own disk and boot settings. The original VM doesn’t change."
+                    : "The duplicate gets its own disk, boot settings and a new TPM. The original VM doesn’t change.")
+                if !includeSnapshots {
+                    Text("The duplicate starts with the current disks and no snapshot history.")
+                }
                 if config.rollbackEnabled == true {
                     Text("Discard changes at shutdown stays on. The duplicate starts from the original system disk, not the temporary copy.")
                 }
@@ -71,7 +77,7 @@ struct CloneWindowsHVFSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Duplicate") {
-                    library.cloneWindowsHVF(config, name: name, storageDir: storageDir)
+                    library.cloneWindowsHVF(config, name: name, storageDir: storageDir, includeSnapshots: includeSnapshots)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

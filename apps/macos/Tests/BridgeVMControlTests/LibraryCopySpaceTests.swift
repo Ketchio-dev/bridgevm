@@ -53,6 +53,30 @@ final class LibraryCopySpaceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: large), Data(repeating: 42, count: 18 << 20))
     }
 
+    func testDuplicatePreflightAndActualCopyBothSkipHistoryOnAnotherDrive() async throws {
+        let drive = try LibraryCopySpaceDrive(); defer { drive.detach() }
+        let f = try LibraryMoveSelectionFixture(), keys = VTPMDeletionTestKeyStore()
+        let bundle = URL(fileURLWithPath: f.source.bundlePath)
+        let snapshots = HvfWindowsSnapshotStore.directory(bundle: bundle)
+        try FileManager.default.createDirectory(at: snapshots, withIntermediateDirectories: true)
+        let memory = snapshots.appendingPathComponent("then.snapshot.state")
+        try Data(repeating: 42, count: 18 << 20).write(to: memory)
+        let folder = drive.mount
+        let available: @Sendable (URL) -> Int64? = { _ in HvfImportSpace.margin + (2 << 20) }
+        XCTAssertNotNil(HvfImportSpace.refusal(copying: bundle, into: folder, moving: false, available: available))
+        f.library.cloneWindowsHVF(f.source, name: "copy", storageDir: folder, includeSnapshots: false, operation: { name, source, library in
+            HvfProtectedTransfers.clone(name: name, template: source, libraryRoot: library, storageDir: folder,
+                job: VMCloneJob(omittingSnapshotsIn: bundle), keyStore: keys)
+        }, available: available)
+        try await f.finish()
+        XCTAssertNil(f.library.cloneError)
+        let copy = try NativeLibraryReader.readConfig(rootURL: f.assets.libraryRoot, id: "copy")
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(copy.diskPath))), f.assets.diskBytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("copy/bundle.vmbridge/metadata/snapshots/then.snapshot.state").path))
+        XCTAssertEqual(try Data(contentsOf: memory).count, 18 << 20)
+        try f.assets.assertReadable(f.source)
+    }
+
     func testDuplicateRegistersAnIndependentCopyOnTheChosenDrive() async throws {
         let drive = try LibraryCopySpaceDrive()
         defer { drive.detach() }

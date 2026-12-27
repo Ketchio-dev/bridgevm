@@ -166,11 +166,12 @@ enum HvfImportSpace {
         return tooLittle(Int64(held), into: directory, available: available)
     }
 
-    /// Duplicate and Move to another drive copy the whole bundle, its disks and every snapshot (an APFS
+    /// Duplicate and Move to another drive copy the bundle, its disks and any included snapshots (an APFS
     /// clone can't cross volumes), and ended the same way. The copy keeps holes only where that drive can
     /// hold them. On one volume Move renames and Duplicate clones where the drive can, and need none.
     /// Returns why the drive can't take the copy.
-    static func refusal(copying bundle: URL, into directory: URL, moving: Bool, available: (URL) -> Int64?) -> String? {
+    static func refusal(copying bundle: URL, into directory: URL, moving: Bool, skippingSnapshots: Bool = false,
+                        available: (URL) -> Int64?) -> String? {
         let target = try? directory.resourceValues(forKeys: [.volumeNameKey, .volumeSupportsSparseFilesKey,
                                                              .volumeSupportsFileCloningKey, .volumeMaximumFileSizeKey])
         guard let source = try? bundle.resourceValues(forKeys: [.volumeIdentifierKey]),
@@ -180,6 +181,8 @@ enum HvfImportSpace {
         let sparse = target?.volumeSupportsSparseFiles != false
         var bytes: Int64 = 0, largest = 0
         for case let file as URL in files {
+            // By place in the bundle: the enumerator may spell the path differently (/private/var for /var).
+            if skippingSnapshots, files.level == 2, file.path.hasSuffix("/metadata/snapshots") { files.skipDescendants(); continue }
             let values = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .totalFileSizeKey])
             largest = max(largest, values?.totalFileSize ?? 0)
             bytes += Int64((sparse ? values?.totalFileAllocatedSize : values?.totalFileSize) ?? 0)
