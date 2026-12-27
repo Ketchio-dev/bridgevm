@@ -97,6 +97,22 @@ final class HvfGuestCaretCompositionTests: XCTestCase {
         }
     }
 
+    func testSupersededAnswerAtTheDeadlineCannotMoveTheNewComposition() throws {
+        try withComposingDisplay(caret: true) { view, session, fixture in
+            mark("ㅎ", in: view)
+            let request = try XCTUnwrap(session.guestCaretQuery?.request)
+            view.cancelTextComposition()
+            mark("ㄱ", in: view)
+            XCTAssertEqual(session.guestCaretQuery?.again, true)
+            session.hostNow = { request.deadline }
+            try fixture.appendLog("BVAGENT CMD \(request.command) exit=0\nBVCARET 10 8 1 4\nBVAGENT END \(request.command)\n")
+            session.poll()
+            XCTAssertNil(session.guestCaretQuery)
+            XCTAssertEqual(try fixture.commands().last, request.command, "Do not restart a timed-out query")
+            XCTAssertGreaterThan(try anchorRect(view).minY, 150, "Keep the fallback, not the previous composition’s caret")
+        }
+    }
+
     /// The ordered TEXTINPUT on the wire acknowledged as inserted, as the agent would.
     private func acknowledgeText(_ fixture: HvfRuntimeKeyboardDraftFixture, _ session: HvfEngineSession) throws {
         session.poll()
@@ -131,6 +147,9 @@ final class HvfGuestCaretCompositionTests: XCTestCase {
         }
         try frame.write(to: fixture.evidence.appendingPathComponent("display.fb"))
         try fixture.withSession { session in
+            // The tests drive guest replies and deadlines explicitly, not by the time AppKit takes to lay out.
+            let start = Date()
+            session.hostNow = { start }
             try fixture.negotiateOrderedInput(session, modifierChords: true, text: caret ? ["CARET"] : [])
             XCTAssertEqual(session.guestCaret, caret)
             let view = FBLayerView(session: session)
