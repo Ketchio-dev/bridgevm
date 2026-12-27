@@ -523,6 +523,8 @@ With Guest Tools connected, choose **Virtual Machine › Windows Apps › All Ap
 or **All Apps…** in BridgeVM’s Dock menu. Type part of an app name. Press Return
 to open the only match, or use ↑ and ↓ to choose a result and press Return.
 The app opens in Windows. Press Escape to close the list without opening an app.
+The Windows Apps and Dock menus put up to five recently opened apps first.
+This list resets when Windows restarts. **All Apps…** stays alphabetical.
 
 ### App Windows
 

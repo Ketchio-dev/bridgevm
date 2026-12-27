@@ -224,6 +224,72 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(notices.count, 1, "an opened app says nothing")
     }
 
+    func testOnlyConfirmedLaunchesLeadTheCappedMenuWithoutReorderingAllApps() throws {
+        let display = HvfDisplayWindowState(session: makeSession(marker: true))
+        let controller = display.startApps
+        controller.onNotice = nil // No modal alert on refusal.
+        let limit = HvfGuestStartApps.menuLimit
+        let count = limit + HvfGuestStartAppsController.recentLimit + 1
+        let apps = (1...count).map {
+            HvfGuestStartApp(name: String(format: "App %02d", $0), appID: "Demo.App\($0)")
+        }
+        XCTAssertTrue(controller.refresh())
+        try answerApps(display, apps: apps)
+        let initial = Array(apps.prefix(limit))
+        XCTAssertEqual(controller.menuApps, initial)
+        let extra = apps[limit]
+        XCTAssertTrue(controller.launch(extra))
+        XCTAssertEqual(controller.menuApps, initial, "sending STARTAPP isn't success")
+        let command = try XCTUnwrap(sent().last)
+        try log(["BVAGENT CMD \(command) exit=1"], display.session)
+        controller.poll()
+        XCTAssertEqual(controller.menuApps, initial, "Windows refused the launch")
+
+        func open(_ app: HvfGuestStartApp) throws {
+            XCTAssertTrue(controller.launch(app))
+            let command = try XCTUnwrap(sent().last)
+            try log(["BVAGENT CMD \(command) exit=0"], display.session)
+            controller.poll()
+        }
+        try open(extra)
+        XCTAssertEqual(controller.menuApps, [extra] + Array(initial.dropLast()))
+        try open(apps[1])
+        try open(extra)
+        XCTAssertEqual(controller.menuApps, [extra, apps[1], apps[0]] + Array(initial.dropFirst(2).dropLast()))
+        for app in apps.dropFirst(limit + 1) { try open(app) }
+        let recent = Array(apps.suffix(HvfGuestStartAppsController.recentLimit).reversed())
+        XCTAssertEqual(controller.menuApps, recent + Array(initial.dropLast(recent.count)))
+        XCTAssertEqual(controller.apps, apps)
+    }
+
+    func testRecentsFollowTheCurrentListAndEndAtReboot() throws {
+        let session = makeSession(marker: true)
+        let display = HvfDisplayWindowState(session: session)
+        let controller = display.startApps
+        let first = HvfGuestStartApp(name: "Calculator", appID: "Demo.Calculator")
+        let old = HvfGuestStartApp(name: "Paint", appID: "Demo.Paint")
+        let renamed = HvfGuestStartApp(name: "Paint Pro", appID: "DEMO.PAINT")
+        let removed = HvfGuestStartApp(name: "Writer", appID: "Demo.Writer")
+        XCTAssertTrue(controller.refresh())
+        try answerApps(display, apps: [first, old, removed])
+        for app in [old, removed] {
+            XCTAssertTrue(controller.launch(app))
+            let command = try XCTUnwrap(sent().last)
+            try log(["BVAGENT CMD \(command) exit=0"], session)
+            controller.poll()
+        }
+        XCTAssertEqual(controller.menuApps, [removed, old, first])
+        XCTAssertTrue(controller.refresh())
+        try answerApps(display, apps: [first, renamed])
+        XCTAssertEqual(controller.menuApps, [renamed, first])
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        session.handle(.ready(host: "WIN startapps", tMs: 2))
+        session.handle(.serviceStart(tMs: 3))
+        XCTAssertTrue(controller.refresh())
+        try answerApps(display, apps: [first, renamed])
+        XCTAssertEqual(controller.menuApps, [first, renamed])
+    }
+
     func testARefusalCanReportARebootWhileShowingTheNotice() throws {
         let session = makeSession(marker: true)
         let display = HvfDisplayWindowState(session: session)
@@ -377,9 +443,15 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
     }
 
     private func answerApps(_ display: HvfDisplayWindowState, id: String = "Demo.Calculator!App") throws {
+        try answerApps(display, apps: [HvfGuestStartApp(name: "Calculator", appID: id)])
+    }
+
+    private func answerApps(_ display: HvfDisplayWindowState, apps: [HvfGuestStartApp]) throws {
         let question = try XCTUnwrap(sent().last { $0.hasPrefix("STARTAPPS ") })
-        let row = ["Calculator", id].map { Data($0.utf8).base64EncodedString() }.joined(separator: "|")
-        try log(["BVAGENT CMD \(question) exit=0", row, "BVAGENT END \(question)"], display.session)
+        let rows = apps.map { app in
+            [app.name, app.appID].map { Data($0.utf8).base64EncodedString() }.joined(separator: "|")
+        }
+        try log(["BVAGENT CMD \(question) exit=0"] + rows + ["BVAGENT END \(question)"], display.session)
         display.startApps.poll()
     }
 
