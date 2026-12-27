@@ -194,8 +194,24 @@ final class HvfWindowsInstallSessionStoreTests: XCTestCase {
         XCTAssertTrue(library.windowsInstallSession(for: config) === session)
         XCTAssertEqual(session.stage, .validating)
         await acknowledgment.value
+        let owner = try NativeRuntimeControlTestSupport.owner(library)
+        defer { owner.close() }
+        let root = fixture.root, id = config.slug
+        func ask(_ operation: NativeRuntimeCall.Install) async -> NativeCLIInstallResult {
+            await Task.detached { NativeCLIInstall.run(rootURL: root, id: id, operation: operation) }.value
+        }
+        let start = await ask(.install)
+        XCTAssertEqual(start.unavailableReason, NativeLibraryConfigLoader.unknownID(id))
+        let status = await ask(.installStatus)
+        XCTAssertTrue(status.complete, status.text)
+        XCTAssertEqual(status.observation?.operationID, session.id.uuidString)
+        let cancel = await ask(.installCancel)
+        XCTAssertTrue(cancel.complete, cancel.text)
+        XCTAssertEqual(session.stage, .cancelling)
         await fixture.finishCancelled(session)
         library.reload()
+        let removed = await ask(.installStatus)
+        XCTAssertEqual(removed.unavailableReason, NativeLibraryConfigLoader.unknownID(id))
         try fixture.save(config)
         library.reload()
         XCTAssertFalse(library.windowsInstallSession(for: config) === session)
