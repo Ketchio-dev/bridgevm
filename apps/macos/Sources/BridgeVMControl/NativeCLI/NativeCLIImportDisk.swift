@@ -26,6 +26,9 @@ struct NativeCLIImportDisk: Encodable {
                 return Self(.failed(problem), linux: true, installing: true)
             }
         }
+        if let refusal = VMLibrary.storageLocationRefusal(inputs.storageDir, libraryRoot: libraryRoot) {
+            return Self(.failed(refusal), linux: inputs.linux, installing: installing)
+        }
         return Self(FirstRunImportWorker.run(inputs, libraryRoot: libraryRoot, snapshotHelper: helper) { stage in
             NativeCLI.write(stage.label + "\n", to: .standardError)
         }, linux: inputs.linux, installing: installing)

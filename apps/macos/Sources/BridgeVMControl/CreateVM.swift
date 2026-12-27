@@ -66,6 +66,26 @@ extension VMLibrary {
         return (try? handle.read(upToCount: 5)) == Data("CD001".utf8)
     }
 
+    /// A copy inside another VM would move with it. Its library entry can also be deleted recursively.
+    static func storageLocationRefusal(_ folder: URL?, libraryRoot: URL) -> String? {
+        guard let folder else { return nil }
+        guard VMLibrary.isReadableDirectory(folder.path) else {
+            return "The selected folder isn’t available. Reconnect the drive or choose another folder."
+        }
+        let selected = folder.resolvingSymlinksInPath().standardizedFileURL
+        let library = libraryRoot.resolvingSymlinksInPath().standardizedFileURL
+        if selected.path == library.path { return nil }
+        guard let saved = try? NativeLibraryReader.snapshot(rootURL: library) else {
+            return "Couldn’t read the VM library. Reconnect its drive and try again."
+        }
+        if VMLibrary.isSameOrDescendant(selected, of: library) || saved.records.contains(where: {
+            !$0.bundlePath.isEmpty && VMLibrary.isSameOrDescendant(selected, of: URL(fileURLWithPath: $0.bundlePath))
+        }) {
+            return "Choose the VM library itself or a folder outside the library and other VMs."
+        }
+        return nil
+    }
+
     static func reserveDestination(
         _ base: String,
         storageBase: URL,

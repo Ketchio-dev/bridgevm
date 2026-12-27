@@ -22,6 +22,33 @@ final class NativeCLIImportDiskTests: XCTestCase {
         try f.assertPersisted()
     }
 
+    func testImportLocationCanBeOnAnotherDriveWithoutChangingTheLibrary() throws {
+        let f = try FirstRunImportTransactionFixture(); defer { f.remove() }
+        let files = FileManager.default
+        let storage = f.root.appendingPathComponent("other drive")
+        let occupied = storage.appendingPathComponent("imported")
+        try files.createDirectory(at: occupied, withIntermediateDirectories: true)
+        let keep = occupied.appendingPathComponent("keep.txt")
+        try Data([7]).write(to: keep)
+        let args = ["import-linux", "imported", "--disk", f.disk.path, "--vars", f.vars.path, "--library", f.library.path]
+        for extra in [["--location", "relative"], ["--location", f.disk.path],
+                      ["--location", storage.path, "--location", storage.path]] {
+            XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args + extra))
+        }
+        let options = try NativeCLIOptions.parse(arguments: args + ["--location", storage.path])
+        guard case let .importDisk(inputs) = options.command else { return XCTFail("wrong command") }
+        let result = NativeCLIImportDisk.run(inputs, libraryRoot: options.libraryRoot, helper: HvfMediaImportTestSupport.helper)
+        XCTAssertEqual(result.id, "imported-2")
+        let saved = try NativeLibraryReader.readConfig(rootURL: f.library, id: XCTUnwrap(result.id))
+        let bundle = storage.resolvingSymlinksInPath().appendingPathComponent("imported-2/bundle")
+        XCTAssertEqual(saved.bundlePath, bundle.path)
+        let layout = FirstRunImport.BundleLayout(bundleURL: bundle)
+        XCTAssertEqual(try Data(contentsOf: layout.diskURL), try Data(contentsOf: f.disk))
+        XCTAssertEqual(try Data(contentsOf: layout.varsURL), try Data(contentsOf: f.vars))
+        XCTAssertEqual(try Data(contentsOf: keep), Data([7]))
+        try f.assertSources()
+    }
+
     func testLinuxImportRejectsInstallerInsteadOfCreatingAnEmptyDisk() throws {
         let f = try FirstRunImportTransactionFixture()
         defer { f.remove() }
