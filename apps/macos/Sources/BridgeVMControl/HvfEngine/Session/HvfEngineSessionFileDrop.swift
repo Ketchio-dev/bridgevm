@@ -33,7 +33,7 @@ extension HvfEngineSession {
                 Result(catching: {
                     guard linux else { return try HvfFileDropStaging.stage(items, into: staging) }
                     let files = staging.appendingPathComponent("files")
-                    let summary = try HvfFileDropStaging.stage(items, into: files)
+                    let summary = try HvfFileDropStaging.stage(items, into: files, linux: true)
                     if summary.bytes <= HvfLinuxFileDrop.maxBytes {
                         try HvfLinuxFileDrop.pack(files, to: staging.appendingPathComponent("files.tar"))
                     }
