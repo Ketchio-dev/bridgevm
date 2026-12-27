@@ -378,6 +378,28 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
 }
 
 impl NatBackend<HostSocketOutboundIpv4Handler> {
+    pub(crate) fn set_connected(&mut self, connected: bool) {
+        let host = &mut self.outbound_ipv4;
+        if connected {
+            // Polling was stopped while unplugged. Apply even an empty edit before rebinding.
+            let rules = take_requested_forwards()
+                .unwrap_or_else(|| std::mem::take(&mut host.forward_rules));
+            host.set_forwards(&rules);
+        } else {
+            // Drop the wake thread too: an unacknowledged kick repeats until the next poll.
+            host.wake.take();
+            host.forwards.clear();
+            host.tcp_flows.clear();
+            host.udp_flows.clear();
+            host.icmp_flows.clear();
+            host.pending_tcp_resets.clear();
+            // The app clears its DNS notice on unplug. Report the next failure again.
+            host.dns_unreachable = false;
+            self.reply_queue.clear();
+            self.udp_fragments = UdpFragments::default();
+        }
+    }
+
     /// The live NAT, with the port forwards `BRIDGEVM_NET_FORWARD` lists.
     pub fn new_host_socket() -> Self {
         let handler = HostSocketOutboundIpv4Handler::new().with_forwards(&forwards_from_env());

@@ -273,6 +273,100 @@ fn forwards_set_while_windows_runs_open_new_rules_close_removed_ones_and_keep_th
 }
 
 #[test]
+fn unplug_closes_flows_and_discards_replies_then_reopens_the_forward() {
+    let port = free_port();
+    let mut handler = HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST);
+    open_all(
+        &mut handler,
+        &[PortForward {
+            host: port,
+            guest: GUEST_PORT,
+        }],
+    );
+    #[cfg(target_os = "macos")]
+    handler
+        .wake
+        .set(Some(HostWake::start_unhooked().unwrap()))
+        .unwrap();
+    let mut nat = NatBackend::with_outbound_handler(handler);
+    let udp = loopback_udp_socket().unwrap();
+    nat.transmit(&udp_guest_frame(
+        StdIpv4Addr::LOCALHOST.octets(),
+        udp.local_addr().unwrap().port(),
+        49160,
+        b"hello",
+    ));
+    let mut peer = client(port);
+    eventually(|| {
+        nat.poll_host_sockets();
+        nat.pending_receive_len() != 0
+    });
+    assert_eq!(
+        (nat.stats().tcp_flow_count, nat.stats().udp_flow_count),
+        (1, 1)
+    );
+
+    nat.outbound_ipv4.dns_unreachable = true;
+    nat.set_connected(false);
+    assert!(!nat.outbound_ipv4.dns_unreachable);
+    assert_eq!(
+        (nat.stats().tcp_flow_count, nat.stats().udp_flow_count),
+        (0, 0)
+    );
+    assert!(nat.outbound_ipv4.wake.get().is_none());
+    assert!(nat.poll_receive().is_none());
+    eventually(|| !listening(port));
+    match peer.read(&mut [0]) {
+        Ok(0) => {}
+        Err(error) => assert_eq!(error.kind(), ErrorKind::ConnectionReset),
+        Ok(n) => panic!("read {n} bytes after unplug"),
+    }
+    nat.set_connected(true);
+    nat.outbound_ipv4.note_dns_send_error(
+        &std::io::Error::from_raw_os_error(libc::EHOSTUNREACH),
+        ([192, 168, 1, 1], 53).into(),
+    );
+    assert!(nat.outbound_ipv4.dns_unreachable);
+    let _next = client(port);
+    syn(&mut nat);
+}
+
+#[test]
+fn reconnect_uses_live_forward_edits_including_removal_of_the_last_rule() {
+    use crate::platform_virt::{
+        FlatGuestRam, PlatformNetBackend, VirtPlatform, VirtPlatformConfig, VirtioNetBackendKind,
+    };
+    let (nat, initial) = forwarding_nat();
+    // Inject our loopback-only NAT rather than opening any environment-configured ports.
+    let mut config = VirtPlatformConfig::new(Default::default());
+    config.devices.virtio_net_present = true;
+    config.devices.virtio_net_backend = VirtioNetBackendKind::Loopback;
+    let mut p = VirtPlatform::new_with_config(config);
+    *p.virtio_net.as_mut().unwrap().backend_mut() = PlatformNetBackend::Nat(Box::new(nat));
+    let mut mem = FlatGuestRam::new(0, 0);
+    assert!(p.set_virtio_net_connected(false));
+    eventually(|| !listening(initial));
+    let changed = free_port();
+    request_forwards(vec![PortForward {
+        host: changed,
+        guest: 80,
+    }]);
+    p.set_virtio_net_link(true);
+    p.poll_virtio_net(&mut mem);
+    assert!(!listening(changed), "no listener while unplugged");
+    assert!(p.set_virtio_net_connected(true));
+    assert!(listening(changed));
+
+    assert!(p.set_virtio_net_connected(false));
+    request_forwards(vec![]);
+    assert!(p.set_virtio_net_connected(true));
+    let PlatformNetBackend::Nat(nat) = p.virtio_net.as_ref().unwrap().backend() else {
+        unreachable!()
+    };
+    assert!(nat.outbound_ipv4.forwards.is_empty());
+}
+
+#[test]
 fn a_requested_change_is_taken_once_by_the_live_nat() {
     let port = free_port();
     let mut nat = NatBackend::with_outbound_handler(
@@ -286,6 +380,9 @@ fn a_requested_change_is_taken_once_by_the_live_nat() {
         nat.poll_host_sockets();
         nat.outbound_ipv4.forward_host_ports() == [port]
     });
+    nat.set_connected(false);
+    nat.set_connected(true);
+    assert_eq!(nat.outbound_ipv4.forward_host_ports(), [port]);
     nat.outbound_ipv4.set_forwards(&[]);
     nat.poll_host_sockets();
     assert!(nat.outbound_ipv4.forwards.is_empty(), "taken once");

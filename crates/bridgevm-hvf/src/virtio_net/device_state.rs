@@ -96,7 +96,13 @@ impl<B: NetBackend> VirtioNet<B> {
     }
 
     pub fn set_link(&mut self, up: bool) {
+        if self.link_up == up {
+            return;
+        }
         self.link_up = up;
+        if !up {
+            self.pending_rx_frame = None;
+        }
         if self.pci.status & DRIVER_OK != 0 {
             self.pending_config_change = true;
             self.pci.interrupt_status |= 2;

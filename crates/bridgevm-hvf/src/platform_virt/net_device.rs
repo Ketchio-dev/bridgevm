@@ -17,7 +17,21 @@ impl VirtPlatform {
             .and_then(|dev| dev.backend().nat_stats())
     }
 
-    /// Plugs or unplugs the guest's network cable.
+    /// Set the cable for this helper launch. A delayed resume replug cannot override it.
+    /// Returns false only when this VM has no virtio-net device.
+    pub fn set_virtio_net_connected(&mut self, connected: bool) -> bool {
+        let Some(dev) = self.virtio_net.as_mut() else {
+            return false;
+        };
+        if dev.cable_connected != connected {
+            dev.cable_connected = connected;
+            dev.backend_mut().set_connected(connected);
+        }
+        self.set_virtio_net_link(connected);
+        true
+    }
+
+    /// Temporarily cycle carrier on resume without changing the user's cable choice.
     pub fn set_virtio_net_link(&mut self, up: bool) {
         if let Some(dev) = self.virtio_net.as_mut() {
             dev.set_link(up);

@@ -61,6 +61,8 @@ enum LiveInputCommand {
     Snapshot(String),
     /// A disc image for the drive, or none to take the disc out.
     Disc(Option<PathBuf>),
+    /// Connect or disconnect the existing network cable for this boot.
+    NetLink(bool),
     /// One press of the ACPI power button; needs no guest agent. With `true`
     /// the power-off it leads to restarts the VM (`restarts`).
     PowerButton(bool),
@@ -96,6 +98,7 @@ impl std::fmt::Debug for LiveInputCommand {
             Self::ResizeSecond(width, height) => f.debug_tuple("ResizeSecond").field(width).field(height).finish(),
             Self::Snapshot(label) => f.debug_tuple("Snapshot").field(label).finish(),
             Self::Disc(path) => f.debug_tuple("Disc").field(path).finish(),
+            Self::NetLink(up) => f.debug_tuple("NetLink").field(up).finish(),
             Self::PowerButton(restart) => f.debug_tuple("PowerButton").field(restart).finish(),
             Self::Reset => f.write_str("Reset"),
             Self::Pause(paused) => f.debug_tuple("Pause").field(paused).finish(),
@@ -184,6 +187,8 @@ impl LiveInputCommand {
                 "RESUME" => Self::Pause(false),
                 "SUSPEND" => Self::Suspend,
                 "DISC eject" => Self::Disc(None),
+                "NETLINK down" => Self::NetLink(false),
+                "NETLINK up" => Self::NetLink(true),
                 _ => {
                     eprintln!("live input rejected: unknown_command");
                     return None;

@@ -305,6 +305,34 @@ fn rx_without_buffers_holds_one_frame_until_buffer_is_posted() {
 }
 
 #[test]
+fn unplugged_cable_drops_transmit_and_holds_back_receive() {
+    use driver_ready_fixture::*;
+    let (mut dev, mut mem) = fixture();
+    ready(&mut dev, &mut mem);
+    dev.set_link(false);
+    dev.backend_mut().push_receive(FRAME);
+    tx_notify(&mut dev, &mut mem);
+    assert_eq!(used_index(&mem, TX_USED), 1, "return the descriptor");
+    let received = dev.pump_receive(&mut mem);
+    assert_eq!(
+        (dev.backend().transmitted_frames().len(), received),
+        (0, false)
+    );
+    assert_eq!(used_index(&mem, RX_USED), 0);
+    assert_eq!((dev.stats().tx_count, dev.stats().rx_count), (0, 0));
+    assert_eq!(dev.drain_pending_msix(true, false).len(), 1);
+
+    dev.set_link(true);
+    let avail = dev.stats().queues[QUEUE_TX].driver;
+    mem.write(avail + 2, &2u16.to_le_bytes());
+    mem.write(avail + 6, &0u16.to_le_bytes());
+    tx_notify(&mut dev, &mut mem);
+    assert_eq!(used_index(&mem, TX_USED), 2);
+    assert_eq!(dev.backend().transmitted_frames(), &[FRAME.to_vec()]);
+    assert!(dev.pump_receive(&mut mem));
+}
+
+#[test]
 fn a_link_change_is_readable_and_interrupts_a_ready_driver() {
     let (mut dev, mut mem) = driver_ready_fixture::fixture();
     dev.set_link(false);

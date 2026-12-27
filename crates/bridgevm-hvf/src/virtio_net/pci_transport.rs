@@ -12,6 +12,8 @@ use crate::platform_virt::{MmioOp, MmioOutcome};
 pub struct VirtioPciNet<B: NetBackend = LoopbackTestBackend> {
     pub(crate) net: VirtioNet<B>,
     pub(crate) msix: MsixTable,
+    /// Host choice for this helper launch, independent of the temporary link drop on resume.
+    pub(crate) cable_connected: bool,
 }
 
 impl VirtioPciNet<LoopbackTestBackend> {
@@ -25,6 +27,7 @@ impl<B: NetBackend> VirtioPciNet<B> {
         Self {
             net: VirtioNet::new(backend),
             msix: MsixTable::new(VIRTIO_NET_MSIX_VECTOR_COUNT),
+            cable_connected: true,
         }
     }
 
@@ -41,7 +44,7 @@ impl<B: NetBackend> VirtioPciNet<B> {
     }
 
     pub fn set_link(&mut self, up: bool) {
-        self.net.set_link(up);
+        self.net.set_link(up && self.cable_connected);
     }
 
     pub fn interrupt_line_level(&self) -> bool {
@@ -58,7 +61,9 @@ impl<B: NetBackend> VirtioPciNet<B> {
     }
 
     pub fn poll_host_sockets(&mut self) {
-        self.net.backend_mut().poll_host_sockets();
+        if self.cable_connected {
+            self.net.backend_mut().poll_host_sockets();
+        }
     }
 
     pub fn access(&mut self, offset: u64, op: MmioOp, mem: &mut dyn GuestMemoryMut) -> MmioOutcome {

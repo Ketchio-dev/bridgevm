@@ -21,6 +21,13 @@ impl PlatformNetBackend {
         }
     }
 
+    pub(crate) fn set_connected(&mut self, connected: bool) {
+        match self {
+            Self::Nat(backend) => backend.set_connected(connected),
+            Self::Loopback(backend) => backend.receive.clear(),
+        }
+    }
+
     pub(crate) fn nat_stats(&self) -> Option<NatStats> {
         match self {
             Self::Nat(backend) => Some(backend.stats()),

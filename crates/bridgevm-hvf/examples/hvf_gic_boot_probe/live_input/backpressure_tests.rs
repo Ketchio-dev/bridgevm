@@ -97,6 +97,52 @@ fn lines_that_are_not_input_are_read_past_a_full_queue_once_and_in_order() {
 }
 
 #[test]
+fn netlink_changes_only_the_cable_while_the_guest_sleeps() {
+    use crate::xhci_hid_input::test_support::{program_xhci_bar0, write_xhci_bar0};
+    use bridgevm_hvf::platform_virt::{
+        FlatGuestRam, MmioOp, MmioOutcome, VirtPlatform, VirtPlatformConfig, VirtioNetBackendKind,
+    };
+    use bridgevm_hvf::{machine, pcie};
+
+    let mut config = VirtPlatformConfig::new(Default::default());
+    config.devices.virtio_net_present = true;
+    config.devices.virtio_net_backend = VirtioNetBackendKind::Loopback;
+    let mut platform = VirtPlatform::new_with_config(config);
+    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
+    // Map BAR4 to read the same link status as the guest driver.
+    let cfg = machine::PCIE_ECAM.base + (u64::from(pcie::VIRTIO_NET_BDF.1) << 15);
+    let bar = machine::PCIE_MMIO_32.base + 0x4_0000;
+    let enable = u64::from(pcie::CMD_MEMORY_SPACE);
+    for (reg, size, value) in [
+        (pcie::REG_BAR0 + 4 * 4, 4, bar),
+        (pcie::REG_COMMAND_STATUS, 2, enable),
+    ] {
+        let op = MmioOp::Write { size, value };
+        platform.on_mmio(cfg + u64::from(reg), op, &mut mem);
+    }
+    platform.add_wake_button(1);
+    program_xhci_bar0(&mut platform, &mut mem);
+    let unmask = MmioOp::Write { size: 1, value: 1 };
+    platform.on_mmio(machine::GPIO.base + 0x410, unmask, &mut mem);
+    write_xhci_bar0(&mut platform, &mut mem, 0x40, 4, 1 << 8);
+    assert!(platform.guest_asleep());
+
+    for (line, status) in [("NETLINK down", 0), ("NETLINK up", 1)] {
+        let mut fixture = Fixture::new(&format!("NETLINK\nNETLINK UP\n{line} now\n{line}\r\n"));
+        let input = &mut fixture.input;
+        input.read_new_commands();
+        assert_eq!(input.pending.len(), 1);
+        input.apply_pending(&mut platform, &mut mem, std::time::Instant::now());
+        assert!(input.pending.is_empty());
+        let link = platform.on_mmio(bar + 0x2006, MmioOp::Read { size: 2 }, &mut mem);
+        assert_eq!(link, MmioOutcome::ReadValue(status));
+        assert!(platform.take_pending_spi_levels().is_empty());
+        assert_eq!(platform.pending_keyboard_reports(), 0);
+        assert!(!platform.has_pending_pointer_reports());
+    }
+}
+
+#[test]
 fn pointer_release_behind_full_keyboard_queue_remains_deliverable() {
     let contents = "KEY enter\n".repeat(64) + "POINTER release:10x20\n";
     let mut fixture = Fixture::new(&contents);
