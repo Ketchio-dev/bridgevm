@@ -261,6 +261,10 @@ final class FirstRunImportTransactionTests: XCTestCase {
             }
         })
         guard case .publishedButUnsynced = result else { return XCTFail("publication must be retained") }
+        let report = NativeCLIImportWindows(result)
+        XCTAssertFalse(report.complete)
+        XCTAssertEqual(report.id, "imported")
+        XCTAssertTrue(report.unavailableReason?.contains("Do not repeat") == true)
         try fixture.assertPersisted()
     }
 

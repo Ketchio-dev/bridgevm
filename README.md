@@ -51,7 +51,7 @@ They are not in v0.1.2 or release-verified.
 
 | New in the current source | What it does |
 | --- | --- |
-| Windows setup | Choose an ISO edition in the app or [list and select it in the CLI](docs/cli.md#create-and-install-windows). **Create** downloads and checks drivers and starts installation. For an imported disk, **Install Guest Tools** now includes serial and network drivers. |
+| Windows setup | Choose an ISO edition in the app or [list and select it in the CLI](docs/cli.md#create-and-install-windows). **Create** downloads and checks drivers and starts installation. [Import an installed disk from the CLI](docs/cli.md#import-an-installed-windows-disk) or in the app. **Install Guest Tools** includes serial and network drivers. |
 | [Linux VMs](docs/install.md#install-or-import-linux-experimental) (experimental) | Install ARM64 Linux or import a UEFI disk. Share text with `spice-vdagent`, read a Mac folder at `/media/Mac` on recent systemd desktops, and drop files into Linux with `qemu-guest-agent`. |
 | [App Windows](docs/install.md#app-windows) (experimental) | Each Windows app window as its own Mac window, without the Windows desktop. |
 | [Second display](docs/install.md#second-display) (experimental) | A second Windows monitor in a window of its own. Off by default. Not with 3D graphics. |

@@ -1,0 +1,74 @@
+import XCTest
+@testable import BridgeVMControl
+
+final class NativeCLIImportWindowsTests: XCTestCase {
+    func testImportCopiesTheSelectedPairWithoutStartingOrReplacingTheVM() throws {
+        let f = try FirstRunImportTransactionFixture()
+        defer { f.remove() }
+        let args = ["--library", f.library.path, "import-windows", "imported", "--disk", f.disk.path,
+                    "--vars", f.vars.path, "--no-network", "--no-clipboard", "--no-shared-folder",
+                    "--cpus", "1", "--memory-mib", "4096", "--json"]
+        let options = try NativeCLIOptions.parse(arguments: args)
+        guard case let .importWindows(inputs) = options.command else { return XCTFail("wrong command") }
+        XCTAssertTrue(options.json)
+        XCTAssertEqual(options.libraryRoot.path, f.library.path)
+        let result = NativeCLIImportWindows.run(inputs, libraryRoot: options.libraryRoot, helper: HvfMediaImportTestSupport.helper)
+        XCTAssertTrue(result.complete)
+        let id = try XCTUnwrap(result.id)
+        XCTAssertEqual(id, "imported")
+        XCTAssertNil(result.warning)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(result), as: UTF8.self).contains(f.root.path))
+        let saved = try NativeLibraryReader.readConfig(rootURL: f.library, id: id)
+        XCTAssertEqual(saved.cpuCount, 1)
+        XCTAssertEqual(saved.memMiB, 4096)
+        XCTAssertEqual(saved.networkEnabled, false)
+        XCTAssertFalse(saved.sharesClipboard)
+        XCTAssertNil(saved.sharedFolder)
+        let duplicate = NativeCLIImportWindows.run(inputs, libraryRoot: f.library, helper: HvfMediaImportTestSupport.helper)
+        XCTAssertFalse(duplicate.complete)
+        XCTAssertNil(duplicate.id)
+        XCTAssertNotNil(duplicate.unavailableReason)
+        try f.assertPersisted()
+    }
+
+    func testImportWithoutVariablesUsesTheBootSeedAndReportsMissingBootPartition() throws {
+        let f = try FirstRunImportTransactionFixture()
+        defer { f.remove() }
+        var inputs = f.inputs()
+        inputs.varsPath = ""
+        inputs.shareFolder = false
+        let result = NativeCLIImportWindows.run(inputs, libraryRoot: f.library, helper: HvfMediaImportTestSupport.helper)
+        XCTAssertEqual(result.warning, HvfWindowsImportNotice.noESP)
+        let saved = try NativeLibraryReader.readConfig(rootURL: f.library, id: XCTUnwrap(result.id))
+        let vars = FirstRunImport.BundleLayout(bundleURL: URL(fileURLWithPath: saved.bundlePath)).varsURL
+        XCTAssertEqual(try vars.resourceValues(forKeys: [.fileSizeKey]).fileSize, Int(VMLibrary.windowsHVFVarsBytes))
+    }
+
+    func testImportFitsTheHostAndKeepsTheCreateSheetSharingDefaults() throws {
+        let args = ["import-windows", "VM", "--disk", "/test.raw"]
+        func parse(_ extra: [String]) throws -> NativeCLIOptions {
+            try NativeCLICreateWindowsParser.parse(arguments: args + extra, defaultLibrary: VMLibrary.root,
+                hostCPU: 3, hostMemoryBytes: 8 << 30)
+        }
+        guard case let .importWindows(inputs) = try parse([]).command else { return XCTFail("wrong command") }
+        XCTAssertEqual(inputs.memMiB, 4096)
+        XCTAssertEqual(inputs.cpuCount, 2)
+        XCTAssertTrue(inputs.networkEnabled && inputs.shareClipboard && inputs.shareFolder)
+        XCTAssertThrowsError(try parse(["--memory-mib", "8192"]))
+    }
+
+    func testImportIsNotAnInstallerAndNeverTakesSecrets() throws {
+        let args = ["import-windows", "Dev VM", "--disk", "/media/Windows disk.raw"]
+        for flags in [["--iso", "/image.iso"], ["--edition", "Pro"], ["--vars", "relative.fd"],
+                      ["--disk", "/other.raw"], ["--vtpm-recovery-code", "not-a-key"]] {
+            XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args + flags))
+        }
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: ["import-windows", "VM", "--disk", "../disk.raw"]))
+        XCTAssertEqual(try NativeCLIOptions.parse(arguments: ["inspect", "import-windows"]).command, .inspect("import-windows"))
+        guard case let .importWindows(inputs) = try NativeCLIOptions.parse(arguments: args).command else {
+            return XCTFail("wrong command")
+        }
+        XCTAssertEqual(inputs.varsPath, "")
+        XCTAssertNil(inputs.vtpmStateDir)
+    }
+}

@@ -78,6 +78,9 @@ extension NativeCLI {
             let text = editions.map { "\($0.index)\t\(NativeCLITextValue.escaped($0.name))\n" }.joined()
             return try report(["editions": editions], text, 0)
         case .createWindows(let request): return try executeCreateWindows(request, options)
+        case .importWindows(let inputs):
+            let result = NativeCLIImportWindows.run(inputs, libraryRoot: root)
+            return try report(result, result.text, result.complete ? 0 : 1)
         case .install(let id): return try install(id, .install)
         case .installStatus(let id): return try install(id, .installStatus)
         case .installCancel(let id): return try install(id, .installCancel)

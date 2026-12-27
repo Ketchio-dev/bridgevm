@@ -5,8 +5,8 @@ checkout. The v0.1.2 download has an older CLI; use its own `bridgevm app --help
 not these examples. This guide assumes you run commands from the repository root.
 
 - **`bridgevm app`** creates and installs Windows VMs and manages existing Windows and Linux VMs.
-  For [Linux setup](install.md#install-or-import-linux-experimental) or
-  [Windows disk import](install.md#import-an-installed-windows-disk), use **New VM** in the app.
+  It also [imports installed Windows disks](#import-an-installed-windows-disk). For
+  [Linux setup](install.md#install-or-import-linux-experimental), use **New VM** in the app.
 - **`scripts/vmctl.py`**, in a checkout of this repository, passes all of those on and also works
   inside a running VM: windows, controls, keys, mouse, screenshots, scripts and files.
 
@@ -224,6 +224,30 @@ copied into the VM.
 Installation runs in the app and continues if you close the terminal. When it is done, start the
 VM from the library and finish setup in its window. If you used `vmctl start`, choose
 **Open Display** in the library.
+
+## Import an installed Windows disk
+
+Shut down the source VM first. In a current source build, `import-windows` copies
+or converts an [installed Windows 11 Arm disk](install.md#import-an-installed-windows-disk)
+into a new VM in your library. It doesn't boot the VM or change the source disk.
+For a BridgeVM export, use the matching files from the same folder:
+
+```sh
+bridgevm app import-windows "Imported VM" --disk "/absolute/path/disk.raw" \
+  --vars "/absolute/path/vars.fd" --no-network --no-clipboard --no-shared-folder --json
+```
+
+Omit `--vars` if you don't have a matching UEFI variables file. This command
+doesn't transfer TPM state. Have your BitLocker recovery key ready, or use **New VM**
+in the app if you have [TPM recovery files](install.md#import-an-installed-windows-disk).
+Use `--cpus` and `--memory-mib` to change the defaults. Memory choices are
+limited to those in **New VM** on this Mac. Without the three `--no-…` options,
+network, clipboard and a writable shared Mac folder are enabled.
+
+Progress goes to standard error. On success, read `id` and any `warning` in the
+JSON. Use that ID with `start`, not `install`. If `complete` is false, read
+`unavailableReason`. If the result includes an ID even on failure, the registration
+was preserved. Don't repeat the import. Check `list` after an interruption too.
 
 ## Saved settings
 

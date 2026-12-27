@@ -138,7 +138,7 @@ enum NativeCLICreateWindowsParser {
             if skipValue { skipValue = false; continue }
             if argument == "--library" { skipValue = true; continue }
             if argument == "--json" { continue }
-            return argument == "create-windows"
+            return argument == "create-windows" || argument == "import-windows"
         }
         return false
     }
@@ -147,24 +147,28 @@ enum NativeCLICreateWindowsParser {
                       hostCPU: Int = ProcessInfo.processInfo.activeProcessorCount,
                       hostMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) throws -> NativeCLIOptions {
         var name: String?, iso: String?, edition: String?, editionIndex: Int?, library: URL?
+        var command: String?, diskPath: String?, varsPath: String?
         // The Create sheet's recommendation: 6 GiB, or 4 GiB on an 8 GiB Mac.
         let maximumCPUs = max(1, hostCPU - 1)
         var cpus = min(VMResourceLimits.defaultCPU, maximumCPUs)
-        var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB
+        let hostMemory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes)
+        var disk = 64, memory = hostMemory.recommendedMiB
         var resolution = NativeCLICreateWindowsOptions.resolutions["1440x900"]!
         var json = false, index = 0
         var seen = Set<String>()
         while index < arguments.count {
             let argument = arguments[index]
             switch argument {
-            case "create-windows" where !seen.contains("command"): try once("command", seen: &seen)
-            case "--iso": iso = try value(argument, arguments, index: &index, seen: &seen)
-            case "--edition": edition = try value(argument, arguments, index: &index, seen: &seen)
-            case "--edition-index": editionIndex = try integer(argument, arguments, index: &index, seen: &seen)
-            case "--disk-gib": disk = try integer(argument, arguments, index: &index, seen: &seen)
+            case "create-windows" where command == nil, "import-windows" where command == nil: command = argument
+            case "--disk" where command == "import-windows": diskPath = try value(argument, arguments, index: &index, seen: &seen)
+            case "--vars" where command == "import-windows": varsPath = try value(argument, arguments, index: &index, seen: &seen)
+            case "--iso" where command == "create-windows": iso = try value(argument, arguments, index: &index, seen: &seen)
+            case "--edition" where command == "create-windows": edition = try value(argument, arguments, index: &index, seen: &seen)
+            case "--edition-index" where command == "create-windows": editionIndex = try integer(argument, arguments, index: &index, seen: &seen)
+            case "--disk-gib" where command == "create-windows": disk = try integer(argument, arguments, index: &index, seen: &seen)
             case "--memory-mib": memory = try integer(argument, arguments, index: &index, seen: &seen)
             case "--cpus": cpus = try integer(argument, arguments, index: &index, seen: &seen)
-            case "--resolution":
+            case "--resolution" where command == "create-windows":
                 let text = try value(argument, arguments, index: &index, seen: &seen)
                 guard let selected = NativeCLICreateWindowsOptions.resolutions[text] else {
                     throw NativeCLIError.invalid("Unsupported --resolution value.")
@@ -176,20 +180,19 @@ enum NativeCLICreateWindowsParser {
                 library = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
             case "--json": try once(argument, seen: &seen); json = true
             case "--no-network", "--no-clipboard", "--no-shared-folder": try once(argument, seen: &seen)
-            case "--fetch-drivers": break // scripts for 0.1 pass it; every VM gets the drivers now
+            case "--fetch-drivers" where command == "create-windows": break // scripts for 0.1 pass it; every VM gets the drivers now
             default:
                 guard !argument.hasPrefix("-"), name == nil else {
-                    throw NativeCLIError.invalid("Unknown or duplicate create-windows argument. Run `bridgevm app --help`.")
+                    throw NativeCLIError.invalid("Unknown or duplicate \(command ?? "Windows") argument. Run `bridgevm app --help`.")
                 }
                 name = argument
             }
             index += 1
         }
-        guard seen.contains("command") else { throw NativeCLIError.invalid("Expected create-windows command.") }
+        guard let command else { throw NativeCLIError.invalid("Expected create-windows or import-windows.") }
         guard let name, VMLibrary.normalizedVMName(name) == name else {
             throw NativeCLIError.invalid("Enter a short VM name without surrounding whitespace or control characters.")
         }
-        let path = try isoPath(iso)
         if let editionIndex {
             guard editionIndex > 0 else { throw NativeCLIError.invalid("--edition-index needs a positive image number from windows-editions.") }
             guard edition == nil else { throw NativeCLIError.invalid("Use either --edition or --edition-index, not both.") }
@@ -198,14 +201,25 @@ enum NativeCLICreateWindowsParser {
             let choices = NativeCLICreateWindowsOptions.diskChoices.map(String.init).joined(separator: ", ")
             throw NativeCLIError.invalid("Choose a supported --disk-gib value (\(choices)).")
         }
-        guard NativeCLICreateWindowsOptions.memoryChoices.contains(memory) else {
-            let choices = NativeCLICreateWindowsOptions.memoryChoices.map(String.init).joined(separator: ", ")
+        // Preserve explicit create-windows overrides. New imports use the same choices as New VM.
+        let memoryChoices = command == "import-windows" ? hostMemory.choicesMiB : NativeCLICreateWindowsOptions.memoryChoices
+        guard memoryChoices.contains(memory) else {
+            let choices = memoryChoices.map(String.init).joined(separator: ", ")
             throw NativeCLIError.invalid("Choose a supported --memory-mib value (\(choices)).")
         }
         guard (1...maximumCPUs).contains(cpus) else {
             throw NativeCLIError.invalid("--cpus must be between 1 and \(maximumCPUs) on this Mac.")
         }
-        let request = NativeCLICreateWindowsOptions(name: name, isoPath: path, diskGiB: disk,
+        if command == "import-windows" {
+            guard let diskPath, absolute(diskPath), varsPath.map(absolute) ?? true else {
+                throw NativeCLIError.invalid("Use --disk and optional --vars with absolute paths without '..'.")
+            }
+            let inputs = FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: varsPath ?? "",
+                vtpmStateDir: nil, memMiB: memory, cpuCount: cpus, networkEnabled: !seen.contains("--no-network"),
+                shareClipboard: !seen.contains("--no-clipboard"), shareFolder: !seen.contains("--no-shared-folder"))
+            return .init(command: .importWindows(inputs), libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
+        }
+        let request = NativeCLICreateWindowsOptions(name: name, isoPath: try isoPath(iso), diskGiB: disk,
             memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: !seen.contains("--no-network"),
             edition: edition, editionIndex: editionIndex, shareClipboard: !seen.contains("--no-clipboard"), shareFolder: !seen.contains("--no-shared-folder"))
         return .init(command: .createWindows(request), libraryRoot: library ?? defaultLibrary,
