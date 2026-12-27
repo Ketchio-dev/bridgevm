@@ -35,6 +35,26 @@ final class HvfPortForwardsTests: XCTestCase {
         XCTAssertEqual(library.latestConfiguration(for: saved).portForwards, "9090:90")
     }
 
+    func testLinuxPortForwardEditorNamesLinuxWhenRejectingAnEdit() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config("fedora")
+        saved.bootMode = HvfLinuxGuest.bootMode
+        saved.portForwards = "2222:22"
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let draft = HvfVMSettingsDraft(session: session)
+
+        for edit in ["2222:22, 2222", "2222:22, 2222:80"] {
+            draft.forwards = edit
+            XCTAssertFalse(draft.commitForwards())
+            XCTAssertTrue(try XCTUnwrap(draft.forwardsMessage).contains("Linux port"))
+            XCTAssertEqual(draft.forwards, edit)
+        }
+        XCTAssertEqual(library.latestConfiguration(for: saved).portForwards, "2222:22")
+    }
+
     func testSavedPortForwardsReachTheRunner() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

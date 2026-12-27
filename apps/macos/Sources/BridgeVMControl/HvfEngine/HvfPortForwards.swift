@@ -54,8 +54,8 @@ extension HvfEngineSession {
     /// vm.json's forwards for a library VM after the attempt (the visible text otherwise), plus any message.
     func applyPortForwards(_ text: String,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (text: String, message: String?) {
-        guard let forwards = HvfPortForwards.parse(text) else { return (text, HvfPortForwards.invalidMessage) }
-        guard !HvfPortForwards.repeatsMacPort(forwards) else { return (text, HvfPortForwards.repeatedMessage) }
+        guard let forwards = HvfPortForwards.parse(text) else { return (text, guestText(HvfPortForwards.invalidMessage)) }
+        guard !HvfPortForwards.repeatsMacPort(forwards) else { return (text, guestText(HvfPortForwards.repeatedMessage)) }
         guard !forwards.contains(where: { $0.host < HvfPortForwards.firstOpenMacPort }) else {
             return (text, HvfPortForwards.reservedMessage)
         }
