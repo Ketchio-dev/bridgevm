@@ -74,7 +74,11 @@ extension HvfEngineSession {
 
     /// Pause and Restart. A VM being suspended ends by itself once it is saved.
     var pauseAvailable: Bool {
-        vmmControlAvailable && !runtimeStartupWorkerPending && pause != .suspending
+        guard vmmControlAvailable, !runtimeStartupWorkerPending, pause != .suspending else { return false }
+        // The first helper reads early commands. A replacement skips them, and the runner can
+        // announce it before run.log's reset and BVINPUT open reach vmmControlAvailable.
+        guard let controller = ownedController, controller.firstHelperPID != nil else { return true }
+        return controller.liveHelperGeneration == helperLogGeneration
     }
 
     /// Pause, or Resume when paused: the toolbar's and the menu's one button.

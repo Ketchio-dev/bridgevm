@@ -72,6 +72,36 @@ final class HvfGuestPauseTests: XCTestCase {
         XCTAssertEqual(try input(f), "")
     }
 
+    func testPauseWaitsForTheRestartedHelperToOpenInputButNotForGuestTools() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        f.controller.receive(.ready)
+        f.controller.receive(.helperStarted(pid: 1235, generation: 0))
+        try append("BVAGENT SERVICE start t=1\n", to: f)
+        session.poll()
+        XCTAssertTrue(session.serviceStarted)
+
+        // The runner can report both events before the next log poll reads the reboot.
+        try append(HvfGuestResetRecord.processRecreation + "\n", to: f)
+        f.controller.receive(.helperReaped)
+        XCTAssertFalse(session.pauseToggleAvailable)
+        XCTAssertNotNil(session.requestPause().message)
+        f.controller.receive(.helperStarted(pid: 1236, generation: 1))
+        XCTAssertFalse(session.pauseToggleAvailable)
+        session.poll()
+        XCTAssertFalse(session.pauseToggleAvailable)
+        XCTAssertEqual(try input(f), "", "the new helper starts at the end of input.ctl")
+
+        try append("BVINPUT open\n", to: f)
+        session.poll()
+        XCTAssertFalse(session.serviceStarted)
+        XCTAssertTrue(session.pauseToggleAvailable)
+        XCTAssertEqual(session.togglePause(), .requested)
+        XCTAssertEqual(try input(f), "PAUSE\n")
+    }
+
     func testFirstPauseRefusesAReplacedChannelAndFailedPausePreservesKeyUp() throws {
         let f = try Owned(inputFile: true); defer { f.clean() }
         let session = bind(f)
