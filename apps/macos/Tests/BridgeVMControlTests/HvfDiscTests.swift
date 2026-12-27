@@ -59,6 +59,28 @@ final class HvfDiscTests: XCTestCase {
         XCTAssertNil(guest.discSaveFailure(failure), "Linux uses its own installer ISO setting")
     }
 
+    func testLateMountDoesNotHideAFailedReplacement() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.discReported("BVDISC inserted: /Discs/Setup.iso")
+        session.serviceStarted = true
+        await session.mountDisc { _, _ in
+            session.discReported("BVDISC failed: /Discs/broken.iso: not a disc")
+            return ("BVDISC mounted D", 0)
+        }?.value
+        XCTAssertEqual(session.disc, "/Discs/Setup.iso")
+        XCTAssertEqual(session.discNotice, HvfDisc.insertFailed)
+
+        session.serviceStarted = false
+        session.discReported("BVDISC inserted: /Discs/Tools.iso")
+        session.serviceStarted = true
+        await session.mountDisc { _, _ in ("BVDISC mounted E", 0) }?.value
+        XCTAssertEqual(session.discNotice, "“Tools.iso” is in Windows as drive E:")
+    }
+
     func testMountNoticeBelongsToOneInsertionEvenWhenThePathIsReused() async throws {
         let f = try HvfRuntimeSessionStoreFixture()
         defer { f.clean() }

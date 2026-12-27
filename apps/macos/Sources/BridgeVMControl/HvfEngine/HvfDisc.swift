@@ -9,6 +9,7 @@ enum HvfDisc {
     /// Right after Windows starts, Guest Tools’ own startup commands go first and everything is slow: 137 s, measured.
     static let mountTimeout: TimeInterval = 300
     static let unmounted = "The disc image is in Windows’ BVDISC drive. Open disc.iso there to use it."
+    static let insertFailed = "BridgeVM couldn’t read that disc image. Check that the file is an ISO and its drive is connected."
 
     /// Mounts the disc once Windows has found its volume, hides that volume's drive letter, and prints
     /// `BVDISC mounted <letter>`. A disc a resumed Windows still has mounted is only reported.
@@ -69,7 +70,7 @@ extension HvfEngineSession {
             mountDisc()
         } else if line.hasPrefix("BVDISC failed: ") {
             if disc == nil { chosenDisc = nil }
-            discNotice = "BridgeVM couldn’t read that disc image. Check that the file is an ISO and its drive is connected."
+            discNotice = HvfDisc.insertFailed
         } else if line.hasPrefix("BVDISC ejected") {
             disc = nil
             chosenDisc = nil
@@ -97,7 +98,8 @@ extension HvfEngineSession {
         return Task { @MainActor in
             guard discInsertion == insertion, guestBoot == boot else { return }
             let reply = await run(HvfDisc.mountCommand, HvfDisc.mountTimeout)
-            guard discInsertion == insertion, guestBoot == boot else { return }
+            // A failed replacement leaves this disc in the drive, but its letter must not hide the failure.
+            guard discInsertion == insertion, guestBoot == boot, discNotice != HvfDisc.insertFailed else { return }
             discNotice = HvfDisc.mountNotice(reply: reply.output, name: URL(fileURLWithPath: disc).lastPathComponent)
         }
     }
