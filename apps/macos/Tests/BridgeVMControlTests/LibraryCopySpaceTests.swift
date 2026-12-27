@@ -34,6 +34,30 @@ final class LibraryCopySpaceTests: XCTestCase {
         try f.assets.assertReadable(f.source)
     }
 
+    func testDuplicateRegistersAnIndependentCopyOnTheChosenDrive() async throws {
+        let drive = try LibraryCopySpaceDrive()
+        defer { drive.detach() }
+        let f = try LibraryMoveSelectionFixture()
+        let keys = VTPMDeletionTestKeyStore()
+        let folder = drive.mount
+        f.library.cloneWindowsHVF(f.source, name: "copy", storageDir: folder, operation: { name, source, library in
+            HvfProtectedTransfers.clone(name: name, template: source, libraryRoot: library, storageDir: folder, keyStore: keys)
+        }, available: { _ in 1 << 40 })
+        try await f.finish()
+        XCTAssertNil(f.library.cloneError)
+        XCTAssertEqual(f.library.selectedID, "copy")
+        let copy = try NativeLibraryReader.readConfig(rootURL: f.assets.libraryRoot, id: "copy")
+        let bundle = folder.appendingPathComponent("copy/bundle.vmbridge")
+        XCTAssertEqual(copy.bundlePath, bundle.path)
+        let disk = URL(fileURLWithPath: try XCTUnwrap(copy.diskPath))
+        XCTAssertEqual(disk.path, bundle.appendingPathComponent("disks/hvf-target.raw").path)
+        XCTAssertEqual(try Data(contentsOf: disk), f.assets.diskBytes)
+        XCTAssertEqual(try Data(contentsOf: bundle.appendingPathComponent("metadata/hvf-vars.fd")), f.assets.varsBytes)
+        XCTAssertEqual(keys.calls, ["read copy", "delete copy"])
+        try Data("changed".utf8).write(to: disk)
+        try f.assets.assertReadable(f.source)
+    }
+
     func testMoveAndDuplicateAcrossDrivesSayTheDriveIsFullBeforeCopying() async throws {
         let drive = try LibraryCopySpaceDrive()
         defer { drive.detach() }

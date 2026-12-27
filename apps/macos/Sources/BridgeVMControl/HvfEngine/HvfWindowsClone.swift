@@ -9,6 +9,7 @@ extension VMLibrary {
         template: VMConfig,
         storageDir: URL? = nil,
         libraryRoot: URL = root,
+        keyStore: VTPMStateKeyManaging = KeychainVTPMStateKeyStore(),
         beforeCopy: () -> Bool = { true },
         afterCopy: () -> Bool = { true }
     ) -> VMConfig? {
@@ -54,7 +55,7 @@ extension VMLibrary {
         guard afterCopy(), stillReserved(), !FileManager.default.fileExists(atPath: entry.appendingPathComponent("vm.json").path)
         else { return nil }
 
-        let lifecycle = VTPMIdentityLifecycle(keyStore: KeychainVTPMStateKeyStore())
+        let lifecycle = VTPMIdentityLifecycle(keyStore: keyStore)
         let copiedState = bundle.appendingPathComponent("metadata/vtpm", isDirectory: true)
         do {
             _ = try lifecycle.prepareClonedIdentity(
