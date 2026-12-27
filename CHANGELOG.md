@@ -21,12 +21,14 @@ administrator rights.
 - **Choose what to share before the first boot.** Turn off clipboard sharing
   for Windows or Linux, or the writable Mac folder for Windows. The Windows
   CLI setup accepts `--no-clipboard` and `--no-shared-folder`.
-- **Bring an existing VM.** Import now accepts Parallels disks. The [CLI](docs/cli.md#import-an-installed-windows-disk)
+- **Bring an existing VM.** Import now accepts Parallels, VDI, VHD and
+  single-file growable VMDK disks, and folders exported by BridgeVM. The [CLI](docs/cli.md#import-an-installed-windows-disk)
   can also copy an installed Windows disk with `import-windows`. For Windows
   without the VirtIO serial and network drivers, **Install Guest Tools** now
   includes them. Follow the prompts to run **install.cmd** from **BVTOOLS**.
 - **Run ARM64 Linux (experimental).** Install from an ISO or import a UEFI
-  disk. Share a Mac folder read-only at `/media/Mac` on recent systemd desktops.
+  disk. Add data disks, insert ISOs and change port forwards while Linux runs.
+  Share a Mac folder read-only at `/media/Mac` on recent systemd desktops.
   Copy text both ways with `spice-vdagent` and drop files into Linux with
   `qemu-guest-agent`. See [Linux setup](docs/install.md#install-or-import-linux-experimental).
 - **Recognize a VM by its screen.** Turn on [Show screen in library](docs/install.md#library-previews)
@@ -37,6 +39,17 @@ administrator rights.
   take one while the VM runs and return to it after shutdown. To restore a
   specific snapshot, pass its ID from `snapshot-list` to `snapshot-restore`
   with `--snapshot`. Without it, the CLI restores the newest snapshot.
+- **Back up and check your VMs.** In **Settings › Snapshots**, export a snapshot
+  or the current system disk to a folder you can import later. Check a snapshot
+  before restoring it, or save the current disk first. Data disks can be exported
+  and imported separately. Memory, the TPM and shared files aren't included.
+- **Organize the library.** Pin VMs, search by name or guest system, and see how
+  much space each VM uses. Choose where a new VM or a duplicate goes, leave
+  snapshots out of a duplicate, or cancel a long copy.
+- **Control a running VM.** The **Virtual Machine** menu can save a screenshot,
+  take a snapshot, send special keys, mute one VM, disconnect its network cable,
+  hold the guest resolution, and copy files to the VM or a file from Windows.
+  BridgeVM can also pause a VM when you minimize its window.
 - **Use Windows apps alongside Mac apps.** Press ⌃⌘C to enter or leave
   **App Windows**. The Dock menu opens Windows apps. With the display driver
   installed, **Settings › Display › Second display** adds a second Windows
@@ -55,6 +68,7 @@ administrator rights.
   Commands, tool names and permissions have changed. Use the matching scripts
   and update your client configuration. If `stop` times out, check `status`
   before trying again. A second shutdown request can bypass Linux desktop prompts.
+  After `restart`, use `wait-guest --after-boot` to wait for the new boot.
 
 ### What's fixed
 
@@ -86,6 +100,14 @@ administrator rights.
   original when both drives are connected and the unfinished copy is still
   there. If it can’t tell which copy is complete, it asks you to check both
   folders in Finder. Free-space checks now recognize available space on exFAT.
+- Running **install.cmd** again now repairs damaged or older Guest Tools.
+  Before, it refused to replace them.
+- Quitting while a VM is being suspended waits for the save instead of asking
+  to shut the VM down.
+- When Suspend, printing, a link or a file copy fails, the reason now appears
+  in the VM window or App Windows, not only in the library.
+- A second VM or import with the default name no longer fails: BridgeVM suggests
+  a free name. You can cancel while the Windows files are being copied.
 - Fixed dropped large UDP packets that could prevent VPN connections. Sound
   output can recover after playback stalls, and BridgeVM retries a microphone
   that wasn't ready when recording started.
