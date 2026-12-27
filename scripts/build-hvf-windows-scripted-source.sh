@@ -18,6 +18,8 @@ DST_DEV=""
 MOUNT_ROOT=""
 WORK_ROOT=""
 cleanup() {
+  # A Cancel during the cleanup must not end it before the detach (":" rather than "": children keep the default).
+  trap : TERM
   # If the app is gone its pipe is too; a job notice written there would kill us before the detach.
   exec >/dev/null 2>&1
   # Cancel or Quit sends SIGTERM to this shell only. Stop the copy it
@@ -40,6 +42,18 @@ trap cleanup EXIT
   while kill -0 "$parent" 2>/dev/null; do sleep 1 & nap="$!"; wait "$nap"; done
   kill -TERM "$$"
 ) </dev/null >/dev/null 2>&1 &
+# Attach an image and keep its device in the variable NAME. A Cancel waits until the device is known:
+# an ISO left attached would make every retry fail as busy.
+attach_image() {  # NAME ARGUMENTS...
+  local name="$1" rc=0; shift
+  CANCELLED=""
+  trap 'CANCELLED=1' TERM
+  ATTACHED="$(hdiutil attach "$@")" || rc=$?
+  printf -v "$name" '%s' "$(awk 'NR==1{print $1}' <<<"$ATTACHED")"
+  trap - TERM
+  [[ -z "$CANCELLED" ]] || exit 143
+  return "$rc"
+}
 mkdir -p "$(dirname "$OUT")"; OUT="$(cd "$(dirname "$OUT")" && pwd -P)/$(basename "$OUT")"
 WORK_ROOT="$(mktemp -d "$(dirname "$OUT")/bridgevm-win-source.XXXXXX")"
 # Disk Arbitration requires an owned mountpoint even when OUT is on a volume
@@ -57,8 +71,7 @@ TMPDIR="$WORK_ROOT" "$SCRIPT_DIR/stage-hvf-windows-guest-payload.sh" \
 UNATTEND_PATH="${WINDOWS_UNATTEND_PATH:-$ASSETS/unattend.xml}"
 [[ "$UNATTEND_PATH" == /* && -f "$UNATTEND_PATH" && ! -L "$UNATTEND_PATH" ]] || { echo "FAIL: unattend answer file must be an absolute regular non-symlink file" >&2; exit 1; }
 log "attaching ISO"
-ISO_ATTACH="$(hdiutil attach -readonly -nobrowse -mountpoint "$ISO_MNT" "$ISO")"
-ISO_DEV="$(awk 'NR==1{print $1}' <<<"$ISO_ATTACH")"
+attach_image ISO_DEV -readonly -nobrowse -mountpoint "$ISO_MNT" "$ISO"
 [[ "$ISO_DEV" == /dev/* && -d "$ISO_MNT" ]] || { echo "FAIL: ISO attach did not produce a device and mount" >&2; exit 1; }
 log "ISO mounted at $ISO_MNT"
 # An x64 Windows ISO cannot boot here: say so now, not after minutes of copying (the app turns this
@@ -89,15 +102,14 @@ partition() {  # TYPE FIRST_MIB END_MIB: one MBR entry
 printf "$(partition 14 1 "$BOOT_MIB"; partition 7 "$BOOT_MIB" "$((BOOT_MIB + WIM_MIB))")" \
   | dd of="$OUT" bs=1 seek=446 conv=notrunc 2>/dev/null
 printf '\x55\xaa' | dd of="$OUT" bs=1 seek=510 conv=notrunc 2>/dev/null
-DST_DEV="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$OUT" | awk 'NR==1{print $1}')"
+attach_image DST_DEV -imagekey diskimage-class=CRawDiskImage -nomount "$OUT"
 log "destination attached at $DST_DEV"
 newfs_msdos -F 16 -c 64 -v WINSETUP "${DST_DEV}s1"
 newfs_exfat -v WINIMAGE "${DST_DEV}s2"
 bridgevm_detach_image "$DST_DEV"
 DST_DEV=""
-DST_ATTACH="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -mountroot "$MOUNT_ROOT/dst" "$OUT")"
-DST_DEV="$(awk 'NR==1{print $1}' <<<"$DST_ATTACH")"
-[[ "$DST_DEV" == /dev/* ]] && grep -qF "$DST_VOL" <<<"$DST_ATTACH" && grep -qF "$WIM_VOL" <<<"$DST_ATTACH" \
+attach_image DST_DEV -imagekey diskimage-class=CRawDiskImage -nobrowse -mountroot "$MOUNT_ROOT/dst" "$OUT"
+[[ "$DST_DEV" == /dev/* ]] && grep -qF "$DST_VOL" <<<"$ATTACHED" && grep -qF "$WIM_VOL" <<<"$ATTACHED" \
   || { echo "FAIL: macOS did not open the setup disk" >&2; exit 1; }
 log "copying ISO tree (only what starts Windows PE)"
 rsync -a --include /sources/boot.wim --exclude '/sources/*' --exclude /support --exclude /setup.exe "$ISO_MNT"/ "$DST_VOL"/
@@ -126,10 +138,11 @@ wait "$WIM_COPY"
 
 log "finishing installation media"
 sync
-bridgevm_detach_image "$DST_DEV"
+# A slow drive or a program looking at the volume can hold it for a while.
+bridgevm_detach_image "$DST_DEV" || { sleep 2; bridgevm_detach_image "$DST_DEV"; }
 DST_DEV=""
-bridgevm_detach_image "$ISO_DEV"
-ISO_DEV=""
+# The setup disk is complete now; cleanup tries the ISO again.
+if bridgevm_detach_image "$ISO_DEV"; then ISO_DEV=""; fi
 
 log "DONE: scripted installer source at $OUT"
 log "next: scripts/run-hvf-windows-scripted-install.sh --source $OUT --target <NSID2.raw> --vars <vars.fd> ..."

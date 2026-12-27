@@ -30,6 +30,9 @@ case "$1" in
       rmdir "$mountpoint"
       ln -s "$(mktemp -d "$BRIDGEVM_TEST_OUTPUT/../volume.XXXXXX")" "$mountpoint"
     fi
+    if [[ "$readonly" == 1 && -n "${BRIDGEVM_SLOW_ATTACH:-}" ]]; then
+      echo attaching > "$BRIDGEVM_SLOW_ATTACH"; sleep 2
+    fi
     if [[ -n "$mountpoint" && "$readonly" == 1 ]]; then
       mkdir -p "$mountpoint/sources" "$mountpoint/efi/boot"
       : > "$mountpoint/sources/install.wim"
@@ -47,6 +50,10 @@ case "$1" in
     ;;
   detach)
     if [[ "$2" == /dev/disk-iso ]]; then readonly=1; else readonly=0; fi
+    if [[ -n "${BRIDGEVM_BUSY_ONCE:-}" && -f "$BRIDGEVM_HDIUTIL_LOG.0" && ! -f "$BRIDGEVM_HDIUTIL_LOG.busy$readonly" ]] \
+      || [[ -n "${BRIDGEVM_BUSY_ONCE:-}" && "$readonly" == 1 && ! -f "$BRIDGEVM_HDIUTIL_LOG.busy1" ]]; then
+      : > "$BRIDGEVM_HDIUTIL_LOG.busy$readonly"; exit 16
+    fi
     state="$BRIDGEVM_HDIUTIL_LOG.$readonly"
     if [[ -f "$state" ]]; then
       IFS= read -r mountpoint < "$state"
@@ -165,4 +172,25 @@ python3 - "$TMP/orphan.log" <<'PY'
 import json,sys
 commands=[json.loads(line) for line in open(sys.argv[1])]
 assert sorted(c[1] for c in commands if c[0]=="detach")[-3:]==["/dev/disk-destination","/dev/disk-destination","/dev/disk-iso"], commands
+PY
+# Cancel while the ISO is being attached: it must not stay attached, or each retry fails as busy.
+BRIDGEVM_SLOW_ATTACH="$TMP/attach.pids" build_source cancel-attach 0 & job=$!
+for _ in {1..100}; do [[ -s "$TMP/attach.pids" ]] && break; sleep 0.1; done
+sleep 0.3
+builder="$(pgrep -f "$ROOT/scripts/build-hvf-windows-scripted-source.sh" | while read -r pid; do
+  [[ "$(ps -o ppid= -p "$pid" | tr -d ' ')" != "$job" ]] || echo "$pid"; done)"
+kill -TERM "$builder"; if wait "$job" 2>/dev/null; then echo "the cancelled builder reported success" >&2; exit 1; fi
+sleep 2.5
+python3 - "$TMP/cancel-attach.log" <<'PY'
+import json,sys
+commands=[json.loads(line) for line in open(sys.argv[1])]
+assert [c[:2] for c in commands if c[0]=="detach"]==[["detach","/dev/disk-iso"]], commands
+PY
+# A volume that is busy for a moment does not throw the finished setup disk away.
+BRIDGEVM_BUSY_ONCE=1 build_source busy 0
+grep -q '^\[build-src\] DONE' "$TMP/busy.log.stdout"
+python3 - "$TMP/busy.log" <<'PY'
+import json,sys
+commands=[json.loads(line) for line in open(sys.argv[1])]
+assert [c[1] for c in commands if c[0]=="detach"][-4:]==["/dev/disk-destination","/dev/disk-destination","/dev/disk-iso","/dev/disk-iso"], commands
 PY
