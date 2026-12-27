@@ -130,8 +130,9 @@ identifies the choice even when two editions have the same name. If the name
 wasn’t saved, only the number appears.
 
 **Interrupted setup?** Quitting during installation cancels it unless BridgeVM
-is already saving the VM. Reopen that VM in the library and choose **Start
-Installation** or **Try Again**. After a full-drive error, free about 20 GB on
+is already saving the VM. If the library says **Windows is installed**, choose
+**Finish Saving** to finish saving the VM without reinstalling Windows. Otherwise,
+choose **Start Installation** or **Try Again**. After a full-drive error, free about 20 GB on
 the VM drive and the Mac's own disk first. Copying an ISO from another drive
 also needs its size plus 1 GiB free on the VM drive.
 

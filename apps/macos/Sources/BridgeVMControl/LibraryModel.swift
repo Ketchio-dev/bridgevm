@@ -488,7 +488,7 @@ extension LibraryModel {
             return .refused(BackendKind.unsupportedNotice)
         }
         guard saved.installPending != true else {
-            return .refused(HvfWindowsInstallRequest.unfinished)
+            return .refused(NativeCLIReadiness.pendingInstallationSummary(for: saved))
         }
         guard let launch = HvfEngineConfig.libraryVM(saved, rootURL: rootURL,
                   e2eHostDiagnosticStopAdmitted: e2eHostDiagnosticStopAdmitted),

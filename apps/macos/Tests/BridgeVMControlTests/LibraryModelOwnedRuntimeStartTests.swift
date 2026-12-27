@@ -21,6 +21,30 @@ final class LibraryModelOwnedRuntimeStartTests: XCTestCase {
         }
     }
 
+    func testCLIStartAfterReopeningAnInterruptedSaveRefusesWithReadinessGuidance() throws {
+        let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }
+        let config = f.config(pending: true)
+        f.save(config)
+        f.saveRequest(config)
+        let files = HvfWindowsInstallFiles(bundlePath: config.bundlePath)
+        try FileManager.default.createDirectory(at: files.staging, withIntermediateDirectories: true)
+        try Data().write(to: files.installed)
+
+        // The launch scan can’t finish the save without the disk.
+        let model = f.library()
+        let before = try f.snapshot()
+        let readiness = try NativeCLIReadiness.snapshot(rootURL: f.root, id: config.slug, repoRoot: f.runtimeRepo)
+        let summary = try XCTUnwrap(readiness.launchBlockers.first?.summary)
+        XCTAssertTrue(summary.contains("Finish Saving"))
+        guard case let .refused(reason) = model.requestCLIStart(vmID: config.slug) else {
+            return XCTFail("An interrupted save must block startup")
+        }
+        XCTAssertEqual(reason, summary)
+        XCTAssertEqual(f.runtimeCreations, 0)
+        XCTAssertEqual(f.installCreations, 0)
+        XCTAssertEqual(try f.snapshot(), before)
+    }
+
     /// The app starts what is saved, not a digest of the vm.json the CLI read, so a file
     /// changed in between is not refused with `configurationChanged`.
     func testStartsTheCurrentSavedConfigurationAfterVMJsonChangedOnDisk() async throws {

@@ -35,13 +35,19 @@ extension NativeCLIReadiness {
         }
         guard config.installPending != true else {
             return blocked(config: config, rootURL: rootURL, code: "installation-pending",
-                           summary: HvfWindowsInstallRequest.unfinished)
+                           summary: pendingInstallationSummary(for: config))
         }
         guard let engine = HvfEngineConfig.libraryVM(config, rootURL: rootURL) else {
             throw NativeCLIError.unavailable("BridgeVM couldn’t use this VM’s saved settings. Check the VM in BridgeVM.")
         }
         return Self(config: config, rootURL: rootURL,
                     report: engine.readiness(repoRoot: repoRoot), engineChecksPerformed: true)
+    }
+
+    static func pendingInstallationSummary(for config: VMConfig) -> String {
+        HvfWindowsInstallFiles(bundlePath: config.bundlePath).isInterrupted
+            ? "Windows is installed. Select this VM in BridgeVM and choose \(HvfWindowsInstallStage.finishSaving) or Try Again to save the VM."
+            : HvfWindowsInstallRequest.unfinished
     }
 
     private static func blocked(config: VMConfig, rootURL: URL, code: String, summary: String) -> Self {

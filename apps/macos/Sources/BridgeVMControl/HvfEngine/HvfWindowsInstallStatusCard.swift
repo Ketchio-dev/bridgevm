@@ -9,7 +9,7 @@ struct HvfWindowsInstallStatusCard: View {
     private var installerWithoutDrivers: HvfWindowsInstallRequest? {
         guard session.stage == .idle else { return nil }
         let files = session.plan.files, fm = FileManager.default
-        guard session.plan.request.isoPath == files.iso.path, !files.isInterrupted,
+        guard session.plan.request.isoPath == files.iso.path,
               !fm.fileExists(atPath: files.earlierTransaction.path),
               !fm.fileExists(atPath: files.drivers.path), !fm.fileExists(atPath: files.driverManifest.path),
               VMLibrary.isReadableRegularFile(files.iso.path) else { return nil }
@@ -17,14 +17,17 @@ struct HvfWindowsInstallStatusCard: View {
     }
 
     var body: some View {
-        let driverlessInstaller = installerWithoutDrivers
+        let needsSave = session.stage == .idle && session.plan.files.isInterrupted
+        let driverlessInstaller = needsSave ? nil : installerWithoutDrivers
+        let stageLabel = needsSave ? "Windows is installed" : session.stage.label
+        let controls = installControls(needsSave ? HvfWindowsInstallStage.finishSaving : session.stage.primaryActionTitle)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 if session.isRunning {
                     // The stage beside it says what is running.
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                 }
-                Text(driverlessInstaller == nil ? session.stage.label : "Windows setup drivers required").font(.headline)
+                Text(driverlessInstaller == nil ? stageLabel : "Windows setup drivers required").font(.headline)
                     .accessibilityIdentifier("bridgevm.windows.install.stage")
                 Spacer(minLength: 4)
                 if let startedAt = session.startedAt, session.isRunning {
@@ -71,7 +74,7 @@ struct HvfWindowsInstallStatusCard: View {
                 }
                 .font(.callout)
             }
-            if session.stage == .idle, !session.plan.files.isInterrupted,
+            if session.stage == .idle, !needsSave,
                FileManager.default.fileExists(atPath: session.plan.files.earlierTransaction.path) {
                 Text("Windows setup was interrupted in an earlier version of BridgeVM. Choosing Start Installation starts setup over.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -97,13 +100,13 @@ struct HvfWindowsInstallStatusCard: View {
         .modifier(LibraryCardSurface())
     }
 
-    @ViewBuilder private var controls: some View {
+    @ViewBuilder private func installControls(_ actionTitle: String) -> some View {
         if session.isRunning {
             Button(session.stage == .cancelling ? "Canceling…" : "Cancel") { session.cancel() }
                 .disabled(!session.canCancel)
                 .accessibilityIdentifier("bridgevm.windows.install.cancel")
         } else if session.stage != .done {
-            Button(session.stage.primaryActionTitle) { _ = session.start() }
+            Button(actionTitle) { _ = session.start() }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("bridgevm.install.start")
         }

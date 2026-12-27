@@ -109,6 +109,50 @@ import XCTest
         return text
     }
 
+    func testInterruptedSaveOffersFinishSavingWithoutReportingAnActiveInstall() async throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let vm = fixture.config()
+        try fixture.save(vm)
+        let files = HvfWindowsInstallFiles(bundlePath: vm.bundlePath)
+        try FileManager.default.createDirectory(at: files.staging, withIntermediateDirectories: true)
+        // With just the marker, the library scan can’t finish the save.
+        try Data().write(to: files.installed)
+        let library = fixture.library()
+        let saved = try XCTUnwrap(library.vms.first)
+        XCTAssertEqual(saved.installPending, true)
+        let session = library.windowsInstallSession(for: saved)
+        let card = statusCard(session, saved)
+        XCTAssertTrue(card.contains("Windows is installed"))
+        XCTAssertTrue(card.contains("Finish Saving"))
+        XCTAssertFalse(card.contains("Ready to install"))
+        XCTAssertFalse(card.contains("Start Installation"))
+        XCTAssertEqual(session.stage, .idle)
+        XCTAssertNil(library.windowsInstallSessions.sessionToFollow(slug: saved.slug, saved))
+
+        let start = try XCTUnwrap(session.start())
+        await start.value
+        XCTAssertEqual(session.stage, .recovering)
+        XCTAssertEqual(fixture.validator.snapshot.calls, 0)
+        guard fixture.jobs.count == 1 else { return XCTFail("Expected a queued save") }
+        await fixture.finishCancelled(session)
+        let cancelled = statusCard(session, saved)
+        XCTAssertTrue(cancelled.contains("Canceled") && cancelled.contains("Try Again"))
+        XCTAssertFalse(cancelled.contains("Finish Saving"))
+
+        let retry = try XCTUnwrap(session.start())
+        await retry.value
+        guard session.stage == .recovering, fixture.jobs.count == 1 else { return XCTFail("Expected a save retry") }
+        await fixture.jobs.removeFirst()()
+        XCTAssertEqual(session.stage, .failed(WindowsFileFailureFeedback.recovery))
+        XCTAssertEqual(fixture.validator.snapshot.calls, 0)
+        XCTAssertTrue(files.isInterrupted)
+        let failed = statusCard(session, saved)
+        XCTAssertTrue(failed.contains(WindowsFileFailureFeedback.recovery))
+        XCTAssertTrue(failed.contains("Try Again"))
+        XCTAssertFalse(failed.contains("Finish Saving"))
+    }
+
     private func checkEarlierTransaction(_ library: LibraryModel, _ session: HvfWindowsInstallSession,
                                          _ vm: VMConfig) throws {
         let files = session.plan.files, manager = FileManager.default
@@ -122,7 +166,9 @@ import XCTest
         // A current interrupted save takes precedence even if the old directory remains.
         try manager.createDirectory(at: files.staging, withIntermediateDirectories: true)
         try Data().write(to: files.installed)
-        XCTAssertFalse(statusCard(session, vm).contains("starts setup over"))
+        let interrupted = statusCard(session, vm)
+        XCTAssertFalse(interrupted.contains("starts setup over"))
+        XCTAssertTrue(interrupted.contains("Finish Saving"))
         try manager.removeItem(at: files.installed)
 
         var committed = vm
