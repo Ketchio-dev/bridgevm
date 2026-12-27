@@ -402,6 +402,11 @@ several minutes. It does not check memory, TPM state, data disks, or whether the
 will boot. If the check fails, read `unavailableReason` and check another copy before
 restoring. A matching manifest is not proof of who created the backup.
 
+For an exported folder, run `vmctl backup-verify "/absolute/path/backup" --json`.
+This performs the same disk and UEFI checks without importing anything. You don’t
+need the original VM, a VM ID or an open app. Use the folder containing
+`manifest.json`, `disk.raw` and `vars.fd`, not an individual file.
+
 To restore a specific snapshot, run `vmctl snapshot-list dev-vm` and copy the exact
 snapshot ID, not its display name. For example, if that ID is `20261112-120000.snapshot`,
 use `vmctl snapshot-restore dev-vm --snapshot 20261112-120000.snapshot`. If the ID isn’t

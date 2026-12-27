@@ -9,6 +9,9 @@ extension NativeCLI {
       inspect ID           Where the VM is saved, and its CPUs and memory.
       settings ID          Saved settings, not what a running VM uses.
       readiness ID         What would stop the VM from starting.
+      backup-verify ABSOLUTE_FOLDER
+                           Check an exported disk and boot settings against their manifest.
+                           Does not require a VM or import any files.
       snapshot-list ID     Saved snapshots, newest first.
       snapshot-verify ID --snapshot SNAPSHOT_ID
                            Check the saved system disk and boot settings against their

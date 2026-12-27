@@ -73,6 +73,9 @@ extension NativeCLI {
         switch options.command {
         case .list: return try inventory(nil)
         case .inspect(let id): return try inventory(id)
+        case .backupVerify(let folder):
+            let result = NativeCLIBackupVerification.check(folder)
+            return try report(result, result.text, result.exitStatus)
         case .windowsEditions(let path):
             let editions = try NativeCLICreateWindows.editions(in: path)
             guard !editions.isEmpty else { throw NativeCLIError.unavailable(NativeCLICreateWindows.unreadableEditions) }
