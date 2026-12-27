@@ -97,6 +97,65 @@ fn lines_that_are_not_input_are_read_past_a_full_queue_once_and_in_order() {
 }
 
 #[test]
+fn mute_lines_reach_the_installed_output_once_without_waking_the_guest() {
+    use crate::xhci_hid_input::test_support::{program_xhci_bar0, write_xhci_bar0};
+    use bridgevm_hvf::hda::HdaPcmSink;
+    use bridgevm_hvf::platform_virt::{
+        FlatGuestRam, MmioOp, VirtPlatform, VirtPlatformConfig, VirtPlatformDeviceConfig,
+    };
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    struct Output(Arc<Mutex<Vec<bool>>>);
+    impl HdaPcmSink for Output {
+        fn write_pcm(&mut self, _: &[u8], _: u32, _: u8, _: u8) {
+            panic!("mute must not advance DMA");
+        }
+        fn set_muted(&mut self, muted: bool) -> bool {
+            self.0.lock().unwrap().push(muted);
+            true
+        }
+    }
+
+    let mut platform = VirtPlatform::new_with_config(VirtPlatformConfig {
+        fdt: Default::default(),
+        devices: VirtPlatformDeviceConfig {
+            hda_present: true,
+            ..Default::default()
+        },
+    });
+    let changes = Arc::new(Mutex::new(Vec::new()));
+    platform.set_hda_pcm_sink(Some(Box::new(Output(Arc::clone(&changes)))));
+    let mut mem = FlatGuestRam::new(bridgevm_hvf::machine::RAM_BASE, 0);
+    platform.add_wake_button(1);
+    program_xhci_bar0(&mut platform, &mut mem);
+    let unmask = MmioOp::Write { size: 1, value: 1 };
+    platform.on_mmio(bridgevm_hvf::machine::GPIO.base + 0x410, unmask, &mut mem);
+    write_xhci_bar0(&mut platform, &mut mem, 0x40, 4, 1 << 8); // xHCI SAVE_STATE
+    assert!(platform.guest_asleep());
+
+    let mut fixture = Fixture::new("MUTE on\r\nMUTE 1\nMUTE off now\nMUTE off\n");
+    for _ in 0..2 {
+        fixture
+            .input
+            .tick(&mut platform, &mut mem, Instant::now(), true);
+    }
+    assert_eq!(*changes.lock().unwrap(), [true, false]);
+    assert!(fixture.input.pending.is_empty());
+    assert!(platform.take_pending_spi_levels().is_empty());
+    assert_eq!(platform.pending_keyboard_reports(), 0);
+    assert!(!platform.has_pending_pointer_reports());
+
+    platform.set_hda_pcm_sink(None);
+    assert!(!platform.set_hda_output_muted(true));
+    fixture.input.push_line("MUTE on");
+    fixture
+        .input
+        .apply_pending(&mut platform, &mut mem, Instant::now());
+    assert_eq!(*changes.lock().unwrap(), [true, false]);
+}
+
+#[test]
 fn netlink_changes_only_the_cable_while_the_guest_sleeps() {
     use crate::xhci_hid_input::test_support::{program_xhci_bar0, write_xhci_bar0};
     use bridgevm_hvf::platform_virt::{

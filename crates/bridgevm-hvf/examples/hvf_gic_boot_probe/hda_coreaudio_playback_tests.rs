@@ -50,6 +50,29 @@ fn gaps(shared: &Shared) -> u64 {
 }
 
 #[test]
+fn mute_consumes_real_pcm_only_on_this_output_and_unmute_plays_fresh_sound() {
+    let (shared, mut producer) = guest(FULL);
+    let (other, mut other_producer) = guest(FULL);
+    feed(&mut producer, FULL);
+    assert_eq!(play(&shared), FULL, "audible by default");
+
+    feed(&mut producer, FULL);
+    assert!(producer.set_muted(true));
+    feed(&mut producer, FULL);
+    feed(&mut other_producer, FULL);
+    assert_eq!(play(&shared), 0, "already buffered");
+    assert_eq!(shared.ring.len(), FULL);
+    assert_eq!(play(&other), FULL);
+    assert_eq!(play(&shared), 0, "written while muted");
+    assert_eq!(shared.ring.len(), 0);
+
+    assert!(producer.set_muted(false));
+    feed(&mut producer, FULL);
+    assert_eq!(play(&shared), FULL);
+    assert_eq!(counts(&shared.playback)[..3], [4, 0, 0]);
+}
+
+#[test]
 fn playback_waits_for_the_reserve_which_then_covers_a_stall() {
     let (shared, mut producer) = guest(PREFILL_BYTES);
     feed(&mut producer, PREFILL_BYTES - 4);

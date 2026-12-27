@@ -88,6 +88,13 @@ impl HdaPcmSink for PcmProducer {
         }
     }
 
+    fn set_muted(&mut self, muted: bool) -> bool {
+        // A split frame that began while muted must not play its old half.
+        let next_frame = self.shared.ring.write_position() as u64 + u64::from(self.len != 0);
+        self.shared.playback.set_muted(muted, next_frame);
+        true
+    }
+
     /// RUN clear. It may resume at the saved cursor, so a partial frame stays.
     fn stream_stopped(&mut self) {
         self.shared.playback.note_stream_ended();
