@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, windowsEditions(String), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotVerify(String, snapshot: String), snapshotCreate(String, name: String? = nil), snapshotLive(String, name: String?), snapshotRestore(String, snapshot: String? = nil), snapshotRename(String, snapshot: String, name: String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions), importDisk(FirstRunImport.Inputs) }
+    enum Command: Equatable { case list, windowsEditions(String), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), restart(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotVerify(String, snapshot: String), snapshotCreate(String, name: String? = nil), snapshotLive(String, name: String?), snapshotRestore(String, snapshot: String? = nil), snapshotRename(String, snapshot: String, name: String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions), importDisk(FirstRunImport.Inputs) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -63,7 +63,7 @@ extension NativeCLIOptions.Command {
             guard positionals.count == 2 else { throw NativeCLIError.invalid("Expected windows-editions ABSOLUTE_ISO_PATH.") }
             return .windowsEditions(try NativeCLICreateWindowsParser.isoPath(positionals[1]))
         }
-        guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-verify", "snapshot-create", "snapshot-live", "snapshot-restore", "snapshot-rename", "snapshot-export"].contains(verb) else {
+        guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "restart", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-verify", "snapshot-create", "snapshot-live", "snapshot-restore", "snapshot-rename", "snapshot-export"].contains(verb) else {
             throw NativeCLIError.invalid("Unknown command. Run `bridgevm app --help`.")
         }
         guard positionals.count > 1 else {
@@ -106,6 +106,7 @@ extension NativeCLIOptions.Command {
         case "install-status": return .installStatus(id)
         case "install-cancel": return .installCancel(id)
         case "start": return .start(id)
+        case "restart": return .restart(id)
         case "pause": return .changePause(id, .pause)
         case "resume": return .changePause(id, .resume)
         case "suspend": return .changePause(id, .suspend)

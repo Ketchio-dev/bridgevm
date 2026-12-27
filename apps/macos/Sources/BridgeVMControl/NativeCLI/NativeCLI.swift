@@ -108,6 +108,9 @@ extension NativeCLI {
         case .start(let id):
             let result = NativeCLIRuntimeStart.run(rootURL: root, id: id)
             return try report(result, result.text, result.started ? 0 : 1)
+        case .restart(let id):
+            let result = NativeCLIRuntimeRestart.run(rootURL: root, id: id)
+            return try report(result, result.text, result.requested == true ? 0 : 1)
         case let .changePause(id, operation):
             let result = NativeCLIRuntimePause.run(rootURL: root, id: id, operation: operation)
             return try report(result, result.text, result.requested == true ? 0 : 1)

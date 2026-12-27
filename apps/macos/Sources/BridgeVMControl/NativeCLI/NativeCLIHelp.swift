@@ -18,6 +18,8 @@ extension NativeCLI {
       status ID            VM state and guest service startup, not a live guest check.
       start ID             Start the VM, or continue a suspended one. The guest OS may
                            still be starting up when this returns.
+      restart ID           Ask a running VM to restart without a reset. Save work first.
+                           Check the VM window for prompts. This does not wait for reboot.
       pause ID             Keep the VM in memory.
       resume ID
       suspend ID           Save the VM to disk. start continues it.
@@ -90,7 +92,7 @@ extension NativeCLI {
       install-cancel ID
 
     Exit codes: 0 done, 1 refused, failed or not confirmed, 2 wrong arguments,
-    3 still shutting down, 130 or 143 snapshot canceled. pause, resume, suspend and install return when BridgeVM
+    3 still shutting down, 130 or 143 snapshot canceled. restart, pause, resume, suspend and install return when BridgeVM
     accepts them. If a result is unclear, check status or settings; don't repeat it blindly.
     Passwords and recovery keys are never accepted.
     """

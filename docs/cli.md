@@ -102,6 +102,13 @@ save your work first: a second request can shut down the guest without a desktop
 gives Windows up to 30 seconds to force apps to close before stopping the VM. The command waits up
 to a minute for confirmation.
 
+Save your work before using `vmctl restart dev-vm`. It asks a running VM to restart
+once, without resetting it. Windows needs Guest Tools. On Linux, BridgeVM presses
+the power button and restarts the VM if Linux shuts down within three minutes.
+Answer any prompts in the VM. A successful request doesn’t confirm a reboot:
+check the display or compare `guestBoot` for the same run in `status --json`.
+If the reply is lost, check the VM before sending another request.
+
 `pause` keeps the VM in memory; `resume` unpauses it. `suspend` saves it to disk;
 use `start`, not `resume`, to continue it. When `status` reports **Suspended**
 (`suspendStatePresent: true` in JSON), BridgeVM found saved memory. It checks
@@ -435,7 +442,7 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Done. For `pause`, `resume`, `suspend` and `install`: BridgeVM accepted it |
+| 0 | Done. For `restart`, `pause`, `resume`, `suspend` and `install`: BridgeVM accepted it |
 | 1 | Refused, failed or not confirmed. The text, `error` or `unavailableReason` says why |
 | 2 | Wrong arguments |
 | 3 | `stop` finished waiting, but the VM still runs. Check `status` before another `stop` |

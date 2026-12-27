@@ -92,6 +92,19 @@ extension HvfEngineSession {
         return .needsResetConfirmation(prompt)
     }
 
+    /// Unlike the window, a CLI request cannot answer a Reset dialog or resume a paused VM.
+    func requestGracefulRestart() -> NativeRuntimeReply<Bool> {
+        guard pauseAvailable, pause == .running, !guestAsleep, !driveDisconnected, !hasPendingRuntimeMutation,
+              runtimeFailureText == nil else {
+            return .init(reason: "Wait for the VM to be running and awake before requesting a restart.")
+        }
+        guard restartRequest == nil, resetConfirmation == nil else {
+            return .init(reason: "A restart is already pending. Check the VM window for a prompt.")
+        }
+        guard askWindows() else { return .init(reason: isLinuxGuest ? Self.linuxNotAsked : Self.agentUnavailable) }
+        return .init(observation: true)
+    }
+
     /// The user asks Windows again from the confirmation.
     func requestWindowsRestart() -> HvfRestartOutcome {
         guard takeConfirmation() != nil else { return .refused(Self.bootChanged) }
