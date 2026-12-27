@@ -99,6 +99,68 @@ fn fixed_vhd_requires_a_matching_footer_before_it_publishes_the_raw_sectors() {
 }
 
 #[test]
+fn vmdk_checks_both_tables_and_imports_only_the_described_sectors() {
+    let s = Scratch::new("sparse-vmdk");
+    // The final partial grain comes first in the file. The middle one is absent.
+    let grain = 128 * 512;
+    let mut image = vec![0; 3 * grain];
+    image[..4].copy_from_slice(b"KDMV");
+    for (offset, value) in [
+        (4, 1u32),
+        (8, 3),
+        (12, 257),
+        (20, 128),
+        (28, 1),
+        (36, 1),
+        (44, 512),
+        (48, 2),
+        (56, 7),
+        (64, 128),
+    ] {
+        image[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    image[73..77].copy_from_slice(b"\n \r\n");
+    let desc = b"encoding=\"windows-1252\"\r\nparentCID = ffffffff\r\ncreateType=\"monolithicSparse\"\r\nRW 257 SPARSE \"Caf\xe9=1.vmdk\"\n";
+    image[512..512 + desc.len()].copy_from_slice(desc);
+    for dir in [2, 7] {
+        image[dir * 512] = (dir + 1) as u8;
+        let table = (dir + 1) * 512;
+        image[table..table + 4].copy_from_slice(&256u32.to_le_bytes());
+        image[table + 8] = 128;
+    }
+    image[grain..2 * grain].fill(7);
+    image[2 * grain..].fill(9);
+    let mut expected = vec![0; 2 * grain + 512];
+    expected[..grain].fill(9);
+    expected[2 * grain..].fill(7);
+    assert!(convert(&s, &image).unwrap() == expected);
+    assert!(matches!(
+        refusal(&s, &image[..image.len() - 1]),
+        Refusal::Damaged(_)
+    ));
+    let mut split = image.clone();
+    let extra = b"RW 257 SPARSE \"b.vmdk\"\n";
+    split[512 + desc.len()..512 + desc.len() + extra.len()].copy_from_slice(extra);
+    assert_eq!(
+        refusal(&s, &split),
+        Refusal::Unsupported("VMDK extents".into())
+    );
+    image[3 * 512 + 8] = 0;
+    assert_eq!(
+        refusal(&s, &image),
+        Refusal::Damaged("VMDK tables disagree")
+    );
+    image[8 * 512 + 8] = 0;
+    for table in [3, 8] {
+        image[table * 512 + 8..table * 512 + 12].copy_from_slice(&256u32.to_le_bytes());
+    }
+    assert_eq!(
+        refusal(&s, &image),
+        Refusal::Damaged("duplicate VMDK grain")
+    );
+}
+
+#[test]
 fn vdi_uses_the_map_not_physical_order_and_rejects_incomplete_disks() {
     let s = Scratch::new("vdi");
     let block = 1usize << 20;

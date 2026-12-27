@@ -126,6 +126,23 @@ fn qemu_made_disks_convert_byte_identical_to_qemu_img() {
         );
     }
 
+    // The default VMDK is a standalone monolithicSparse disk with an embedded descriptor.
+    let vmdk = s.path("standalone.vmdk");
+    run(
+        &qemu_img,
+        &[
+            "convert",
+            "-f",
+            "raw",
+            "-O",
+            "vmdk",
+            &raw_arg,
+            vmdk.to_str().unwrap(),
+        ],
+    );
+    assert_converts_like_qemu(&s, &qemu_img, &vmdk, "vmdk");
+    assert!(fs::read(s.path("ours.raw")).unwrap() == fs::read(&raw).unwrap());
+
     // A Parallels disk made here is rounded up to whole clusters, so it is longer than the source.
     for (name, options) in [
         ("expanding.hds", "cluster_size=1M"),
@@ -204,23 +221,15 @@ fn qemu_made_images_the_converter_refuses() {
     };
     let s = Scratch::new("qemu-refused");
     let at = |name: &str| s.path(name).display().to_string();
-    run(
-        &qemu_img,
-        &["create", "-f", "qcow2", &at("base.qcow2"), "16M"],
-    );
-    run(
-        &qemu_img,
-        &[
-            "create",
-            "-f",
-            "qcow2",
-            "-b",
-            &at("base.qcow2"),
-            "-F",
-            "qcow2",
-            &at("overlay.qcow2"),
-        ],
-    );
+    for format in ["qcow2", "vmdk"] {
+        let base = at(&format!("base.{format}"));
+        let overlay = at(&format!("overlay.{format}"));
+        run(&qemu_img, &["create", "-f", format, &base, "16M"]);
+        run(
+            &qemu_img,
+            &["create", "-f", format, "-b", &base, "-F", format, &overlay],
+        );
+    }
     run(
         &qemu_img,
         &[
@@ -261,6 +270,7 @@ fn qemu_made_images_the_converter_refuses() {
     );
     for (name, expected) in [
         ("overlay.qcow2", Refusal::BackingFile),
+        ("overlay.vmdk", Refusal::BackingFile),
         ("subclusters.qcow2", Refusal::ExtendedL2),
         ("external.qcow2", Refusal::ExternalDataFile),
         ("encrypted.qcow2", Refusal::Encrypted),

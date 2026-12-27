@@ -264,7 +264,7 @@ was preserved. Don't repeat the import. Check `list` after an interruption too.
 ## Import an installed Linux disk (experimental)
 
 Shut down the source VM first. Use an [ARM64 Linux disk that boots with UEFI](install.md#install-or-import-linux-experimental),
-in RAW, QCOW2, VDI or VHD format, with an account you can sign in to. For a BridgeVM export:
+in RAW, QCOW2, VDI, VHD or single-file growable VMDK format, with an account you can sign in to. For a BridgeVM export:
 
 ```sh
 bridgevm app import-linux "Linux test" --disk "/absolute/path/disk.raw" \

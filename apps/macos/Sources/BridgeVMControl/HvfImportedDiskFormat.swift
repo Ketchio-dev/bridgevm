@@ -8,13 +8,11 @@ enum HvfImportedDiskFormat: String {
     case nonFixedVHD = "Hyper-V VHD"
     case vdi = "VDI"
     case vmdk = "VMDK"
+    case unsupportedVMDK = "VMware VMDK"
     case parallels = "Parallels"
 
     var importError: FirstRunImport.ValidationError? {
-        switch self {
-        case .vmdk: return .unsupportedDiskFormat(rawValue)
-        case .qcow2, .vdi, .vhdx, .vhd, .nonFixedVHD, .parallels: return nil
-        }
+        self == .unsupportedVMDK ? .unsupportedDiskFormat(Self.vmdk.rawValue) : nil
     }
 
     func conversionLabel(percent: Int) -> String {
@@ -28,10 +26,12 @@ enum HvfImportedDiskFormat: String {
         let header = (try? handle.read(upToCount: 72)) ?? Data()
         if header.starts(with: Data([0x51, 0x46, 0x49, 0xfb])) { return .qcow2 }
         if header.starts(with: Data("vhdxfile".utf8)) { return .vhdx }
-        // Any sparse VMDK (version 1, 2, or 3: streamOptimized, as in an OVA), and a VMDK descriptor,
-        // the small text file beside its data files. Only qemu-img's default (version 1) was known:
-        // the others were taken for RAW disks, giving a tiny VM and "no boot partition".
-        if header.starts(with: "KDMV".utf8) || header.starts(with: "# Disk DescriptorFile".utf8) { return .vmdk }
+        // The converter checks the embedded descriptor and layout of sparse v1 disks.
+        // Never copy a separate descriptor or another version (including streamOptimized) as RAW.
+        if header.starts(with: "KDMV".utf8) {
+            return header.dropFirst(4).starts(with: [1, 0, 0, 0]) ? .vmdk : .unsupportedVMDK
+        }
+        if header.starts(with: "# Disk DescriptorFile".utf8) { return .unsupportedVMDK }
         // A Parallels expanding disk outside its .hdd folder.
         if header.starts(with: "WithoutFreeSpace".utf8) || header.starts(with: "WithouFreSpacExt".utf8) { return .parallels }
         // The converter checks the version after the VDI signature; never import another version as RAW.

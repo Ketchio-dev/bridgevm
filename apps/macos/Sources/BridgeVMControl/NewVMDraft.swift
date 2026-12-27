@@ -253,8 +253,8 @@ extension NewVMDraft.Kind {
     var formats: String {
         switch self {
         case .installWindows: return "Windows 11 Arm ISO"
-        case .importDisk: return "RAW, QCOW2, VDI, VHD, VHDX or Parallels"
-        case .linux: return "ARM64 ISO, RAW, QCOW2, VDI or VHD"
+        case .importDisk: return "RAW, QCOW2, VDI, VHD, VHDX, VMDK or Parallels"
+        case .linux: return "ARM64 ISO, RAW, QCOW2, VDI, VHD or VMDK"
         }
     }
     var identifier: String {
