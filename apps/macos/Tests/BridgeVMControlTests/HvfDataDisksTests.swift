@@ -27,6 +27,18 @@ final class HvfDataDisksTests: XCTestCase {
         XCTAssertTrue(session.dataDiskNotice?.hasPrefix("Linux started without data disk 1") == true)
     }
 
+    /// An empty file on exFAT changes its inode when it gets space. BRIDGEVM_TEST_EXFAT_VOLUME names such a volume.
+    func testAnAddedDiskIsKnownAgainOnAnExFATDrive() throws {
+        guard let volume = ProcessInfo.processInfo.environment["BRIDGEVM_TEST_EXFAT_VOLUME"] else {
+            throw XCTSkip("needs a mounted exFAT volume")
+        }
+        let url = URL(fileURLWithPath: volume).appendingPathComponent("data-\(UUID().uuidString).raw")
+        defer { unlink(url.path) }
+        let created = try HvfDataDisks.create(at: url, gib: 1)
+        XCTAssertEqual(HvfDataDisks.removal(at: url), created)
+        XCTAssertEqual(HvfDataDisks.bytes(url), 1 << 30)
+    }
+
     func testAnAddedDiskIsSavedLaunchedAndRemovedToTheTrash() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
