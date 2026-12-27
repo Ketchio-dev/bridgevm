@@ -2,6 +2,22 @@ import CoreGraphics
 import Foundation
 
 extension HvfEngineSession {
+    var canKeepGuestResolution: Bool {
+        config.virtioGpu2d && !config.virtioGpu3d && !config.usesSecondDisplay && appWindows == nil
+            && pauseAvailable && !pause.holdsInput && !guestAsleep && displayResize.view != nil
+    }
+
+    /// Hold only BridgeVM’s automatic requests. The guest is free to change its own mode.
+    func setKeepGuestResolution(_ keep: Bool, boot: Int) {
+        guard guestBoot == boot, canKeepGuestResolution, keepsGuestResolution != keep else { return }
+        keepsGuestResolution = keep
+        if !keep {
+            // The guest may have changed its mode even if the window did not move.
+            displayResize.deviceRestarted()
+            flushDisplayResize()
+        }
+    }
+
     /// The display view's size in points and its window's backing scale factor; `settled` (live resize
     /// ended) sends it without the debounce.
     func displayViewResized(to points: CGSize, scale: CGFloat = 1, settled: Bool) {
@@ -15,6 +31,7 @@ extension HvfEngineSession {
 
     /// The Retina setting changed while the view stays: the size for the new setting goes out now.
     func displayResizeSettingChanged() {
+        if keepsGuestResolution { keepsGuestResolution = false }
         displayResize.settingChanged(retina: config.retinaResizeSetting)
         #if canImport(AppKit)
         if config.usesSecondDisplay { secondDisplay.settingChanged() }
@@ -32,6 +49,7 @@ extension HvfEngineSession {
     }
 
     func flushDisplayResize() {
+        guard !keepsGuestResolution else { return }
         displayResize.retina = config.retinaResizeSetting
         guard let size = displayResize.take(at: ProcessInfo.processInfo.systemUptime, fallback: savedDisplaySize)
         else { return }

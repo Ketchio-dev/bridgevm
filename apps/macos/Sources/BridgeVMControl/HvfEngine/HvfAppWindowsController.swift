@@ -136,6 +136,8 @@ final class HvfAppWindowsController {
         guard !isActive, let session, session.appWindows == nil, Self.canEnter(session) else { return false }
         isActive = true
         session.appWindows = self
+        // App windows map their crops onto the Mac desktop, not a scaled VM window.
+        if session.keepsGuestResolution { session.keepsGuestResolution = false }
         failedLists = 0
         watchSeen = false // entered again after a Windows restart: the new agent's watch has not started yet
         previousView = session.displayResize.view

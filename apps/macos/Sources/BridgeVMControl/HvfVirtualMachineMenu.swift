@@ -165,7 +165,7 @@ extension HvfDisplayWindowState {
         case .suspend:
             tell(session.requestSuspend().message)
         case .insertDisc:
-            if let url = HvfDisc.choose() { tell(session.insertDisc(url)) }
+            tell(session.chooseDisc())
         case .ejectDisc:
             tell(session.ejectDisc())
         case .secondDisplay:
@@ -395,13 +395,13 @@ struct HvfVirtualMachineMenuItems: View {
             .accessibilityIdentifier("runtime.takeSnapshot")
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
         Button(state.discardChanges ? "Shut Down and Discard Changes" : "Shut Down") { perform(.stop) }.disabled(!state.stops)
+        Divider()
+        Button("Insert Disc Image…") { perform(.insertDisc) }.disabled(!state.takesDisc)
+        Button("Eject Disc Image") { perform(.ejectDisc) }.disabled(!state.hasDisc)
         if !state.linux { windowsItems }
     }
 
     @ViewBuilder private var windowsItems: some View {
-        Divider()
-        Button("Insert Disc Image…") { perform(.insertDisc) }.disabled(!state.takesDisc)
-        Button("Eject Disc Image") { perform(.ejectDisc) }.disabled(!state.hasDisc)
         Divider()
         Menu("Windows Apps") {
             if let reason = state.windowsAppsUnavailable {

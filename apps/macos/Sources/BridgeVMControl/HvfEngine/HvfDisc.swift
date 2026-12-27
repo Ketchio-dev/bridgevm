@@ -36,28 +36,36 @@ enum HvfDisc {
         return "“\(name)” is in Windows as drive \(letter.1):"
     }
 
-    @MainActor static func choose() -> URL? {
+    @MainActor static func choose(linux: Bool) -> URL? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["iso", "cdr", "udf"].compactMap { UTType(filenameExtension: $0) }
-        panel.message = "Choose a disc image (ISO) for Windows."
+        panel.message = linux ? "Choose an ISO to read in Linux. This won’t change the installer ISO."
+            : "Choose a disc image (ISO) for Windows."
         panel.prompt = "Insert"
         return panel.runModal() == .OK ? panel.url : nil
     }
 }
 
 extension HvfEngineSession {
-    var discAvailable: Bool { !isLinuxGuest && vmmControlAvailable && !runtimeStartupWorkerPending && pause == .running }
+    var discAvailable: Bool { pauseAvailable && pause == .running && !guestAsleep && restartRequest == nil }
+
+    func chooseDisc(using choose: @MainActor (Bool) -> URL? = HvfDisc.choose) -> String? {
+        let boot = guestBoot
+        guard discAvailable, let url = choose(isLinuxGuest) else { return nil }
+        guard boot == guestBoot, discAvailable else { return "The VM changed. Choose the disc image again." }
+        return insertDisc(url)
+    }
 
     /// Returns why the request could not be sent, or nil. The probe's `BVDISC` line says how it went.
     func insertDisc(_ url: URL) -> String? {
         guard !url.path.contains(where: \.isNewline) else { return "Rename the disc image so its path has no line break, then try again." }
-        guard discAvailable, appendVMMControl("DISC insert \(url.path)") else { return "Start Windows before you insert a disc image." }
+        guard discAvailable, appendVMMControl("DISC insert \(url.path)") else { return "Wait for the VM to be running before inserting a disc image." }
         askedDiscs.insert(url.path)
         return nil
     }
 
     func ejectDisc() -> String? {
-        guard discAvailable, appendVMMControl("DISC eject") else { return "Windows isn’t running, so the drive is already empty." }
+        guard discAvailable, appendVMMControl("DISC eject") else { return "Couldn’t eject the image. Check that the VM is running and try again." }
         chosenDisc = nil
         return nil
     }
@@ -67,7 +75,9 @@ extension HvfEngineSession {
         if line.hasPrefix("BVDISC inserted: ") {
             disc = String(line.dropFirst("BVDISC inserted: ".count))
             if let selected = askedDiscs.first(where: { $0 == disc }) { chosenDisc = selected }
-            mountDisc()
+            if isLinuxGuest {
+                discNotice = "Open the read-only BVDISC volume in Linux, then open disc.iso inside it."
+            } else { mountDisc() }
         } else if line.hasPrefix("BVDISC failed: ") {
             if disc == nil { chosenDisc = nil }
             discNotice = HvfDisc.insertFailed
@@ -80,7 +90,7 @@ extension HvfEngineSession {
     /// Suspend and live snapshots both read the inserted image’s metadata. The probe reports only
     /// the OS error, so check the user’s selection, never a path learned from run.log.
     func discSaveFailure(_ line: String) -> String? {
-        guard !isLinuxGuest, line.hasSuffix("(os error \(ENOENT))") || line.hasSuffix("(os error \(EACCES))"),
+        guard line.hasSuffix("(os error \(ENOENT))") || line.hasSuffix("(os error \(EACCES))"),
               let chosenDisc, disc == chosenDisc, !FileManager.default.isReadableFile(atPath: chosenDisc) else { return nil }
         let name = URL(fileURLWithPath: chosenDisc).lastPathComponent
         return "BridgeVM can’t read “\(name)”. Put the disc image back in its original location or choose Eject Disc Image, then try again."
@@ -89,7 +99,7 @@ extension HvfEngineSession {
     /// Has Windows mount an inserted disc; before Guest Tools start, `agentServiceStarted` asks again.
     @discardableResult
     func mountDisc(runner: HvfDisplayDriverInstall.Runner? = nil) -> Task<Void, Never>? {
-        guard let disc, serviceStarted, !readingRunLogBacklog else { return nil }
+        guard !isLinuxGuest, let disc, serviceStarted, !readingRunLogBacklog else { return nil }
         let run = runner ?? { [weak self] command, timeout in
             guard let self else { return ("", -1) }
             return await HvfDisplayDriverInstall.runInGuest(command, session: self, timeout: timeout)
@@ -119,7 +129,7 @@ struct HvfDiscMenuItem: View {
     var body: some View {
         if session.discAvailable {
             Button("Insert Disc Image…", systemImage: "opticaldisc") {
-                if let url = HvfDisc.choose() { HvfPauseControl<EmptyView>.tell(session.insertDisc(url)) }
+                HvfPauseControl<EmptyView>.tell(session.chooseDisc())
             }
             .accessibilityIdentifier("bridgevm.library.vm.insert-disc")
             if session.disc != nil {

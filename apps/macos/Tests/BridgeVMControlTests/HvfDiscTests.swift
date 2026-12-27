@@ -54,9 +54,39 @@ final class HvfDiscTests: XCTestCase {
         var linux = session.config
         linux.linuxGuest = true
         let guest = HvfEngineSession(config: linux, repoRoot: fixture.root) { _ in false }
+        guest.config.installerISO = iso.path
+        XCTAssertNil(guest.discSaveFailure(failure), "The Linux installer ISO is separate from an inserted disc")
         guest.disc = iso.path
         guest.chosenDisc = iso.path
-        XCTAssertNil(guest.discSaveFailure(failure), "Linux uses its own installer ISO setting")
+        XCTAssertTrue(guest.discSaveFailure(failure)?.contains("Eject Disc Image") == true)
+    }
+
+    func testLinuxDiscUsesTheLiveDriveWithoutChangingTheInstallerOrRunningPowerShell() throws {
+        let f = try HvfRuntimeKeyboardDraftFixture(); defer { f.remove() }
+        try f.withSession { session in
+            session.config.linuxGuest = true
+            session.config.installerISO = "/Installer.iso"
+            session.beginOwnedInputBoot()
+            session.connectionState = .booting
+            let image = URL(fileURLWithPath: "/ISO/설치 도구.iso")
+            XCTAssertNotNil(session.chooseDisc { _ in session.guestBootChanged(); return image })
+            XCTAssertNil(try f.bytes(f.input))
+            session.guestAsleep = true
+            XCTAssertFalse(session.discAvailable)
+            session.guestAsleep = false
+            XCTAssertNil(session.chooseDisc { linux in XCTAssertTrue(linux); return image })
+            session.handle(.unknown("BVDISC inserted: \(image.path)"))
+            XCTAssertTrue(try XCTUnwrap(session.discNotice).contains("BVDISC"))
+            XCTAssertTrue(HvfVirtualMachineMenuState(session: session).hasDisc)
+            XCTAssertNil(session.mountDisc { _, _ in XCTFail("Windows only"); return ("", 1) })
+            XCTAssertNil(session.ejectDisc())
+            session.handle(.unknown("BVDISC ejected"))
+            XCTAssertNil(session.disc)
+            XCTAssertNil(session.discNotice)
+            XCTAssertEqual(session.config.installerISO, "/Installer.iso")
+            XCTAssertEqual(try f.bytes(f.input), Data("DISC insert \(image.path)\nDISC eject\n".utf8))
+            XCTAssertEqual(try f.commands(), [])
+        }
     }
 
     func testLateMountDoesNotHideAFailedReplacement() async throws {
