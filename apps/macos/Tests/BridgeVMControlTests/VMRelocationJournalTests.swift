@@ -294,6 +294,196 @@ final class VMRelocationJournalTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: original.appendingPathComponent("disk.raw")), Data("retained-media".utf8))
     }
 
+    /// Stops a move at one of its file steps.
+    private final class Interrupted: FileManager {
+        var onSync: ((URL) throws -> Void)?
+        var onMove: ((URL, URL) throws -> Void)?
+        var onRemove: ((URL) throws -> Void)?
+        override func subpathsOfDirectory(atPath path: String) throws -> [String] {
+            try onSync?(URL(fileURLWithPath: path))
+            return try super.subpathsOfDirectory(atPath: path)
+        }
+        override func moveItem(at source: URL, to destination: URL) throws {
+            if let onMove { return try onMove(source, destination) }
+            try super.moveItem(at: source, to: destination)
+        }
+        override func removeItem(at url: URL) throws {
+            try onRemove?(url)
+            try super.removeItem(at: url)
+        }
+    }
+
+    private func rescan(_ library: URL) -> VMLibraryScan {
+        LibraryInitialScan.perform(rootURL: library, migrateLegacy: false)
+    }
+
+    private func disk(_ bundle: URL) -> Data? {
+        try? Data(contentsOf: bundle.appendingPathComponent("disk.raw"))
+    }
+
+    func testDriveLostWhileTheCopyIsFlushedKeepsTheOriginalListed() throws {
+        let f = try fixture()
+        let parent = f.root.appendingPathComponent("drive")
+        let fm = Interrupted()
+        fm.onSync = { _ in
+            try FileManager.default.moveItem(at: parent, to: f.root.appendingPathComponent("offline"))
+            throw CocoaError(.fileReadUnknown)
+        }
+        XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: parent, rootURL: f.library,
+                                                    fileManager: fm, acrossVolumes: true))
+        XCTAssertEqual(rescan(f.library).configs.map(\.bundlePath), [f.config.bundlePath])
+        XCTAssertFalse(VMRelocationJournal.isPending(f.config, rootURL: f.library))
+        XCTAssertEqual(disk(URL(fileURLWithPath: f.config.bundlePath)), Data("retained-media".utf8))
+    }
+
+    /// The app was killed during the copy, then the partial copy was deleted in Finder.
+    func testADeletedPartialCopyKeepsTheOriginalListed() throws {
+        let f = try fixture()
+        let record = VMRelocationJournal.url(f.config, rootURL: f.library)
+        let fm = Interrupted()
+        var atKill: Data?
+        fm.onSync = { _ in
+            atKill = try Data(contentsOf: record)
+            throw CocoaError(.fileReadUnknown)
+        }
+        XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: f.root.appendingPathComponent("drive"),
+                                                    rootURL: f.library, fileManager: fm, acrossVolumes: true))
+        try XCTUnwrap(atKill).write(to: record)
+        let fd = try XCTUnwrap(VMRelocationJournal.lock(f.config, rootURL: f.library))
+        XCTAssertTrue(rescan(f.library).configs.isEmpty, "Another app may still be copying")
+        close(fd)
+        XCTAssertEqual(rescan(f.library).configs.map(\.bundlePath), [f.config.bundlePath])
+        XCTAssertFalse(VMRelocationJournal.isPending(f.config, rootURL: f.library))
+    }
+
+    /// The copy got its final name, but nothing was removed yet.
+    func testDriveLostAtTheFinalRenameKeepsTheOriginalListed() throws {
+        let f = try fixture()
+        let parent = f.root.appendingPathComponent("drive"), offline = f.root.appendingPathComponent("offline")
+        let fm = Interrupted()
+        fm.onMove = {
+            try FileManager.default.moveItem(at: $0, to: $1)
+            try FileManager.default.moveItem(at: parent, to: offline)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: parent, rootURL: f.library,
+                                                    fileManager: fm, acrossVolumes: true))
+        try FileManager.default.moveItem(at: offline, to: parent)
+        let scan = rescan(f.library)
+        XCTAssertEqual(scan.configs.map(\.bundlePath), [f.config.bundlePath])
+        let copy = parent.appendingPathComponent("bundle.vmbridge")
+        XCTAssertTrue(try XCTUnwrap(scan.issues.first).message.contains(copy.path))
+        XCTAssertEqual(disk(copy), Data("retained-media".utf8))
+        XCTAssertEqual(disk(URL(fileURLWithPath: f.config.bundlePath)), Data("retained-media".utf8))
+    }
+
+    func testInterruptedSourceRemovalListsTheCompleteDestination() throws {
+        // BRIDGEVM_TEST_SECOND_VOLUME makes it a real move between drives.
+        for (sourceGone, saved) in [(false, false), (true, false), (true, true)] {
+            let f = try fixture()
+            let base = ProcessInfo.processInfo.environment["BRIDGEVM_TEST_SECOND_VOLUME"].map { URL(fileURLWithPath: $0) } ?? f.root
+            let parent = base.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: parent) }
+            let source = URL(fileURLWithPath: f.config.bundlePath)
+            let destination = parent.appendingPathComponent("bundle.vmbridge")
+            let fm = Interrupted()
+            fm.onRemove = { url in
+                guard url.path == source.path else { return }
+                try FileManager.default.removeItem(at: sourceGone ? url : url.appendingPathComponent("disk.raw"))
+                throw CocoaError(.fileWriteUnknown)
+            }
+            XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: parent, rootURL: f.library,
+                                                        fileManager: fm, acrossVolumes: true))
+            if saved {
+                var moved = f.config
+                moved.bundlePath = destination.path
+                XCTAssertTrue(VMLibrary.save(moved, rootURL: f.library))
+            }
+            // Disconnected, or another folder in its place: nothing is proved, nothing is chosen.
+            let offline = parent.appendingPathComponent("offline")
+            try FileManager.default.moveItem(at: destination, to: offline)
+            XCTAssertTrue(rescan(f.library).configs.isEmpty)
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            let blocked = rescan(f.library)
+            XCTAssertTrue(blocked.configs.isEmpty)
+            XCTAssertTrue(try XCTUnwrap(blocked.issues.first).message.contains("keep both folders"))
+            try FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: offline, to: destination)
+
+            let scan = rescan(f.library)
+            XCTAssertEqual(scan.configs.map(\.bundlePath), [destination.path])
+            XCTAssertEqual(scan.issues.first?.message.contains(source.path), !sourceGone)
+            XCTAssertEqual(disk(destination), Data("retained-media".utf8))
+            XCTAssertEqual(FileManager.default.fileExists(atPath: source.path), !sourceGone)
+            XCTAssertFalse(VMRelocationJournal.isPending(f.config, rootURL: f.library))
+            let next = rescan(f.library)
+            XCTAssertEqual(next.configs.map(\.bundlePath), [destination.path])
+            XCTAssertTrue(next.issues.isEmpty)
+        }
+    }
+
+    /// Within one drive the folder itself is renamed, so wherever it is, it is whole.
+    func testInterruptedRenameListsTheFolderWhereItIs() throws {
+        for renamed in [false, true] {
+            let f = try fixture()
+            let record = VMRelocationJournal.url(f.config, rootURL: f.library)
+            let parent = f.root.appendingPathComponent("drive")
+            let fm = Interrupted()
+            var atKill: Data?
+            fm.onMove = {
+                atKill = try Data(contentsOf: record)
+                if renamed { try FileManager.default.moveItem(at: $0, to: $1) }
+                throw CocoaError(.fileWriteUnknown)
+            }
+            XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: parent, rootURL: f.library, fileManager: fm))
+            try XCTUnwrap(atKill).write(to: record)
+            let expected = renamed ? parent.appendingPathComponent("bundle.vmbridge").path : f.config.bundlePath
+            XCTAssertEqual(rescan(f.library).configs.map(\.bundlePath), [expected])
+            XCTAssertFalse(VMRelocationJournal.isPending(f.config, rootURL: f.library))
+            XCTAssertEqual(disk(URL(fileURLWithPath: expected)), Data("retained-media".utf8))
+        }
+    }
+
+    /// The receipt fails, so the move is undone. Until the undo removes anything the destination is
+    /// whole; from then on only the restored original is.
+    func testInterruptedRollbackListsOnlyTheCompleteFolder() throws {
+        for removing in [false, true] {
+            let f = try fixture()
+            let source = URL(fileURLWithPath: f.config.bundlePath)
+            let destination = f.root.appendingPathComponent("drive/bundle.vmbridge")
+            let record = VMRelocationJournal.url(f.config, rootURL: f.library)
+            let offline = f.root.appendingPathComponent("offline")
+            let fm = Interrupted()
+            var atKill: Data?
+            if removing {
+                fm.onRemove = { url in
+                    guard url.path == destination.path else { return }
+                    try FileManager.default.removeItem(at: url.appendingPathComponent("disk.raw"))
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            } else {
+                fm.onSync = { url in
+                    guard url.deletingLastPathComponent().path == source.deletingLastPathComponent().path else { return }
+                    atKill = try Data(contentsOf: record)
+                    throw CocoaError(.fileReadUnknown)
+                }
+            }
+            XCTAssertNil(VMLibrary.moveWindowsHVFBundle(f.config, to: destination.deletingLastPathComponent(),
+                                                        rootURL: f.library, fileManager: fm, acrossVolumes: true))
+            if let atKill { try atKill.write(to: record) }
+            if removing {
+                try FileManager.default.moveItem(at: source, to: offline)
+                XCTAssertTrue(rescan(f.library).configs.isEmpty, "The destination is partly removed")
+                try FileManager.default.moveItem(at: offline, to: source)
+            }
+            let whole = removing ? source : destination
+            XCTAssertEqual(rescan(f.library).configs.map(\.bundlePath), [whole.path])
+            XCTAssertEqual(disk(whole), Data("retained-media".utf8))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
+            XCTAssertFalse(VMRelocationJournal.isPending(f.config, rootURL: f.library))
+        }
+    }
+
     /// Every bundle is named bundle.vmbridge, so a second VM moved into the same folder, or a VM moved to
     /// the folder it is in, is refused up front with its own sentence, not "could not confirm the move".
     func testAFolderThatAlreadyHoldsABundleIsNamed() throws {
