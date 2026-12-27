@@ -124,6 +124,9 @@ impl FolderServer {
 
     /// Linux starts again, with no nodes or handles.
     pub fn reset(&mut self) {
+        if self.has_stale_files() {
+            println!("BVAGENT SHARE open-files closed");
+        }
         self.handles.clear();
         self.list_bytes = 0;
         self.ids.clear();
@@ -198,8 +201,14 @@ impl FolderServer {
             17 => self.space(),
             18 | 29 => {
                 let closed = self.handles.remove(&u64_at(args, 0).ok_or(libc::EINVAL)?);
-                if let Some(Handle::Folder(Some(entries))) = closed {
-                    self.list_bytes -= listing_cost(&entries);
+                match closed {
+                    Some(Handle::Folder(Some(entries))) => {
+                        self.list_bytes -= listing_cost(&entries);
+                    }
+                    Some(Handle::File(_, None)) if !self.has_stale_files() => {
+                        println!("BVAGENT SHARE open-files closed");
+                    }
+                    _ => {}
                 }
                 Ok(Vec::new())
             }
@@ -514,6 +523,16 @@ impl FolderServer {
             self.handles.insert(handle.0, handle.1);
         }
         input.finish();
+        if self.has_stale_files() {
+            println!("BVAGENT SHARE open-files stale");
+        }
+    }
+
+    // A reconnected root does not repair file handles that failed to reopen at resume.
+    pub(super) fn has_stale_files(&self) -> bool {
+        self.handles
+            .values()
+            .any(|h| matches!(h, Handle::File(_, None)))
     }
 
     fn list(&self, args: &[u8], room: usize) -> Reply {

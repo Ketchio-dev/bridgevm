@@ -188,6 +188,30 @@ fn what_linux_had_open_is_open_again_after_a_suspend() {
 }
 
 #[test]
+fn reconnecting_the_folder_does_not_repair_an_open_file() {
+    let mut linux = Linux::new("reconnect");
+    let shared = linux.dir.join("shared");
+    let away = linux.dir.join("away");
+    let sub = linux.look(1, "sub").unwrap();
+    let file = linux.look(sub, "hello").unwrap();
+    let handle = first(&linux.ask(14, file, &[0; 8]).unwrap());
+    let saved = linux.server.save();
+    std::fs::rename(&shared, &away).unwrap();
+    linux.server = FolderServer::new(shared.clone());
+    linux.server.restore(&saved);
+    assert!(linux.server.has_stale_files());
+    std::fs::rename(away, shared).unwrap();
+    let sub = linux.look(1, "sub").unwrap();
+    let fresh = linux.look(sub, "hello").unwrap();
+    assert_eq!(linux.ask(15, file, &at(handle, 0)), Err(116));
+    assert_eq!(linux.read(fresh).unwrap(), b"hello from the Mac");
+    assert_eq!(linux.ask(15, file, &at(handle, 0)), Err(116));
+    assert!(linux.server.has_stale_files());
+    linux.ask(18, file, &at(handle, 0)).unwrap();
+    assert!(!linux.server.has_stale_files());
+}
+
+#[test]
 fn a_missing_folder_is_an_error_until_it_is_there() {
     let mut linux = Linux::new("missing");
     let later = linux.dir.join("later");
