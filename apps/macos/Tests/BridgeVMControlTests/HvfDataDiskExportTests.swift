@@ -32,7 +32,7 @@ final class HvfDataDiskExportTests: XCTestCase {
         XCTAssertTrue(session.machineSettingsEditable)
         XCTAssertNil(session.dataDiskExport)
         let output = folder.appendingPathComponent("windows-data-2 2.raw")
-        XCTAssertTrue(session.dataDiskExportStatus?.contains(output.lastPathComponent) == true, session.dataDiskExportStatus ?? "")
+        XCTAssertTrue(session.dataDiskTransferStatus?.contains(output.lastPathComponent) == true, session.dataDiskTransferStatus ?? "")
         XCTAssertEqual(try Data(contentsOf: output), original)
         try Data([9]).write(to: output)
         XCTAssertEqual(try Data(contentsOf: previous), Data([8]))
@@ -64,14 +64,14 @@ final class HvfDataDiskExportTests: XCTestCase {
         let task = try XCTUnwrap(start())
         session.dataDiskExport?.cancel()
         await task.value
-        XCTAssertEqual(session.dataDiskExportStatus, "Data disk export canceled.")
+        XCTAssertEqual(session.dataDiskTransferStatus, "Data disk export canceled.")
         await session.exportDataDisk("data-1.raw", identity: id, to: source.deletingLastPathComponent())?.value
-        XCTAssertTrue(session.dataDiskExportStatus?.contains("outside") == true)
+        XCTAssertTrue(session.dataDiskTransferStatus?.contains("outside") == true)
         try files.moveItem(at: source, to: f.root.appendingPathComponent("original"))
         await start()?.value
         try Data(repeating: 3, count: 512).write(to: source)
         await start()?.value
-        XCTAssertEqual(session.dataDiskExportStatus, HvfDataDisks.unavailable)
+        XCTAssertEqual(session.dataDiskTransferStatus, HvfDataDisks.unavailable)
         XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [])
         XCTAssertEqual(try Data(contentsOf: source), Data(repeating: 3, count: 512))
         XCTAssertFalse(library.vmPreparationInProgress)
