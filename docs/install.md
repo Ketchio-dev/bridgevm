@@ -567,7 +567,9 @@ A folder left by an earlier VM can contain files. To start without sharing them,
 turn off **Share a folder** in **New VM** before choosing **Create**. VMs
 created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
-down Windows and change it in the VM's **Settings** under **Sharing**. A file you
+down Windows and change it in the VM's **Settings** under **Sharing**. Files already
+in the Windows folder are then copied to the new Mac folder; to keep them apart,
+enter a new Windows folder too. A file you
 delete from it in Windows moves to the Mac's Trash; on a drive without a Trash,
 such as some network drives, it is deleted. If both sides changed a file while
 disconnected, check the shared folder on both sides for the Windows copy. It
