@@ -49,7 +49,7 @@ enum HvfDisc {
 extension HvfEngineSession {
     var discAvailable: Bool { pauseAvailable && pause == .running && !guestAsleep && restartRequest == nil }
 
-    func chooseDisc(using choose: (Bool) -> URL? = HvfDisc.choose) -> String? {
+    func chooseDisc(using choose: @MainActor (Bool) -> URL? = HvfDisc.choose) -> String? {
         let boot = guestBoot
         guard discAvailable, let url = choose(isLinuxGuest) else { return nil }
         guard boot == guestBoot, discAvailable else { return "The VM changed. Choose the disc image again." }
