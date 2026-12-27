@@ -27,6 +27,52 @@ final class NativeCLISnapshotTests: XCTestCase {
         }
     }
 
+    func testRejectsMissingRepeatedAndMisplacedSnapshotTitles() {
+        let create = ["snapshot-create", "개발-vm"]
+        for invalid in [create + ["--name"], create + ["--name", "--json"],
+                        create + ["--name", "one", "--name", "two"], create + ["--snapshot", "id"],
+                        ["snapshot-restore", "vm", "--name", "title"], ["snapshot-list", "vm", "--name", "title"],
+                        ["snapshot-export", "vm", "/out", "--name", "title"]] {
+            XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: invalid), "\(invalid)")
+        }
+    }
+
+    func testNamedCreateLabelsAndReportsTheHelpersSnapshotNotTheNewest() throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let newer = f.vars.deletingLastPathComponent().appendingPathComponent("snapshots/20991231-235959.snapshot")
+        try FileManager.default.createDirectory(at: newer, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: newer.appendingPathComponent("manifest.json"))
+
+        let parsed = try NativeCLIOptions.parse(arguments: ["snapshot-create", f.id, "--name", "  업데이트 전 / 작업  ", "--json"])
+        guard case let .snapshotCreate(vm, name) = parsed.command else { return XCTFail("Expected create") }
+        let result = NativeCLISnapshot.run(rootURL: f.library, id: vm, operation: .create, name: name, repoRoot: f.repo)
+        XCTAssertTrue(result.complete, result.text)
+        XCTAssertNil(result.warning)
+        let path = try XCTUnwrap(f.invocations().first?[3])
+        let id = URL(fileURLWithPath: path).lastPathComponent
+        XCTAssertEqual(result.snapshotPath, path)
+        XCTAssertEqual(result.snapshotID, id)
+        XCTAssertNotNil(HvfWindowsSnapshotStore.timestamp(id))
+        let entries = NativeCLISnapshotList(rootURL: f.library, id: vm).snapshots
+        XCTAssertEqual(entries.map(\.id), [newer.lastPathComponent, id])
+        XCTAssertEqual(entries.map(\.name), [nil, "업데이트 전 / 작업"])
+    }
+
+    func testNameWriteFailureWarnsWithoutFailingTheSnapshot() throws {
+        let f = try Fixture(afterCreate: #"mkdir "$4.name""#)
+        defer { f.remove() }
+        let result = NativeCLISnapshot.run(rootURL: f.library, id: f.id, operation: .create, name: "Work", repoRoot: f.repo)
+        XCTAssertTrue(result.complete, result.text)
+        XCTAssertEqual(result.exitStatus, 0)
+        let warning = try XCTUnwrap(result.warning)
+        XCTAssertTrue(result.text.contains("Warning: " + warning))
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? NSDictionary
+        XCTAssertEqual(json?["warning"] as? String, warning)
+        XCTAssertEqual(json?["snapshotID"] as? String, f.snapshot.lastPathComponent)
+        XCTAssertNil(NativeCLISnapshotList(rootURL: f.library, id: f.id).snapshots.first?.name)
+    }
+
     func testRestoreSelectsTheListedIDNotItsNameOrANewerSnapshot() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -126,6 +172,8 @@ final class NativeCLISnapshotTests: XCTestCase {
         XCTAssertTrue(created.complete, created.unavailableReason ?? "")
         XCTAssertEqual(created.schema, "bridgevm.app-snapshot.v1")
         XCTAssertEqual(created.snapshotPath, fixture.snapshot.path)
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(created)) as? NSDictionary
+        XCTAssertEqual(json?["snapshotID"] as? String, fixture.snapshot.lastPathComponent)
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.snapshot.path))
         XCTAssertEqual(
             try fixture.invocations(),
@@ -150,6 +198,7 @@ final class NativeCLISnapshotTests: XCTestCase {
             try fixture.invocations().last,
             ["restore", fixture.snapshot.path, fixture.disk.path, fixture.vars.path]
         )
+        XCTAssertNil(restored.snapshotID)
         XCTAssertTrue(restored.text.contains("does not prove a guest boot"))
     }
 
@@ -235,6 +284,7 @@ final class NativeCLISnapshotTests: XCTestCase {
             XCTAssertFalse(result.complete)
             XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.log.path))
             XCTAssertNil(result.snapshotPath)
+            XCTAssertNil(result.snapshotID)
         }
     }
 
@@ -269,7 +319,7 @@ final class NativeCLISnapshotTests: XCTestCase {
         }
         let log: URL
 
-        init(backend: String = "hvf-engine", pending: Bool = false, bootMode: String = "windows-hvf") throws {
+        init(backend: String = "hvf-engine", pending: Bool = false, bootMode: String = "windows-hvf", afterCreate: String = "") throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("native-cli-snapshot-" + UUID().uuidString)
             library = root.appendingPathComponent("library", isDirectory: true)
@@ -297,7 +347,10 @@ final class NativeCLISnapshotTests: XCTestCase {
             let script = """
             #!/bin/sh
             printf '%s\\n' "$@" | "\(try NativeTestPython.executable().path)" -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' >> "\(log.path)"
-            if [ "$1" = size ]; then printf 'disk_bytes 64\\nvars_bytes 4\\n'; elif [ "$1" = create ]; then mkdir -p "$4"; printf '{}' > "$4/manifest.json"; fi
+            if [ "$1" = size ]; then printf 'disk_bytes 64\\nvars_bytes 4\\n'; elif [ "$1" = create ]; then
+                mkdir -p "$4"; printf '{}' > "$4/manifest.json"
+                \(afterCreate)
+            fi
             """
             try Data(script.utf8).write(to: helper)
             try FileManager.default.setAttributes(

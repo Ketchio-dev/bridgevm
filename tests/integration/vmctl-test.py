@@ -309,6 +309,7 @@ class Run(unittest.TestCase):
 class NativeCommandTests(unittest.TestCase):
     def test_native_commands_pass_through_once_with_their_exit_code(self):
         for args in (["list"], ["pause", "개발-vm", "--json"], ["status", "--help"], ["set", "work", "cpus=3", "memory-mib=4096"],
+                     ["snapshot-create", "work", "--name", "업데이트 전", "--json"],
                      ["import-windows", "Test VM", "--disk", "/media/my disk.raw", "--vars", "/media/vars.fd", "--json"]):
             with self.subTest(args=args), patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=23)) as run:
                 self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", "--library", "/VM library", *args]), 23)

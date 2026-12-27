@@ -275,6 +275,12 @@ and UEFI settings, not memory, data disks or TPM state. Only the app can [take a
 snapshot](install.md#snapshots). Restore replaces the system disk and boot settings,
 undoing any later disk expansion. By default it restores the newest snapshot.
 
+To give a new snapshot a display name, use
+`vmctl snapshot-create dev-vm --name "Before Windows Update" --json`. The returned
+`snapshotID` identifies that exact snapshot, even if two names match. If `warning`
+says the name could not be saved, the snapshot still exists. Rename it in the app
+instead of making another copy.
+
 To restore a specific snapshot, run `vmctl snapshot-list dev-vm` and copy the exact
 snapshot ID, not its display name. For example, if that ID is `20261112-120000.snapshot`,
 use `vmctl snapshot-restore dev-vm --snapshot 20261112-120000.snapshot`. If the ID isn’t

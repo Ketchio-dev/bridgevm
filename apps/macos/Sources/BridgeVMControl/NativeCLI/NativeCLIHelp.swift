@@ -27,7 +27,8 @@ extension NativeCLI {
     Change a VM that is shut down.
       set ID NAME=VALUE    Save one setting for the next start. BridgeVM must be open.
     \(NativeRuntimeSetting.usage)
-      snapshot-create ID   Save the disk and boot settings.
+      snapshot-create ID [--name TITLE]
+                           Save the disk and boot settings. The name is for display only.
       snapshot-restore ID [--snapshot SNAPSHOT_ID]
                            Replace the disk and boot settings. Default: newest snapshot.
                            Use an ID from snapshot-list, not the snapshot name.
