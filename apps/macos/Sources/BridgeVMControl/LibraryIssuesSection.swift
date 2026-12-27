@@ -37,12 +37,12 @@ struct LibraryIssuesDetails: View {
                         Text(issue.entry.lastPathComponent).font(.headline)
                         Spacer()
                         Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([issue.entry])
+                            NSWorkspace.shared.activateFileViewerSelecting([issue.revealURL])
                         }
                         .buttonStyle(.borderless)
                     }
                     Text(issue.message).fixedSize(horizontal: false, vertical: true)
-                    Text(issue.path).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(issue.displayPath).font(.caption.monospaced()).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .textSelection(.enabled)

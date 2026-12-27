@@ -29,7 +29,7 @@ final class VMRelocationJournalTests: XCTestCase {
 
     private func fixture() throws -> (root: URL, library: URL, config: VMConfig) {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = LibraryDeletionTestDirectory.temporary.appendingPathComponent(UUID().uuidString)
         let library = root.appendingPathComponent("library")
         let source = root.appendingPathComponent("source/bundle.vmbridge")
         let config = VMConfig(id: "journal-fixture", name: "Journal Fixture",
@@ -270,15 +270,28 @@ final class VMRelocationJournalTests: XCTestCase {
         _ = try VMRelocationJournal.begin(original: f.config, moved: moved, rootURL: f.library, copyID: id)
         let model = LibraryModel(rootURL: f.library, migrateLegacy: false, startsModelsAutomatically: false)
         XCTAssertTrue(model.vms.isEmpty)
-        XCTAssertTrue(model.libraryIssues.first?.message.contains("Refresh Library") == true)
+        let pending = try XCTUnwrap(model.libraryIssues.first)
+        XCTAssertTrue(pending.message.contains("Refresh Library"))
+        XCTAssertEqual(pending.revealURL, pending.entry)
+        XCTAssertEqual(pending.entry.lastPathComponent, f.config.slug)
+        XCTAssertEqual(pending.displayPath, pending.path)
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
         let unrelated = copy.appendingPathComponent("keep")
         try Data([42]).write(to: unrelated)
         model.reload()
-        XCTAssertEqual(try Data(contentsOf: unrelated), Data([42]))
+        let recovered = try XCTUnwrap(model.libraryIssues.first)
+        XCTAssertEqual(recovered.id, pending.id)
+        XCTAssertEqual(recovered.entry, pending.entry)
+        XCTAssertTrue(recovered.message.contains(copy.path))
+        XCTAssertEqual(recovered.revealURL.path, copy.path)
+        XCTAssertEqual(recovered.displayPath, copy.path)
         XCTAssertEqual(model.vms.map(\.bundlePath), [f.config.bundlePath])
         model.reload()
+        XCTAssertTrue(model.libraryIssues.isEmpty)
         XCTAssertEqual(model.vms.map(\.slug), [f.config.slug])
+        XCTAssertEqual(try Data(contentsOf: unrelated), Data([42]))
+        let original = URL(fileURLWithPath: f.config.bundlePath)
+        XCTAssertEqual(try Data(contentsOf: original.appendingPathComponent("disk.raw")), Data("retained-media".utf8))
     }
 
     /// Every bundle is named bundle.vmbridge, so a second VM moved into the same folder, or a VM moved to

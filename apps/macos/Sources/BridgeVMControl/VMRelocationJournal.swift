@@ -82,7 +82,7 @@ extension VMRelocationJournal {
 
     /// Only this move’s staging name proves that the final rename and source removal haven’t happened.
     /// Leave the staging folder alone: it may now contain other files.
-    static func recoverCopy(_ config: VMConfig, rootURL: URL) -> String? {
+    static func recoverCopy(_ config: VMConfig, rootURL: URL) -> (copy: URL, message: String)? {
         guard let fd = lock(config, rootURL: rootURL) else { return nil }
         defer { close(fd) }
         guard let record = record(slug: config.slug, rootURL: rootURL), record.original == config,
@@ -94,7 +94,8 @@ extension VMRelocationJournal {
               VMLibrary.isCurrentRegistration(config, rootURL: rootURL),
               VMRelocationReferences.permits(config, rootURL: rootURL),
               unlink(url(config, rootURL: rootURL).path) == 0 else { return nil }
-        return "Moving “\(config.displayName)” didn’t finish. It’s still in its original folder. You can move it again.\nBridgeVM left the unfinished copy here: \(copy.path)"
+        let message = "Moving “\(config.displayName)” didn’t finish. It’s still in its original folder. You can move it again.\nBridgeVM left the unfinished copy here: \(copy.path)"
+        return (copy, message)
     }
 
     private static func record(slug: String, rootURL: URL) -> Record? {
