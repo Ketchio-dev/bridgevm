@@ -435,6 +435,61 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }, [try XCTUnwrap(HvfGuestStartApps.launchCommand("Demo.Calendar!App"))])
     }
 
+    func testAllAppsKeyboardSelectionFollowsAppIDOnlyWithinTheSameBoot() async throws {
+        let session = makeSession(marker: true)
+        let display = HvfDisplayWindowState(session: session)
+        let calculator = HvfGuestStartApp(name: "Calculator", appID: "Demo.Calculator")
+        let calendar = HvfGuestStartApp(name: "Calendar", appID: "Demo.Calendar")
+        XCTAssertTrue(display.startApps.refresh())
+        try answerApps(display, apps: [calculator, calendar])
+        let host = NSHostingView(rootView: HvfGuestStartAppsPanel(apps: display.startApps) { display.perform(.startApp($0)) }
+            .environment(\.hvfCloseSheet, {}))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 500), styleMask: [], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        let field = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first)
+        let editor = NSTextView()
+        editor.string = "cal"
+        func press(_ key: Selector) {
+            _ = field.delegate?.control?(field, textView: editor, doCommandBy: key)
+        }
+        let announce = HvfNoticeAnnouncement.post
+        defer { HvfNoticeAnnouncement.post = announce }
+        HvfNoticeAnnouncement.post = { _ in }
+        let down = #selector(NSResponder.moveDown(_:)), enter = #selector(NSResponder.insertNewline(_:))
+        press(down)
+        press(down)
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        session.handle(.ready(host: "WIN startapps", tMs: 2))
+        session.handle(.serviceStart(tMs: 3))
+        XCTAssertTrue(display.startApps.refresh())
+        try answerApps(display, apps: [calculator, calendar])
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        press(enter)
+        XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") }, "The previous boot's selection must not return")
+
+        press(down)
+        press(down)
+        let renamed = HvfGuestStartApp(name: "Calendar Pro", appID: "DEMO.CALENDAR")
+        XCTAssertTrue(display.startApps.refresh())
+        try answerApps(display, apps: [calculator, renamed])
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        press(enter)
+        let launch = try XCTUnwrap(HvfGuestStartApps.launchCommand(renamed.appID))
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }, [launch])
+
+        let replacement = HvfGuestStartApp(name: renamed.name, appID: "Other.Calendar")
+        XCTAssertTrue(display.startApps.refresh())
+        try answerApps(display, apps: [replacement])
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        press(enter)
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }, [launch], "Don't switch to a same-name replacement")
+        editor.string = "calendar"
+        press(enter)
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }, [launch, try XCTUnwrap(HvfGuestStartApps.launchCommand(replacement.appID))])
+    }
+
     func testTheMenuOpensTheAllAppsSheet() {
         let display = HvfDisplayWindowState(session: makeSession())
         display.perform(.allApps)
