@@ -410,3 +410,53 @@ fn guest_skip_memory_holds_only_the_current_listing() {
     assert!(sync.guest_skip_seen.is_empty());
 }
 
+#[test]
+fn a_streamed_put_names_no_version_over_a_windows_file_that_was_not_copied() {
+    let mut sync = ShareSync::new(64);
+    assert_eq!(sync.on_guest_listing(vec![ls_file("deck.txt", 3, "g1")]).len(), 1);
+    // Its GET failed: no record. A large Mac file takes the name.
+    assert_eq!(sync.on_host_scan(vec![host_file("deck.txt", 9, 10)]).len(), 1);
+    assert!(sync.on_host_push_streamed("deck.txt"));
+    assert!(sync.put_expects_absent("deck.txt"));
+}
+
+/// A drive that keeps file times to 10 ms (exFAT) or 2 s (FAT): a file copied from Windows at
+/// `.123`, then a crash.
+#[test]
+fn a_rounded_mac_time_is_not_an_edit_after_a_crash() {
+    let (first, second, later) =
+        ("2026-11-08T00:05:12.1234567Z", "2026-11-08T00:06:13.1234567Z", "2026-11-08T00:07:14.1234567Z");
+    let ms = |time: &str| share_mtime::guest_mtime_ms(time).unwrap();
+    for step in [10, 2_000] {
+        let mac = ms(second) / step * step;
+        let mut sync = ShareSync::new(64);
+        for time in [first, second] {
+            assert_eq!(sync.on_guest_listing(vec![ls_file("a.jpg", 3, time)]).len(), 1);
+            let bytes = time.as_bytes()[17..20].to_vec();
+            assert!(matches!(sync.on_guest_file("a.jpg".into(), bytes, None), GuestFileOutcome::WriteHost(_)));
+            sync.on_host_write_succeeded("a.jpg", Some(ms(time) / step * step));
+        }
+        let saved = sync.synced.clone();
+        // The next start's scan and first listing: the actions of the scan and what the listing kept.
+        let restart = |host: HostFile, guest: LsEntry| {
+            let mut next = ShareSync::new(64);
+            next.set_previous_unclean(true);
+            next.load_synced(saved.clone(), HashSet::new());
+            next.on_host_scan(vec![host]);
+            next.on_guest_listing(vec![guest]);
+            next
+        };
+        let mut same = restart(host_file("a.jpg", 3, mac), ls_file("a.jpg", 3, second));
+        assert!(!same.recovery_copy("a.jpg"), "an unchanged file is duplicated, step {step}");
+        assert!(same.adopt_listed_version("a.jpg", 3, mac, || None), "an unchanged file is sent again, step {step}");
+        // Windows back at the version before, still known as such.
+        let back = restart(host_file("a.jpg", 3, mac), ls_file("a.jpg", 3, first));
+        assert!(!back.recovery_copy("a.jpg"), "step {step}");
+        // Real edits: Windows' is kept beside, the Mac's is sent with Windows' unchanged file under it.
+        assert!(restart(host_file("a.jpg", 3, mac), ls_file("a.jpg", 3, later)).recovery_copy("a.jpg"));
+        let mut edited = restart(host_file("a.jpg", 3, mac + step), ls_file("a.jpg", 3, second));
+        assert!(!edited.recovery_copy("a.jpg"));
+        assert!(!edited.adopt_listed_version("a.jpg", 3, mac + step, || None));
+        assert!(edited.on_host_push_streamed("a.jpg"));
+    }
+}

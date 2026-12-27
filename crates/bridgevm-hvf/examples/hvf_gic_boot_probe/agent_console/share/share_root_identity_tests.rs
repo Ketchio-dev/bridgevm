@@ -100,6 +100,65 @@ fn a_queued_guest_delete_waits_for_the_original_root_to_return() {
 }
 
 #[test]
+fn a_mac_file_restored_while_its_deletion_is_queued_stays_and_the_queue_goes_on() {
+    let mut rig = Rig::synced("restored-queued-delete", "a.txt", b"A");
+    let holder = OwnedHolder::new("restored-queued");
+    let aside = holder.0.join("a.txt");
+    std::fs::rename(rig.dir.join("a.txt"), &aside).unwrap();
+    assert!(rig.h.enqueue_one_share_host_change(rig.now));
+    assert!(matches!(rig.h.queue.front(), Some(ServiceReq::ShareDel { .. })));
+    rig.h.queue.push_back(ServiceReq::ShareLs);
+    std::fs::rename(&aside, rig.dir.join("a.txt")).unwrap();
+    assert!(pump(&mut rig).is_empty());
+    let sent = pump(&mut rig);
+    assert!(sent.len() == 1 && sent[0].starts_with("LSR "), "the deletion still blocks the queue: {sent:?}");
+    for reply in rig.guest.reply(&sent[0]) {
+        rig.h.handle_service_reply(&reply, None, None, rig.now);
+    }
+    rig.run(12);
+    assert_eq!(rig.host("a.txt").as_deref(), Some(&b"A"[..]));
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"A"[..]));
+    rig.guest.write("a.txt", b"Windows edit");
+    rig.run(12);
+    assert_eq!(rig.host("a.txt").as_deref(), Some(&b"Windows edit"[..]));
+    rig.assert_settled();
+}
+
+/// The deletion reached Windows but its reply did not come back: Windows may lack the file, which
+/// is no deletion made there.
+#[test]
+fn a_mac_file_restored_while_its_sent_deletion_stalls_stays_on_both_sides() {
+    for landed in [true, false] {
+        let mut rig = Rig::synced(&format!("restored-stalled-{landed}"), "a.txt", b"A");
+        let holder = OwnedHolder::new("restored-stalled");
+        let aside = holder.0.join("a.txt");
+        std::fs::rename(rig.dir.join("a.txt"), &aside).unwrap();
+        assert!(rig.h.enqueue_one_share_host_change(rig.now));
+        let sent = pump(&mut rig);
+        assert!(sent.len() == 1 && sent[0].starts_with("DEL "), "{sent:?}");
+        if landed {
+            rig.guest.reply(&sent[0]);
+            assert!(rig.guest.content("a.txt").is_none());
+        } else {
+            rig.guest.write("a.txt", b"Windows edit");
+        }
+        std::fs::rename(&aside, rig.dir.join("a.txt")).unwrap();
+        for _ in 0..3 {
+            rig.now += SERVICE_OVERDUE_INTERVAL;
+            assert!(pump(&mut rig).is_empty());
+        }
+        assert!(rig.h.in_flight.is_none() && rig.h.queue.is_empty(), "the deletion still blocks the queue");
+        rig.run(24);
+        assert_eq!(rig.host("a.txt").as_deref(), Some(&b"A"[..]), "landed={landed}");
+        assert_eq!(rig.guest.content("a.txt"), Some(&b"A"[..]), "landed={landed}");
+        if !landed {
+            assert_eq!(rig.host("a (Windows copy).txt").as_deref(), Some(&b"Windows edit"[..]));
+        }
+        rig.assert_settled();
+    }
+}
+
+#[test]
 fn deleting_the_last_file_in_the_same_root_still_deletes_the_guest_copy() {
     let mut rig = Rig::synced("root-real-empty", "a.txt", b"A");
     let identity = std::fs::metadata(&rig.dir).unwrap();

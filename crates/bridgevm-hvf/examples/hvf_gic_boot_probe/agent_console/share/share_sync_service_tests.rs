@@ -57,6 +57,8 @@ struct NtfsGuest {
     gets: Vec<String>,
     /// Names whose writes fail part-way (disk full, or a Windows app holds the file).
     failing: HashSet<String>,
+    /// Names a Windows app holds without read sharing: GETRANGE fails.
+    unreadable: HashSet<String>,
     /// An agent from before 2026-11-12: a PUT truncates the file and writes into it, and the
     /// version it names is ignored.
     old_agent: bool,
@@ -198,6 +200,9 @@ impl NtfsGuest {
                 self.gets.push(rel.clone());
                 if let Some(hook) = self.on_get.as_mut() {
                     hook(&rel);
+                }
+                if self.unreadable.contains(&rel) {
+                    return vec!["ERR GETRANGE The process cannot access the file.".into()];
                 }
                 let Some(i) = self.find(&rel) else { return vec!["ERR GETRANGE Could not find file".into()] };
                 let (name, bytes, clock) = &self.files[i];
@@ -788,6 +793,59 @@ fn a_windows_save_the_mac_has_not_seen_is_kept_as_a_windows_copy() {
     assert_eq!(rig.host("report.docx").as_deref(), Some(&b"mac save"[..]));
     assert_eq!(rig.host("report (Windows copy).docx").as_deref(), Some(&b"windows save"[..]));
     rig.assert_settled();
+}
+
+#[test]
+fn a_windows_file_that_could_not_be_copied_is_kept_beside_a_mac_file_at_its_name() {
+    // Made before the first listing, or later.
+    for first_listing in [true, false] {
+        let mut rig = Rig::new(&format!("unfetched-{first_listing}"));
+        if !first_listing {
+            rig.run(8);
+        }
+        rig.guest.write("deck.txt", b"only in Windows");
+        rig.guest.unreadable.insert("deck.txt".into());
+        rig.guest.failing.insert("deck.txt".into());
+        for _ in 0..8 {
+            rig.run(1);
+            if !rig.guest.gets.is_empty() { break; }
+        }
+        assert_eq!(rig.guest.gets, ["deck.txt"]);
+        assert!(rig.host_names().is_empty());
+        std::fs::write(rig.dir.join("deck.txt"), b"from mail").unwrap();
+        // The app holds it through the first PUT, then closes it.
+        rig.run(3);
+        assert_eq!(rig.guest.puts, ["deck.txt"]);
+        rig.guest.unreadable.clear();
+        rig.guest.failing.clear();
+        rig.run(24);
+        for (name, bytes) in [("deck.txt", &b"from mail"[..]), ("deck (Windows copy).txt", b"only in Windows")] {
+            assert_eq!(rig.guest.content(name), Some(bytes), "{name} in Windows, first_listing={first_listing}");
+            assert_eq!(rig.host(name).as_deref(), Some(bytes), "{name} on the Mac, first_listing={first_listing}");
+        }
+        rig.assert_settled();
+    }
+}
+
+#[test]
+fn a_windows_file_over_the_size_cap_is_kept_beside_a_mac_file_at_its_name() {
+    for first_listing in [true, false] {
+        let mut rig = Rig::new(&format!("over-cap-{first_listing}"));
+        let large = vec![b'w'; 600 * 1024];
+        rig.guest.write("deck.txt", &large);
+        while !rig.h.share.as_ref().unwrap().engine.applied_listing() {
+            rig.run(1);
+        }
+        if !first_listing {
+            rig.run(8);
+        }
+        assert!(rig.guest.gets.is_empty());
+        std::fs::write(rig.dir.join("deck.txt"), b"from mail").unwrap();
+        rig.run(12);
+        assert_eq!(rig.guest.content("deck.txt"), Some(&b"from mail"[..]));
+        assert!(rig.guest.content("deck (Windows copy).txt") == Some(&large[..]), "overwritten, first_listing={first_listing}");
+        rig.assert_settled();
+    }
 }
 
 #[test]
