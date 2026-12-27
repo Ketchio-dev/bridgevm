@@ -79,7 +79,9 @@ for a change, not to aim a click. After a resize or restart, take a new
 screenshot without `changedSince`.
 
 For a second Windows display, call `bridgevm_screenshot` with `display: 2` and
-an optional `crop`. Pass only its `frameId` as `changedSince` to watch that area.
+an optional `crop`. With `windows` access, you can instead give the `window` ID
+of a foreground window fully on that display. Pass only the resulting `frameId`
+as `changedSince` to watch the same area, not to follow a moving window.
 This image is view only. On Windows, moves, clicks and drags with `bridgevm_pointer`
 require **one active display**, even with a fresh primary screenshot. Closing the
 second window leaves its display active. Use named controls or ask the user to

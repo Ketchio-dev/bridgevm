@@ -449,7 +449,12 @@ def _row(payload):
 
 
 def windows(guest):
-    """The complete front-to-back window list. The probe checks each row (window_protocol.rs)."""
+    return window_inventory(guest)[0]
+
+
+def window_inventory(guest):
+    """Front-to-back windows and the second display’s desktop bounds, if Guest Tools knows them."""
+    second = None
     command = f"WINLIST {uuid.uuid4()}"
     guest.send(command)
     prefix, rows = f"BVAGENT {command} ", []
@@ -458,23 +463,35 @@ def windows(guest):
         if line == f"BVAGENT CMD {command} exit=255":
             raise ControlError("Guest Tools does not support WINLIST. Update Guest Tools.")
         if line == prefix + "WINEND":
-            return rows
+            return rows, second
         if line.startswith(prefix + "-> ERR"):
             raise ControlError("Guest Tools could not enumerate windows. Check the Windows session.")
         if line.startswith(prefix + "WIN "):
             if len(rows) == 4096:
                 raise ControlError("Too many windows in WINLIST. Check Guest Tools.")
+            if not rows:
+                place = re.search(r" d2=(-?[0-9]{1,10},-?[0-9]{1,10},[0-9]{1,5},[0-9]{1,5})(?: |$)", line)
+                if place:
+                    second = tuple(map(int, place[1].split(",")))
             rows.append(_row(line[len(prefix):]))
 
 
-def window_bounds(guest, target):
+def window_bounds(guest, target, *, second=False):
     """Observe a foreground app window, not a guarantee that nothing covers it."""
-    front = [w for w in windows(guest) if w["foreground"]]
+    rows, place = window_inventory(guest)
+    front = [w for w in rows if w["foreground"]]
     if len(front) == 1:
         w = front[0]
-        if (f"{w['hwnd']}:{w['pid']}" == target and w["x"] >= 0 and w["y"] >= 0
-                and not (w["minimized"] or w["popup"] or w["taskbar"])):
-            return w["x"], w["y"], w["width"], w["height"]
+        if f"{w['hwnd']}:{w['pid']}" == target and not (w["minimized"] or w["popup"] or w["taskbar"]):
+            if second:
+                if not place:
+                    raise ControlError("Windows hasn’t reported the second display’s position. Take a full screenshot with --display 2.")
+                left, top, width, height = place
+                x, y = w["x"] - left, w["y"] - top
+                if 0 <= x < x + w["width"] <= width and 0 <= y < y + w["height"] <= height:
+                    return (x, y, w["width"], w["height"]), place
+            elif w["x"] >= 0 and w["y"] >= 0:
+                return (w["x"], w["y"], w["width"], w["height"]), None
     raise ControlError("This window isn't the one in front, or part of it is off screen. Bring it to the front, or take a full screenshot.")
 
 
@@ -794,15 +811,17 @@ def screenshot(guest, options):
     if waiting and options.display is not None:
         raise ControlError("Use --after-change alone. Its ref already identifies the display.")
     second = options.after_change.startswith(SECOND_DISPLAY) if waiting else options.display == 2
-    if second and (guest.linux or options.window):
-        raise ControlError("The second display is for Windows only. Use a full screenshot or --crop, not --window.")
+    if second and guest.linux:
+        raise ControlError("The second display is for Windows only. Take a screenshot without --display 2.")
     if waiting:
         run, size, crop, window, digest = read_ref(options.after_change.removeprefix(SECOND_DISPLAY))
         guest.resume(run)
     elif options.window:
         if guest.linux:
             raise ControlError("Linux doesn't report its windows. Take a full screenshot or a crop.")
-        crop = window_bounds(guest, window)
+        crop, place = window_bounds(guest, window, second=second)
+        if place:
+            size = place[2:]
     elif options.crop:
         if not re.fullmatch(r"[0-9]{1,5}(?:,[0-9]{1,5}){3}", options.crop):
             raise ControlError("Expected --crop X,Y,WIDTH,HEIGHT in pixels of the VM's screen.")
@@ -819,7 +838,7 @@ def screenshot(guest, options):
         if second:
             raise ControlError("No picture on the second display yet. Check Settings > Display > Second display and wait for Windows to draw.") from None
         raise ControlError("The VM has no complete picture yet. Wait a few seconds, then try again.") from None
-    if options.window and window_bounds(guest, window) != crop:
+    if options.window and window_bounds(guest, window, second=second) != (crop, place):
         raise ControlError("The window moved or resized. Take the screenshot again.")
     guest.check()
     if waiting:
@@ -1118,7 +1137,7 @@ def pointer(guest, options):
         if action == "scroll":
             # Guest Tools takes no frame or window with a scroll. Check both before dispatch.
             guest.scroll_size = b"%dx%d" % size
-            if window != "-" and window_bounds(guest, window) != crop:
+            if window != "-" and window_bounds(guest, window)[0] != crop:
                 raise ControlError("The window moved or resized. Take a new screenshot.")
             check_pointer_frame(guest, size)
             value = f"scroll:{points}"

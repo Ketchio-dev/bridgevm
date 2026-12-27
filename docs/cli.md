@@ -139,9 +139,11 @@ On Windows, `vmctl` checks scroll targets before sending. They can still change
 before Windows handles the scroll.
 
 To see the second Windows display, use `vmctl screenshot dev-vm second.png --display 2`.
-You can add `--crop`. Its ref remembers the display for `--after-change`; pass the ref
-alone. This display is view only in vmctl: use the VM window to click there.
-`--window` captures from the primary display.
+Add `--crop` or `--window HWND:PID`. The window must be in front and fully on
+the selected display. If Guest Tools hasn’t reported the display’s position,
+use the full image. Its ref remembers the display and fixed area for
+`--after-change`; pass the ref alone. The area doesn’t follow a moving window.
+This display is view only in vmctl: use the VM window to click there.
 
 On Windows, moves, clicks and drags with `--on` require **one active display**.
 A fresh primary screenshot isn't enough while both displays are active, even if
