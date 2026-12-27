@@ -313,6 +313,7 @@ class NativeCommandTests(unittest.TestCase):
                      ["backup-verify", "/Backups/Windows Arm", "--json"],
                      ["snapshot-verify", "work", "--snapshot", "20261112-120000.snapshot", "--json"],
                      ["snapshot-export", "work", "/backup", "--snapshot", "20261112-120000.snapshot", "--json"],
+                     ["data-disk-list", "work", "--json"], ["data-disk-export", "work", "data-2.raw", "/Mac copies"],
                      ["snapshot-create", "work", "--name", "업데이트 전", "--json"],
                      ["snapshot-live", "work", "--name", "Open apps", "--json"],
                      ["snapshot-rename", "work", "--snapshot", "20261112-120000.snapshot", "--name", "", "--json"],

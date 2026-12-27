@@ -356,6 +356,20 @@ might not expect:
 - `retina=off`, once it was on, sets Windows to 100% scaling, also over your own choice.
 - `hardware-cursor` needs one more restart of Windows after the next start.
 
+## Back up a data disk
+
+Use `vmctl data-disk-list dev-vm --json` for the disk IDs in the VM’s saved
+settings. An unavailable disk stays listed without a capacity. The list doesn’t
+say which disks the running guest sees. IDs like `data-2.raw` are filenames,
+not guest drive letters; check the list again after adding or removing disks.
+
+Shut down the VM, then run
+`vmctl data-disk-export dev-vm data-2.raw "/absolute/path/Backups" --json`.
+Choose an existing folder outside all VMs. The command reports the new RAW
+file as `outputPath`, numbering repeat copies rather than replacing them.
+This doesn’t copy the system disk or boot settings. Back those up separately
+with [snapshot-export](#snapshots).
+
 ## Snapshots
 
 If **Discard changes at shutdown** is on, copy important files outside the VM before

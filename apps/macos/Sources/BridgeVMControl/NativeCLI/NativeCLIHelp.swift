@@ -12,6 +12,7 @@ extension NativeCLI {
       backup-verify ABSOLUTE_FOLDER
                            Check an exported disk and boot settings against their manifest.
                            Does not require a VM or import any files.
+      data-disk-list ID    Configured data disk IDs and capacities, not live attachments.
       snapshot-list ID     Saved snapshots, newest first.
       snapshot-verify ID --snapshot SNAPSHOT_ID
                            Check the saved system disk and boot settings against their
@@ -47,6 +48,10 @@ extension NativeCLI {
       snapshot-restore ID [--snapshot SNAPSHOT_ID]
                            Replace the disk and boot settings. Default: newest snapshot.
                            Use an ID from snapshot-list, not the snapshot name.
+      data-disk-export ID DISK_ID FOLDER
+                           Copy a listed data disk to a new RAW file in an existing folder.
+                           Use an exact ID from data-disk-list, for example data-2.raw.
+
     Export a disk and boot settings. No saved memory, TPM state or data disks.
       snapshot-export ID FOLDER [--snapshot SNAPSHOT_ID]
                            Default: current disk, VM shut down. With an exact snapshot-list ID,

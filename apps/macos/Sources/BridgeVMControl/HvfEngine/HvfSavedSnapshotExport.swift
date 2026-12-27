@@ -40,12 +40,14 @@ enum HvfSavedSnapshotExport {
     }
 
     static func copyDataDisk(_ source: URL, identity: HvfDataDisks.Removal, to folder: URL,
-                             context: HvfLibraryLaunchContext, helper: URL) throws -> URL {
+                             context: HvfLibraryLaunchContext, helper: URL,
+                             beforePublish: () throws -> Void = {}) throws -> URL {
         guard HvfWindowsSnapshotCommand.regularFile(source), HvfWindowsSnapshotCommand.canonical(source),
               HvfDataDisks.removal(at: source) == identity else { throw Refusal(message: HvfDataDisks.unavailable) }
         return try publish(source, to: folder, context: context) { copy in
             _ = try HvfWindowsSnapshotCommand.invoke(helper, ["export-data", source.path, copy.path])
             guard HvfDataDisks.removal(at: source) == identity else { throw Refusal(message: HvfDataDisks.unavailable) }
+            try beforePublish()
             return copy.appendingPathComponent("disk.raw")
         }
     }

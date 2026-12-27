@@ -102,6 +102,12 @@ extension NativeCLI {
         case .snapshotVerify(let id, let snapshotID):
             let result = NativeCLISnapshot.verify(rootURL: root, id: id, snapshotID: snapshotID)
             return try report(result, result.text, result.exitStatus)
+        case .dataDiskList(let id):
+            let result = NativeCLIDataDisks.list(rootURL: root, id: id)
+            return try report(result, result.text, result.exitStatus)
+        case let .dataDiskExport(id, disk, folder):
+            let result = NativeCLIDataDisks.export(rootURL: root, id: id, diskID: disk, to: folder)
+            return try report(result, result.text, result.exitStatus)
         case .snapshotList(let id):
             let result = NativeCLISnapshotList(rootURL: root, id: id)
             return try report(result, result.text, result.complete ? 0 : 1)

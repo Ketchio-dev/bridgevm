@@ -31,7 +31,7 @@ class ControlError(Exception):
 
 
 # Passed through as they are: the native CLI has its own options, checks and exit codes.
-NATIVE_COMMANDS = ("list", "inspect", "settings", "backup-verify", "snapshot-list", "readiness", "status", "install-status",
+NATIVE_COMMANDS = ("list", "inspect", "settings", "backup-verify", "data-disk-list", "data-disk-export", "snapshot-list", "readiness", "status", "install-status",
                    "start", "restart", "pause", "resume", "suspend", "stop", "set", "install", "install-cancel",
                    "snapshot-verify", "snapshot-create", "snapshot-live", "snapshot-restore", "snapshot-rename", "snapshot-export", "windows-editions", "create-windows", "create-linux", "import-windows", "import-linux")
 OPERATION_ERRORS = (ControlError, OSError, ValueError, LookupError)
