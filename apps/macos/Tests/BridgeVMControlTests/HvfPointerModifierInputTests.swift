@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import SwiftUI
 import XCTest
 @testable import BridgeVMControl
 
@@ -609,6 +610,62 @@ final class HvfPointerModifierInputTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             XCTAssertEqual(held, [true, false])
             XCTAssertFalse(session.mouseCaptured)
+        }
+    }
+
+    func testCaptureNoticeFollowsTheOwnerNotTheKeyWindow() throws {
+        // SwiftUI renders a change on the next turn, and lets a hosting view's session go after its pool drains.
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        try withOrderedDisplay(pointer: Self.capturing) { first, session, fixture in
+            defer { settle() }
+            try autoreleasepool {
+                session.config.virtioGpu2d = true
+                session.config.secondDisplay = true
+                let display = session.secondDisplay
+                try HvfFramebufferAvailabilityFixture.writeFrame(fixture.evidence.appendingPathComponent("display2.fb"))
+                display.poll()
+                let window = try XCTUnwrap(display.windowToShow { view in
+                    let window = NSWindow(contentRect: first.frame, styleMask: [], backing: .buffered, defer: true)
+                    window.isReleasedWhenClosed = false
+                    window.contentView = view
+                    return window
+                })
+                defer { display.close() }
+                let second = try XCTUnwrap(window.contentView as? FBLayerView)
+                second.stopDisplayLink()
+                second.show(NSImage(size: first.frame.size), guestSize: first.frame.size)
+                let primary = NSHostingView(rootView: HvfMouseCaptureNotice(session: session))
+                capture(first, session)
+                settle()
+                func shownNotice() -> NSView? { second.subviews.first { $0 is NSHostingView<HvfMouseCaptureText> } }
+                XCTAssertGreaterThan(primary.fittingSize.height, 0)
+                XCTAssertNil(shownNotice())
+                first.releaseMouse()
+                var held: [Bool] = []
+                capture(second, session) { held.append($0) }
+                second.windowIsKey = { false }
+                XCTAssertTrue(session.captureView === second)
+                settle()
+                XCTAssertTrue(session.mouseCaptured)
+                XCTAssertEqual(primary.fittingSize.height, 0, "the other display has the pointer")
+                let notice = try XCTUnwrap(shownNotice())
+                second.layoutSubtreeIfNeeded()
+                XCTAssertGreaterThan(notice.frame.height, 0)
+                XCTAssertEqual(notice.frame.minY, 0)
+                XCTAssertLessThanOrEqual(notice.frame.width, second.bounds.width)
+                XCTAssertEqual(window.frame.size, first.frame.size, "the notice never resizes the window")
+                XCTAssertTrue(second.hitTest(CGPoint(x: notice.frame.midX, y: notice.frame.midY)) === second)
+                XCTAssertTrue(window.firstResponder === second)
+                second.releaseMouse()
+                XCTAssertNil(shownNotice())
+                second.windowIsKey = { true }
+                capture(second, session) { held.append($0) }
+                XCTAssertNotNil(shownNotice())
+                display.close()
+                XCTAssertEqual(held, [true, false, true, false])
+                XCTAssertNil(shownNotice())
+                XCTAssertFalse(session.mouseCaptured)
+            }
         }
     }
 

@@ -81,6 +81,17 @@ final class LibraryDeletionPromptTests: XCTestCase {
         }
     }
 
+    func testDataDisksDeletedWithTheVMAreNamed() {
+        let (_, root) = scratch()
+        var cfg = config("win", engine: "hvf-engine", bundlePath: root.appendingPathComponent("win/bundle.vmbridge").path)
+        cfg.dataDisks = ["data-1.raw"]
+        XCTAssertTrue(LibraryDeletionPrompt(config: cfg, rootURL: root).message.contains("settings, system disk, 1 data disk and snapshots in"))
+        cfg.dataDisks = ["data-1.raw", "data-2.raw"]
+        XCTAssertTrue(LibraryDeletionPrompt(config: cfg, rootURL: root).message.contains("system disk, 2 data disks and snapshots"))
+        cfg.bundlePath = "/Volumes/Away/win/bundle.vmbridge"
+        XCTAssertEqual(LibraryDeletionPrompt(config: cfg, rootURL: root).message, "The VM’s files stay in /Volumes/Away/win/bundle.vmbridge.")
+    }
+
     func testExternalRegistrationNamesNoTargetAndTheKeptBundle() throws {
         let (temp, root) = scratch()
         defer { try? FileManager.default.removeItem(at: temp) }

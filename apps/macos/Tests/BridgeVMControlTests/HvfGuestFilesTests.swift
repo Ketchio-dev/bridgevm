@@ -128,12 +128,112 @@ final class HvfGuestFilesTests: XCTestCase {
         for _ in 0..<100 where opener.opened.count < 3 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(Set(opener.opened.dropFirst().map(\.lastPathComponent)), ["b.txt", "B 2.txt"])
 
-        session.handle(.unknown(line(#"C:\d\gone.txt"#, at: Date())))
-        session.dragOutNotice = nil
-        session.dragOutReported("BVAGENT DRAGOUT none \(try XCTUnwrap(session.dragOutAsked).id)")
+        // A later failure replaces the notice of a file that did come.
+        let copied = "“a.txt” is a copy in your Downloads folder."
+        func ask(_ name: String, offered: Bool = false) throws -> String {
+            session.dragOutNotice = copied
+            session.handle(.unknown(line("C:\\d\\\(name)", at: Date())))
+            let asked = try XCTUnwrap(session.dragOutAsked)
+            if offered {
+                try files.createDirectory(at: asked.folder, withIntermediateDirectories: true)
+                try "f 0/\(name)\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+                session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=3")
+                XCTAssertEqual(session.dragOutNotice, copied, "still coming")
+            }
+            return asked.id
+        }
+        session.dragOutReported("BVAGENT DRAGOUT none \(try ask("gone.txt"))")
         XCTAssertEqual(session.dragOutNotice, Files.failed("gone.txt"))
+        // Offered and reported done, but it can't be moved to Downloads: its file is missing here.
+        session.dragOutReported("BVAGENT DRAGOUT done \(try ask("lost.txt", offered: true)) files=1 bytes=3 t=1")
+        for _ in 0..<100 where !session.guestFilesComing.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(session.dragOutNotice, Files.failed("lost.txt"))
+        // The reason Windows gave wins over the general sentence, before and after the offer.
+        for offered in [false, true] {
+            session.dragOutReported("BVAGENT DRAGOUT failed \(try ask("full.txt", offered: offered)) low-space")
+            XCTAssertEqual(session.dragOutNotice, HvfDragOut.failedText("low-space"), "offered: \(offered)")
+        }
         session.markStopped()
         XCTAssertEqual(library.latestConfiguration(for: saved).openGuestFilesOnMac, true)
+    }
+
+    func testTurningOffDropsPendingOpensButKeepsDeliveredFilesAndMacDrags() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), files = FileManager.default; defer { fixture.clean() }
+        var saved = fixture.config("guest-files-off"); saved.openGuestFilesOnMac = true; fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        try files.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: control)
+        let opener = Opener()
+        var revealed: [URL] = []
+        session.guestFilesFolder = fixture.root
+        session.guestLinkOpener = opener
+        session.revealInFinder = { revealed.append($0) }
+        session.connectionState = .connected(host: "WIN")
+        session.serviceStarted = true
+        session.guestDragOut = true
+        defer { session.markStopped() }
+
+        func request(_ name: String) { session.handle(.unknown(line("C:\\d\\\(name)", at: Date()))) }
+        func offer(_ name: String) throws -> String {
+            let asked = try XCTUnwrap(session.dragOutAsked, name)
+            try files.createDirectory(at: asked.folder.appendingPathComponent("0"), withIntermediateDirectories: true)
+            try Data("new".utf8).write(to: asked.folder.appendingPathComponent("0/\(name)"))
+            try "f 0/\(name)\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+            session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=3")
+            return asked.id
+        }
+        func done(_ id: String) { session.dragOutReported("BVAGENT DRAGOUT done \(id) files=1 bytes=3 t=1") }
+
+        // A refusal to save while stopped leaves even a just-finished copy eligible to open.
+        request("kept.txt")
+        done(try offer("kept.txt"))
+        session.connectionState = .stopped
+        let refused = session.applyGuestFilesToggle(false) { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) }
+        XCTAssertTrue(refused.isOn)
+        XCTAssertNotNil(refused.message)
+        session.connectionState = .connected(host: "WIN")
+        for _ in 0..<100 where opener.opened.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(opener.opened.map(\.lastPathComponent), ["kept.txt"])
+
+        // A completed transfer may still be moving to Downloads when Windows restarts.
+        request("previous-boot.txt")
+        done(try offer("previous-boot.txt"))
+        session.guestBootChanged()
+        session.serviceStarted = true
+        session.guestDragOut = true
+        for _ in 0..<100 where !session.guestFilesComing.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(opener.opened.map(\.lastPathComponent), ["kept.txt"])
+
+        var drag: HvfDragOutOffer?
+        session.askDragOut { drag = $0 }
+        let dragID = try offer("drag.txt"), promise = try XCTUnwrap(drag)
+        let dropped = fixture.root.appendingPathComponent("dropped.txt")
+        var landed = false
+        promise.deliver(promise.items[0], to: dropped) { XCTAssertNil($0); landed = true }
+
+        request("old.txt")
+        let document = try offer("old.txt")
+        request("old.command")
+        let script = try offer("old.command")
+        request("late.txt")
+        request("queued.txt")
+        XCTAssertEqual(session.guestFilesWaiting.count, 1)
+        done(document) // The move is already scheduled, but its completion hasn't run yet.
+        XCTAssertTrue(session.applyGuestFilesToggle(false) == (false, nil))
+        XCTAssertTrue(session.applyGuestFilesToggle(true) == (true, nil))
+        done(script)
+        done(dragID)
+        done(try offer("late.txt"))
+        XCTAssertNil(session.dragOutAsked?.id, "the queued path must never be requested")
+        for _ in 0..<100 where !landed || !session.guestFilesComing.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(landed)
+        XCTAssertTrue(session.guestFilesComing.isEmpty)
+        XCTAssertEqual(try String(contentsOf: dropped, encoding: .utf8), "new")
+        XCTAssertEqual(try String(contentsOf: fixture.root.appendingPathComponent("old.txt"), encoding: .utf8), "new")
+        XCTAssertEqual(opener.opened.map(\.lastPathComponent), ["kept.txt"])
+        XCTAssertEqual(revealed.map(\.lastPathComponent), [])
     }
 
     func testTheMenuIsAddedForThisUserAtAgentStartAndRemovedOnceWhenTurnedOff() throws {
@@ -152,6 +252,7 @@ final class HvfGuestFilesTests: XCTestCase {
             try String(contentsOf: control, encoding: .utf8).split(separator: "\n").map(String.init).filter(ours.contains)
         }
         session.connectionState = .booting
+        defer { session.markStopped() }
         session.handle(.serviceStart(tMs: 1))
         XCTAssertEqual(try sent(), [], "never set: nothing")
         XCTAssertTrue(session.applyGuestFilesToggle(true) == (true, nil))

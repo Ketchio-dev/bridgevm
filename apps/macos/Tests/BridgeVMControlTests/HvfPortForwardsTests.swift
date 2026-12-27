@@ -172,6 +172,48 @@ final class HvfPortForwardsTests: XCTestCase {
         XCTAssertNil(library.operationError)
     }
 
+    /// Linux has no BridgeVM agent, and its forwards could change only while it was shut down. The Mac side does the
+    /// work, so they change at once, and a restart of Linux keeps them.
+    func testLinuxForwardsChangeWithoutAnAgentAndAreSavedAtTheStop() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config("fedora")
+        saved.bootMode = HvfLinuxGuest.bootMode
+        saved.portForwards = "8080:80"
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertFalse(session.portForwardsLive)
+        session.connectionState = .booting
+        XCTAssertTrue(session.portForwardsLive)
+        XCTAssertFalse(HvfPortForwardSetting(session: session, text: .constant("")).isDisabled)
+
+        XCTAssertTrue(session.applyPortForwards("2222:22") == ("2222:22", nil)) // 8080 removed live
+        XCTAssertEqual(try String(contentsOf: control, encoding: .utf8), "BVNETFORWARD 2222:22\n")
+        XCTAssertEqual(library.latestConfiguration(for: saved).portForwards, "8080:80", "vm.json waits for the stop")
+
+        // The new helper opens the start's forwards first, then reads the current ones from the control file.
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        session.handle(.unknown("BVNET forward-off host=8080 guest=80"))
+        session.handle(.unknown("BridgeVM device shape:"))
+        XCTAssertNil(session.portForwardNotice.text, "no rule for Mac port 8080 is left")
+        session.handle(.unknown("BVNET forward-off host=2222 guest=22"))
+        XCTAssertNotNil(session.portForwardNotice.text)
+
+        // A control file that can't be written: the message names Linux, and the rules stay.
+        try FileManager.default.removeItem(at: control)
+        try FileManager.default.createDirectory(at: control, withIntermediateDirectories: false)
+        let refused = session.applyPortForwards("2222:22, 3000:3000")
+        XCTAssertEqual(refused.message, "BridgeVM couldn’t change the port forwards while Linux runs. Shut down Linux, then try again.")
+        XCTAssertEqual(HvfPortForwards.text(session.config.portForwards), "2222:22")
+
+        session.connectionState = .stopped
+        session.markStopped()
+        XCTAssertEqual(library.latestConfiguration(for: saved).portForwards, "2222:22")
+    }
+
     /// A Mac port another app holds (or a second rule for the same Mac port) was only a run.log line:
     /// the VM ran without that forward and nothing said so.
     func testAForwardTheMacCannotOpenIsNamedAndARepeatedMacPortIsRefused() throws {

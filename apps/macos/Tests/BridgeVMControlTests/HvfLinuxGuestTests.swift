@@ -205,6 +205,24 @@ final class HvfLinuxGuestTests: XCTestCase {
             + "Answer any prompt in the VM window. A retry may ask the guest agent to shut down Linux directly.")
     }
 
+    /// Copy Files to VM was greyed out without a reason when Linux had no qemu-guest-agent.
+    func testCopyFilesSaysWhichPackageARunningLinuxNeeds() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        var offered: Bool { HvfVirtualMachineMenuState(session: session).copiesFiles }
+        XCTAssertTrue(offered)
+        XCTAssertFalse(session.canCopyFilesFromMac)
+        XCTAssertTrue(try XCTUnwrap(session.copyFilesRefusal).contains("install qemu-guest-agent"))
+        session.handle(.unknown("BVSLEEP asleep"))
+        XCTAssertFalse(offered)
+        XCTAssertNil(session.copyFilesRefusal)
+        session.handle(.unknown("BVSLEEP awake"))
+        session.handle(.unknown("BVQGA ready"))
+        XCTAssertTrue(offered && session.canCopyFilesFromMac)
+        XCTAssertNil(session.copyFilesRefusal)
+    }
+
     func testLinuxWarnsBeforeShutDownAgainCanUseTheAgent() throws {
         let f = try Owned(inputFile: true); defer { f.clean() }
         let session = try linuxSession(f)

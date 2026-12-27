@@ -102,6 +102,9 @@ extension HvfEngineSession {
             // Linux restarted: its new display has the default size, and no agent start says when to send the window's.
             // The new helper reads input.ctl from the end it finds just after this line.
             displayResize.deviceRestarted(dueAt: ProcessInfo.processInfo.systemUptime + 1)
+            // It opened the start's port forwards before this line, and takes the current ones from the control file
+            // after it: a rule removed since is not blamed, and one it still can't open is reported again.
+            if liveControlLines["BVNETFORWARD"] != nil { portForwardNotice.forwardsChanged() }
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS failed"):
             guestToolsDriveAttached = false
             guestToolsMessage = HvfGuestTools.failed

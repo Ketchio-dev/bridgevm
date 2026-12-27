@@ -5,7 +5,7 @@ import Foundation
 /// qemu_guest_agent.rs): three `BVQGA` lines, which it runs in order, make a private folder, put the tar file there
 /// and unpack it as the user at the screen. Without the first two, the last one unpacks nothing.
 enum HvfLinuxFileDrop {
-    static let noAgent = "Linux’s guest agent isn’t answering. If Linux has started, install qemu-guest-agent there, then drop the files again."
+    static let noAgent = "Linux’s guest agent isn’t answering. If Linux has started, install qemu-guest-agent there, then try again."
     static let unconfirmed = "Linux didn’t confirm the copy. Check for the files in Linux before you try again."
     static let tooLarge = "BridgeVM can copy up to 4 GB to Linux at a time. Drop fewer files, or use the network."
     /// The agent's own limit for one file (qemu_guest_copy.rs) is 4 GiB, tar's headers included.

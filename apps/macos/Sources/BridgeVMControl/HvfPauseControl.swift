@@ -100,6 +100,8 @@ struct HvfPauseMenuItem: View {
 @MainActor
 struct HvfPausedDisplayOverlay: View {
     @ObservedObject var session: HvfEngineSession
+    /// The second display leaves this to the VM window, which is open whenever it is.
+    var announces = true
 
     var body: some View {
         if session.pause.holdsInput {
@@ -135,7 +137,7 @@ struct HvfPausedDisplayOverlay: View {
     }
 
     private func announce(_ notice: String?) {
-        if let notice { HvfNoticeAnnouncement.post(session.guestText(notice)) }
+        if announces, let notice { HvfNoticeAnnouncement.post(session.guestText(notice)) }
     }
 
     private var label: String {

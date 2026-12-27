@@ -247,6 +247,11 @@ sleeps or ignores the press, wake it and choose Restart inside Linux instead.
 Save your work before choosing **Shut Down Again**: if `qemu-guest-agent` is
 running, it may shut down Linux without asking.
 
+You can change port forwards in **Settings › Network** while Linux runs, with nothing
+to install in Linux. For example, `2222:22` lets `ssh -p 2222 user@127.0.0.1` on your
+Mac reach an SSH server in Linux. The change applies at once, stays through a restart
+of Linux and is saved when the VM stops.
+
 After a suspend, a snapshot of the running VM, a pause or your Mac's sleep, the clock in
 Linux may be behind. With the `qemu-guest-agent` package in Linux, BridgeVM sets it;
 Ubuntu Desktop doesn't install that package by default. Without it, restart Linux. Keep an
@@ -572,8 +577,8 @@ copy names for the current run.
 To copy without dragging, choose **Virtual Machine › Copy Files to VM…** in a
 running VM’s display. Select files or folders on your Mac and choose **Copy**.
 BridgeVM uses the same transfer as a drop, without opening the copies. Windows
-needs Guest Tools; Linux needs `qemu-guest-agent`. Check the VM window for progress
-and the destination. You don’t need to share a folder.
+needs Guest Tools; Linux needs `qemu-guest-agent`, and BridgeVM tells you if it
+isn’t answering. Check the VM window for progress and the destination. You don’t need to share a folder.
 
 Files you drop on the VM window are copied into Windows: on a folder window they move into
 that folder, apps that accept drops can open them, and anywhere else they stay
@@ -586,6 +591,13 @@ desktop out of the VM window, hold them outside it for a moment until their
 icons appear, and drop them in Finder or on an app that accepts files from Mail
 or Photos. The originals stay in Windows. The first drag can take a second or
 two longer. One drag carries up to 16 GB and 4,096 files and folders.
+
+To copy a single file without dragging, choose **Virtual Machine › Copy File
+from Windows…** with Guest Tools connected. Enter a full path like
+`C:\Users\Alex\Documents\Report.pdf`. With clipboard sharing on, you can paste
+the result of **Copy as path** in File Explorer, including the quotes. BridgeVM
+saves a new copy in Downloads on your Mac without opening it. This works even
+with **Open Windows files on Mac** turned off.
 
 ### Disconnect the network temporarily
 

@@ -139,7 +139,10 @@ struct LibraryDeletionPrompt: Equatable {
         if let target = VMLibrary.deletionTarget(for: config, rootURL: rootURL) {
             title = "Delete \(subject)?"
             confirmTitle = "Delete VM and Disk"
-            message = "You can’t undo this. BridgeVM deletes the VM’s settings, disk and snapshots in \(Self.shown(target.path))."
+            // Removing one data disk in Settings moves it to the Trash; here they are erased with the VM.
+            let dataDisks = HvfDataDisks.names(config.dataDisks).count
+            let disks = dataDisks == 0 ? "disk" : "system disk, \(dataDisks) data disk\(dataDisks == 1 ? "" : "s")"
+            message = "You can’t undo this. BridgeVM deletes the VM’s settings, \(disks) and snapshots in \(Self.shown(target.path))."
         } else {
             title = "Remove \(subject) from the library?"
             confirmTitle = "Remove from Library"

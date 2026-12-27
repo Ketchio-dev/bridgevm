@@ -26,14 +26,23 @@ final class HvfPausedDisplayAccessibilityTests: XCTestCase {
                               styleMask: [], backing: .buffered, defer: true)
         window.contentView = host
         defer { window.contentView = nil }
+        // Display 2's overlay is up at the same time and doesn't repeat the sentence.
+        let second = NSHostingView(rootView: HvfPausedDisplayOverlay(session: session, announces: false))
+        let secondWindow = NSWindow(contentRect: window.frame, styleMask: [], backing: .buffered, defer: true)
+        secondWindow.isReleasedWhenClosed = false
+        secondWindow.contentView = second
+        defer { secondWindow.contentView = nil }
         await settle(host)
+        await settle(second)
         XCTAssertEqual(host.fittingSize.height, 0, "precondition: running, no overlay")
 
         session.storageReported("BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data")
         session.pauseReported("BVPAUSE paused")
         await settle(host)
         XCTAssertEqual(session.pauseNotice, HvfEngineSession.diskFullNotice)
+        await settle(second)
         XCTAssertGreaterThan(host.fittingSize.height, 0, "the paused overlay is up")
+        XCTAssertGreaterThan(second.fittingSize.height, 0, "and on Display 2")
         XCTAssertEqual(spoken.lines, [HvfEngineSession.diskFullNotice], "VoiceOver hears why and what to do")
 
         // Windows ran again and filled the drive once more: paused again, and said again.

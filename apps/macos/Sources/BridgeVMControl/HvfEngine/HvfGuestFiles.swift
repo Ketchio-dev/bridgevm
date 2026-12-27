@@ -74,8 +74,12 @@ try {
               ms >= Int64((notBefore.timeIntervalSince1970 * 1000).rounded(.down)),
               (-1...5).contains(now.timeIntervalSince1970 - Double(ms) / 1000),
               let data = Data(base64Encoded: String(fields[1])), let path = String(data: data, encoding: .utf8),
-              path.wholeMatch(of: #/[A-Za-z]:\\[^\x00-\x1f\x7f"<>|?*:\/]+/#) != nil else { return nil }
+              isFilePath(path) else { return nil }
         return path
+    }
+
+    static func isFilePath(_ path: String) -> Bool {
+        path.wholeMatch(of: #/[A-Za-z]:\\[^\x00-\x1f\x7f"<>|?*:\/]+/#) != nil
     }
 
     /// Documents, pictures, sound and video. Not a script, a program, an installer or a link to one.
@@ -158,18 +162,20 @@ extension HvfEngineSession {
     func fetchNextGuestFile() {
         guard dragOutAsked == nil, !guestFilesWaiting.isEmpty else { return }
         let path = guestFilesWaiting.removeFirst(), name = path.split(separator: "\\").last.map(String.init) ?? path
+        let generation = guestFilesGeneration, boot = guestBoot
         askDragOut(path: path) { [weak self] offer in
-            guard let self else { return }
+            guard let self, self.guestFilesGeneration == generation, self.guestBoot == boot, self.guestFilesWanted else { return }
             guard let offer, let item = offer.items.first, !item.isFolder else {
-                if self.dragOutNotice == nil { self.dragOutNotice = HvfGuestFiles.failed(name) }
+                self.dragOutNotice = HvfGuestFiles.failed(name)
                 return
             }
             let destination = HvfGuestFiles.freeURL(item.name, in: self.guestFilesFolder, taken: self.guestFilesComing)
             self.guestFilesComing.insert(destination.path)
             offer.deliver(item, to: destination) { error in
                 self.guestFilesComing.remove(destination.path)
+                guard self.guestFilesGeneration == generation, self.guestBoot == boot, self.guestFilesWanted else { return }
                 if error == nil { self.openGuestFile(destination, copied: true) }
-                else if self.dragOutNotice == nil { self.dragOutNotice = HvfGuestFiles.failed(name) }
+                else { self.dragOutNotice = HvfGuestFiles.failed(name) }
             }
         }
     }
@@ -191,6 +197,11 @@ extension HvfEngineSession {
         let message = saveHostSetting("Open Windows files on Mac", publish: publish, live: applyGuestFilesSetting) {
             $0.openGuestFilesOnMac = setting
         }
-        return (guestFilesWanted, message)
+        let wanted = guestFilesWanted
+        if !wanted {
+            guestFilesWaiting.removeAll()
+            guestFilesGeneration = UUID()
+        }
+        return (wanted, message)
     }
 }

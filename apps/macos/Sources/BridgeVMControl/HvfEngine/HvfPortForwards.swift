@@ -47,9 +47,9 @@ enum HvfPortForwards {
 }
 
 extension HvfEngineSession {
-    /// While Windows runs with Guest Tools connected, forwards change at once: the VMM opens and closes its
-    /// Mac ports (`BVNETFORWARD`, net_nat/port_forward.rs), and vm.json follows at the stop.
-    var portForwardsLive: Bool { HvfHostSettingLiveSave.liveSlug(self) != nil && serviceStarted }
+    /// While Linux runs, or Windows with Guest Tools connected, forwards change at once: the VMM opens and closes
+    /// its Mac ports (`BVNETFORWARD`, net_nat/port_forward.rs), and vm.json follows at the stop. Linux needs no agent.
+    var portForwardsLive: Bool { HvfHostSettingLiveSave.liveSlug(self) != nil && (isLinuxGuest || serviceStarted) }
 
     /// vm.json's forwards for a library VM after the attempt (the visible text otherwise), plus any message.
     func applyPortForwards(_ text: String,
@@ -66,7 +66,7 @@ extension HvfEngineSession {
         if portForwardsLive, let slug = HvfHostSettingLiveSave.liveSlug(self) {
             let text = HvfPortForwards.text(forwards)
             guard sendLiveControl("BVNETFORWARD " + text, verb: "BVNETFORWARD") else {
-                return (text, "BridgeVM couldn’t change the port forwards while Windows runs. Shut down Windows, then try again.")
+                return (text, guestText("BridgeVM couldn’t change the port forwards while Windows runs. Shut down Windows, then try again."))
             }
             HvfHostSettingLiveSave.record("Port forwarding", for: slug) { $0.portForwards = forwards.isEmpty ? nil : text }
             config.portForwards = forwards

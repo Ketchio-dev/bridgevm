@@ -183,6 +183,9 @@ extension LibraryModel {
         }
         do { try FileManager.default.removeItem(at: HvfSuspend.stateURL(bundlePath: config.bundlePath)) }
         catch { return "Couldn’t remove the suspended state. Check access to the VM’s folder, then try again." }
+        // The warning said these changes are lost. Only the saved state still needed the copies, and Move and
+        // Duplicate would take them along. What can’t be removed now goes at the next start.
+        _ = HvfRollback.discardCopies(bundlePath: config.bundlePath)
         if let session = hvfRuntimeDetailSession(for: config) {
             session.startRefusal = nil
             if session.config.rollback { session.forgetTemporaryGuestSettings() }

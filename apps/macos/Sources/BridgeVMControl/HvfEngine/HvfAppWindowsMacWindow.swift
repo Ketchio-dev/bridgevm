@@ -114,7 +114,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     private(set) var pausedOverlay: NSView?
     private var pauseObservation: AnyCancellable?
     /// After Finder files were dropped here, the VM window's copy notice at the bottom of the visible frame until it
-    /// goes: the VM window, and the guest desktop the files are copied to, are hidden in App Windows.
+    /// goes: the VM window, and the guest desktop the files are copied to, are hidden in App Windows. It moves to the
+    /// next app window files are dropped on, or to the notice panel when this one closes or is minimized.
     private(set) var dropNotice: NSView?
     private var dropPlace: (midX: NSLayoutConstraint, bottom: NSLayoutConstraint)?
     private var dropObservation: AnyCancellable?
@@ -169,7 +170,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
 
     /// The notice's capsule only, `dropGap` above the bottom centre of the visible frame (HvfAppDropNoticeHost).
     private func showDropNotice(_ drops: HvfFileDropQueue) {
-        guard dropNotice == nil, let view else { return }
+        guard dropNotice == nil, drops.notice != nil, let view else { return }
         let notice = HvfAppDropNoticeHost(rootView: HvfFileDropNoticeView(drops: drops, margin: 0))
         notice.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(notice)
@@ -180,13 +181,20 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
                                      notice.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -2 * gap)])
         dropNotice = notice
         dropPlace = place
-        dropObservation = drops.$notice.first { $0 == nil }.sink { [weak self] _ in
+        let me = ObjectIdentifier(self)
+        drops.noticeWindow = me
+        dropObservation = drops.$noticeWindow.first { $0 != me }.sink { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.dropNotice?.removeFromSuperview()
                 self?.dropNotice = nil
                 self?.dropPlace = nil
             }
         }
+    }
+
+    /// The notice panel shows the copy from here on.
+    private func releaseDropNotice() {
+        if dropNotice != nil { view?.session?.fileDrops.noticeWindow = nil }
     }
 
     private func showPaused(_ paused: Bool, session: HvfEngineSession) {
@@ -275,7 +283,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         answerCheck?.cancel()
         answerCheck = nil
         pauseObservation = nil
-        dropObservation = nil
+        releaseDropNotice()
         window.parent?.removeChildWindow(window)
         NSApp.removeWindowsItem(window)
         view?.teardown()
@@ -359,6 +367,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
+        releaseDropNotice()
         if !following { act(.miniaturize) }
     }
 

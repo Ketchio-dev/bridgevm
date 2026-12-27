@@ -1,6 +1,16 @@
 //! The host side of qemu-guest-agent against a scripted agent.
 
 use super::*;
+use std::cell::RefCell;
+
+thread_local! {
+    /// What the agent handed to the NAT. The real slot is shared by all tests of this process.
+    static FORWARDED: RefCell<Vec<Vec<PortForward>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn forward(forwards: Vec<PortForward>) {
+    FORWARDED.with_borrow_mut(|sent| sent.push(forwards));
+}
 
 struct Rig {
     agent: QemuGuestAgent,
@@ -13,7 +23,7 @@ impl Rig {
     fn new(name: &str, resumed: bool) -> Self {
         let ctl = std::env::temp_dir().join(format!("bridgevm-qga-{name}-{}", std::process::id()));
         std::fs::write(&ctl, "BVQGA shutdown\n").unwrap();
-        let agent = QemuGuestAgent::new(ctl.display().to_string(), resumed);
+        let agent = QemuGuestAgent::new(ctl.display().to_string(), resumed, forward);
         Self { agent, ctl, now: Instant::now(), sent: Vec::new() }
     }
 
@@ -52,9 +62,13 @@ impl Rig {
         std::fs::write(&self.ctl, [old, line.into_bytes()].concat()).unwrap();
     }
 
-    fn shut_down(&self) {
+    fn append(&self, line: &str) {
         let old = std::fs::read_to_string(&self.ctl).unwrap();
-        std::fs::write(&self.ctl, old + "BVQGA shutdown\n").unwrap();
+        std::fs::write(&self.ctl, old + line).unwrap();
+    }
+
+    fn shut_down(&self) {
+        self.append("BVQGA shutdown\n");
     }
 
     fn count(&self, call: &str) -> usize {
@@ -69,6 +83,27 @@ impl Drop for Rig {
 }
 
 const TICK: Duration = Duration::from_millis(250);
+
+/// Settings changes port forwards while Linux runs, with or without its agent. A restart of Linux makes a
+/// new helper with the launch's forwards, so it takes the newest ones from the file.
+#[test]
+fn port_forwards_go_to_the_nat_without_the_agent_and_again_after_a_restart() {
+    let mut rig = Rig::new("netforward", false);
+    let ports = |pairs: &[(u16, u16)]| -> Vec<PortForward> {
+        pairs.iter().map(|&(host, guest)| PortForward { host, guest }).collect()
+    };
+    rig.append("BVNETFORWARD 2222:22, 8080:80\n");
+    rig.step(TICK, b"");
+    assert_eq!(FORWARDED.take(), [ports(&[(2222, 22), (8080, 80)])]);
+
+    let restart = || QemuGuestAgent::new(rig.ctl.display().to_string(), false, forward);
+    rig.append("BVNETFORWARD 3000:3000\nBVQGA shutdown\n");
+    restart();
+    assert_eq!(FORWARDED.take(), [ports(&[(3000, 3000)])], "only the newest");
+    rig.append("BVNETFORWARD \n");
+    restart();
+    assert_eq!(FORWARDED.take(), [ports(&[])], "all removed");
+}
 
 #[test]
 fn a_script_runs_once_and_ends_with_its_status() {
