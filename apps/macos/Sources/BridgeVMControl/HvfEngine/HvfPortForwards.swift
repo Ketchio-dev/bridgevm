@@ -88,6 +88,21 @@ extension HvfEngineSession {
 /// Cleared at each run.
 @MainActor
 final class HvfPortForwardNotice: ObservableObject {
+    @Published private(set) var disconnected = false
+    @Published private(set) var cableRequestedAt: TimeInterval?
+    @Published var cableFailure: String?
+
+    func requestCableChange(at now: TimeInterval) {
+        cableFailure = nil
+        cableRequestedAt = now
+    }
+
+    func expireCableChange(at now: TimeInterval) {
+        guard let sent = cableRequestedAt, now - sent >= 5 else { return }
+        cableRequestedAt = nil
+        cableFailure = "BridgeVM couldn’t confirm the network change. Check the connection in the VM before trying again."
+    }
+
     @Published private(set) var off: [HvfPortForward] = []
     @Published private(set) var dnsUnreachable = false
     /// Windows ports whose forwarded connections Windows refused or never answered, until one opens
@@ -98,6 +113,17 @@ final class HvfPortForwardNotice: ObservableObject {
     func consume(_ line: String) {
         let line = line.hasSuffix("\r") ? String(line.dropLast()) : line
         switch line {
+        case "BVNET cable=down", "BVNET cable=up":
+            disconnected = line == "BVNET cable=down"
+            cableRequestedAt = nil
+            cableFailure = nil
+            // Reopening ports can report new failures just before the up receipt.
+            if disconnected { forwardsChanged(); dnsUnreachable = false }
+            return
+        case "BVNET cable=unavailable":
+            cableRequestedAt = nil
+            cableFailure = "The VM has no network adapter. Shut it down and enable networking in Settings."
+            return
         case "BVNET dns-unreachable": if !dnsUnreachable { dnsUnreachable = true }; return
         case "BVNET dns-reachable": if dnsUnreachable { dnsUnreachable = false }; return
         default: break
@@ -124,12 +150,17 @@ final class HvfPortForwardNotice: ObservableObject {
     }
 
     func reset() {
+        disconnected = false
+        cableRequestedAt = nil
+        cableFailure = nil
         if !off.isEmpty { off = [] }
         if dnsUnreachable { dnsUnreachable = false }
         if !unanswered.isEmpty { unanswered = [] }
     }
 
     var text: String? {
+        if let cableFailure { return cableFailure }
+        if disconnected { return "The VM’s network cable is disconnected. Reconnect it in Settings › Network." }
         let parts = [dnsUnreachable ? Self.dnsUnreachableText : nil, forwardsText, unansweredText].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }

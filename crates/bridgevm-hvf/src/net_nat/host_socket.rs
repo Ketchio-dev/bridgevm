@@ -34,10 +34,12 @@ pub struct HostSocketOutboundIpv4Handler {
     /// Started with the first flow once the VMM set `NET_RX_HOOK`.
     pub(crate) wake: std::cell::OnceCell<Option<HostWake>>,
     pub(crate) ready_scratch: Vec<i32>,
+    /// Latest requested rules, including ports that were busy or closed on unplug.
+    pub(crate) forward_rules: Vec<PortForward>,
     /// Host listeners of the inbound port forwards.
     pub(crate) forwards: Vec<ForwardListener>,
     pub(crate) forward_source_cursor: u16,
-    /// `DNS_UNREACHABLE_LINE` was printed and no DNS reply has come back since.
+    /// `DNS_UNREACHABLE_LINE` was printed since the last DNS reply or unplug.
     pub(crate) dns_unreachable: bool,
     #[cfg(test)]
     pub(crate) idle_sweep_count: u64,
@@ -149,6 +151,7 @@ impl HostSocketOutboundIpv4Handler {
             tcp_isn_counter: 0x4256_0000,
             wake: std::cell::OnceCell::new(),
             ready_scratch: Vec::new(),
+            forward_rules: Vec::new(),
             forwards: Vec::new(),
             forward_source_cursor: 0,
             dns_unreachable: false,

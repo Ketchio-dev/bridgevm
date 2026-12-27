@@ -337,6 +337,16 @@ fn apply_host_command(
             let changed = platform.change_disc(path.as_deref(), mem);
             crate::boot_media_setup::report_disc(path.as_deref(), changed.map(drop));
         }
+        LiveInputCommand::NetLink(up) => {
+            let cable = if !platform.set_virtio_net_connected(*up) {
+                "unavailable"
+            } else if *up {
+                "up"
+            } else {
+                "down"
+            };
+            println!("BVNET cable={cable}");
+        }
         _ => unreachable!("input and run control are handled in apply_pending"),
     }
 }

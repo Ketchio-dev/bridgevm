@@ -548,6 +548,16 @@ icons appear, and drop them in Finder or on an app that accepts files from Mail
 or Photos. The originals stay in Windows. The first drag can take a second or
 two longer. One drag carries up to 16 GB and 4,096 files and folders.
 
+### Disconnect the network temporarily
+
+With networking enabled, open **Settings › Network** while the VM is running.
+Choose **Disconnect** next to **Network cable** to interrupt the VM’s network
+connections and port forwards. Choose **Reconnect** to use the adapter again.
+This doesn’t turn off shared folders, clipboard sharing or Guest Tools.
+
+This choice isn’t saved. To keep networking off across starts, shut down the VM
+and turn off **Enable networking**.
+
 ### Clipboard, printing and sound
 
 **Share clipboard** is on by default for new VMs. You can turn it off in **New VM**

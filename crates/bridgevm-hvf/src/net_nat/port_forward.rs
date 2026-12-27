@@ -134,6 +134,7 @@ impl HostSocketOutboundIpv4Handler {
     /// Listens on 127.0.0.1 for each forward. A port another app holds turns
     /// that forward off, said once in the log; the others and the VM go on.
     pub fn with_forwards(mut self, forwards: &[PortForward]) -> Self {
+        self.forward_rules.extend_from_slice(forwards);
         for forward in forwards {
             self.open_forward(forward);
         }
@@ -143,6 +144,7 @@ impl HostSocketOutboundIpv4Handler {
     /// The forwards the app set while Windows runs. A rule kept keeps its listener and its connections, a
     /// rule gone closes its listener, and a new rule, or one that was off, is opened.
     pub(crate) fn set_forwards(&mut self, forwards: &[PortForward]) {
+        forwards.clone_into(&mut self.forward_rules);
         let same = |open: &ForwardListener, forward: &PortForward| {
             open.host_port == forward.host && open.guest_port == forward.guest
         };

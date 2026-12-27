@@ -13,7 +13,7 @@ impl<B: NetBackend> VirtioNet<B> {
     }
 
     pub fn pump_receive(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
-        if self.pci.status & DRIVER_OK == 0 {
+        if !self.link_up || self.pci.status & DRIVER_OK == 0 {
             return false;
         }
         let mut frame = if let Some(frame) = self.pending_rx_frame.take() {
@@ -55,7 +55,10 @@ impl<B: NetBackend> VirtioNet<B> {
             let Some(head) = read_u16(mem, queue.driver, ring_off) else {
                 break;
             };
-            if Self::tx_frame_from_chain_into(mem, &queue, head, &mut descs, &mut packet) {
+            // Even with no carrier, return the descriptor so the driver can reuse it.
+            if self.link_up
+                && Self::tx_frame_from_chain_into(mem, &queue, head, &mut descs, &mut packet)
+            {
                 let frame = &packet[VIRTIO_NET_HDR_LEN..];
                 self.stats.tx_count = self.stats.tx_count.saturating_add(1);
                 self.stats.tx_bytes = self.stats.tx_bytes.saturating_add(frame.len() as u64);

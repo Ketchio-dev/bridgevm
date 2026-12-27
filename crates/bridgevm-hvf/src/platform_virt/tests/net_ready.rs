@@ -7,6 +7,51 @@ use crate::pcie::PcieMmioTarget;
 use crate::virtio_net::NetBackend;
 
 #[test]
+fn cable_controls_require_a_network_device() {
+    let mut p = platform_with_devices(VirtPlatformDeviceConfig::default());
+    assert!(!p.set_virtio_net_connected(false));
+    assert!(!p.set_virtio_net_connected(true));
+}
+
+#[test]
+fn manual_unplug_wins_over_resume_and_discards_waiting_frames() {
+    let mut p = platform_with_devices(VirtPlatformDeviceConfig {
+        virtio_net_present: true,
+        virtio_net_backend: VirtioNetBackendKind::Loopback,
+        ..VirtPlatformDeviceConfig::default()
+    });
+    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x20000);
+    let bar = machine::PCIE_MMIO_32.base + 0x4_0000;
+    let link = bar + crate::virtio_pci::PCI_DEVICE_CFG_OFFSET + 6;
+    program_virtio_net_bar(&mut p, &mut mem, 4, bar);
+    write(
+        &mut p,
+        &mut mem,
+        bar + crate::virtio_pci::COMMON_DEVICE_STATUS,
+        1,
+        0x0f,
+    );
+    let PlatformNetBackend::Loopback(backend) = p.virtio_net.as_mut().unwrap().backend_mut() else {
+        unreachable!()
+    };
+    backend.push_receive(b"pending");
+    backend.push_receive(b"queued");
+    assert!(!p.poll_virtio_net(&mut mem));
+    assert!(p.virtio_net_stats().unwrap().pending_rx_frame);
+
+    p.set_virtio_net_link(false);
+    assert!(p.set_virtio_net_connected(false));
+    assert!(p.set_virtio_net_connected(false));
+    p.set_virtio_net_link(true); // suspend.rs's delayed replug
+    assert_eq!(read(&mut p, &mut mem, link, 2), 0);
+    assert!(p.set_virtio_net_connected(true));
+    assert!(p.set_virtio_net_connected(true));
+    assert_eq!(read(&mut p, &mut mem, link, 2), 1);
+    assert!(!p.poll_virtio_net(&mut mem));
+    assert!(!p.virtio_net_stats().unwrap().pending_rx_frame);
+}
+
+#[test]
 fn pcie_virtio_net_opt_in_routes_tx_msix_and_reset_clears_runtime_state() {
     const MSI_ADDRESS: u64 = machine::GIC_ITS.base + 0x80;
     const MSI_DATA: u32 = 0x61;
