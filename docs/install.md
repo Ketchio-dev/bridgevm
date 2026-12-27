@@ -312,6 +312,7 @@ If there’s only one match, press **Return** directly. **Escape** clears the se
 In the library, open a VM’s actions menu and choose **Pin to Top**. Pinned VMs
 appear first, including in search results. Choose **Unpin** to return a VM to
 its usual place. Pinning doesn’t change which VMs start when BridgeVM opens.
+With a VM selected, press **Command-K** to pin, unpin or **Show in Finder**.
 
 ### Library previews
 
@@ -472,6 +473,9 @@ free space inside the guest. **Allocated on Mac** shows the blocks allocated to
 that disk file only. APFS can share those blocks with copies or snapshots, so
 this isn’t how much space deleting the VM would free. Choose **Refresh Library**
 to update the figures.
+
+The library lists the total capacity of attached data disks separately. If one
+is unavailable, it shows the disk number instead of a partial total.
 
 ### Data disks
 
