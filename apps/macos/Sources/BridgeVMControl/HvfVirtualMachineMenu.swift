@@ -63,6 +63,7 @@ struct HvfVirtualMachineMenuState: Equatable {
     var sendsKeys = false
     var savesScreen = false
     var takesSnapshot = false
+    var copiesFiles = false
     var pauses = false
     var paused = false
     var suspends = false
@@ -90,6 +91,7 @@ extension HvfVirtualMachineMenuState {
         discardChanges = session.config.rollback
         let running = session.vmmControlAvailable && !session.runtimeStartupWorkerPending
         sendsKeys = running && !session.pause.holdsInput && !session.controlAltDeleteWouldOnlyWake
+        copiesFiles = session.canCopyFilesFromMac
         paused = session.pause.showsResume
         pauses = session.pauseToggleAvailable
         suspends = session.suspendAvailable
@@ -129,7 +131,7 @@ extension EnvironmentValues {
 enum HvfVirtualMachineMenuAction {
     case ctrlAltDelete, screenCapture, saveScreenshot, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
-    case sendKey(String), takeSnapshot
+    case sendKey(String), takeSnapshot, copyFiles
 }
 
 extension HvfDisplayWindowState {
@@ -145,6 +147,8 @@ extension HvfDisplayWindowState {
             saveScreenshot()
         case .takeSnapshot:
             session.takeQuickSnapshot()
+        case .copyFiles:
+            chooseFilesToCopy()
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
@@ -333,6 +337,7 @@ private struct HvfVirtualMachineSessionMenuItems: View {
             if case .startApp = $0, session.guestBoot != boot { return }
             if case .sendKey = $0, session.guestBoot != boot { return }
             if case .takeSnapshot = $0, session.guestBoot != boot { return }
+            if case .copyFiles = $0, session.guestBoot != boot { return }
             display.perform($0)
         }
     }
@@ -346,6 +351,8 @@ struct HvfVirtualMachineMenuItems: View {
     var body: some View {
         Button("Save Screenshot…") { perform(.saveScreenshot) }.disabled(!state.savesScreen)
             .accessibilityIdentifier("runtime.saveScreenshot")
+        Button("Copy Files to VM…") { perform(.copyFiles) }.disabled(!state.copiesFiles)
+            .accessibilityIdentifier("runtime.copyFiles")
         Button("Send Ctrl+Alt+Delete") { perform(.ctrlAltDelete) }.disabled(!state.sendsKeys)
         Menu("Send Key") {
             Button(state.linux ? "Super" : "Windows Key") { perform(.sendKey("win")) }
