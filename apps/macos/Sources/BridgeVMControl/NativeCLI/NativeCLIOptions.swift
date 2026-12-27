@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, windowsEditions(String), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotVerify(String, snapshot: String), snapshotCreate(String, name: String? = nil), snapshotLive(String, name: String?), snapshotRestore(String, snapshot: String? = nil), snapshotRename(String, snapshot: String, name: String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions), importDisk(FirstRunImport.Inputs) }
+    enum Command: Equatable { case list, windowsEditions(String), backupVerify(URL), inspect(String), settings(String), set(String, NativeRuntimeSetting), readiness(String), status(String), start(String), restart(String), changePause(String, NativeRuntimeCall.Pause), stop(String, force: Bool), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotVerify(String, snapshot: String), snapshotCreate(String, name: String? = nil), snapshotLive(String, name: String?), snapshotRestore(String, snapshot: String? = nil), snapshotRename(String, snapshot: String, name: String), snapshotExport(NativeCLISnapshotExportOptions), dataDiskList(String), dataDiskExport(String, String, URL), createWindows(NativeCLICreateWindowsOptions), importDisk(FirstRunImport.Inputs) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -59,11 +59,15 @@ extension NativeCLIOptions.Command {
     static func parse(positionals: [String], force: Bool = false, snapshot: String? = nil, snapshotName: String? = nil) throws -> Self {
         guard !force || positionals.first == "stop" else { throw NativeCLIError.invalid("--force is only for stop.") }
         if positionals == ["list"] { return .list }
+        if positionals.first == "backup-verify" {
+            guard positionals.count == 2 else { throw NativeCLIError.invalid("Expected backup-verify ABSOLUTE_FOLDER.") }
+            return .backupVerify(try NativeCLIOptions.absolute(positionals[1], label: "Backup folder"))
+        }
         if positionals.first == "windows-editions" {
             guard positionals.count == 2 else { throw NativeCLIError.invalid("Expected windows-editions ABSOLUTE_ISO_PATH.") }
             return .windowsEditions(try NativeCLICreateWindowsParser.isoPath(positionals[1]))
         }
-        guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-verify", "snapshot-create", "snapshot-live", "snapshot-restore", "snapshot-rename", "snapshot-export"].contains(verb) else {
+        guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "restart", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-verify", "snapshot-create", "snapshot-live", "snapshot-restore", "snapshot-rename", "snapshot-export", "data-disk-list", "data-disk-export"].contains(verb) else {
             throw NativeCLIError.invalid("Unknown command. Run `bridgevm app --help`.")
         }
         guard positionals.count > 1 else {
@@ -74,6 +78,12 @@ extension NativeCLIOptions.Command {
             throw NativeCLIError.invalid(NativeLibraryReader.notAnID(id))
         }
         if verb == "set" { return .set(id, try .parse(positionals.dropFirst(2))) }
+        if verb == "data-disk-export" {
+            guard positionals.count == 4, HvfDataDisks.names([positionals[2]]).first != nil else {
+                throw NativeCLIError.invalid("Expected data-disk-export ID DISK_ID FOLDER. Use an exact ID from data-disk-list.")
+            }
+            return .dataDiskExport(id, positionals[2], try NativeCLIOptions.absolute(positionals[3], label: "FOLDER"))
+        }
         if verb == "snapshot-export" {
             guard positionals.count == 3 else { throw NativeCLIError.invalid("Expected snapshot-export ID FOLDER.") }
             let output = try NativeCLIOptions.absolute(positionals[2], label: "FOLDER")
@@ -89,6 +99,7 @@ extension NativeCLIOptions.Command {
         case "settings": return .settings(id)
         case "readiness": return .readiness(id)
         case "snapshot-list": return .snapshotList(id)
+        case "data-disk-list": return .dataDiskList(id)
         case "snapshot-verify":
             guard let snapshot, !snapshot.isEmpty else {
                 throw NativeCLIError.invalid("Use snapshot-verify ID --snapshot SNAPSHOT_ID with an ID from snapshot-list.")
@@ -106,6 +117,7 @@ extension NativeCLIOptions.Command {
         case "install-status": return .installStatus(id)
         case "install-cancel": return .installCancel(id)
         case "start": return .start(id)
+        case "restart": return .restart(id)
         case "pause": return .changePause(id, .pause)
         case "resume": return .changePause(id, .resume)
         case "suspend": return .changePause(id, .suspend)

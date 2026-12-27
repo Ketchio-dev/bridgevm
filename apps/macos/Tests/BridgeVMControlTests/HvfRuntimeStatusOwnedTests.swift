@@ -179,6 +179,54 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertEqual(f.session.connectionState, .stopped)
     }
 
+    func testCLIRestartTargetsOneBootAndCannotOfferOrSendReset() async throws {
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.clean() }
+        let root = f.library.rootURL, id = f.config.slug
+        XCTAssertTrue(VMLibrary.save(f.config, rootURL: root))
+        let owner = try NativeRuntimeControlTestSupport.owner(f.library)
+        defer { owner.close() }
+        let run = f.start()
+        f.run.controller.receive(.ready)
+        f.run.controller.receive(.helperStarted(pid: 1235, generation: 0))
+        let log = f.session.config.runLogURL
+        try Data("BVAGENT READY host=test t=1\n".utf8).write(to: log)
+        f.session.poll()
+        let boot = try XCTUnwrap(f.status().guestBoot)
+        func restart() async -> NativeCLIRuntimeRestart {
+            await Task.detached { NativeCLIRuntimeRestart.run(rootURL: root, id: id) }.value
+        }
+        let noAgent = await restart()
+        XCTAssertEqual(noAgent.requested, false)
+        XCTAssertTrue(noAgent.text.contains("Guest Tools"), noAgent.text)
+        XCTAssertNil(f.session.resetConfirmation)
+        f.session.serviceStarted = true
+        f.session.handle(.unknown("BVPAUSE paused"))
+        let paused = await restart()
+        XCTAssertEqual(paused.requested, false)
+        XCTAssertEqual(f.session.pause, .paused)
+        f.session.handle(.unknown("BVPAUSE resumed ms=12"))
+        let accepted = await restart()
+        XCTAssertEqual(accepted.requested, true, accepted.text)
+        XCTAssertEqual(accepted.guestBoot, boot)
+        XCTAssertEqual(accepted.target?.runToken, run.token.uuidString)
+        let duplicate = await restart()
+        XCTAssertEqual(duplicate.requested, false)
+        XCTAssertNil(f.session.resetConfirmation)
+        f.session.guestBootChanged()
+        f.session.serviceStarted = true
+        let handlers = NativeRuntimeAppHandlers(appInstanceID: "app", validateOwner: {}, library: { f.library })
+        let reply = try handlers.answer(.restart(vmID: id, run: .init(run), boot: boot), expires: .infinity)
+        XCTAssertNotNil((reply as? NativeRuntimeReply<Bool>)?.reason)
+        XCTAssertNil(f.session.restartRequest)
+        let commands = try String(contentsOfFile: f.session.config.ctlFilePath, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(commands.filter { $0 == HvfEngineSession.guestRestartCommand }.count, 1)
+        let lines = try String(contentsOf: log.deletingLastPathComponent().appendingPathComponent("input.ctl"), encoding: .utf8)
+        XCTAssertFalse(lines.contains("RESET") || lines.contains("RESUME"))
+        try f.exitChild()
+        f.session.poll()
+    }
+
     func testPauseControlCannotWriteToAStaleRunOrResumeAStoppingVM() throws {
         let f = try HvfRuntimeStatusOwnedFixture()
         defer { f.clean() }

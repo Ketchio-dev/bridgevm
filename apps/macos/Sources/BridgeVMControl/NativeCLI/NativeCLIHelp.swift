@@ -9,6 +9,10 @@ extension NativeCLI {
       inspect ID           Where the VM is saved, and its CPUs and memory.
       settings ID          Saved settings, not what a running VM uses.
       readiness ID         What would stop the VM from starting.
+      backup-verify ABSOLUTE_FOLDER
+                           Check an exported disk and boot settings against their manifest.
+                           Does not require a VM or import any files.
+      data-disk-list ID    Configured data disk IDs and capacities, not live attachments.
       snapshot-list ID     Saved snapshots, newest first.
       snapshot-verify ID --snapshot SNAPSHOT_ID
                            Check the saved system disk and boot settings against their
@@ -18,6 +22,8 @@ extension NativeCLI {
       status ID            VM state and guest service startup, not a live guest check.
       start ID             Start the VM, or continue a suspended one. The guest OS may
                            still be starting up when this returns.
+      restart ID           Ask a running VM to restart without a reset. Save work first.
+                           Check the VM window for prompts. This does not wait for reboot.
       pause ID             Keep the VM in memory.
       resume ID
       suspend ID           Save the VM to disk. start continues it.
@@ -42,6 +48,10 @@ extension NativeCLI {
       snapshot-restore ID [--snapshot SNAPSHOT_ID]
                            Replace the disk and boot settings. Default: newest snapshot.
                            Use an ID from snapshot-list, not the snapshot name.
+      data-disk-export ID DISK_ID FOLDER
+                           Copy a listed data disk to a new RAW file in an existing folder.
+                           Use an exact ID from data-disk-list, for example data-2.raw.
+
     Export a disk and boot settings. No saved memory, TPM state or data disks.
       snapshot-export ID FOLDER [--snapshot SNAPSHOT_ID]
                            Default: current disk, VM shut down. With an exact snapshot-list ID,
@@ -90,7 +100,7 @@ extension NativeCLI {
       install-cancel ID
 
     Exit codes: 0 done, 1 refused, failed or not confirmed, 2 wrong arguments,
-    3 still shutting down, 130 or 143 snapshot canceled. pause, resume, suspend and install return when BridgeVM
+    3 still shutting down, 130 or 143 snapshot canceled. restart, pause, resume, suspend and install return when BridgeVM
     accepts them. If a result is unclear, check status or settings; don't repeat it blindly.
     Passwords and recovery keys are never accepted.
     """

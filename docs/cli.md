@@ -102,6 +102,13 @@ save your work first: a second request can shut down the guest without a desktop
 gives Windows up to 30 seconds to force apps to close before stopping the VM. The command waits up
 to a minute for confirmation.
 
+Save your work before using `vmctl restart dev-vm`. It asks a running VM to restart
+once, without resetting it. Windows needs Guest Tools. On Linux, BridgeVM presses
+the power button and restarts the VM if Linux shuts down within three minutes.
+Answer any prompts in the VM. A successful request doesn’t confirm a reboot:
+check the display or compare `guestBoot` for the same run in `status --json`.
+If the reply is lost, check the VM before sending another request.
+
 `pause` keeps the VM in memory; `resume` unpauses it. `suspend` saves it to disk;
 use `start`, not `resume`, to continue it. When `status` reports **Suspended**
 (`suspendStatePresent: true` in JSON), BridgeVM found saved memory. It checks
@@ -349,6 +356,20 @@ might not expect:
 - `retina=off`, once it was on, sets Windows to 100% scaling, also over your own choice.
 - `hardware-cursor` needs one more restart of Windows after the next start.
 
+## Back up a data disk
+
+Use `vmctl data-disk-list dev-vm --json` for the disk IDs in the VM’s saved
+settings. An unavailable disk stays listed without a capacity. The list doesn’t
+say which disks the running guest sees. IDs like `data-2.raw` are filenames,
+not guest drive letters; check the list again after adding or removing disks.
+
+Shut down the VM, then run
+`vmctl data-disk-export dev-vm data-2.raw "/absolute/path/Backups" --json`.
+Choose an existing folder outside all VMs. The command reports the new RAW
+file as `outputPath`, numbering repeat copies rather than replacing them.
+This doesn’t copy the system disk or boot settings. Back those up separately
+with [snapshot-export](#snapshots).
+
 ## Snapshots
 
 If **Discard changes at shutdown** is on, copy important files outside the VM before
@@ -395,6 +416,11 @@ several minutes. It does not check memory, TPM state, data disks, or whether the
 will boot. If the check fails, read `unavailableReason` and check another copy before
 restoring. A matching manifest is not proof of who created the backup.
 
+For an exported folder, run `vmctl backup-verify "/absolute/path/backup" --json`.
+This performs the same disk and UEFI checks without importing anything. You don’t
+need the original VM, a VM ID or an open app. Use the folder containing
+`manifest.json`, `disk.raw` and `vars.fd`, not an individual file.
+
 To restore a specific snapshot, run `vmctl snapshot-list dev-vm` and copy the exact
 snapshot ID, not its display name. For example, if that ID is `20261112-120000.snapshot`,
 use `vmctl snapshot-restore dev-vm --snapshot 20261112-120000.snapshot`. If the ID isn’t
@@ -437,7 +463,7 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Done. For `pause`, `resume`, `suspend` and `install`: BridgeVM accepted it |
+| 0 | Done. For `restart`, `pause`, `resume`, `suspend` and `install`: BridgeVM accepted it |
 | 1 | Refused, failed or not confirmed. The text, `error` or `unavailableReason` says why |
 | 2 | Wrong arguments |
 | 3 | `stop` finished waiting, but the VM still runs. Check `status` before another `stop` |

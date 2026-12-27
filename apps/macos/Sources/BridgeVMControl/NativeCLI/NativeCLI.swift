@@ -73,6 +73,9 @@ extension NativeCLI {
         switch options.command {
         case .list: return try inventory(nil)
         case .inspect(let id): return try inventory(id)
+        case .backupVerify(let folder):
+            let result = NativeCLIBackupVerification.check(folder)
+            return try report(result, result.text, result.exitStatus)
         case .windowsEditions(let path):
             let editions = try NativeCLICreateWindows.editions(in: path)
             guard !editions.isEmpty else { throw NativeCLIError.unavailable(NativeCLICreateWindows.unreadableEditions) }
@@ -99,6 +102,12 @@ extension NativeCLI {
         case .snapshotVerify(let id, let snapshotID):
             let result = NativeCLISnapshot.verify(rootURL: root, id: id, snapshotID: snapshotID)
             return try report(result, result.text, result.exitStatus)
+        case .dataDiskList(let id):
+            let result = NativeCLIDataDisks.list(rootURL: root, id: id)
+            return try report(result, result.text, result.exitStatus)
+        case let .dataDiskExport(id, disk, folder):
+            let result = NativeCLIDataDisks.export(rootURL: root, id: id, diskID: disk, to: folder)
+            return try report(result, result.text, result.exitStatus)
         case .snapshotList(let id):
             let result = NativeCLISnapshotList(rootURL: root, id: id)
             return try report(result, result.text, result.complete ? 0 : 1)
@@ -108,6 +117,9 @@ extension NativeCLI {
         case .start(let id):
             let result = NativeCLIRuntimeStart.run(rootURL: root, id: id)
             return try report(result, result.text, result.started ? 0 : 1)
+        case .restart(let id):
+            let result = NativeCLIRuntimeRestart.run(rootURL: root, id: id)
+            return try report(result, result.text, result.requested == true ? 0 : 1)
         case let .changePause(id, operation):
             let result = NativeCLIRuntimePause.run(rootURL: root, id: id, operation: operation)
             return try report(result, result.text, result.requested == true ? 0 : 1)

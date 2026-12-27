@@ -40,6 +40,7 @@ extension LibraryModel {
                let controller = session.ownedController, controller.identity == session.ownedProcessIdentity,
                controller.process === session.process,
                controller.activeHelperGeneration == session.helperLogGeneration {
+                if controller.liveHelperGeneration != nil { status.guestBoot = session.guestBoot }
                 status.virtioGPUDevicePresent = session.deviceShape.virtioGPUDevicePresent
                 if !session.isLinuxGuest, !session.driveDisconnected, status.connectionState == "connected" {
                     status.lastReportedGuestToolsID = session.guestToolsID

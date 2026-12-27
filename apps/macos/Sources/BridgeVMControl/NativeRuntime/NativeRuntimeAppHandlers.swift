@@ -37,6 +37,16 @@ final class NativeRuntimeAppHandlers {
                 return NativeRuntimeReply<NativeLiveSnapshot>(reason: "Check the snapshot list before trying again.")
             }
             return NativeRuntimeReply(observation: observation)
+        case let .restart(id, run, boot):
+            guard let session = library()?.runningSession(vmID: id, run: run), session.guestBoot == boot,
+                  session.catchUpForAppLaunch(), session.guestBoot == boot,
+                  session.ownedProcessIdentity.map(NativeRuntimeProcessObservation.init) == run,
+                  session.process?.isRunning == true, session.ownedController?.operation == nil,
+                  session.ownedController?.liveHelperGeneration != nil else {
+                return NativeRuntimeReply<Bool>(reason: "This run changed or stopped. Check the VM in BridgeVM.")
+            }
+            try admit()
+            return session.requestGracefulRestart()
         case let .install(id, operation):
             guard let model = library() else {
                 return NativeInstallResponse(disposition: .refused, refusal: .modelUnavailable)
