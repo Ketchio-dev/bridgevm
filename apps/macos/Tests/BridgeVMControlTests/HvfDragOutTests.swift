@@ -145,6 +145,42 @@ final class HvfDragOutTests: XCTestCase {
         XCTAssertEqual(try files.map { try String(contentsOf: $0, encoding: .utf8) }.sorted(), ["0", "1", "2"])
     }
 
+    func testGreekFinalSigmaPromisesLandInReverseOrder() async throws {
+        try await checkPromises("Οδηγός.txt", "ΟΔΗΓΌΣ.txt", secondName: "ΟΔΗΓΌΣ 2.txt")
+    }
+
+    func testMaximumLengthDuplicateKeepsWholeCharactersAndExtension() async throws {
+        let prefix = String(repeating: "文", count: 248)
+        let name = prefix + "e\u{301}x.txt" // 255 UTF-16 units; trimming two would split the accented e.
+        try await checkPromises(name, name, secondName: prefix + " 2.txt")
+    }
+
+    private func checkPromises(_ first: String, _ second: String, secondName: String) async throws {
+        let files = FileManager.default, root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let staged = root.appendingPathComponent("staged")
+        for (slot, name) in [first, second].enumerated() {
+            let folder = staged.appendingPathComponent("\(slot)")
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("\(slot)".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        try "f 0/\(first)\nf 1/\(second)\n".write(to: staged.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+        let offer = try XCTUnwrap(HvfDragOutOffer(id: "duplicates", folder: staged))
+        offer.finish(.success(()))
+        for item in offer.items.reversed() {
+            let promise = HvfDragOutPromise(offer: offer, item: item)
+            let provider = NSFilePromiseProvider(fileType: item.type.identifier, delegate: promise)
+            let name = promise.filePromiseProvider(provider, fileNameForType: provider.fileType)
+            let landed = expectation(description: name)
+            promise.filePromiseProvider(provider, writePromiseTo: root.appendingPathComponent(name)) { error in
+                XCTAssertNil(error); landed.fulfill()
+            }
+            await fulfillment(of: [landed], timeout: 5)
+        }
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent(first), encoding: .utf8), "0")
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent(secondName), encoding: .utf8), "1")
+    }
+
     /// The button went up and down again before Windows answered: the files stuck to a press that dragged nothing.
     func testALateAnswerNeverJoinsAnotherPress() throws {
         try HvfFramebufferAvailabilityFixture.run { _, session, view, _ in
