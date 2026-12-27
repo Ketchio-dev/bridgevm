@@ -587,6 +587,13 @@ icons appear, and drop them in Finder or on an app that accepts files from Mail
 or Photos. The originals stay in Windows. The first drag can take a second or
 two longer. One drag carries up to 16 GB and 4,096 files and folders.
 
+To copy a single file without dragging, choose **Virtual Machine › Copy File
+from Windows…** with Guest Tools connected. Enter a full path like
+`C:\Users\Alex\Documents\Report.pdf`. With clipboard sharing on, you can paste
+the result of **Copy as path** in File Explorer, including the quotes. BridgeVM
+saves a new copy in Downloads on your Mac without opening it. This works even
+with **Open Windows files on Mac** turned off.
+
 ### Disconnect the network temporarily
 
 With networking enabled, open **Settings › Network** while the VM is running.

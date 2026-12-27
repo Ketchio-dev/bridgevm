@@ -64,6 +64,7 @@ struct HvfVirtualMachineMenuState: Equatable {
     var savesScreen = false
     var takesSnapshot = false
     var copiesFiles = false
+    var copiesFromWindows = false
     var pauses = false
     var paused = false
     var canMute = false
@@ -94,6 +95,7 @@ extension HvfVirtualMachineMenuState {
         let running = session.vmmControlAvailable && !session.runtimeStartupWorkerPending
         sendsKeys = running && !session.pause.holdsInput && !session.controlAltDeleteWouldOnlyWake
         copiesFiles = session.canCopyFilesFromMac
+        copiesFromWindows = session.canCopyFromWindows
         paused = session.pause.showsResume
         canMute = session.canMuteSound
         muted = session.audioNotice.muted
@@ -135,7 +137,7 @@ extension EnvironmentValues {
 enum HvfVirtualMachineMenuAction {
     case ctrlAltDelete, screenCapture, saveScreenshot, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
-    case sendKey(String), takeSnapshot, copyFiles
+    case sendKey(String), takeSnapshot, copyFiles, copyFromWindows
     case mute(Bool)
 }
 
@@ -154,6 +156,8 @@ extension HvfDisplayWindowState {
             session.takeQuickSnapshot()
         case .copyFiles:
             chooseFilesToCopy()
+        case .copyFromWindows:
+            askForWindowsFile()
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
@@ -264,7 +268,7 @@ extension HvfDisplayWindowState {
         present(alert) { _ in }
     }
 
-    private func present(_ alert: NSAlert, then: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
+    func present(_ alert: NSAlert, then: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
         guard let window, window.isVisible else { then(alert.runModal()); return }
         alert.beginSheetModal(for: window) { response in MainActor.assumeIsolated { then(response) } }
     }
@@ -361,6 +365,7 @@ private struct HvfVirtualMachineSessionMenuItems: View {
             if case .sendKey = $0, session.guestBoot != boot { return }
             if case .takeSnapshot = $0, session.guestBoot != boot { return }
             if case .copyFiles = $0, session.guestBoot != boot { return }
+            if case .copyFromWindows = $0, session.guestBoot != boot { return }
             display.perform($0)
         }
     }
@@ -376,6 +381,10 @@ struct HvfVirtualMachineMenuItems: View {
             .accessibilityIdentifier("runtime.saveScreenshot")
         Button("Copy Files to VM…") { perform(.copyFiles) }.disabled(!state.copiesFiles)
             .accessibilityIdentifier("runtime.copyFiles")
+        if !state.linux {
+            Button("Copy File from Windows…") { perform(.copyFromWindows) }.disabled(!state.copiesFromWindows)
+                .accessibilityIdentifier("runtime.copyFromWindows")
+        }
         Button("Send Ctrl+Alt+Delete") { perform(.ctrlAltDelete) }.disabled(!state.sendsKeys)
         Menu("Send Key") {
             Button(state.linux ? "Super" : "Windows Key") { perform(.sendKey("win")) }
