@@ -3,6 +3,28 @@ import XCTest
 
 @MainActor
 final class LibraryCloneSelectionTests: XCTestCase {
+    func testCancelDuplicateKeepsTheReservationUntilCleanupAndDoesNotCancelANewCopy() async throws {
+        let f = try fixture()
+        defer { f.clean() }
+        f.library.selectedID = f.selected.slug
+        f.admitClone(operation: publishCopy)
+        let job = try XCTUnwrap(f.library.cloneJobs[f.selected.slug])
+        f.library.quitAfterVMPreparation = .init(confirmed: true) { XCTFail("Quit after a canceled copy") }
+        f.library.cancelDuplicate(job, of: f.selected.slug)
+        XCTAssertEqual(f.library.fileOperationTitle(for: f.selected.slug), "Canceling duplicate…")
+        XCTAssertTrue(f.library.vmPreparationInProgress)
+        try await f.finishClone()
+        XCTAssertFalse(f.library.vmPreparationInProgress)
+        XCTAssertNil(f.library.quitAfterVMPreparation)
+        XCTAssertNil(f.library.cloneError)
+        XCTAssertEqual(f.library.selectedID, f.selected.slug)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.assets.root.appendingPathComponent("copy").path))
+        f.admitClone(operation: publishCopy)
+        f.library.cancelDuplicate(job, of: f.selected.slug)
+        try await f.finishClone()
+        try assertCompleted(f, publishesCopy: true)
+    }
+
     func testQueuedDuplicateDoesNotCopyAnOldRegistration() async throws {
         let f = try fixture()
         defer { f.clean() }

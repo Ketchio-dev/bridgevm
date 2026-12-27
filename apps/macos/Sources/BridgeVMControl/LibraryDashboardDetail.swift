@@ -91,6 +91,10 @@ struct LibraryDashboardDetail: View {
                         Label(warning, systemImage: "exclamationmark.triangle")
                             .font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
+                    if let job = library.cloneJobs[config.slug], job.canCancel {
+                        Button("Cancel Duplicate") { library.cancelDuplicate(job, of: config.slug) }
+                            .accessibilityIdentifier("bridgevm.clone.cancel")
+                    }
                     // A Quit waits for this VM's move, duplicate or delete; it can be called off here.
                     if library.fileOperationTitle(for: config.slug) != nil { VMPreparationQuitStatus(library: library) }
                     actionStrip

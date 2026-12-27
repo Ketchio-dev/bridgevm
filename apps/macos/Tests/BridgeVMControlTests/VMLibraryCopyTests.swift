@@ -34,7 +34,11 @@ final class VMLibraryCopyTests: XCTestCase {
                                                     attributes: [.posixPermissions: 0o600]))
 
         let copy = root.appendingPathComponent("copy.vmbridge")
-        XCTAssertTrue(VMLibrary.cloneOrCopyFile(from: source.path, to: copy.path, clone: false))
+        let job = VMCloneJob()
+        XCTAssertTrue(VMLibrary.cloneOrCopyFile(from: source.path, to: copy.path, clone: false, job: job))
+        XCTAssertTrue(job.beginPublication())
+        job.cancel()
+        XCTAssertFalse(job.isCancelled, "A late cancel cannot pull the rug from under registration")
 
         let copiedDisk = copy.appendingPathComponent("disks/hvf-target.raw")
         let values = try copiedDisk.resourceValues(forKeys: [.fileSizeKey, .totalFileAllocatedSizeKey])

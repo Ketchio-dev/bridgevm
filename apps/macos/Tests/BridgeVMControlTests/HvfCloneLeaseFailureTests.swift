@@ -64,6 +64,20 @@ final class HvfCloneLeaseFailureTests: XCTestCase {
         try f.assertOnlySourceRemains()
     }
 
+    func testCancelAfterCopyDiscardsTheReservationBeforePreparingANewIdentity() throws {
+        let f = try Fixture(), keys = VTPMDeletionTestKeyStore(), job = VMCloneJob()
+        let result = VMLibrary.cloneWindowsHVF(name: "Copy", template: f.config, libraryRoot: f.library,
+                                               keyStore: keys, job: job, afterCopy: {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: f.copied.appendingPathComponent("disks/hvf-target.raw").path))
+            job.cancel()
+            return true
+        })
+        XCTAssertTrue(job.isCancelled)
+        XCTAssertNil(result)
+        XCTAssertTrue(keys.calls.isEmpty)
+        try f.assertOnlySourceRemains()
+    }
+
     func testReleaseFailureRemovesCopiedCloneBeforePublication() throws {
         try assertFailedSessionCleansCopy(abortBeforeValidation: false)
     }
