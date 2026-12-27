@@ -45,6 +45,8 @@ extension NativeCLIReadiness {
     }
 
     static func pendingInstallationSummary(for config: VMConfig) -> String {
+        // A disconnected drive looks the same as Windows not being installed yet.
+        if let missing = LibraryModel.missingBundleRefusal(config) { return missing }
         guard HvfWindowsInstallFiles(bundlePath: config.bundlePath).isInterrupted else { return HvfWindowsInstallRequest.unfinished }
         guard HvfWindowsInstallRequest.load(bundlePath: config.bundlePath) != nil else {
             return LibraryModel.unreadableInstallRequest

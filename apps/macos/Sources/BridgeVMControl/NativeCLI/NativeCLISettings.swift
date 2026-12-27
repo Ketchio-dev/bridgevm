@@ -16,6 +16,8 @@ struct NativeCLISettings: Encodable {
     /// A saved pair only; neither folder is checked for availability.
     let sharedFolderConfigured: Bool
     let dataDiskCount, portForwardCount: Int?
+    /// In the form `set port-forwards=` takes, which replaces the whole list.
+    let portForwards: String?
     let installerISOConfigured: Bool?
     let durableDiskWritesEnabled, rollbackEnabled: Bool?
     let printToMac, openGuestFilesOnMac, openGuestLinksOnMac: Bool?
@@ -46,7 +48,9 @@ struct NativeCLISettings: Encodable {
         sharedFolderConfigured = saved.sharedFolder != nil
         let hvf = saved.engineKind == .hvfEngine
         dataDiskCount = hvf ? HvfDataDisks.names(saved.dataDisks).count : nil
-        portForwardCount = hvf ? HvfPortForwards.saved(saved.portForwards).count : nil
+        let forwards = hvf ? HvfPortForwards.saved(saved.portForwards) : []
+        portForwardCount = hvf ? forwards.count : nil
+        portForwards = forwards.isEmpty ? nil : HvfPortForwards.text(forwards)
         installerISOConfigured = hvf && saved.isLinux ? saved.isoPath != nil : nil
         durableDiskWritesEnabled = saved.durableDiskWritesEnabled
         rollbackEnabled = saved.rollbackEnabled
@@ -57,7 +61,7 @@ struct NativeCLISettings: Encodable {
 
     private var devices: String {
         guard let dataDiskCount, let portForwardCount else { return "" }
-        var lines = "  Data disks: \(dataDiskCount)\n  Port forwards: \(portForwardCount)\n"
+        var lines = "  Data disks: \(dataDiskCount)\n  Port forwards: \(portForwardCount)\(portForwards.map { " (\($0))" } ?? "")\n"
         if let installerISOConfigured { lines += "  Installer ISO configured: \(installerISOConfigured ? "yes" : "no")\n" }
         return lines
     }

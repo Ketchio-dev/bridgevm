@@ -76,7 +76,13 @@ extension LibraryModel {
         guard !session.isSuspended else { return .suspended }
         guard !pending else { return .pendingSetting }
         let media = HvfMediaLeaseSession.finalMediaPaths(saved)
-        guard [media.disk, media.vars].allSatisfy({ path in
+        // These two live only in the library, so they can be saved while the VM’s drive is away, as in Settings.
+        let needsMedia: Bool
+        switch setting {
+        case .name, .toggle(.autoStart, _): needsMedia = false
+        default: needsMedia = true
+        }
+        guard !needsMedia || [media.disk, media.vars].allSatisfy({ path in
             path.hasPrefix("/") && HvfWindowsSnapshotCommand.regularFile(URL(fileURLWithPath: path))
         }) else { return .mediaUnavailable }
         guard !Shell.isDiskHelperRunning(matching: media.disk), !session.processIsRunning(media.disk) else { return .busy }

@@ -57,6 +57,7 @@ final class NativeCLISettingsTests: XCTestCase {
         }
         XCTAssertEqual(value["dataDiskCount"] as? Int, 0)
         XCTAssertEqual(value["portForwardCount"] as? Int, 0)
+        XCTAssertNil(value["portForwards"])
         XCTAssertNil(value["installerISOConfigured"])
         saved.bootMode = HvfLinuxGuest.bootMode
         saved.dataDisks = ["data-1.raw", "data-2.raw", "data-1.raw", "/private/ignored"]
@@ -67,8 +68,9 @@ final class NativeCLISettingsTests: XCTestCase {
         XCTAssertEqual(linux["portForwardCount"] as? Int, 2)
         XCTAssertEqual(linux["installerISOConfigured"] as? Bool, true)
         let text = try NativeCLISettings(rootURL: root, id: id).text
-        XCTAssertTrue(text.contains("Data disks: 2\n  Port forwards: 2\n  Installer ISO configured: yes"))
-        XCTAssertFalse(text.contains("8080"))
+        XCTAssertTrue(text.contains("Data disks: 2\n  Port forwards: 2 (8080:80, 2222:22)\n  Installer ISO configured: yes"))
+        XCTAssertEqual(linux["portForwards"] as? String, "8080:80, 2222:22")
+        XCTAssertFalse(text.contains("private"))
         saved.isoPath = nil
         XCTAssertEqual(try read()["installerISOConfigured"] as? Bool, false)
         saved.bootMode = nil
@@ -95,7 +97,7 @@ final class NativeCLISettingsTests: XCTestCase {
         let sparse = try read()
         XCTAssertEqual(sparse["backendKind"] as? String, "unsupported")
         for key in ["cpuCount", "memoryMiB", "networkEnabled", "printToMac", "audioEnabled", "guestResolution", "commandKeyMode",
-                    "dataDiskCount", "portForwardCount", "installerISOConfigured"] {
+                    "dataDiskCount", "portForwardCount", "portForwards", "installerISOConfigured"] {
             XCTAssertNil(sparse[key], key)
         }
     }
