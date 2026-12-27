@@ -62,7 +62,7 @@ enum WindowsFileFailureFeedback {
         case helperOutOfSpace: return importingOutOfSpace
         // These converter sentences contain fixed guidance. Match the entire sentence
         // before using it in the app, since other helper output can contain file paths.
-        case "Choose a QCOW2, fixed-size VHD, VHDX, or Parallels disk to convert.",
+        case "Choose a QCOW2, VDI, VHD, VHDX, or Parallels disk to convert.",
              "This QCOW2 uses unsupported compression. Export it as RAW from the original VM app and import the copy.",
              "This QCOW2 disk is encrypted. Export a decrypted disk with qemu-img and import the result.",
              "This disk depends on a backing file. Export a standalone disk from the original VM app and import the copy.",
@@ -71,8 +71,7 @@ enum WindowsFileFailureFeedback {
              "This QCOW2 is still in use or was closed unexpectedly. Shut down the source VM cleanly and try again.",
              "This QCOW2 is marked as corrupt. Run qemu-img check on a duplicate and import the repaired disk.",
              "This VHDX has pending changes. Attach it in Windows, detach it cleanly, then try again.",
-             "BridgeVM can’t read a dynamic VHD yet. Convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk.",
-             "This disk depends on a parent disk. Keep the parent next to it and convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk.",
+             "This disk depends on a parent disk. Export a standalone copy from the original VM app, then import that copy.",
              "Windows on this disk expects 4 KB disk sectors, which BridgeVM can’t provide yet, so choose a different disk.",
              "This Parallels disk is still in use or was closed unexpectedly. Shut down Windows in Parallels Desktop and try again.",
              "This Parallels disk is encrypted. Turn off encryption for the VM in Parallels Desktop and import it again.",

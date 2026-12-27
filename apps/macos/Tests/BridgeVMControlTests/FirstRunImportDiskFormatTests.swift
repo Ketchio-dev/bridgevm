@@ -61,6 +61,17 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
         XCTAssertEqual(HvfImportedDiskFormat.detect(path: fixture.disk.path), .vhd)
     }
 
+    func testDynamicVHDMissingItsTrailingFooterIsNotCopiedAsRaw() throws {
+        // A dynamic VHD carries another footer at byte zero, even if a copy was interrupted.
+        var image = Data(count: 4096)
+        image.replaceSubrange(0..<8, with: "conectix".utf8)
+        image.replaceSubrange(12..<16, with: [0, 1, 0, 0])
+        image[22] = 2 // dynamic header at 512
+        image[63] = 3
+        image.replaceSubrange(512..<520, with: "cxsparse".utf8)
+        try assertRefused(image, sentence: "The disk image is damaged.")
+    }
+
     func testABackingFileIsRefusedWithTheConvertersSentence() throws {
         try assertRefused(HvfQCOW2TestImage.make(backingFile: true).image,
                           sentence: "This disk depends on a backing file. Export a standalone disk from the original VM app and import the copy.")
@@ -106,23 +117,25 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
             try (header + Data(count: 4096)).write(to: image)
             let message = try XCTUnwrap(VMLibrary.windowsHVFImportError(targetDiskPath: image.path, varsPath: fixture.vars.path),
                                         "\(format) was taken for a RAW disk")
-            XCTAssertEqual(message, "To import a \(format) disk, convert it to RAW, QCOW2, fixed-size VHD, or VHDX, for example with qemu-img convert -O qcow2 in Terminal, then choose the converted file.")
+            XCTAssertEqual(message, "To import a \(format) disk, convert it to RAW, QCOW2, VDI, VHD, or VHDX, for example with qemu-img convert -O qcow2 in Terminal, then choose the converted file.")
         }
     }
 
-    func testVDIAndSparseVMDKAreRefused() throws {
+    func testStandaloneVDIAndDynamicVHDConvertButSparseVMDKIsRefused() throws {
         let qemuImg = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
             .map { URL(fileURLWithPath: String($0)).appendingPathComponent("qemu-img") }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-        guard let qemuImg else { throw XCTSkip("qemu-img creates the two ordinary test fixtures") }
-        let fixture = try FirstRunImportTransactionFixture()
-        defer { fixture.remove() }
-        try Data(repeating: 0x42, count: 1_048_576).write(to: fixture.disk)
-        let image = fixture.root.appendingPathComponent("export.raw")
-        for format in ["vdi", "vmdk"] {
+        guard let qemuImg else { throw XCTSkip("qemu-img creates the disk fixtures") }
+        for format in ["vdi", "vpc", "vmdk"] {
+            let fixture = try FirstRunImportTransactionFixture()
+            defer { fixture.remove() }
+            let raw = Data(repeating: 0x42, count: 1_048_576)
+            try raw.write(to: fixture.disk)
+            let image = fixture.root.appendingPathComponent("export.raw")
             let converter = Process()
             converter.executableURL = qemuImg
-            converter.arguments = ["convert", "-f", "raw", "-O", format, fixture.disk.path, image.path]
+            let options = format == "vpc" ? ["-o", "subformat=dynamic,force_size=on"] : []
+            converter.arguments = ["convert", "-f", "raw", "-O", format] + options + [fixture.disk.path, image.path]
             try converter.run()
             converter.waitUntilExit()
             XCTAssertEqual(converter.terminationStatus, 0)
@@ -130,9 +143,16 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
             inputs.diskPath = image.path
             let result = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
                                                  snapshotHelper: HvfMediaImportTestSupport.helper)
+            if format != "vmdk" {
+                guard case let .committed(config) = result else { return XCTFail("\(format): \(result)") }
+                let copied = URL(fileURLWithPath: try XCTUnwrap(config.diskPath))
+                XCTAssertEqual(try Data(contentsOf: copied), raw, format)
+                XCTAssertNotNil(HvfImportedDiskFormat.detect(path: image.path), "the source is still a container")
+                continue
+            }
             guard case let .failed(message) = result else { return XCTFail("registered a \(format) container as RAW") }
             XCTAssertTrue(message.contains(format.uppercased()))
-            XCTAssertTrue(message.contains("RAW, QCOW2, fixed-size VHD, or VHDX"))
+            XCTAssertTrue(message.contains("RAW, QCOW2, VDI, VHD, or VHDX"))
             XCTAssertEqual(VMLibrary.windowsHVFImportError(targetDiskPath: image.path, varsPath: fixture.vars.path), message)
             XCTAssertTrue(VMLibrary.list(rootURL: fixture.library).isEmpty)
             try FileManager.default.removeItem(at: image)

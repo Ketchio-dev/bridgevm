@@ -97,6 +97,9 @@ fn qemu_made_disks_convert_byte_identical_to_qemu_img() {
         ("v3-512.qcow2", "qcow2", "compat=1.1,cluster_size=512"),
         ("v3-2m.qcow2", "qcow2", "compat=1.1,cluster_size=2M"),
         ("fixed.vhd", "vpc", "subformat=fixed,force_size=on"),
+        ("dynamic.vhd", "vpc", "subformat=dynamic,force_size=on"),
+        ("dynamic.vdi", "vdi", "static=off"),
+        ("fixed.vdi", "vdi", "static=on"),
         ("dynamic.vhdx", "vhdx", "subformat=dynamic"),
         ("dynamic-1m.vhdx", "vhdx", "subformat=dynamic,block_size=1M"),
         ("fixed.vhdx", "vhdx", "subformat=fixed"),
@@ -256,12 +259,7 @@ fn qemu_made_images_the_converter_refuses() {
             "16M",
         ],
     );
-    run(
-        &qemu_img,
-        &["create", "-f", "vpc", &at("dynamic.vhd"), "16M"],
-    );
     for (name, expected) in [
-        ("dynamic.vhd", Refusal::DynamicVhd),
         ("overlay.qcow2", Refusal::BackingFile),
         ("subclusters.qcow2", Refusal::ExtendedL2),
         ("external.qcow2", Refusal::ExternalDataFile),

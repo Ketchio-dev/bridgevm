@@ -1,4 +1,4 @@
-//! Import QCOW2, fixed Hyper-V VHD, VHDX and Parallels disks as the sparse raw image
+//! Import QCOW2, VDI, VHD, VHDX and Parallels disks as the sparse raw image
 //! the runtime boots: `snapshot_pair_cli convert-to-raw <src> <dst>`.
 //!
 //! The source file is untrusted. Its metadata is walked completely before
@@ -22,6 +22,8 @@ mod output;
 mod parallels;
 #[path = "disk_import_qcow2.rs"]
 mod qcow2;
+#[path = "disk_import_vdi.rs"]
+mod vdi;
 #[path = "disk_import_vhd.rs"]
 mod vhd;
 #[path = "disk_import_vhdx.rs"]
@@ -38,6 +40,7 @@ const ZERO_BLOCK: usize = 4096;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Qcow2,
+    Vdi,
     Vhdx,
     Parallels,
 }
@@ -51,6 +54,8 @@ impl Format {
             Some(Self::Vhdx)
         } else if head.starts_with(parallels::MAGIC) || head.starts_with(parallels::MAGIC_EXT) {
             Some(Self::Parallels)
+        } else if head.get(64..68) == Some(&[0x7f, 0x10, 0xda, 0xbe]) {
+            Some(Self::Vdi)
         } else {
             None
         }
@@ -70,7 +75,6 @@ pub enum Refusal {
     Dirty,
     Corrupt,
     VhdxLog,
-    DynamicVhd,
     Differencing,
     /// The runtime's disks have 512-byte logical sectors; a 4 KiB-sector GPT would not be found.
     Sector4K,
@@ -89,7 +93,7 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Refusal::NotAnImage => write!(f, "Choose a QCOW2, fixed-size VHD, VHDX, or Parallels disk to convert."),
+            Refusal::NotAnImage => write!(f, "Choose a QCOW2, VDI, VHD, VHDX, or Parallels disk to convert."),
             Refusal::Compressed => write!(f, "This QCOW2 uses unsupported compression. Export it as RAW from the original VM app and import the copy."),
             Refusal::Encrypted => write!(f, "This QCOW2 disk is encrypted. Export a decrypted disk with qemu-img and import the result."),
             Refusal::BackingFile => write!(f, "This disk depends on a backing file. Export a standalone disk from the original VM app and import the copy."),
@@ -98,8 +102,7 @@ impl fmt::Display for Refusal {
             Refusal::Dirty => write!(f, "This QCOW2 is still in use or was closed unexpectedly. Shut down the source VM cleanly and try again."),
             Refusal::Corrupt => write!(f, "This QCOW2 is marked as corrupt. Run qemu-img check on a duplicate and import the repaired disk."),
             Refusal::VhdxLog => write!(f, "This VHDX has pending changes. Attach it in Windows, detach it cleanly, then try again."),
-            Refusal::DynamicVhd => write!(f, "BridgeVM can’t read a dynamic VHD yet. Convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk."),
-            Refusal::Differencing => write!(f, "This disk depends on a parent disk. Keep the parent next to it and convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk."),
+            Refusal::Differencing => write!(f, "This disk depends on a parent disk. Export a standalone copy from the original VM app, then import that copy."),
             Refusal::Sector4K => write!(f, "Windows on this disk expects 4 KB disk sectors, which BridgeVM can’t provide yet, so choose a different disk."),
             Refusal::ParallelsInUse => write!(f, "This Parallels disk is still in use or was closed unexpectedly. Shut down Windows in Parallels Desktop and try again."),
             Refusal::ParallelsEncrypted => write!(f, "This Parallels disk is encrypted. Turn off encryption for the VM in Parallels Desktop and import it again."),
@@ -166,32 +169,36 @@ struct Run {
 /// The parsed metadata of a source image.
 enum Image {
     Qcow2(qcow2::Qcow2),
+    Vdi(vdi::Vdi),
     Vhdx(vhdx::Vhdx),
-    FixedVhd(u64),
+    Vhd(vhd::Vhd),
     Parallels(parallels::Parallels),
 }
 
 impl Image {
     fn open(file: &File) -> Result<Self> {
         let file_len = file.metadata()?.len();
-        let mut head = [0u8; 16];
-        if file_len < head.len() as u64 {
+        let mut head = [0u8; 72];
+        let n = file_len.min(head.len() as u64) as usize;
+        if n < 16 {
             return Err(Refusal::NotAnImage.into());
         }
-        file.read_exact_at(&mut head, 0)?;
+        file.read_exact_at(&mut head[..n], 0)?;
         match Format::detect(&head) {
             Some(Format::Qcow2) => Ok(Image::Qcow2(qcow2::Qcow2::open(file, file_len)?)),
+            Some(Format::Vdi) => Ok(Image::Vdi(vdi::Vdi::open(file, file_len)?)),
             Some(Format::Vhdx) => Ok(Image::Vhdx(vhdx::Vhdx::open(file, file_len)?)),
             Some(Format::Parallels) => Ok(Image::Parallels(parallels::Parallels::open_file(file)?)),
-            None => Ok(Image::FixedVhd(vhd::fixed_size(file, file_len)?)),
+            None => Ok(Image::Vhd(vhd::Vhd::open(file, file_len)?)),
         }
     }
 
     fn virtual_size(&self) -> u64 {
         match self {
             Image::Qcow2(image) => image.size,
+            Image::Vdi(image) => image.size,
             Image::Vhdx(image) => image.size,
-            Image::FixedVhd(size) => *size,
+            Image::Vhd(image) => image.size,
             Image::Parallels(image) => image.size,
         }
     }
@@ -207,13 +214,10 @@ impl Image {
     fn walk(&self, file: &File, sink: &mut dyn FnMut(Run) -> Result<()>) -> Result<()> {
         match self {
             Image::Qcow2(image) => image.walk(file, sink),
+            Image::Vdi(image) => image.walk(file, sink),
             Image::Vhdx(image) => image.walk(file, sink),
             Image::Parallels(image) => image.walk(sink),
-            Image::FixedVhd(size) => sink(Run {
-                virt: 0,
-                len: *size,
-                source: RunSource::Data(0),
-            }),
+            Image::Vhd(image) => image.walk(file, sink),
         }
     }
 }
