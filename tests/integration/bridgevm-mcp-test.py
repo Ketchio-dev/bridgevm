@@ -161,6 +161,15 @@ print(json.dumps(report))
 sys.exit(0 if report['complete'] else 1)
 ''')
         async with self.client("--vm", self.vm) as client:
+            preparing = dict(phase="preparingSource", canCancel=True, elapsedSeconds=0,
+                             sourceActivity="Copying Windows from the ISO… 17%", operationID="private",
+                             logTail=["/private/setup.log"])
+            app.with_name("reply").write_text(json.dumps(dict(complete=True, observation=preparing)))
+            data = await self.call(client, "status", about="installation")
+            self.assertEqual(data.get("elapsedSeconds"), 0)
+            self.assertEqual(data.get("sourceActivity"), preparing["sourceActivity"])
+            self.assertNotIn("private", str(data))
+            self.assertFalse(data["complete"])
             for phase, guidance in [("installing", "installation"), ("cancelling", "installation"),
                                     ("cancelled", "BridgeVM"), ("failed", "BridgeVM"), ("done", "readiness")]:
                 observation = dict(phase=phase, canCancel=phase == "installing", operationID="private",

@@ -221,7 +221,11 @@ the actual image number from the list. Omit both options for the first image.
 `create-windows` prints the VM ID. The Microsoft-signed Windows drivers are about 95 MB
 and only need to be downloaded once. The ISO must be a file, not a link, and is
 copied into the VM.
-Installation runs in the app and continues if you close the terminal. When it is done, start the
+Installation runs in the app and continues if you close the terminal.
+`install-status` shows elapsed time while the attempt is active. During media
+preparation a percentage refers only to copying the Windows image. With `--json`,
+look for `observation.elapsedSeconds` and `observation.sourceActivity` when available.
+When installation is done, start the
 VM from the library and finish setup in its window. If you used `vmctl start`, choose
 **Open Display** in the library.
 

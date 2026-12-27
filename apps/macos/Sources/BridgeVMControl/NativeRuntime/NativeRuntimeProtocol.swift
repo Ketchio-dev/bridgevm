@@ -127,6 +127,8 @@ struct NativeInstallObservation: Codable, Equatable, Sendable {
     let failure: String?
     var editionIndex: Int? = nil
     var editionName: String? = nil
+    var elapsedSeconds: Int? = nil
+    var sourceActivity: String? = nil
 }
 
 /// One saved setting and its requested value.

@@ -87,6 +87,35 @@ final class NativeInstallOwnedModelTests: XCTestCase {
                              "the previous attempt ended and the request has changed")
     }
 
+    func testMediaProgressSurvivesRollingLogsButDoesNotFollowTheNextPhase() async throws {
+        let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
+        defer { fixture.clean() }
+        try fixture.save(config)
+        let library = fixture.library()
+        let session = library.windowsInstallSession(for: config)
+        let start = try XCTUnwrap(session.start())
+        await start.value
+        session.appendLog("[build-src] copied 17% of the Windows image")
+        for _ in 0..<410 { session.appendLog("unrelated") }
+        func status() throws -> NativeCLIInstallResult {
+            let response = try library.requestOwnedInstall(vmID: config.slug, .installStatus)
+            return NativeCLIInstallResult(command: "installStatus", vmID: config.slug, libraryPath: fixture.root.path,
+                appInstanceID: nil, disposition: response.disposition, observation: response.observation,
+                unavailableReason: nil, complete: true)
+        }
+        let result = try status()
+        XCTAssertTrue(result.text.contains("Copying Windows from the ISO… 17%"))
+        XCTAssertTrue(result.text.contains("Elapsed:"))
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any]
+        let observation = try XCTUnwrap(encoded?["observation"] as? [String: Any])
+        XCTAssertEqual(observation["sourceActivity"] as? String, "Copying Windows from the ISO… 17%")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(observation["elapsedSeconds"] as? Int), 0)
+        session.stage = .installing
+        XCTAssertFalse(try status().text.contains("17%"))
+        await fixture.finishCancelled(session)
+        XCTAssertFalse(try status().text.contains("Elapsed:"))
+    }
+
     func testAcceptedInstallStartsOneRetainedSessionAndCanBeCancelled() async throws {
         let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
         defer { fixture.clean() }

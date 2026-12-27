@@ -309,7 +309,7 @@ def summary(command, report, allowed):
         observation = report.get("observation")
         if not observation:
             return {}
-        data = select(observation, "phase canCancel")
+        data = select(observation, "phase canCancel elapsedSeconds sourceActivity")
         phase = data["phase"]
         data["complete"] = phase == "done"
         if phase == "done":
