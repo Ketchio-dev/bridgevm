@@ -46,7 +46,7 @@ final class LibraryVMActionsMenuValueTests: XCTestCase {
             shareGuestDir: nil, virtioNet: false, virtioGpu3d: false, nvmeBufferedIO: false,
             ctlFilePath: "unused/agent.ctl")
         let session = HvfEngineSession(config: engine, repoRoot: root) { _ in false }
-        let expected = ["Settings…", "Show in Finder", "—", "Start when BridgeVM opens", "Duplicate…",
+        let expected = ["Settings…", "Show in Finder", "Pin to Top", "—", "Start when BridgeVM opens", "Duplicate…",
                         "Move to Another Folder…", "—", "Refresh Library", "—", "Delete…"]
         let row = LibraryWorkspaceRow(library: library, config: config, model: model, selected: false).body
         XCTAssertEqual(menuItems(in: row), [expected], "the row's actions menu")
@@ -64,6 +64,28 @@ final class LibraryVMActionsMenuValueTests: XCTestCase {
             XCTAssertFalse(menus.isEmpty, name)
             XCTAssertEqual(menus, Array(repeating: expected, count: menus.count), "the dashboard's More Actions menu (\(name))")
         }
+    }
+
+    func testKeyboardMenuPinsTheSelectedVMWithoutCreatingASession() throws {
+        let suite = "library-pin-menu-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let config = f.config(); f.save(config)
+        let library = f.library()
+        let bar = try XCTUnwrap(LibraryVirtualMachineMenuItems(library: library,
+            presentation: .constant(LibraryWindowPresentation())))
+        library.pinDefaults = defaults
+        let menu = try XCTUnwrap(values(LibraryVMContextMenu.self, in: bar.body).first)
+        menu.togglePin()
+        XCTAssertEqual(library.pinnedSlugs, [config.slug])
+        XCTAssertTrue(f.runtimeConfigs.isEmpty)
+        XCTAssertTrue(library.cachedControlModels.isEmpty)
+        // Reading the whole menu also evaluates the startup toggle, which can create a session.
+        XCTAssertTrue(titles(in: menu).contains("Unpin"))
+        menu.togglePin()
+        XCTAssertTrue(library.pinnedSlugs.isEmpty)
+        XCTAssertTrue(titles(in: menu).contains("Pin to Top"))
     }
 
     /// The titles of every Menu in `value` ("—" for a divider), looking inside the shared actions views.

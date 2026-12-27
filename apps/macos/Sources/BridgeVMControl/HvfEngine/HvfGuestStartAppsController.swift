@@ -9,7 +9,9 @@ import Combine
 final class HvfGuestStartAppsController: ObservableObject {
     enum Status: Equatable { case idle, loading, loaded, failed(String) }
     static let staleAfter: TimeInterval = 30
+    static let recentLimit = 5
     @Published private(set) var apps: [HvfGuestStartApp] = []
+    @Published private var recent: [HvfGuestStartApp] = []
     @Published private(set) var status = Status.idle
     /// A launch the guest refused, in one sentence (the VM window shows it).
     var onNotice: (@MainActor (String) -> Void)?
@@ -30,6 +32,7 @@ final class HvfGuestStartAppsController: ObservableObject {
             pending = nil
             launches.removeAll()
             endReadingIfIdle()
+            recent = []
             apps = []
             status = .idle
         }
@@ -38,7 +41,13 @@ final class HvfGuestStartAppsController: ObservableObject {
     deinit { timer?.invalidate() }
 
     var unavailableReason: String? { HvfGuestStartApps.unavailableReason(session) }
-    var menuApps: [HvfGuestStartApp] { HvfGuestStartApps.menuApps(apps) }
+    var menuApps: [HvfGuestStartApp] { HvfGuestStartApps.menuApps(apps, recent: recent) }
+
+    /// Match the list's case-insensitive AppIDs, using the current name and launch spelling after a refresh.
+    private func currentApp(_ app: HvfGuestStartApp) -> HvfGuestStartApp? {
+        let id = app.appID.lowercased()
+        return apps.first { $0.appID.lowercased() == id }
+    }
 
     /// What the menu says while it lists no app.
     var statusText: String {
@@ -71,7 +80,7 @@ final class HvfGuestStartAppsController: ObservableObject {
         return true
     }
 
-    /// False when the request did not go to the guest.
+    /// True only means the request went out. Wait for the guest's reply before promoting the app.
     func launch(_ app: HvfGuestStartApp) -> Bool {
         guard let session, HvfGuestStartApps.unavailableReason(session) == nil,
               let launch = HvfGuestStartAppLaunch(app: app, now: session.guestNow()) else { return false }
@@ -85,11 +94,13 @@ final class HvfGuestStartAppsController: ObservableObject {
         guard let session, let reader else { return }
         let lines = reader.readNewLines(from: session.config.runLogURL)
         let now = session.guestNow()
+        var updated = recent
         if let result = pending?.consume(lines: lines, now: now) {
             pending = nil
             switch result {
             case let .success(list):
                 apps = list
+                updated = recent.compactMap { currentApp($0) }
                 loadedAt = Date()
                 status = .loaded
             case .failure(.unavailable): status = .failed(HvfGuestStartApps.listUnavailable)
@@ -101,8 +112,14 @@ final class HvfGuestStartAppsController: ObservableObject {
         launches.removeAll { launch in
             guard let answer = launch.consume(lines: lines, now: now) else { return false }
             if answer == .refused { refusals.append(HvfGuestStartApps.launchFailed(launch.app.name)) }
+            if answer == .opened, let app = currentApp(launch.app) {
+                updated.removeAll { $0 == app }
+                updated.insert(app, at: 0)
+                if updated.count > Self.recentLimit { updated.removeLast() }
+            }
             return true
         }
+        if updated != recent { recent = updated }
         endReadingIfIdle()
         // A modal notice can run a nested event loop and synchronously invalidate this list.
         let boot = session.guestBoot

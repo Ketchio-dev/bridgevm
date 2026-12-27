@@ -299,6 +299,12 @@ that display at guest resolution when you chose the command, even while paused.
 It doesn’t include Mac window borders or alerts. No Guest Tools or library
 previews are needed. Leave App Windows first. Not available with 3D graphics.
 
+### Pin a VM
+
+In the library, open a VM’s actions menu and choose **Pin to Top**. Pinned VMs
+appear first, including in search results. Choose **Unpin** to return a VM to
+its usual place. Pinning doesn’t change which VMs start when BridgeVM opens.
+
 ### Library previews
 
 With the VM stopped, open **Settings › General** and turn on **Show screen in
@@ -365,6 +371,24 @@ It checks the copy against the saved manifest and leaves earlier exports alone.
 **Cancel Export** stops the copy. This is not a complete VM backup: it excludes
 memory, TPM state, data disks and shared folders. Keep your BitLocker recovery key
 if the disk is encrypted.
+
+### Pause on minimize
+
+In current source builds, **Settings › All VMs › Pause when the VM window is
+minimized** pauses a running VM when you minimize its window to the Dock.
+Restore the window to resume. It’s off by default: leave it off if downloads or
+other work should continue in the background. Pausing keeps the VM in memory.
+
+This applies to single-display VMs started by the app, outside App Windows.
+It doesn’t change what happens when you close a window. A VM you paused
+manually stays paused, as does one paused because its drive filled up.
+
+### Pause or resume from the Dock
+
+With the VM display open, Control-click BridgeVM in the Dock and choose **Pause**
+or **Resume**. If several VM displays are open, use the action under the VM’s name.
+Pausing keeps the VM in memory. It doesn’t shut down the guest or bring its window
+to the front.
 
 ### Suspend
 
@@ -539,6 +563,8 @@ With Guest Tools connected, choose **Virtual Machine › Windows Apps › All Ap
 or **All Apps…** in BridgeVM’s Dock menu. Type part of an app name. Press Return
 to open the only match, or use ↑ and ↓ to choose a result and press Return.
 The app opens in Windows. Press Escape to close the list without opening an app.
+The Windows Apps and Dock menus put up to five recently opened apps first.
+This list resets when Windows restarts. **All Apps…** stays alphabetical.
 
 ### App Windows
 

@@ -7,6 +7,57 @@ import XCTest
 final class HvfGuestPauseTests: XCTestCase {
     private typealias Owned = HvfOwnedRuntimeControllerTests.Fixture
 
+    func testRestoreOnlyResumesItsOwnMinimizePauseEvenBeforeTheReceipt() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        var window = HvfMinimizePause()
+        window.minimize(session, enabled: false)
+        session.config.virtioGpu2d = true
+        session.config.secondDisplay = true
+        window.minimize(session, enabled: true)
+        XCTAssertEqual(try input(f), "")
+        session.config.secondDisplay = false
+        window.minimize(session, enabled: true)
+        window.restore(session)
+        session.pauseReported("BVPAUSE paused")
+        session.pauseReported("BVPAUSE resumed")
+        XCTAssertEqual(try input(f), "PAUSE\nRESUME\n")
+
+        window.minimize(session, enabled: true)
+        session.pauseReported("BVPAUSE paused")
+        XCTAssertEqual(session.requestResume(), .requested) // from the library
+        session.pauseReported("BVPAUSE resumed")
+        XCTAssertEqual(session.requestPause(), .requested) // an explicit Pause overrides the window
+        session.pauseReported("BVPAUSE paused")
+        window.restore(session)
+        window.minimize(session, enabled: true)
+        window.restore(session)
+        XCTAssertEqual(session.pause, .paused)
+        XCTAssertEqual(try input(f), "PAUSE\nRESUME\nPAUSE\nRESUME\nPAUSE\n")
+    }
+
+    func testRestoreDoesNotResumeAFullDriveOrANewBoot() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        var window = HvfMinimizePause()
+        window.minimize(session, enabled: true)
+        session.storageReported("BVSTORAGE full errno=28 free=0")
+        session.pauseReported("BVPAUSE paused")
+        window.restore(session)
+        XCTAssertEqual(session.pause, .paused)
+        XCTAssertEqual(session.pauseNotice, HvfEngineSession.diskFullNotice)
+        session.pauseReported("BVPAUSE resumed")
+        window.minimize(session, enabled: true)
+        session.guestBootChanged()
+        session.pauseReported("BVPAUSE paused")
+        window.restore(session)
+        XCTAssertEqual(try input(f), "PAUSE\nPAUSE\n")
+    }
+
     func testPauseDoesNotPollUnrelatedLogEventsOrNegotiateInput() throws {
         let f = try Owned(inputFile: true); defer { f.clean() }
         let session = bind(f)

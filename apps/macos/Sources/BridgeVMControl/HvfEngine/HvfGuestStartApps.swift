@@ -105,11 +105,12 @@ enum HvfGuestStartApps {
         }
     }
 
-    /// The menu's entries: at most `menuLimit`, apps before Windows' own tools, documents and uninstallers,
-    /// shown alphabetically.
-    static func menuApps(_ apps: [HvfGuestStartApp]) -> [HvfGuestStartApp] {
-        let all = sorted(apps)
-        return sorted(Array((all.filter { !isSecondary($0) } + all.filter(isSecondary)).prefix(menuLimit)))
+    /// The controller's recently opened entries come first. Fill the remaining slots alphabetically,
+    /// preferring apps over Windows' own tools, documents and uninstallers.
+    static func menuApps(_ apps: [HvfGuestStartApp], recent: [HvfGuestStartApp] = []) -> [HvfGuestStartApp] {
+        let all = sorted(apps.filter { !recent.contains($0) })
+        let remaining = (all.filter { !isSecondary($0) } + all.filter(isSecondary)).prefix(menuLimit - recent.count)
+        return recent + sorted(Array(remaining))
     }
 
     /// FOLDERID_System, FOLDERID_SystemX86 and FOLDERID_Windows: Windows' own tools (Command Prompt, Character Map).

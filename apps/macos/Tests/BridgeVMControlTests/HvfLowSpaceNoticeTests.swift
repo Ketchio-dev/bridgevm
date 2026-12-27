@@ -51,6 +51,28 @@ final class HvfLowSpaceNoticeTests: XCTestCase {
         }
     }
 
+    func testDisconnectReplacesTheLowSpaceEstimateWithoutReadingTheMissingDrive() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            var now: TimeInterval = 100
+            session.ownedStartNow = { now }
+            session.freeSpace = { _ in 1 }
+            session.connectionState = .connected(host: "fixture")
+            session.poll()
+            XCTAssertNotNil(session.lowSpaceNotice.text)
+
+            session.volumeUnmounted(fixture.root)
+            session.freeSpace = { _ in XCTFail("the drive is gone"); return nil }
+            session.poll()
+            XCTAssertEqual(session.displayRunFailureText, HvfDriveDisconnect.text)
+            XCTAssertNil(session.lowSpaceNotice.text, "don't wait for the next space check")
+            now += HvfLowSpaceNotice.interval
+            session.poll()
+            XCTAssertNil(session.lowSpaceNotice.text)
+        }
+    }
+
     /// A confirmed full drive supersedes its earlier free-space estimate, not a warning for another drive.
     func testDiskFullPauseReplacesOnlyThatDrivesLowSpaceNotice() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()

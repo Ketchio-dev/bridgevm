@@ -31,6 +31,7 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         XCTAssertEqual(Destination.matches(" RAM "), [.hardware])
         XCTAssertEqual(Destination.matches("Use Defaults"), [.hardware])
         XCTAssertEqual(Destination.matches("background"), [.allVMs])
+        XCTAssertEqual(Destination.matches("pause minimized"), [.allVMs])
         XCTAssertEqual(Destination.matches(ControlDisplayCloseChoice.background.title), [.allVMs])
         XCTAssertTrue(Destination.matches("3D").isEmpty)
         XCTAssertEqual(Destination.matches("3D graphics", displayTerms: "3D graphics"), [.display])

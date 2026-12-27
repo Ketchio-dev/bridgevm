@@ -50,9 +50,13 @@ final class HvfLowSpaceNotice: ObservableObject {
 extension HvfEngineSession {
     /// From poll(): the low-space notice for the drive with this run's disk, while Windows runs.
     func refreshLowSpace() {
+        if driveDisconnected {
+            if lowSpaceNotice.text != nil { lowSpaceNotice.dismiss() }
+            return
+        }
         let attached: Bool
         switch connectionState {
-        case .booting, .connected: attached = !driveDisconnected
+        case .booting, .connected: attached = true
         case .stopped, .stopping, .timedOut: attached = false
         }
         lowSpaceNotice.refresh(now: ownedStartNow(), running: attached && pause == .running, attached: attached,

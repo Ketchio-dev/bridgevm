@@ -13,6 +13,12 @@ struct LibraryVMContextMenu: View {
     var menuBar: Binding<LibraryWindowPresentation>?
     private var presentation: Binding<LibraryWindowPresentation>? { menuBar ?? windowPresentation }
 
+    private var isPinned: Bool { library.pinnedSlugs.contains(config.slug) }
+
+    func togglePin() {
+        library.setPinned(!isPinned, for: config)
+    }
+
     var body: some View {
         if menuBar == nil {
             // The VM's dashboard opens its Settings sheet once it shows this VM.
@@ -26,6 +32,9 @@ struct LibraryVMContextMenu: View {
         Button("Show in Finder", systemImage: "folder") {
             library.revealBundleInFinder(config) { NSWorkspace.shared.activateFileViewerSelecting($0) }
         }
+        let pinned = isPinned
+        let pinTitle: LocalizedStringKey = pinned ? "Unpin" : "Pin to Top"
+        Button(pinTitle, systemImage: pinned ? "pin.slash" : "pin", action: togglePin)
         Divider()
         Toggle("Start when BridgeVM opens", isOn: Binding(
             get: { library.startsWithBridgeVM(config) },
