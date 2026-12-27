@@ -164,6 +164,7 @@ final class HvfEngineSession: ObservableObject {
     // turned off, the last link opened, and what opens it.
     var guestLinksOffSent = false
     var guestFilesOffSent = false
+    var guestFilesGeneration = UUID() // turning off Open on Mac invalidates even a copy already moving to Downloads
     var guestFilesWaiting: [String] = [] // paths Windows asked the Mac to open (HvfGuestFiles)
     var guestFilesComing: Set<String> = [] // the places in it that files still coming have
     var guestFilesFolder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
