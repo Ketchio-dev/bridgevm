@@ -290,6 +290,22 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: (staged as NSString).deletingLastPathComponent))
         XCTAssertEqual(try dash(text(lines[2][4])), 2, "nothing arrived")
 
+        // A numbered copy still has to fit Linux’s 255-byte name limit.
+        let longName = String(repeating: "x", count: 251) + ".txt"
+        try Data("old".utf8).write(to: desktop.appendingPathComponent(longName))
+        let extra = root.appendingPathComponent("extra")
+        try files.createDirectory(at: extra, withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: extra.appendingPathComponent(longName))
+        let archive = root.appendingPathComponent("extra.tar")
+        try HvfLinuxFileDrop.pack(extra, to: archive)
+        let commands = try HvfLinuxFileDrop.lines(id: "long-name", tar: archive).map { try text(String($0.split(separator: " ").last!)) }
+        XCTAssertEqual(try dash(commands[0]), 0)
+        try files.copyItem(atPath: archive.path, toPath: commands[1])
+        XCTAssertEqual(try dash(commands[2]), 0)
+        let numbered = String(repeating: "x", count: 247) + " (2).txt"
+        XCTAssertEqual(try Data(contentsOf: desktop.appendingPathComponent(numbered)), Data("new".utf8))
+        XCTAssertEqual(try Data(contentsOf: desktop.appendingPathComponent(longName)), Data("old".utf8))
+
         // The first move succeeds, but the second fails. Linux must not retry the whole drop at home.
         let mv = tools.appendingPathComponent("mv")
         try Data("#!/bin/sh\nmkdir \"${0%/*}/moved\" || exit 1\nexec /bin/mv \"$@\"\n".utf8).write(to: mv)
