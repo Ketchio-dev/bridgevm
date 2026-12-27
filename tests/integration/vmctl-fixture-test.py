@@ -219,6 +219,11 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         self.assertEqual(publish("a $x's.txt"), desktop / "a $x's (3).txt")
         self.assertEqual((desktop / "a $x's.txt").read_text(), "old")
         self.assertEqual(publish("-n"), desktop / "-n")
+        long_name = "한" * 83 + "ab.txt"  # 255 UTF-8 bytes before numbering.
+        (desktop / long_name).write_text("original")
+        numbered = publish(long_name)
+        self.assertEqual(numbered, desktop / ("한" * 82 + " (2).txt"))
+        self.assertEqual((desktop / long_name).read_text(), "original")
         self.assertEqual(set((root / "users").read_text().split()), {"me"})
         (desktop / "a $x's (2).txt").unlink()
         for path in desktop.iterdir():

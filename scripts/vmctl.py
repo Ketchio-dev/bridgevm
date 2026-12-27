@@ -903,7 +903,21 @@ new=$2 n=1
 until [ ! -e "./$new" ] && [ ! -L "./$new" ] && (set -C; : > "./$new") 2>/dev/null; do
   [ -e "./$new" ] || [ -L "./$new" ] || exit 1
   n=$((n + 1)); [ $n -lt 1000 ] || exit 1
-  new="$stem ($n)$end"
+  # Keep numbered names within 255 bytes. Trim whole UTF-8 characters only.
+  LC_ALL=C
+  suffix=" ($n)"
+  if [ $((${#end} + ${#suffix})) -ge 255 ]; then stem=$stem$end; end=; fi
+  limit=$((255 - ${#end} - ${#suffix}))
+  if [ ${#stem} -gt $limit ]; then
+    cont=$(printf "\200-\277")
+    while :; do
+      last=${stem#"${stem%?}"}
+      stem=${stem%?}
+      case $last in [$cont]) continue ;; esac
+      [ ${#stem} -le $limit ] && break
+    done
+  fi
+  new="$stem$suffix$end"
 done
 cat > "./$new" || { rm -f "./$new"; exit 1; }
 printf %s "${1%/}/$new" | base64 | tr -d "\n"'

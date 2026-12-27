@@ -79,7 +79,21 @@ enum HvfLinuxFileDrop {
       [ -d "$item" ] || case $name in ?*.*) stem=${name%.*} end=.${name##*.} ;; esac
       while [ -e "./$name" ] || [ -L "./$name" ]; do
         n=$((n + 1)); [ $n -lt 1000 ] || exit 3
-        name="$stem ($n)$end"
+        # Keep numbered names within 255 bytes. Trim whole UTF-8 characters only.
+        LC_ALL=C
+        suffix=" ($n)"
+        if [ $((${#end} + ${#suffix})) -ge 255 ]; then stem=$stem$end; end=; fi
+        limit=$((255 - ${#end} - ${#suffix}))
+        if [ ${#stem} -gt $limit ]; then
+          cont=$(printf "\200-\277")
+          while :; do
+            last=${stem#"${stem%?}"}
+            stem=${stem%?}
+            case $last in [$cont]) continue ;; esac
+            [ ${#stem} -le $limit ] && break
+          done
+        fi
+        name="$stem$suffix$end"
       done
       mv -n "$item" "./$name" && [ ! -e "$item" ] || exit 3
     done'
