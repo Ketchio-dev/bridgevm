@@ -6,7 +6,7 @@ import AppKit
 /// hidden, and the Dock is where a Mac user looks for them.
 @MainActor
 enum HvfDockMenu {
-    enum Action: Equatable { case startMenu, startApp(HvfGuestStartApp), appWindows, taskbar }
+    enum Action: Equatable { case startMenu, startApp(HvfGuestStartApp), allApps, appWindows, taskbar }
 
     /// One menu line: `action` nil is a label.
     struct Entry: Equatable {
@@ -24,6 +24,7 @@ enum HvfDockMenu {
         if state.windowsAppsUnavailable == nil {
             if apps.isEmpty { entries.append(Entry(title: appsStatus, action: nil)) }
             entries += apps.map { Entry(title: $0.name, action: .startApp($0)) }
+            entries.append(Entry(title: "All Apps…", action: .allApps))
         }
         if state.appWindowsAvailable {
             entries.append(Entry(title: HvfAppWindows.menuTitle(on: state.appWindowsOn), action: .appWindows))
@@ -53,6 +54,7 @@ enum HvfDockMenu {
             // The Windows key alone, pressed and released: Start opens, in App Windows as a window of its own.
             if !display.session.sendToolbarKey("win") { display.tell("Couldn’t open the Start menu. Try again in a moment.") }
         case let .startApp(app): display.perform(.startApp(app))
+        case .allApps: display.perform(.allApps)
         case .appWindows: display.perform(.appWindows)
         case .taskbar: display.perform(.taskbar)
         }

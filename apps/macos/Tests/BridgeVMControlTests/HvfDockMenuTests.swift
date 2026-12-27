@@ -43,6 +43,7 @@ final class HvfDockMenuTests: XCTestCase {
             .init(title: HvfDockMenu.startMenuTitle, action: .startMenu),
             .init(title: "Calculator", action: .startApp(calculator)),
             .init(title: "Notepad", action: .startApp(notepad)),
+            .init(title: "All Apps…", action: .allApps),
             .init(title: "Leave App Windows", action: .appWindows),
             .init(title: "Show Windows Taskbar", action: .taskbar),
         ])
@@ -77,6 +78,13 @@ final class HvfDockMenuTests: XCTestCase {
         let sent = (try? String(contentsOf: root.appendingPathComponent("agent.ctl"), encoding: .utf8)) ?? ""
         XCTAssertEqual(sent.split(separator: "\n").filter { $0.hasPrefix("STARTAPPS ") }.count, 1, sent)
         XCTAssertEqual(display.startApps.status, .loading)
+        let menu = try XCTUnwrap(HvfDockMenu.make(displays: [display]))
+        let all = try XCTUnwrap(menu.item(withTitle: "All Apps…")?.target as? HvfMenuAction)
+        let active = HvfDockMenu.appIsActive
+        defer { HvfDockMenu.appIsActive = active }
+        HvfDockMenu.appIsActive = { true }
+        all.run()
+        XCTAssertTrue(display.showsAllApps, "the full list opens even before the guest answers")
     }
 
     /// Start Menu presses the Windows key alone, which opens Start.
