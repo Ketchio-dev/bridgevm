@@ -30,12 +30,22 @@ extension HvfEngineSession {
                     sent = result != .refused
                 }
             case let .pointer(pointer):
-                // What the VMM's mouse cannot do is skipped: later input does not depend on it as on text before it.
-                guard let line = Self.legacyPointerLine(pointer) else { lost += 1; continue }
-                if ["click:", "press:", "right-click:", "right-press:"].contains(where: line.hasPrefix) {
-                    cancelPendingPaste("pointer pressed")
+                if let line = Self.legacyPointerLine(pointer) {
+                    if ["click:", "press:", "right-click:", "right-press:"].contains(where: line.hasPrefix) {
+                        cancelPendingPaste("pointer pressed")
+                    }
+                    sent = appendLiveInput("POINTER " + line)
+                    // A later mouse-up can arrive either in this replay or directly on the HID route.
+                    if sent, let place = line.split(whereSeparator: { $0 == ":" || $0 == "@" }).last {
+                        lastLegacyPlace = String(place)
+                    }
+                } else if HvfPointerInputEncoding.secondDisplayPlace(pointer) != nil,
+                          canReleaseLegacyDrag(String(pointer.prefix { $0 != ":" })) {
+                    sent = appendLiveInput("POINTER release:" + lastLegacyPlace)
+                } else {
+                    lost += 1
+                    continue
                 }
-                sent = appendLiveInput("POINTER " + line)
             }
             if !sent {
                 append(.unknown("ordered input fallback stopped: an event could not be re-sent, "
@@ -44,6 +54,15 @@ extension HvfEngineSession {
             }
         }
         if lost > 0 { append(.unknown("ordered input fallback: \(lost) of \(events.count) events could not be re-sent")) }
+    }
+
+    /// The HID mouse releases its whole bitmap. An up for a skipped second-display press must not end another drag.
+    func canReleaseLegacyDrag(_ verb: String) -> Bool {
+        switch inputDriver.router.legacyHeldButtons {
+        case 1: return verb == "release" || verb == "releaseall"
+        case 2: return verb == "rightrelease" || verb == "releaseall"
+        default: return false
+        }
     }
 
     /// The input.ctl form of an ordered pointer event without its held modifiers (the HID route has none), or nil
