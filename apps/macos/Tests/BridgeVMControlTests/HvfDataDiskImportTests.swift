@@ -95,4 +95,86 @@ final class HvfDataDiskImportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: raw), payload)
         XCTAssertNil(library.latestConfiguration(for: vm).dataDisks)
     }
+
+    /// A crash mid-copy left a hidden folder as large as the disk in the VM, and every retry added one.
+    func testAnImportRemovesAbandonedCopiesAndNothingElse() async throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let vm = f.config(); f.save(vm)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: vm))
+        let folder = try prepare(session, vm: vm), files = FileManager.default
+        let prefix = ".bridgevm-import-"
+        func make(_ name: String) throws -> URL {
+            let work = folder.appendingPathComponent(name)
+            try files.createDirectory(at: work.appendingPathComponent("selected"), withIntermediateDirectories: true)
+            try Data([1]).write(to: work.appendingPathComponent("selected/disk.raw"))
+            return work
+        }
+        let abandoned = try make(prefix + UUID().uuidString)
+        // A link inside an abandoned folder goes; what it points at stays.
+        let outside = f.root.appendingPathComponent("outside")
+        try files.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data([2]).write(to: outside.appendingPathComponent("keep"))
+        try files.createSymbolicLink(at: abandoned.appendingPathComponent("link"), withDestinationURL: outside)
+        let locked = try make(prefix + UUID().uuidString)
+        let holder = try WorkFolderLockProbe(locked); defer { holder.stop() }
+        XCTAssertTrue(holder.locked)
+        let link = prefix + UUID().uuidString, file = prefix + UUID().uuidString
+        try files.createSymbolicLink(at: folder.appendingPathComponent(link), withDestinationURL: outside)
+        try Data([3]).write(to: folder.appendingPathComponent(file))
+        let others = [prefix + "mine", prefix + UUID().uuidString + ".old", "x" + prefix + UUID().uuidString,
+                      ".bridgevm-export-" + UUID().uuidString, prefix + UUID().uuidString.lowercased()]
+        for name in others { _ = try make(name) }
+        let raw = f.root.appendingPathComponent("saved.raw")
+        try Data(repeating: 5, count: 1024).write(to: raw)
+
+        await session.importDataDisk(raw, for: vm)?.value
+        XCTAssertEqual(library.latestConfiguration(for: vm).dataDisks, ["data-1.raw"], session.dataDiskTransferStatus ?? "")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(),
+                       (others + [link, file, locked.lastPathComponent, "data-1.raw"]).sorted())
+        XCTAssertEqual(try Data(contentsOf: outside.appendingPathComponent("keep")), Data([2]))
+    }
+
+    func testAFolderThatCannotBeRemovedDoesNotStopTheImport() async throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let vm = f.config(); f.save(vm)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: vm))
+        let folder = try prepare(session, vm: vm)
+        let work = folder.appendingPathComponent(".bridgevm-import-" + UUID().uuidString), kept = work.appendingPathComponent("disk.raw")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try Data([1]).write(to: kept)
+        XCTAssertEqual(chflags(kept.path, UInt32(UF_IMMUTABLE)), 0)
+        defer { _ = chflags(kept.path, 0) }
+        let raw = f.root.appendingPathComponent("saved.raw")
+        try Data(repeating: 5, count: 1024).write(to: raw)
+        await session.importDataDisk(raw, for: vm)?.value
+        XCTAssertEqual(library.latestConfiguration(for: vm).dataDisks, ["data-1.raw"], session.dataDiskTransferStatus ?? "")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
+    }
+
+    func testAStartRemovesAnAbandonedImportButNotARunningOne() async throws {
+        let f = try HvfGUIStartFixture()
+        let bundle = f.root.appendingPathComponent("library/vm/bundle.vmbridge"), files = FileManager.default
+        let folder = bundle.appendingPathComponent("disks")
+        let abandoned = folder.appendingPathComponent(".bridgevm-import-" + UUID().uuidString)
+        let running = folder.appendingPathComponent(".bridgevm-import-" + UUID().uuidString)
+        for work in [abandoned, running] { try files.createDirectory(at: work, withIntermediateDirectories: true) }
+        let holder = try WorkFolderLockProbe(running); defer { holder.stop() }
+        XCTAssertTrue(holder.locked)
+        var config = f.base.config
+        config.libraryContext = HvfLibraryLaunchContext(config: VMConfig(
+            id: "vm", name: "VM", displayName: "VM", backendKind: "hvf-engine", bootMode: "windows-hvf",
+            bundlePath: bundle.path, runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "",
+            leasesPath: "", guestName: "Windows", displayWidth: 1280, displayHeight: 800, installPending: false,
+            memMiB: 6144, cpuCount: 4, experimental3DAllowed: false), rootURL: f.root)
+        var launched = false
+        _ = await HvfGUIStartWorker.run(.init(config: config, repoRoot: f.root, policy: .attachOrStart,
+            keyProvider: f.effects, processIsRunning: { _ in false },
+            launch: { _ in launched = true; throw CocoaError(.executableNotLoadable) },
+            effectAdmission: .init(), permit: { true }))
+        XCTAssertTrue(launched)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [running.lastPathComponent])
+        await f.clean()
+    }
 }

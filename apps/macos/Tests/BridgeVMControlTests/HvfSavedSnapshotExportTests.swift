@@ -241,6 +241,102 @@ final class HvfSavedSnapshotExportTests: XCTestCase {
         XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [])
     }
 
+    /// A crash mid-export left a hidden copy on the backup drive, and the next export asked for more space.
+    func testAnExportRemovesAbandonedWorkButKeepsLockedWorkAndAnOrphanedHelpers() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let (folder, export) = try prepareDataDisk(f)
+        let files = FileManager.default
+        func work() throws -> URL {
+            let url = folder.appendingPathComponent(".bridgevm-export-" + UUID().uuidString)
+            try files.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data([1]).write(to: url.appendingPathComponent("copy"))
+            return url
+        }
+        let locked = try work(), orphaned = try work()
+        _ = try work()
+        let holder = try WorkFolderLockProbe(locked); defer { holder.stop() }
+        XCTAssertTrue(holder.locked)
+        // The app died, so nothing holds the lock, but its helper still names the folder on its command line.
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+        helper.arguments = ["-f", orphaned.appendingPathComponent("copy").path]
+        helper.standardOutput = FileHandle.nullDevice
+        try helper.run()
+        defer { if helper.isRunning { helper.terminate() } }
+
+        let first = try export {}
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(),
+                       [locked.lastPathComponent, orphaned.lastPathComponent, first.lastPathComponent].sorted())
+        holder.stop()
+        helper.terminate(); helper.waitUntilExit()
+        let second = try export {}
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(),
+                       [first.lastPathComponent, second.lastPathComponent].sorted())
+    }
+
+    func testARunningExportHoldsItsLockAndSurvivesAnotherExportToTheSameFolder() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let (folder, export) = try prepareDataDisk(f)
+        let files = FileManager.default
+        var other: URL?
+        let output = try export {
+            let name = try XCTUnwrap(files.contentsOfDirectory(atPath: folder.path).first { $0.hasPrefix(".bridgevm-export-") })
+            let probe = try WorkFolderLockProbe(folder.appendingPathComponent(name))
+            XCTAssertFalse(probe.locked, "Another process must not get a running export's lock")
+            probe.stop()
+            other = try export {}
+        }
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(),
+                       [output.lastPathComponent, try XCTUnwrap(other).lastPathComponent].sorted())
+        for url in [output, try XCTUnwrap(other)] {
+            XCTAssertEqual(try Data(contentsOf: url), Data(repeating: 127, count: 1024))
+        }
+    }
+
+    /// Between creating a folder and locking it, another process's cleanup can take it for an abandoned one.
+    func testNewWorkFoldersSurviveACleanupRunningAtTheSameTime() throws {
+        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("work-race-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Locks what it finds and removes it a moment later, as a cleanup does after checking for a helper.
+        let stop = HvfHelperProcess.CancelHandle(), group = DispatchGroup()
+        for _ in 0..<4 {
+            DispatchQueue.global().async(group: group) {
+                while !stop.isCancelled {
+                    for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                        let url = folder.appendingPathComponent(name), fd = open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+                        guard fd >= 0 else { continue }
+                        if flock(fd, LOCK_EX | LOCK_NB) == 0 { usleep(500); try? FileManager.default.removeItem(at: url) }
+                        close(fd)
+                    }
+                }
+            }
+        }
+        defer { stop.cancel(); group.wait() }
+        for _ in 0..<100 {
+            let work = try HvfCopyWorkFolder(.export, in: folder)
+            try withExtendedLifetime(work) {
+                usleep(2000) // a cleanup that locked it first has removed it by now
+                XCTAssertTrue(work.owned)
+            }
+        }
+    }
+
+    /// Exports one data disk; the closure runs when the copy is complete but not yet published.
+    private func prepareDataDisk(_ f: HvfRuntimeSessionStoreFixture) throws -> (URL, (() throws -> Void) throws -> URL) {
+        let vm = f.config(); f.save(vm)
+        let folder = f.root.appendingPathComponent("Export here"), source = HvfDataDisks.url("data-1.raw", bundlePath: vm.bundlePath)
+        for url in [folder, source.deletingLastPathComponent()] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        try Data(repeating: 127, count: 1024).write(to: source)
+        let identity = try XCTUnwrap(HvfDataDisks.removal(at: source))
+        let context = HvfLibraryLaunchContext(config: vm, rootURL: f.root)
+        return (folder, { try HvfSavedSnapshotExport.copyDataDisk(source, identity: identity, to: folder, context: context,
+            helper: HvfMediaImportTestSupport.helper, beforePublish: $0) })
+    }
+
     private func prepare(_ fixture: HvfRuntimeSessionStoreFixture) throws -> (LibraryModel, HvfEngineSession, URL) {
         let saved = fixture.config()
         fixture.save(saved)
@@ -263,5 +359,31 @@ final class HvfSavedSnapshotExportTests: XCTestCase {
         try Data([6]).write(to: HvfLiveSnapshot.tpmFile(savedPair))
         try HvfWindowsSnapshotStore.rename(savedPair, to: "Before / update", bundle: bundle)
         return (library, session, folder)
+    }
+}
+
+/// A separate process that tries to lock a folder and keeps the lock until stopped. The folder is its
+/// working directory, not an argument, so only the lock can tell that the folder is in use.
+final class WorkFolderLockProbe {
+    let locked: Bool
+    private let process = Process(), input = Pipe()
+
+    init(_ folder: URL) throws {
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        process.arguments = ["-MFcntl=:DEFAULT,:flock", "-e", """
+            $| = 1; sysopen(my $d, ".", O_RDONLY) or die $!;
+            print flock($d, LOCK_EX | LOCK_NB) ? "locked" : "busy"; <STDIN>;
+            """]
+        process.currentDirectoryURL = folder
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        locked = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self) == "locked"
+    }
+
+    func stop() {
+        try? input.fileHandleForWriting.close()
+        process.waitUntilExit()
     }
 }

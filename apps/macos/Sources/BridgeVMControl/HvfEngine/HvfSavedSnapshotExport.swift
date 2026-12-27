@@ -80,6 +80,8 @@ enum HvfSavedSnapshotExport {
             throw Refusal(message: "Choose an existing folder on a connected drive, then export again.")
         }
         if let reason = destinationRefusal(parent, context: context) { throw Refusal(message: reason) }
+        // Before the space check, which would count them.
+        HvfCopyWorkFolder.removeAbandoned(.export, in: parent)
         if current {
             if HvfImportSpace.tooLittleForSystemExport(context.config, into: parent) {
                 throw CocoaError(.fileWriteOutOfSpace)
@@ -94,12 +96,10 @@ enum HvfSavedSnapshotExport {
 
         // Keep the helper's own staging in a private sibling so cancel also removes partial copies.
         if HvfHelperProcess.cancelHandle?.isCancelled == true { throw HvfHelperProcess.Cancelled(signal: SIGTERM) }
-        let work = parent.appendingPathComponent(".bridgevm-export-" + UUID().uuidString, isDirectory: true)
-        guard mkdir(work.path, S_IRWXU) == 0 else { throw DurableFile.posixError() }
-        guard let owned = NativeRuntimeFileIdentity(directoryAt: work.path) else { throw CocoaError(.fileWriteUnknown) }
-        defer { if NativeRuntimeFileIdentity(directoryAt: work.path) == owned { try? files.removeItem(at: work) } }
-        let copy = try prepare(work.appendingPathComponent("copy", isDirectory: true))
-        guard NativeRuntimeFileIdentity(directoryAt: work.path) == owned else { throw CocoaError(.fileWriteUnknown) }
+        let work = try HvfCopyWorkFolder(.export, in: parent)
+        defer { withExtendedLifetime(work) {} }
+        let copy = try prepare(work.url.appendingPathComponent("copy", isDirectory: true))
+        guard work.owned else { throw CocoaError(.fileWriteUnknown) }
         let id = context.config.slug
         if HvfHelperProcess.cancelHandle?.isCancelled == true { throw HvfHelperProcess.Cancelled(signal: SIGTERM) }
 
@@ -130,5 +130,74 @@ enum HvfSavedSnapshotExport {
                 ?? "Couldn’t export the system disk. Check the VM’s drive and choose a writable destination with enough free space."
         }
         return "Couldn’t export this snapshot. Verify it and choose a writable folder with enough free space."
+    }
+}
+
+/// The hidden folder an export or a data disk import copies into before publishing. It stays locked
+/// while this object lives, so a folder that can be locked was left by a crash or a force quit.
+final class HvfCopyWorkFolder: Sendable {
+    enum Kind: String { case dataDiskImport = ".bridgevm-import-", export = ".bridgevm-export-" }
+
+    let url: URL
+    private let identity: NativeRuntimeFileIdentity
+    private let descriptor: Int32
+    var owned: Bool { NativeRuntimeFileIdentity(directoryAt: url.path) == identity }
+
+    init(_ kind: Kind, in directory: URL) throws {
+        // Another process's cleanup can lock and remove the folder before it is locked here: take a new one then.
+        for _ in 0..<5 {
+            let url = directory.appendingPathComponent(kind.rawValue + UUID().uuidString, isDirectory: true)
+            guard mkdir(url.path, S_IRWXU) == 0 else { throw DurableFile.posixError() }
+            let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            if fd < 0 {
+                if errno == ENOENT { continue }
+                let error = DurableFile.posixError()
+                rmdir(url.path)
+                throw error
+            }
+            // A drive without locks can still be copied to: no cleanup can lock, and so remove, anything there.
+            let busy = flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK
+            guard !busy, let identity = NativeRuntimeFileIdentity(directoryAt: url.path) else { close(fd); continue }
+            self.url = url; self.identity = identity; descriptor = fd
+            return
+        }
+        throw CocoaError(.fileWriteUnknown)
+    }
+
+    deinit {
+        if owned { try? FileManager.default.removeItem(at: url) }
+        close(descriptor)
+    }
+
+    /// Best effort: whatever can't be shown to be abandoned stays.
+    static func removeAbandoned(_ kind: Kind, in directory: URL) {
+        guard HvfWindowsSnapshotCommand.canonical(directory), let path = realpath(directory.path, nil) else { return }
+        defer { free(path) }
+        let parent = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard parent >= 0 else { return }
+        defer { close(parent) }
+        // On a network drive the copy may be running on another Mac, whose lock and helper may not be visible here.
+        var volume = statfs()
+        guard fstatfs(parent, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else { return }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: String(cString: path))) ?? []
+        where name.hasPrefix(kind.rawValue) {
+            let id = String(name.dropFirst(kind.rawValue.count))
+            if UUID(uuidString: id)?.uuidString == id { removeIfAbandoned(name, in: parent) }
+        }
+    }
+
+    private static func removeIfAbandoned(_ name: String, in parent: Int32) {
+        let fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var opened = stat(), current = stat()
+        guard fstat(fd, &opened) == 0, opened.st_uid == geteuid(), flock(fd, LOCK_EX | LOCK_NB) == 0,
+              // The helper outlives a crashed app without its lock, but names the folder in its arguments.
+              // pgrep exits with 1 only when it looked and found no such process.
+              Shell.run("/usr/bin/pgrep", ["-f", Shell.eregEscape(name)]).code == 1,
+              fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              current.st_dev == opened.st_dev, current.st_ino == opened.st_ino else { return }
+        // Removes links themselves, never what they point at.
+        _ = removefileat(parent, name, nil, removefile_flags_t(REMOVEFILE_RECURSIVE))
     }
 }

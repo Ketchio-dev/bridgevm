@@ -9,18 +9,12 @@ private enum DataDiskImport {
     static let chooseRAW = "Choose a standalone .raw data disk with whole 512-byte sectors. For a VM’s system disk, use New VM instead."
 
     final class Staging: Sendable {
-        let work: URL, identity: NativeRuntimeFileIdentity
-        var selected: URL { work.appendingPathComponent("selected", isDirectory: true) }
+        private let work: HvfCopyWorkFolder
+        var selected: URL { work.url.appendingPathComponent("selected", isDirectory: true) }
         var disk: URL { selected.appendingPathComponent("disk.raw") }
-        var owned: Bool { NativeRuntimeFileIdentity(directoryAt: work.path) == identity }
+        var owned: Bool { work.owned }
 
-        init(in directory: URL) throws {
-            work = directory.appendingPathComponent(".bridgevm-import-" + UUID().uuidString, isDirectory: true)
-            guard mkdir(work.path, S_IRWXU) == 0 else { throw DurableFile.posixError() }
-            guard let id = NativeRuntimeFileIdentity(directoryAt: work.path) else { throw CocoaError(.fileWriteUnknown) }
-            identity = id
-        }
-        deinit { if owned { try? FileManager.default.removeItem(at: work) } }
+        init(in directory: URL) throws { work = try HvfCopyWorkFolder(.dataDiskImport, in: directory) }
     }
 
     static func copy(_ source: URL, into folder: URL, repo: URL) throws -> Staging {
@@ -31,6 +25,8 @@ private enum DataDiskImport {
         if HvfMediaSourceHolder.othersHaveOpen(source.path) {
             throw Refusal("Close the app using this data disk, then import it again.")
         }
+        // Before the space check, which would count them.
+        HvfCopyWorkFolder.removeAbandoned(.dataDiskImport, in: folder)
         if HvfImportSpace.tooLittle(disk: source, into: folder, available: HvfImportSpace.available) {
             throw Refusal("Free up space on the VM’s drive, then try importing the data disk again.")
         }
@@ -101,7 +97,8 @@ extension HvfEngineSession {
                 guard validateRuntimeMutation(reservation), !storageRegistrationChanged,
                       NativeRuntimeFileIdentity(directoryAt: directory.path) == disks,
                       staged.owned, HvfWindowsSnapshotCommand.regularFile(staged.disk) else { throw DataDiskImport.Refusal(Self.refreshStorage) }
-                try FileManager.default.moveItem(at: staged.disk, to: target)
+                // Releasing `staged` removes its folder, so keep it until the disk has left it.
+                try withExtendedLifetime(staged) { try FileManager.default.moveItem(at: staged.disk, to: target) }
                 guard let created = HvfDataDisks.removal(at: target), created != .forget else { throw CocoaError(.fileWriteUnknown) }
                 do { try VMRegistrationWriter.syncParentDirectory(directory) } catch {
                     if HvfDataDisks.removal(at: target) == created { unlink(target.path) }
