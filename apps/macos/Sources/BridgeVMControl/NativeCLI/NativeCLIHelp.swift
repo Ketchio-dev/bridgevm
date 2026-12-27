@@ -40,6 +40,12 @@ extension NativeCLI {
                            Copy the current disk and boot settings to a new folder.
                            Reusing a folder replaces a backup with the same VM ID.
 
+    Import Linux (experimental).
+      import-linux NAME --disk ABSOLUTE_PATH [--vars ABSOLUTE_PATH]
+                           Copy an installed ARM64 UEFI disk. Shut down the source VM first.
+                           Accepts --cpus, --memory-mib, --no-network and --no-clipboard.
+                           No shared folder. Use New VM in the app for an installer ISO.
+
     Create and install Windows.
       windows-editions ABSOLUTE_ISO_PATH
                            List image numbers and names without creating a VM or downloading drivers.

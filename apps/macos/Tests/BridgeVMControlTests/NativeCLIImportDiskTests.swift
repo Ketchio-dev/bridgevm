@@ -1,7 +1,44 @@
 import XCTest
 @testable import BridgeVMControl
 
-final class NativeCLIImportWindowsTests: XCTestCase {
+final class NativeCLIImportDiskTests: XCTestCase {
+    func testLinuxDiskUsesTheSelectedPairAndDoesNotCreateAWindowsShare() throws {
+        let f = try FirstRunImportTransactionFixture()
+        defer { f.remove() }
+        let args = ["--json", "--library", f.library.path, "import-linux", "imported", "--disk", f.disk.path,
+                    "--vars", f.vars.path, "--no-network", "--no-clipboard"]
+        let options = try NativeCLIOptions.parse(arguments: args)
+        guard case let .importDisk(inputs) = options.command else { return XCTFail("wrong command") }
+        let result = NativeCLIImportDisk.run(inputs, libraryRoot: options.libraryRoot, helper: HvfMediaImportTestSupport.helper)
+        XCTAssertTrue(result.complete, result.text)
+        XCTAssertEqual(result.schema, "bridgevm.app-import-linux.v1")
+        XCTAssertNil(result.warning)
+        let saved = try NativeLibraryReader.readConfig(rootURL: f.library, id: XCTUnwrap(result.id))
+        XCTAssertTrue(saved.isLinux)
+        XCTAssertNil(saved.isoPath)
+        XCTAssertNil(saved.sharedFolder)
+        XCTAssertFalse(saved.sharesClipboard)
+        XCTAssertEqual(saved.networkEnabled, false)
+        try f.assertPersisted()
+    }
+
+    func testLinuxImportRejectsInstallerInsteadOfCreatingAnEmptyDisk() throws {
+        let f = try FirstRunImportTransactionFixture()
+        defer { f.remove() }
+        try (Data(count: 0x8001) + Data("CD001".utf8)).write(to: f.disk)
+        let args = ["import-linux", "imported", "--disk", f.disk.path]
+        let options = try NativeCLIOptions.parse(arguments: args)
+        guard case let .importDisk(inputs) = options.command else { return XCTFail("wrong command") }
+        XCTAssertTrue(inputs.shareClipboard && inputs.networkEnabled)
+        XCTAssertFalse(inputs.shareFolder)
+        let result = NativeCLIImportDisk.run(inputs, libraryRoot: f.library, helper: HvfMediaImportTestSupport.helper)
+        XCTAssertFalse(result.complete)
+        XCTAssertNil(result.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.entry.path))
+        XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: args + ["--iso", f.disk.path]))
+        XCTAssertEqual(try NativeCLIOptions.parse(arguments: ["status", "import-linux"]).command, .status("import-linux"))
+    }
+
     func testImportCopiesTheSelectedPairWithoutStartingOrReplacingTheVM() throws {
         let f = try FirstRunImportTransactionFixture()
         defer { f.remove() }
@@ -9,10 +46,10 @@ final class NativeCLIImportWindowsTests: XCTestCase {
                     "--vars", f.vars.path, "--no-network", "--no-clipboard", "--no-shared-folder",
                     "--cpus", "1", "--memory-mib", "4096", "--json"]
         let options = try NativeCLIOptions.parse(arguments: args)
-        guard case let .importWindows(inputs) = options.command else { return XCTFail("wrong command") }
+        guard case let .importDisk(inputs) = options.command else { return XCTFail("wrong command") }
         XCTAssertTrue(options.json)
         XCTAssertEqual(options.libraryRoot.path, f.library.path)
-        let result = NativeCLIImportWindows.run(inputs, libraryRoot: options.libraryRoot, helper: HvfMediaImportTestSupport.helper)
+        let result = NativeCLIImportDisk.run(inputs, libraryRoot: options.libraryRoot, helper: HvfMediaImportTestSupport.helper)
         XCTAssertTrue(result.complete)
         let id = try XCTUnwrap(result.id)
         XCTAssertEqual(id, "imported")
@@ -24,7 +61,7 @@ final class NativeCLIImportWindowsTests: XCTestCase {
         XCTAssertEqual(saved.networkEnabled, false)
         XCTAssertFalse(saved.sharesClipboard)
         XCTAssertNil(saved.sharedFolder)
-        let duplicate = NativeCLIImportWindows.run(inputs, libraryRoot: f.library, helper: HvfMediaImportTestSupport.helper)
+        let duplicate = NativeCLIImportDisk.run(inputs, libraryRoot: f.library, helper: HvfMediaImportTestSupport.helper)
         XCTAssertFalse(duplicate.complete)
         XCTAssertNil(duplicate.id)
         XCTAssertNotNil(duplicate.unavailableReason)
@@ -37,7 +74,7 @@ final class NativeCLIImportWindowsTests: XCTestCase {
         var inputs = f.inputs()
         inputs.varsPath = ""
         inputs.shareFolder = false
-        let result = NativeCLIImportWindows.run(inputs, libraryRoot: f.library, helper: HvfMediaImportTestSupport.helper)
+        let result = NativeCLIImportDisk.run(inputs, libraryRoot: f.library, helper: HvfMediaImportTestSupport.helper)
         XCTAssertEqual(result.warning, HvfWindowsImportNotice.noESP)
         let saved = try NativeLibraryReader.readConfig(rootURL: f.library, id: XCTUnwrap(result.id))
         let vars = FirstRunImport.BundleLayout(bundleURL: URL(fileURLWithPath: saved.bundlePath)).varsURL
@@ -50,7 +87,7 @@ final class NativeCLIImportWindowsTests: XCTestCase {
             try NativeCLICreateWindowsParser.parse(arguments: args + extra, defaultLibrary: VMLibrary.root,
                 hostCPU: 3, hostMemoryBytes: 8 << 30)
         }
-        guard case let .importWindows(inputs) = try parse([]).command else { return XCTFail("wrong command") }
+        guard case let .importDisk(inputs) = try parse([]).command else { return XCTFail("wrong command") }
         XCTAssertEqual(inputs.memMiB, 4096)
         XCTAssertEqual(inputs.cpuCount, 2)
         XCTAssertTrue(inputs.networkEnabled && inputs.shareClipboard && inputs.shareFolder)
@@ -65,7 +102,7 @@ final class NativeCLIImportWindowsTests: XCTestCase {
         }
         XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: ["import-windows", "VM", "--disk", "../disk.raw"]))
         XCTAssertEqual(try NativeCLIOptions.parse(arguments: ["inspect", "import-windows"]).command, .inspect("import-windows"))
-        guard case let .importWindows(inputs) = try NativeCLIOptions.parse(arguments: args).command else {
+        guard case let .importDisk(inputs) = try NativeCLIOptions.parse(arguments: args).command else {
             return XCTFail("wrong command")
         }
         XCTAssertEqual(inputs.varsPath, "")

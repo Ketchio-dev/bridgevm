@@ -6,7 +6,8 @@ not these examples. This guide assumes you run commands from the repository root
 
 - **`bridgevm app`** creates and installs Windows VMs and manages existing Windows and Linux VMs.
   It also [imports installed Windows disks](#import-an-installed-windows-disk). For
-  [Linux setup](install.md#install-or-import-linux-experimental), use **New VM** in the app.
+  Linux, [import an installed disk](#import-an-installed-linux-disk-experimental) or use
+  **New VM** in the app for [an installer ISO](install.md#install-or-import-linux-experimental).
 - **`scripts/vmctl.py`**, in a checkout of this repository, passes all of those on and also works
   inside a running VM: windows, controls, keys, mouse, screenshots, scripts and files.
 
@@ -257,6 +258,23 @@ Progress goes to standard error. On success, read `id` and any `warning` in the
 JSON. Use that ID with `start`, not `install`. If `complete` is false, read
 `unavailableReason`. If the result includes an ID even on failure, the registration
 was preserved. Don't repeat the import. Check `list` after an interruption too.
+
+## Import an installed Linux disk (experimental)
+
+Shut down the source VM first. Use an [ARM64 Linux disk that boots with UEFI](install.md#install-or-import-linux-experimental),
+in RAW or QCOW2 format, with an account you can sign in to. For a BridgeVM export:
+
+```sh
+bridgevm app import-linux "Linux test" --disk "/absolute/path/disk.raw" \
+  --vars "/absolute/path/vars.fd" --no-network --no-clipboard --json
+```
+
+This copies the disk into a new VM without booting it. Supply the matching 64 MiB
+UEFI variables file if the disk needs a saved boot entry. Otherwise you can omit
+`--vars`. Network and clipboard sharing are on unless you turn them off as above.
+No Mac folder is shared. As for Windows, you can choose `--cpus` and `--memory-mib`.
+Read `complete` and `id` before using `start`. If the import was interrupted, check
+`list` before trying again. Use **New VM** in the app for an installer ISO.
 
 ## Saved settings
 
