@@ -3,7 +3,8 @@
 
 use bridgevm_hvf::media_lease_session::{self, pending_delete};
 use bridgevm_hvf::snapshot_pair::{
-    create_snapshot, export_snapshot, restore_snapshot, stop_copies_on_signals, verify_snapshot,
+    create_snapshot, export_saved_snapshot, export_snapshot, restore_snapshot,
+    stop_copies_on_signals, verify_snapshot,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -20,7 +21,7 @@ fn main() -> ExitCode {
     // Cancel then removes a partial copy; `lease` keeps dying of SIGTERM, which releases it.
     if matches!(
         command.as_str(),
-        "create" | "export" | "restore" | "import-disk" | "convert-to-raw"
+        "create" | "export" | "export-saved" | "restore" | "import-disk" | "convert-to-raw"
     ) {
         stop_copies_on_signals();
     }
@@ -59,6 +60,9 @@ fn main() -> ExitCode {
             Path::new(&args[3]),
             &args[4],
         ),
+        ("export-saved", 4) => {
+            export_saved_snapshot(Path::new(&args[1]), Path::new(&args[2]), &args[3])
+        }
         ("verify", 2) => verify_snapshot(Path::new(&args[1])),
         ("restore", 4) => restore_snapshot(
             Path::new(&args[1]),

@@ -65,6 +65,53 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: f.vars), Data(repeating: 9, count: 4))
     }
 
+    func testExportAnOlderSavedPairWhileRunningOrSuspendedNeverFallsBackToTheCurrentDisk() throws {
+        let f = try Fixture(); defer { f.remove() }
+        let old = try XCTUnwrap(f.run(.create).snapshotID)
+        let saved = f.snapshot
+        let memory = saved.appendingPathExtension("state")
+        try Data([7]).write(to: memory)
+        let live = Data(repeating: 3, count: 64)
+        try live.write(to: f.disk)
+        try Data([1, 2, 3, 4]).write(to: f.vars)
+        XCTAssertTrue(f.run(.create).complete)
+        let output = f.root.appendingPathComponent("external/backup", isDirectory: true)
+        func export(_ id: String, to destination: URL) throws -> NativeCLISnapshotResult {
+            let args = ["snapshot-export", f.id, destination.path, "--snapshot", id, "--json"]
+            guard case .snapshotExport(let options) = try NativeCLIOptions.parse(arguments: args).command else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            return NativeCLISnapshotExport.run(rootURL: f.library, options: options, repoRoot: f.repo)
+        }
+        let locks = try [f.disk, f.vars].map(RuntimeWriterLock.init)
+        defer { locks.forEach { $0.release() } }
+        XCTAssertFalse(try export("missing", to: output).complete)
+        XCTAssertFalse(try export(old, to: saved).complete)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        let copied = try export(old, to: output)
+        XCTAssertTrue(copied.complete, copied.unavailableReason ?? "")
+        XCTAssertEqual(copied.snapshotID, old)
+        XCTAssertEqual(copied.snapshotPath, output.path)
+        XCTAssertTrue(copied.warning?.contains("memory") == true)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path).sorted(), ["disk.raw", "manifest.json", "vars.fd"])
+        XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent("disk.raw")), Data(repeating: 7, count: 64))
+        let vars = output.appendingPathComponent("vars.fd")
+        XCTAssertEqual(try Data(contentsOf: vars), Data(repeating: 9, count: 4))
+        locks.forEach { $0.release() }
+        let suspended = f.vars.deletingLastPathComponent().appendingPathComponent("suspend.state")
+        try Data([42]).write(to: suspended)
+        XCTAssertTrue(try export(old, to: f.root.appendingPathComponent("another")).complete)
+        try Data([0, 0, 0, 0]).write(to: saved.appendingPathComponent("vars.fd"))
+        let refused = try export(old, to: output)
+        XCTAssertFalse(refused.complete)
+        XCTAssertTrue(refused.unavailableReason?.contains("saved snapshot failed verification") == true, refused.text)
+        XCTAssertEqual(try Data(contentsOf: vars), Data(repeating: 9, count: 4))
+        XCTAssertEqual(try Data(contentsOf: suspended), Data([42]))
+        XCTAssertEqual(try Data(contentsOf: memory), Data([7]))
+        XCTAssertEqual(try Data(contentsOf: f.disk), live)
+        XCTAssertEqual(try Data(contentsOf: f.vars), Data([1, 2, 3, 4]))
+    }
+
     func testDiscardModeWarnsBeforeRecommendingShutdown() throws {
         let fixture = try Fixture(rollback: true)
         defer { fixture.remove() }

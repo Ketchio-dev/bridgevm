@@ -29,6 +29,9 @@ final class NativeCLISnapshotExportTests: XCTestCase {
             ["snapshot-export", "vm", "/tmp/../export"],
             ["snapshot-export", "vm", "/"],
             ["snapshot-export", "vm", "/tmp/export", "extra"],
+            ["snapshot-export", "vm", "/tmp/export", "--snapshot"],
+            ["snapshot-export", "vm", "/tmp/export", "--snapshot", ""],
+            ["snapshot-export", "vm", "/tmp/export", "--snapshot", "old", "--snapshot", "new"],
             ["snapshot-export", "vm", "/tmp/export", "--json", "--json"],
         ] {
             XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: arguments), "accepted \(arguments)")

@@ -35,7 +35,7 @@ struct NativeCLIOptions: Equatable {
                 }
                 index += 1
                 snapshotName = arguments[index]
-            case "--snapshot" where ["snapshot-restore", "snapshot-rename", "snapshot-verify"].contains(positionals.first ?? ""):
+            case "--snapshot" where ["snapshot-restore", "snapshot-rename", "snapshot-verify", "snapshot-export"].contains(positionals.first ?? ""):
                 guard snapshot == nil, index + 1 < arguments.count, !arguments[index + 1].hasPrefix("-") else {
                     throw NativeCLIError.invalid("Use --snapshot once with an ID from snapshot-list.")
                 }
@@ -78,7 +78,8 @@ extension NativeCLIOptions.Command {
             guard positionals.count == 3 else { throw NativeCLIError.invalid("Expected snapshot-export ID FOLDER.") }
             let output = try NativeCLIOptions.absolute(positionals[2], label: "FOLDER")
             guard output.path != "/" else { throw NativeCLIError.invalid("FOLDER must name an export directory.") }
-            return .snapshotExport(.init(id: id, output: output))
+            if snapshot == "" { throw NativeCLIError.invalid("Use --snapshot with an ID from snapshot-list.") }
+            return .snapshotExport(.init(id: id, output: output, snapshotID: snapshot))
         }
         guard positionals.count == 2 else {
             throw NativeCLIError.invalid("\(verb) takes only a VM ID. Run `bridgevm app --help`.")
