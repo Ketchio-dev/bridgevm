@@ -359,6 +359,12 @@ sys.exit(0 if report['complete'] else 1)
                     self.assertEqual([call[3:-3] for call in self.fixture.calls[before:]], [flags])
         self.assertEqual(self.fixture.commands, [])
 
+    async def test_exec_preserves_windows_restart_required_status(self):
+        self.fixture.exec_status = 3010
+        async with self.client("--vm", self.vm, "--allow", "exec") as client:
+            result = await self.call(client, "exec", script="exit 3010", error=True)
+            self.assertEqual(result, dict(ok=False, exitCode=1, guestExitCode=3010, output=vmctl_fixture.EXEC_OUTPUT))
+
     async def test_before_service_start_recommends_the_available_wait_tool(self):
         (self.fixture.library / self.vm / "state").write_text(json.dumps(dict(token="fixture-run", agent=False)))
         async with self.client("--vm", self.vm, "--allow", "exec") as client:

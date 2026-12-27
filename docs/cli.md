@@ -280,7 +280,15 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 | 2 | Wrong arguments |
 | 3 | `stop` finished waiting, but the VM still runs. Check `status` before another `stop` |
 | 130, 143 | A snapshot was canceled |
-| Other | `exec` passes on the script's own code |
+| Other | `exec` passes on the script's own code in the range 0–255 |
+
+For `vmctl exec VM --json`, `exitCode` matches the shell status. Script codes
+0–255 pass through, even if they have another meaning in the table. Outside that
+range, the shell status and `exitCode` are 1 and `ok` is `false`. On Windows,
+`guestExitCode` then gives the original signed code. For example, `exit 3010`
+returns `guestExitCode: 3010` (Windows Installer: restart required). The exception
+is `-1`: Guest Tools and the relay also use it for output errors, so `guestExitCode`
+is omitted. Check `output` before retrying.
 
 A field that is missing is unknown or was never set, not `false`. In `status`, look for a session with
 `ownership: "owned"`. In Windows, `guestServiceStarted: true` means the Guest Tools command

@@ -126,6 +126,7 @@ class Fixture:
         self.sleep_after_key = False
         self.sleep_receipt = False
         self.reject_click = False
+        self.exec_status = 0
         self.received = {}
         self.window = "123 456 -4 50 800 600"
         self.window_flags = "fg=1"
@@ -244,7 +245,7 @@ class Fixture:
                             self.linux(command, log)
                             continue
                         label, output = reply(command)
-                        code = 0
+                        code = self.exec_status if command.startswith("powershell.exe ") else 0
                         if command.startswith("POINTERINPUT "):
                             # Guest Tools checks a window target itself, just before inserting.
                             _, _, target = base64.b64decode(command.split()[2]).decode().partition("/")

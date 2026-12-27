@@ -89,6 +89,11 @@ Try: **“Open Calculator, multiply 7 by 6 by pressing its buttons, and tell me 
   A line break can submit a form. Check the field after typing: a Windows receipt
   confirms input, not the contents of the field. One Undo may remove only the
   last character. Read the field again before replacing any partial input.
+- For `bridgevm_exec` on Windows, check `guestExitCode` when present. It preserves
+  signed codes outside 0–255 while `exitCode` stays 1, `ok` stays `false` and MCP
+  reports a tool error. For example, `guestExitCode: 3010` from Windows Installer
+  means a restart is required. `-1` can also mean an output error, so it is not
+  reported as `guestExitCode`. Codes 0–255 pass through in `exitCode`.
 - One guest command runs at a time. Status can be read meanwhile.
 - Stopping can take 225 seconds and a snapshot 30 minutes. Raise the client's own
   tool timeout for them (`tool_timeout_sec` in Codex), and the server's `--timeout`

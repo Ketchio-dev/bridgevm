@@ -384,7 +384,9 @@ def exec_script(guest, options):
     if len(command) > 8157:  # cmd.exe /c wrapper leaves this much of Windows' 8191-character limit
         raise ControlError("The script is too long for Windows' cmd.exe limit (about 2,990 characters). Split it, or copy it with put-file and run it from there.")
     code, output = guest.run(command)
-    return report(options, code, output=plain_output(output))
+    # The relay reports signed Windows codes, but also uses -1 for output protocol errors.
+    fields = {"guestExitCode": code} if code < -1 or code > 255 else {}
+    return report(options, code, output=plain_output(output), **fields)
 
 
 UNSUPPORTED_APPS = "This version of Guest Tools does not support Windows app requests. Update Guest Tools."
