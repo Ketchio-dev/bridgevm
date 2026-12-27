@@ -125,8 +125,10 @@ final ramfb pair is attributed. Keeping an attributed failure screen needs the
 helper to take that host diagnostic stop before its graceful stop. Each
 packet's guest-setup
 harvest, whose allowlist includes `C:\bvagent.log`, clones the lane disk,
-attaches the clone read-only and mounts the Windows NTFS volume read-only below
-`<lane>/guest-setup-harvest`. The harvest's
+attaches the clone in `<lane>/guest-setup-harvest` read-only and mounts only the
+selected Windows NTFS volume. A Swift helper asks Disk Arbitration to mount it
+read-only in a private directory under the Mac user's temporary directory, even
+when the job disk ignores ownership. The harvest's
 120-second deadline is checked only between tool calls, allowlist items and
 1 MiB chunks, so it does not bound a blocked open or read on the guest volume.
 The tier reports `cleanup-failed` and keeps its job tree when `mount` or
@@ -137,10 +139,10 @@ its lane tree (the helper runs under LaunchServices, so it and the app and
 runner it starts are outside that group) and runs this cleanup; T17 and T19
 get 2 minutes before the worker's SIGKILL, which can still stop the harvest
 before it detaches. The job's work tree then remains and the worker
-fences the queue. Before clearing that fence, look in `hdiutil info` and
-`mount` for an attached `disk.raw` clone and a mounted guest volume under
-`/private/tmp/bridgevm-e2e-<job>.*/lane-N/guest-setup-harvest`, and unmount
-and detach them before removing the tree.
+fences the queue. Before clearing that fence, use `hdiutil info` to identify the
+exact `<lane>/guest-setup-harvest/disk.raw` clone. Check its device in `mount`
+for a `bridgevm-t17-…/volume` mountpoint. Detach that clone and verify the
+mount is gone before removing its empty mount directory and the job tree.
 Before removing the tree, cleanup forgets each lane's vTPM key through the
 sealed app's own `--vtpm-lifecycle export` and `forget-import`
 (`scripts/live-gates/t17_lane_key_forget.py`). It keeps the tree and reports

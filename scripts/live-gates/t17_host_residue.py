@@ -55,7 +55,7 @@ def residue(work: str, private: str) -> str | None:
     table = listing(MOUNT)
     if table is None or b" on / (" not in table:
         return "mount-table-unreadable"
-    if work.encode() in table:
+    if work.encode() in table or HARVEST.mount_prefix(work).encode() in table:
         return "mounted"
     images = listing(HDIUTIL, "info", "-plist")
     if images is None or not isinstance(HARVEST.plist(images).get("images"), list):
