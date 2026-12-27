@@ -3,6 +3,7 @@ pub(super) fn usage() -> ExitCode {
     eprintln!(
         "usage:\n  \
          snapshot_pair_cli import-disk <disk> <dest>\n  \
+         snapshot_pair_cli export-data <absolute-data-disk> <new-directory>\n  \
          snapshot_pair_cli create <disk> <vars> <dest> <vm-id>\n  \
          snapshot_pair_cli export <disk> <vars> <dest> <vm-id>\n  \
          snapshot_pair_cli export-saved <snapshot-dir> <dest> <vm-id>\n  \

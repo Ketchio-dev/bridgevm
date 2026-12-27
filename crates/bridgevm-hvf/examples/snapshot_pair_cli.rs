@@ -3,7 +3,7 @@
 
 use bridgevm_hvf::media_lease_session::{self, pending_delete};
 use bridgevm_hvf::snapshot_pair::{
-    create_snapshot, export_saved_snapshot, export_snapshot, restore_snapshot,
+    create_snapshot, export_data_disk, export_saved_snapshot, export_snapshot, restore_snapshot,
     stop_copies_on_signals, verify_snapshot,
 };
 use std::path::Path;
@@ -21,7 +21,13 @@ fn main() -> ExitCode {
     // Cancel then removes a partial copy; `lease` keeps dying of SIGTERM, which releases it.
     if matches!(
         command.as_str(),
-        "create" | "export" | "export-saved" | "restore" | "import-disk" | "convert-to-raw"
+        "create"
+            | "export"
+            | "export-saved"
+            | "export-data"
+            | "restore"
+            | "import-disk"
+            | "convert-to-raw"
     ) {
         stop_copies_on_signals();
     }
@@ -32,6 +38,10 @@ fn main() -> ExitCode {
         ("size", 3) => return bridgevm_hvf::snapshot_pair::selected::size_command(&args[1..]),
         ("grow", 4 | 5) => return bridgevm_hvf::snapshot_pair::selected::grow_command(&args[1..]),
         ("convert-to-raw", 3) => return bridgevm_hvf::disk_import::command(&args[1..]),
+        ("export-data", 3) => match export_data_disk(Path::new(&args[1]), Path::new(&args[2])) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) => Err(error),
+        },
         ("import-disk", 3) => {
             return match bridgevm_hvf::snapshot_pair::import_disk(
                 Path::new(&args[1]),

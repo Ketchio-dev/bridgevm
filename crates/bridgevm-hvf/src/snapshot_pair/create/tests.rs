@@ -264,6 +264,84 @@ fn a_snapshot_in_use_is_neither_replaced_nor_made_twice() {
 }
 
 #[test]
+fn export_data_copies_only_the_data_disk_beside_a_restored_system_pair() {
+    let s = Scratch::new("export-data-restored");
+    fs::create_dir(s.path("disks")).unwrap();
+    fs::create_dir(s.path("metadata")).unwrap();
+    let disk = s.write("disks/disk.raw", b"system");
+    let vars = s.write("metadata/vars.fd", b"vars");
+    let snapshot = s.path("snapshot");
+    create_snapshot(&disk, &vars, &snapshot, "vm").unwrap();
+    restore_snapshot(&snapshot, &disk, &vars).unwrap();
+    let _system = LockedPair::open(&disk, &vars).unwrap();
+
+    let data = s.write("disks/data-1234.raw", b"data\0\xff");
+    let dest = s.path("copy");
+    export_data_disk(&data, &dest).unwrap();
+    fs::write(&data, b"later").unwrap();
+    assert_eq!(
+        tree(&dest),
+        [(dest.join(DISK_NAME), b"data\0\xff".to_vec())]
+    );
+}
+
+#[test]
+fn export_data_stream_keeps_holes_and_a_partial_last_chunk() {
+    let s = Scratch::new("export-data-stream");
+    let data = s.path("data");
+    let file = fs::File::create_new(&data).unwrap();
+    // APFS can fill short gaps itself, even when the copier skips the write.
+    file.write_all_at(b"tail", 32 << 20).unwrap();
+    let dest = s.path("copy");
+    let output = fs::File::create_new(&dest).unwrap();
+    stream_data_disk(&file, &output).unwrap();
+    assert_eq!(sha256_file(&data).unwrap(), sha256_file(&dest).unwrap());
+    let copied = output.metadata().unwrap();
+    assert!(copied.blocks() * 512 < copied.len());
+}
+
+#[test]
+fn export_data_respects_the_runtime_lease_and_existing_output() {
+    let s = Scratch::new("export-data-busy");
+    fs::create_dir(s.path("disks")).unwrap();
+    let data = s.write("disks/data-1.raw", b"data");
+    let dest = s.path("copy");
+    let mut media = crate::media::VirtBootMediaConfig::qemu_defaults();
+    media.data_disks.push(data.clone());
+    let runtime = managed::runtime::acquire(&mut media).unwrap();
+    let result = export_data_disk(&data, &dest);
+    assert!(matches!(result, Err(SnapshotError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock));
+    assert!(!dest.exists());
+    drop(runtime);
+    stop_for_test::set(true);
+    let stopped = export_data_disk(&data, &dest);
+    stop_for_test::set(false);
+    assert!(stopped.is_err() && !dest.exists());
+    put(&dest, &[DISK_NAME]);
+    assert!(export_data_disk(&data, &dest).is_err());
+    assert_eq!(fs::read(dest.join(DISK_NAME)).unwrap(), b"left");
+}
+
+#[test]
+fn export_data_refuses_non_members_and_links() {
+    let s = Scratch::new("export-data-members");
+    fs::create_dir(s.path("disks")).unwrap();
+    let dest = s.path("copy");
+    let link = s.path("disks/data-2.raw");
+    std::os::unix::fs::symlink(s.write("disks/data-1.raw", b"data"), &link).unwrap();
+    assert!(export_data_disk(&link, &dest).is_err());
+    for name in [
+        "data-1.raw",
+        "disks/disk.raw",
+        "disks/data-12345.raw",
+        "disks/data-x.raw",
+    ] {
+        assert!(export_data_disk(&s.write(name, b"other"), &dest).is_err());
+    }
+    assert!(!dest.exists());
+}
+
+#[test]
 fn disk_only_import_selects_restored_pair_and_refuses_owner() {
     let root = std::env::temp_dir().join(format!("import-disk-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
