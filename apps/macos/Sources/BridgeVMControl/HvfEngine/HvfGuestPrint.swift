@@ -12,10 +12,6 @@ enum HvfGuestPrint {
     static let offCommand = "PRINTWATCH off"
     static let jobPrefix = "BVPRINT job "
     static let refusedPrefix = "BVPRINT refused "
-    /// The agent's PRINTWATCH output when it could not make the printer.
-    static let printerFailed = "BVPRINT printer=failed"
-    /// The agent's `PRINTWATCH off` output when it could not remove the printer.
-    static let removeFailed = "BVPRINT printer=remove-failed"
     /// agent_console/print_jobs.rs MAX_PRINT_JOB_BYTES.
     static let maxJobBytes = 256 << 20
 
@@ -191,28 +187,30 @@ extension HvfEngineSession {
         HvfGuestPrint.leftovers(in: printDirectory).map(\.url).filter { $0 != printShowing }.forEach(removePrintJob)
     }
 
-    /// The agent's PRINTWATCH output: a printer it could not make is one notice per run, until a
-    /// later PRINTWATCH (the next boot) makes it.
-    /// A printer Windows could not remove is asked again at the next agent start.
+    /// A dismissed setup failure stays quiet until Windows succeeds or the user changes the setting.
+    private func clearPrinterFailure() {
+        printSetupFailureShown = false
+        if printNotice.shown == .printerFailed || printNotice.shown == .notRemoved { printNotice.show(nil) }
+    }
+
+    /// Match the status, not Windows' free-form detail or a late reply for the opposite setting.
     func printWatchReported(_ output: String) {
-        guard printToMacWanted else {
-            guard printToMacSetting == false else { return }
-            if output.contains(HvfGuestPrint.removeFailed) {
-                printOffSent = false
+        guard config.libraryContext != nil else { return }
+        for line in output.split(whereSeparator: \.isNewline) {
+            let fields = line.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+            guard fields.count >= 2, fields[0] == "BVPRINT" else { continue }
+            switch (printToMacWanted, fields[1]) {
+            case (true, "printer=failed") where !printSetupFailureShown:
+                printSetupFailureShown = true
+                printNotice.show(.printerFailed)
+            case (false, "printer=remove-failed"):
+                printOffSent = false // try again at the next agent start
                 printNotice.show(.notRemoved)
-            } else if printNotice.shown == .notRemoved || printNotice.shown == .printerFailed,
-                      output.contains("BVPRINT printer=") {
-                printNotice.show(nil) // removed, or already absent; a failed setup no longer matters
+            case (true, "printer=ready"), (false, "printer=removed"), (false, "printer=absent"):
+                clearPrinterFailure()
+            default: continue
             }
-            return
         }
-        if output.contains("BVPRINT printer=ready") {
-            if printNotice.shown == .printerFailed || printNotice.shown == .notRemoved { printNotice.show(nil) }
-            return
-        }
-        guard output.contains(HvfGuestPrint.printerFailed), !printSetupFailureShown else { return }
-        printSetupFailureShown = true
-        printNotice.show(.printerFailed)
     }
 
     /// A probe `BVPRINT ...` line: a job joins the queue of print panels, a refusal is a notice.
@@ -307,11 +305,13 @@ extension HvfEngineSession {
     /// agent start removes the printer; on again goes back to the default.
     func applyPrintToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
+        let wasWanted = printToMacWanted
         // The Mac shows each print job, so this changes while Windows runs: Windows adds or removes the
         // printer now, and vm.json follows at the stop.
         let message = saveHostSetting("Printing", publish: publish, live: applyPrintSetting) {
             $0.printToMac = enabled ? ($0.printToMac == nil ? nil : true) : false
         }
+        if printToMacWanted != wasWanted { clearPrinterFailure() }
         // During a guest restart the agent command waits for SERVICE, but Mac panels must stop now.
         if !serviceStarted, printToMacSetting == false, printShowing != nil {
             discardWaitingPrintJobs()

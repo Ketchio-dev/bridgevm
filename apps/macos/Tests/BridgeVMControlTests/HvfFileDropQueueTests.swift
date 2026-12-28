@@ -389,6 +389,19 @@ final class HvfFileDropQueueTests: XCTestCase {
         }
     }
 
+    func testGuestRestartKeepsTheConfirmedFileCountEvenWhenAllBytesWereSent() {
+        let queue = HvfFileDropQueue()
+        let job = queue.begin(in: scratch())
+        queue.staged(job.id, summary(files: 2, bytes: 10), sent: true)
+        queue.consume(.unknown("BVAGENT DROP progress \(job.id) files=1/2 bytes=10/10"))
+        queue.consume(.unknown(HvfGuestResetRecord.processRecreation))
+
+        XCTAssertFalse(queue.isPending(job.id))
+        XCTAssertEqual(queue.notice, .init(
+            text: "Windows restarted. The last update confirmed 1 of 2 files. Check for the files in Windows before you try again.",
+            failed: true))
+    }
+
     func testAGuestRestartAbandonsDropsInFlightButNotOneStillStaging() {
         let root = scratch()
         defer { try? FileManager.default.removeItem(at: root) }

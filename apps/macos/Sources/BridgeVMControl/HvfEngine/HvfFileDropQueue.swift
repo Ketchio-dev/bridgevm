@@ -140,7 +140,13 @@ final class HvfFileDropQueue: ObservableObject {
         guard case let .unknown(raw) = event else { return }
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         if HvfGuestResetRecord.matches(line) {
-            return abandon(HvfLinuxGuest.text("Windows restarted before confirming the copy. Check for the files in Windows before you try again.", linux: linux))
+            var restart = "Windows restarted before confirming the copy."
+            // The notice covers every sent drop. Only quote a file count when it belongs to just one.
+            let sent = jobs.filter(\.sent)
+            if !linux, sent.count == 1, let files = sent.first?.files, files.done > 0 {
+                restart = "Windows restarted. The last update confirmed \(files.done) of \(Self.quantity(files.total, "file"))."
+            }
+            return abandon(HvfLinuxGuest.text("\(restart) Check for the files in Windows before you try again.", linux: linux))
         }
         if line == "BVQGA ready" { linuxLost?.cancel() }
         if line == "BVQGA lost" {

@@ -423,6 +423,48 @@ final class HvfGuestPrintTests: XCTestCase {
         XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
     }
 
+    /// Turning printing off and on again asks Windows for the printer again: a second failure was silent, so
+    /// the switch showed on with no printer in Windows and no word of why.
+    func testAPrinterThatFailsAgainAfterPrintingIsTurnedBackOnIsReported() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let (session, _, library, _) = try session(fixture)
+        let failed = BvAgentEvent.commandOutput(label: "PRINTWATCH", body: "BVPRINT printer=failed detail=x")
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        session.handle(failed)
+        XCTAssertEqual(session.printNotice.shown, .printerFailed)
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        XCTAssertTrue(session.applyPrintToggle(false) == (false, nil))
+        XCTAssertNil(session.printNotice.shown, "setup advice no longer applies while waiting for SERVICE")
+        session.handle(.serviceStart(tMs: 2))
+        session.handle(.commandOutput(label: "PRINTWATCH off", body: "BVPRINT printer=remove-failed detail=x"))
+        session.handle(.commandOutput(label: "PRINTWATCH", body: "BVPRINT printer=ready"))
+        XCTAssertEqual(session.printNotice.shown, .notRemoved, "a setup reply does not confirm removal")
+        XCTAssertTrue(session.applyPrintToggle(true) == (true, nil))
+        XCTAssertNil(session.printNotice.shown)
+        session.handle(failed)
+        XCTAssertEqual(session.printNotice.shown, .printerFailed, "the retry failed too")
+        // Recovery re-arms the notice even if the earlier failure was dismissed.
+        session.printNotice.show(nil)
+        session.handle(.commandOutput(label: "PRINTWATCH", body: "BVPRINT printer=ready"))
+        session.handle(failed)
+        XCTAssertEqual(session.printNotice.shown, .printerFailed)
+        session.connectionState = .stopped
+        session.markStopped()
+        XCTAssertNil(library.operationError)
+    }
+
+    func testPrintWatchReadsTheStatusNotTheWindowsErrorDetail() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let (session, _, _, _) = try session(fixture)
+        let lines = ["BVAGENT CMD PRINTWATCH exit=1", "| BVPRINT printer=failed detail=expected BVPRINT printer=ready",
+                     "BVAGENT END PRINTWATCH"]
+        for event in BvAgentEvent.parse(lines: lines) { session.handle(event) }
+        XCTAssertEqual(session.printNotice.shown, .printerFailed)
+    }
+
     /// On (the default): every agent start sends PRINTWATCH. Turned off: PRINTWATCH off once per app session, and
     /// no job opens. On again: PRINTWATCH.
     func testAgentStartWatchesByDefaultAndRemovesThePrinterOnceWhenTurnedOff() throws {
