@@ -4,7 +4,8 @@
 //! interrupted create leaves only that staging, which the next one clears.
 
 use super::files::{
-    copy_and_sync, copy_import, open_regular, sha256_file, stop_requested, COPY_CHUNK,
+    copy_and_sync, copy_import, open_regular, sha256_file, stop_requested, SourceState, COPY_CHUNK,
+    SOURCE_CHANGED,
 };
 use super::{
     managed, powered_off, publish, read_manifest, staging_path, sync_dir, write_file_atomically,
@@ -138,7 +139,19 @@ fn capture(
     let owner = powered_off(disk, vars, "create")?;
     let (disk, vars) = owner.pair.paths()?;
     write_snapshot(dest, replacing, |staging| {
-        fill([&disk, &vars], staging, vm_id, copy)
+        // An external VM can also swap its firmware file between two individually clean copies.
+        // Observe both selected names, including inode changes, across the whole capture.
+        let state = || -> io::Result<_> { Ok((SourceState::at(&disk)?, SourceState::at(&vars)?)) };
+        let before = (replacing.is_none() && vm_id == IMPORT_ID)
+            .then(state)
+            .transpose()?;
+        let manifest = fill([&disk, &vars], staging, vm_id, copy)?;
+        if let Some(before) = before {
+            if state().ok() != Some(before) {
+                return Err(io::Error::other(SOURCE_CHANGED).into());
+            }
+        }
+        Ok(manifest)
     })
 }
 

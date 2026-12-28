@@ -88,15 +88,25 @@ pub(super) fn sha256_file(path: &Path) -> io::Result<String> {
 pub(crate) const SOURCE_CHANGED: &str =
     "The source disk changed during the import, so shut down its VM and try again.";
 
-/// Size and modification time of an import source, compared before and after reading it. The
-/// status change time is left out: tags, permissions and access times also move it.
+/// File identity, size and modification time across an import. Tags, permissions and
+/// access times can change without affecting an image, so don't compare ctime.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SourceState(u64, i64, i64);
+pub(crate) struct SourceState(u64, u64, u64, i64, i64);
 
 impl SourceState {
+    pub(super) fn at(path: &Path) -> io::Result<Self> {
+        Self::of(&open_regular(path)?)
+    }
+
     pub(crate) fn of(file: &File) -> io::Result<Self> {
         let found = file.metadata()?;
-        Ok(Self(found.len(), found.mtime(), found.mtime_nsec()))
+        Ok(Self(
+            found.dev(),
+            found.ino(),
+            found.len(),
+            found.mtime(),
+            found.mtime_nsec(),
+        ))
     }
 }
 

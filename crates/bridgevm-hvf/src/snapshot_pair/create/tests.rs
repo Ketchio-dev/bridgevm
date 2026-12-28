@@ -529,6 +529,34 @@ fn managed_pair_kept_in_a_directory_named_metadata_is_one_binding() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// The disk and firmware can each copy cleanly but belong to different moments.
+#[test]
+fn importing_a_pair_rejects_new_boot_settings_between_the_two_copies() {
+    let s = Scratch::new("import-pair-changed");
+    let disk = s.write("disk", b"original disk");
+    let vars = s.write("vars", b"old");
+    let dest = s.path("import");
+    let replacement = s.write("replacement", b"new");
+    // A VM can replace the vars file on shutdown, keeping both length and timestamp.
+    let modified = fs::metadata(&vars).unwrap().modified().unwrap();
+    fs::File::open(&replacement)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let result = create_using(&disk, &vars, &dest, IMPORT_ID, |from, to| {
+        let bytes = copy_import(from, to)?;
+        if to.ends_with(DISK_NAME) {
+            fs::rename(&replacement, &vars)?;
+        }
+        Ok(bytes)
+    });
+    assert_eq!(result.unwrap_err().to_string(), SOURCE_CHANGED);
+    assert!(!dest.exists() && !staging_path(&dest).exists());
+    assert_eq!(fs::read(&vars).unwrap(), b"new");
+    create_snapshot(&disk, &vars, &dest, IMPORT_ID).unwrap();
+    assert_eq!(fs::read(dest.join(VARS_NAME)).unwrap(), b"new");
+}
+
 /// A RAW disk on another drive is streamed. Its VM, started in another app during the copy, left
 /// an import that mixed old and new blocks.
 #[test]
