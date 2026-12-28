@@ -404,7 +404,7 @@ final class HvfSecondDisplayTests: XCTestCase {
             let (firstWindow, first) = window(.first, x: 100), (secondWindow, second) = window(.second, x: 1000)
             defer { first.teardown(); second.teardown(); firstWindow.close(); secondWindow.close() }
             first.windowNumberAt = { $0.x < 1000 ? firstWindow.windowNumber : secondWindow.windowNumber }
-            func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+            @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
                 try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 300), modifierFlags: [], timestamp: 0,
                                                  windowNumber: firstWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             }
@@ -751,7 +751,7 @@ final class HvfSecondDisplayTests: XCTestCase {
             view.show(NSImage(size: Self.mainScreen.size), guestSize: Self.mainScreen.size)
             defer { view.teardown(); window.close() }
             XCTAssertTrue(view.guestInputAvailable)
-            func event(_ type: NSEvent.EventType, _ screen: CGPoint) throws -> NSEvent {
+            @MainActor func event(_ type: NSEvent.EventType, _ screen: CGPoint) throws -> NSEvent {
                 try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: screen.x - 100, y: screen.y - 300), modifierFlags: [],
                     timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             }

@@ -712,7 +712,7 @@ final class HvfPointerModifierInputTests: XCTestCase {
                 let primary = NSHostingView(rootView: HvfMouseCaptureNotice(session: session))
                 capture(first, session)
                 settle()
-                func shownNotice() -> NSView? { second.subviews.first { $0 is NSHostingView<HvfMouseCaptureText> } }
+                @MainActor func shownNotice() -> NSView? { second.subviews.first { $0 is NSHostingView<HvfMouseCaptureText> } }
                 XCTAssertGreaterThan(primary.fittingSize.height, 0)
                 XCTAssertNil(shownNotice())
                 first.releaseMouse()

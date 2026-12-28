@@ -247,7 +247,7 @@ extension HvfDisplayWindowState {
         showsSettings = false
         showsWindowInventory = false
         showsAllApps = false
-        let hide: @MainActor () -> Void = { [weak self] in
+        let hide: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self else { return }
             sheetEnd = nil
             if session.appWindows != nil { window?.orderOut(nil) }

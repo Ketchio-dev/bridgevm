@@ -222,7 +222,7 @@ final class HvfDragOutTests: XCTestCase {
             window.isReleasedWhenClosed = false
             window.contentView = view
             defer { window.contentView = nil; window.close() }
-            func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+            @MainActor func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
                 try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 50), modifierFlags: [], timestamp: 0,
                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             }

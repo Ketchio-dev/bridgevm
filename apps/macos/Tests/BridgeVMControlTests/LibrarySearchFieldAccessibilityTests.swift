@@ -51,6 +51,11 @@ final class LibrarySearchFieldAccessibilityTests: XCTestCase {
         field.setAccessibilityValue("Amber")
         await settle(host)
         XCTAssertEqual(model.query, "Amber", "a set on the control reaches the query too")
+        _ = element.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                            with: "Teal", with: NSAccessibility.Attribute.value.rawValue)
+        await settle(host)
+        XCTAssertEqual(field.stringValue, "Teal")
+        XCTAssertEqual(model.query, "Teal", "the legacy cell setter must update the query, not just the field")
         field.stringValue = "Typed"
         field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
         await settle(host)

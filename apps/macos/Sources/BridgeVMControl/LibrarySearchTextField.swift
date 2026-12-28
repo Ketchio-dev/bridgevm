@@ -109,6 +109,7 @@ final class AccessibleTextFieldCell: NSTextFieldCell {
 
     /// The deprecated entry point stays: NSTextFieldCell's own implementation sets the text without calling
     /// setAccessibilityValue(_:) (checked in process against the macOS 27 SDK), so the query would not follow.
+    @available(macOS, deprecated: 10.10)
     override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
         guard attribute == .value, let text = value as? String else {
             return super.accessibilitySetValue(value, forAttribute: attribute)
