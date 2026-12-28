@@ -95,10 +95,17 @@ fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
                 assert_eq!(did[11] & 0x80, 0x80, "{case}");
                 assert_eq!(sum(&did[1..6 + usize::from(did[2])]), 0, "{case}");
             }
-            // The range limits (tag 0xfd) include the rate.
-            let mut descriptors = edid[54..126].chunks(18);
-            let limits = descriptors.find(|d| d[..4] == [0, 0, 0, 0xfd]).unwrap();
-            assert!((limits[5]..=limits[6]).contains(&(hz as u8)), "{case}");
+            // 4096 lines at 120 or 144 Hz exceed EDID's horizontal range field.
+            if height == 4096 && hz >= 120 {
+                assert_eq!(edid[75], 0x10, "{case}");
+            } else {
+                let limits = &edid[72..90];
+                assert_eq!(limits[3], 0xfd, "{case}");
+                assert!(
+                    (f64::from(limits[5])..=f64::from(limits[6])).contains(&rate),
+                    "{case}"
+                );
+            }
         }
     }
     // Keep fitting modes in the base block.
@@ -113,6 +120,40 @@ fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
     assert_eq!(refresh_hz_from_value(Some(" 144\n")), 144);
     assert_eq!(refresh_hz_from_value(Some("1000")), 240);
     assert_eq!(refresh_hz_from_value(Some("fast")), 120);
+}
+
+#[test]
+fn edid_range_limits_cover_the_preferred_and_cta_timings() {
+    // Offset flags, vertical Hz, horizontal kHz, maximum clock in 10 MHz.
+    // CTA VIC 97 alone needs 594 MHz, even with a small preferred mode.
+    for (width, height, hz, expected) in [
+        (1280, 400, 60, [0, 48, 144, 26, 160, 60]),
+        // A 34.77 MHz clock over 1449 x 500 totals gives 23.996 kHz and 47.992 Hz.
+        (1288, 455, 48, [0, 47, 144, 23, 160, 60]),
+        (2560, 1600, 120, [0, 48, 144, 30, 202, 60]),
+        // Byte 4 bit 3 adds 255 kHz to the maximum only.
+        (720, 4048, 60, [0, 48, 144, 30, 255, 60]),
+        (720, 4048, 120, [8, 48, 144, 30, 255, 60]),
+        (3840, 2160, 120, [8, 48, 144, 30, 18, 118]),
+    ] {
+        let edid = build_edid(width, height, hz);
+        let limits = &edid[72..90];
+        assert_eq!(limits[..4], [0, 0, 0, 0xfd]);
+        assert_eq!(limits[4..10], expected, "{width}x{height}@{hz}");
+        assert_eq!(&limits[10..], b"\x01\n      "); // limits only, no GTF
+    }
+}
+
+#[test]
+fn edid_omits_unrepresentable_limits_without_losing_the_timing() {
+    // 516 kHz exceeds the line-rate field; 2821.75 MHz exceeds the clock field.
+    for (width, height, hz) in [(720, 4096, 120), (7680, 2160, 144)] {
+        let edid = build_edid(width, height, hz);
+        assert_eq!(&edid[72..77], &[0, 0, 0, 0x10, 0]);
+        let (size, rate) = driver_timing(&edid);
+        assert_eq!(size, (u64::from(width), u64::from(height)));
+        assert!((rate - f64::from(hz)).abs() < 0.05);
+    }
 }
 
 #[test]

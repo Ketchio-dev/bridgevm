@@ -89,25 +89,7 @@ pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     } else {
         monitor_descriptor(0x10, &[]) // dummy descriptor
     });
-    let max_pixel_clock_10mhz = pixel_clock_10khz.div_ceil(1_000).min(255) as u8;
-    edid[72..90].copy_from_slice(&monitor_descriptor(
-        0xfd,
-        &[
-            refresh_hz.min(48) as u8,
-            refresh_hz.max(144) as u8,
-            30,
-            160,
-            max_pixel_clock_10mhz,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    ));
+    edid[72..90].copy_from_slice(&range_limits(width, height, pixel_clock_10khz));
     edid[90..108].copy_from_slice(&monitor_descriptor_text(0xfc, b"BridgeVM GPU"));
     edid[108..126].copy_from_slice(&monitor_descriptor_text(0xfe, b"virtio-gpu"));
     edid[128..].copy_from_slice(&cta_extension());
@@ -119,6 +101,35 @@ pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     edid[126] = (edid.len() / 128 - 1) as u8;
     edid[127] = checksum(&edid[..127]);
     edid
+}
+
+/// Cover the fixed modes (including CTA VIC 97 at 594 MHz) and the preferred
+/// timing. Its encoded clock can put both rates just below a whole unit.
+fn range_limits(width: u32, height: u32, pixel_clock_10khz: u64) -> [u8; 18] {
+    let (hb, vb) = blanking(width, height);
+    let line_pixels = u64::from(width) + u64::from(hb);
+    let clock_khz = pixel_clock_10khz * 10;
+    let max_line_khz = clock_khz.div_ceil(line_pixels).max(160);
+    let max_clock_10mhz = clock_khz.div_ceil(10_000).max(60);
+    if max_line_khz > 510 || max_clock_10mhz > 255 {
+        // The optional EDID 1.4 limits cannot describe this mode. Keep the timing.
+        return monitor_descriptor(0x10, &[]);
+    }
+
+    let frame_pixels = line_pixels * (u64::from(height) + u64::from(vb));
+    let mut limits = monitor_descriptor(0xfd, &[]);
+    limits[5] = (clock_khz * 1_000 / frame_pixels).min(48) as u8;
+    limits[6] = (clock_khz * 1_000).div_ceil(frame_pixels).max(144) as u8;
+    limits[7] = (clock_khz / line_pixels).min(30) as u8;
+    if max_line_khz > 255 {
+        limits[4] = 0x08; // maximum horizontal rate + 255 kHz
+        limits[8] = (max_line_khz - 255) as u8;
+    } else {
+        limits[8] = max_line_khz as u8;
+    }
+    limits[9] = max_clock_10mhz as u8;
+    limits[10..].copy_from_slice(b"\x01\n      "); // limits only, no GTF
+    limits
 }
 
 /// A DisplayID 1.3 extension with one type I detailed timing: the raster the

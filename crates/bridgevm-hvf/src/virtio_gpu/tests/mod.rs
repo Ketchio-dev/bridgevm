@@ -59,7 +59,9 @@ fn edid_preferred_timing_is_120_hz_with_valid_ranges_and_checksum() {
 
     assert_eq!((h_active, v_active), (1280, 800));
     assert_eq!(refresh_hz, 119); // Integer 10 kHz clock encoding rounds just below 120 Hz.
-    assert_eq!(&edid[75..82], &[0xfd, 0, 48, 144, 30, 160, 15]);
+
+    // The maximum covers CTA's 594 MHz 4K mode, not just the preferred timing.
+    assert_eq!(&edid[75..82], &[0xfd, 0, 48, 144, 30, 160, 60]);
     assert_eq!(
         edid.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
         0
@@ -76,7 +78,7 @@ fn edid_describes_a_retina_size_at_60_hz_in_the_detailed_timing() {
     assert_eq!(size, (3456, 2234));
     assert_eq!(pixel_clock_10khz, 54_704, "(3456+432)x(2234+111) at 60 Hz");
     assert_eq!(refresh_hz, 59); // 59.998 Hz in whole 10 kHz clock steps.
-    assert_eq!(&edid[75..82], &[0xfd, 0, 48, 144, 30, 160, 55]);
+    assert_eq!(&edid[75..82], &[0xfd, 0, 48, 144, 30, 160, 60]);
     assert_eq!(
         edid.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
         0
