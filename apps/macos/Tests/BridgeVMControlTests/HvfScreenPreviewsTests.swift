@@ -60,6 +60,8 @@ final class HvfScreenPreviewsTests: XCTestCase {
         await previews.poll(session, at: 4)?.value
         XCTAssertEqual(previews.images[file]?.width, 448)
         try await runner.exit()
+        session.ownedController?.tick()
+        XCTAssertNil(previews.poll(session, at: 6), "process exit can precede the final stdout event")
         session.ownedController?.receive(.complete(failure: nil))
         session.markStopped()
         let later = HvfScreenPreviews()
@@ -76,6 +78,31 @@ final class HvfScreenPreviewsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         later.load(file)
         XCTAssertNil(later.images[file], "don't show the previous VM if the folder is reused")
+    }
+
+    func testExitWithoutCompletionRestoresTheLastSavedScreen() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        var saved = fixture.config(); saved.libraryScreenPreview = UUID(); fixture.save(saved)
+        let library = fixture.library()
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let previews = HvfScreenPreviews(), file = try XCTUnwrap(HvfScreenPreviews.file(for: saved, root: fixture.root))
+        let runner = try HvfOwnedRuntimeControllerTests.Fixture(); defer { runner.clean() }
+        launchSession(session, using: runner)
+        try writeScreen(session, sequence: 2, width: 16)
+        await previews.poll(session, at: 0)?.value
+        previews.stopped(session)
+        let original = try Data(contentsOf: file)
+
+        launchSession(session, using: runner)
+        try writeScreen(session, sequence: 2, width: 32)
+        await previews.poll(session, at: 2)?.value
+        XCTAssertEqual(previews.images[file]?.width, 32)
+        try await runner.exit()
+        session.ownedController?.outputDidEnd()
+        XCTAssertNil(previews.poll(session, at: 4))
+        XCTAssertFalse(previews.isLive(file))
+        XCTAssertEqual(previews.images[file]?.width, 16)
+        XCTAssertEqual(try Data(contentsOf: file), original)
     }
 
     func testAnAttachmentOrOtherBootDiskCannotPublishAScreenForThisVM() async throws {

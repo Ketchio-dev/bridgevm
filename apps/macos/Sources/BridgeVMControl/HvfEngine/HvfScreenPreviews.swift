@@ -61,7 +61,11 @@ final class HvfScreenPreviews: ObservableObject {
               session.connectionState != .stopped, session.connectionState != .stopping,
               let file = Self.file(for: context.config, root: context.rootURL) else { return nil }
         if controller.runnerExit != nil {
-            if session.runnerDiedWithoutCleanup { clear(file) }
+            // Process exit can arrive before the runner's final .complete on stdout.
+            // Keep a saveable frame until completion or a confirmed failure.
+            if session.runnerDiedWithoutCleanup, controller.config.rollback || controller.failure != nil {
+                stopped(session)
+            }
             return nil
         }
         if runs[file]?.owner != controller.identity {
@@ -72,7 +76,10 @@ final class HvfScreenPreviews: ObservableObject {
             if launch.rollback {
                 guard session.guiStartOperation?.expectsResume != true, !session.observedResume else { return nil }
                 clear(file)
-            } else { load(file) }
+            } else {
+                runs[file] = nil // A retry can replace the old runner before its output ends.
+                load(file)
+            }
             runs[file] = Run(controller.identity)
         }
         guard let run = runs[file], run.reading == nil, now >= run.next else { return nil }
@@ -100,8 +107,8 @@ final class HvfScreenPreviews: ObservableObject {
               let file = Self.file(for: context.config, root: context.rootURL), runs[file]?.owner == controller.identity,
               let run = runs.removeValue(forKey: file) else { return }
         if session.storageRegistrationChanged { images[file] = nil; return }
-        // Discard the temporary screen. Turning rollback off won't change the library's preview URL.
-        if controller.config.rollback { load(file); return }
+        // Temporary and unconfirmed runs must not replace the last saved desktop.
+        if controller.config.rollback || session.runnerDiedWithoutCleanup { load(file); return }
         guard run.changed, let image = images[file] else { return }
         let data = NSMutableData()
         guard let target = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return }
