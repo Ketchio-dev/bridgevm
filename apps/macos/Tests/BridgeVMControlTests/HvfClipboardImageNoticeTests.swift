@@ -174,6 +174,24 @@ final class HvfClipboardImageNoticeTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testLinuxTextLimitNamesBothDirectionsAndClearsOnRecovery() {
+        let session = session()
+        session.config.linuxGuest = true
+        let skipped = "BVAGENT CLIPSYNC linux-text too-large from=guest"
+        feed(session, ["BVAGENT CMD sample exit=0", skipped, "BVAGENT END sample"])
+        XCTAssertNil(session.clipboardImageNotice.shown)
+        feed(session, [skipped + "\r"])
+        XCTAssertEqual(session.clipboardImageNotice.displayed?.text, "The text copied in Linux is too large to send to your Mac.")
+        XCTAssertTrue(session.clipboardImageNotice.displayed?.help.contains("8 MiB") == true)
+        feed(session, ["BVAGENT CLIPSYNC linux-text resumed"])
+        XCTAssertNil(session.clipboardImageNotice.shown)
+        feed(session, ["BVAGENT CLIPSYNC linux-text too-large from=host"])
+        XCTAssertEqual(session.clipboardImageNotice.displayed?.text, "The text copied on your Mac is too large to send to Linux.")
+        feed(session, ["BVAGENT CLIPSYNC off"])
+        XCTAssertNil(session.clipboardImageNotice.shown)
+    }
+
     /// The runtime logs a refused Windows text and, in the same poll, that the Mac keeps its copy.
     @MainActor
     func testARefusedWindowsTextStaysShownThroughItsOwnUnchangedLine() {

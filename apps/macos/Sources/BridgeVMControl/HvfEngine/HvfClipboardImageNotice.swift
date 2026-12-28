@@ -7,6 +7,7 @@ import SwiftUI
 final class HvfClipboardImageNotice: ObservableObject {
     enum Kind: Equatable {
         case macTextTooLarge, windowsTextTooLarge
+        case toLinuxTooLarge, fromLinuxTooLarge
         case macImageTooLarge, windowsImageTooLarge, macFilesTooLarge, windowsFilesTooLarge, macFilesUnreadable
         case windowsFilesLowSpace, macFilesGuestFull
     }
@@ -36,7 +37,13 @@ final class HvfClipboardImageNotice: ObservableObject {
             clear(unlessAbout: copy)
         case let .unknown(raw):
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-            if HvfGuestResetRecord.matches(line) {
+            if HvfGuestResetRecord.matches(line) || line == "BVAGENT CLIPSYNC off" {
+                reset()
+            } else if line == "BVAGENT CLIPSYNC linux-text too-large from=guest" {
+                show(.fromLinuxTooLarge, copy: nil)
+            } else if line == "BVAGENT CLIPSYNC linux-text too-large from=host" {
+                show(.toLinuxTooLarge, copy: nil)
+            } else if line == "BVAGENT CLIPSYNC linux-text resumed" {
                 reset()
             } else if line.hasPrefix("BVAGENT CLIPSYNC skip bytes="), line.contains(" too-large ") {
                 show(.macTextTooLarge, copy: Self.copy(in: line))
@@ -85,6 +92,10 @@ final class HvfClipboardImageNotice: ObservableObject {
         let windowsFilesHelp = "\(limits) Use a shared folder for larger selections, up to 16 GiB per file."
         let macFilesHelp = "\(limits) Drag the selection onto the VM window and drop it on an empty area of the Windows desktop."
         switch shown {
+        case .toLinuxTooLarge, .fromLinuxTooLarge:
+            let text = shown == .toLinuxTooLarge ? "The text copied on your Mac is too large to send to Linux."
+                : "The text copied in Linux is too large to send to your Mac."
+            return (text, "Copy smaller sections, up to 8 MiB of UTF-8 text at a time.", "doc.plaintext")
         case .macTextTooLarge:
             return ("The text copied on your Mac is too large to send to Windows.", textHelp, "doc.plaintext")
         case .windowsTextTooLarge:

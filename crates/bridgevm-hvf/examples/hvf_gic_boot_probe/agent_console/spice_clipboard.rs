@@ -42,6 +42,12 @@ pub(super) fn switch(on: bool) {
     println!("BVAGENT CLIPSYNC {}", if on { "on" } else { "off" });
 }
 
+#[derive(Debug, PartialEq)]
+enum Incoming {
+    Message(u32, Vec<u8>),
+    OversizedText,
+}
+
 pub struct SpiceClipboard {
     pasteboard: Option<HostPasteboard>,
     open: fn() -> HostPasteboard,
@@ -49,7 +55,9 @@ pub struct SpiceClipboard {
     chunks: Vec<u8>,
     chunk_left: usize,
     message: Vec<u8>,
-    messages: VecDeque<(u32, Vec<u8>)>,
+    messages: VecDeque<Incoming>,
+    /// Only log recovery after a warning, not every clipboard change.
+    warned: bool,
     /// Bytes of a message over the limit still to come.
     skip: usize,
     greeted: bool,
@@ -79,6 +87,7 @@ impl SpiceClipboard {
             chunk_left: 0,
             message: Vec::new(),
             messages: VecDeque::new(),
+            warned: false,
             skip: 0,
             greeted: false,
             agent_ready: false,
@@ -146,21 +155,37 @@ impl SpiceClipboard {
             let size = size as usize;
             let end = MESSAGE_HEADER + size;
             if size > GUEST_CLIP_MAX_BYTES + 8 {
+                // Only the selection and format matter. Keep the refusal in order with GRABs
+                // and other replies, even when the header straddles two device writes.
+                if kind == CLIPBOARD {
+                    if rest.len() < MESSAGE_HEADER + 8 {
+                        break;
+                    }
+                    let data = &rest[MESSAGE_HEADER..];
+                    if data[0] == 0 && word(data, 1) == Some(UTF8_TEXT) {
+                        self.messages.push_back(Incoming::OversizedText);
+                    }
+                }
                 let have = rest.len().min(end);
                 rest = &rest[have..];
                 self.skip = end - have;
-                println!("BVAGENT CLIP from Linux skipped: {size} bytes");
                 continue;
             }
             if rest.len() < end {
                 break;
             }
-            self.messages.push_back((kind, rest[MESSAGE_HEADER..end].to_vec()));
+            self.messages.push_back(Incoming::Message(kind, rest[MESSAGE_HEADER..end].to_vec()));
             rest = &rest[end..];
         }
         let taken = self.message.len() - rest.len();
         self.message.drain(..taken);
         true
+    }
+
+    fn clear_warning(&mut self) {
+        if std::mem::take(&mut self.warned) {
+            println!("BVAGENT CLIPSYNC linux-text resumed");
+        }
     }
 
     fn offer(&self, send: &mut dyn FnMut(&[u8])) {
@@ -204,6 +229,7 @@ impl SpiceClipboard {
                 if let Ok(text) = std::str::from_utf8(&data[8..]) {
                     if !text.is_empty() {
                         pasteboard.set(text.to_string());
+                        self.clear_warning();
                     }
                 }
             }
@@ -280,12 +306,21 @@ impl HostService for SpiceClipboard {
         if shared != self.pasteboard.is_some() {
             self.pasteboard = shared.then(self.open);
             self.asked = false;
+            self.warned = false;
             if self.mac_text.take().is_some() {
                 self.offer(send);
             }
         }
         while let Some(clip) = self.pasteboard.as_ref().and_then(HostPasteboard::try_changed_clip) {
-            let text = clip.text.filter(|text| text.len() <= GUEST_CLIP_MAX_BYTES);
+            let text = clip.text.filter(|text| {
+                if text.len() > GUEST_CLIP_MAX_BYTES {
+                    self.warned = true;
+                    println!("BVAGENT CLIPSYNC linux-text too-large from=host");
+                    return false;
+                }
+                self.clear_warning();
+                true
+            });
             self.asked = false;
             if text.is_some() || self.mac_text.is_some() {
                 self.mac_text = text;
@@ -294,9 +329,19 @@ impl HostService for SpiceClipboard {
         }
         // An answer may be all the text there is, so one at a time: sending it
         // brings the next step.
-        while let Some((kind, data)) = self.messages.pop_front() {
-            if self.handle(kind, &data, send) {
-                break;
+        while let Some(incoming) = self.messages.pop_front() {
+            match incoming {
+                Incoming::Message(kind, data) => {
+                    if self.handle(kind, &data, send) {
+                        break;
+                    }
+                }
+                Incoming::OversizedText => {
+                    if std::mem::take(&mut self.asked) {
+                        self.warned = true;
+                        println!("BVAGENT CLIPSYNC linux-text too-large from=guest");
+                    }
+                }
             }
         }
     }

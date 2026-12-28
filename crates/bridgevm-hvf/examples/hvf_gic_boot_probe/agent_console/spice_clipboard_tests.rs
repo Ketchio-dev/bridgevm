@@ -8,7 +8,10 @@ fn sent(out: &[u8]) -> Vec<(u32, Vec<u8>)> {
     reader.chunks = out.to_vec();
     reader.read_chunks();
     assert!(reader.chunks.is_empty() && reader.message.is_empty());
-    reader.messages.into()
+    reader.messages.into_iter().map(|message| match message {
+        Incoming::Message(kind, data) => (kind, data),
+        Incoming::OversizedText => panic!("oversized outbound text"),
+    }).collect()
 }
 
 fn guest(clipboard: &mut SpiceClipboard, kind: u32, data: &[u8]) -> Vec<(u32, Vec<u8>)> {
@@ -64,6 +67,26 @@ fn text_goes_both_ways_and_stays_put_while_sharing_is_off() {
     guest(&mut clipboard, CLIPBOARD, &text("not asked for"));
     assert_eq!(mac.take_sets(), [long]);
 
+    // A skipped text answers the request too. A later unsolicited reply isn't the user's next copy.
+    let big = "x".repeat(GUEST_CLIP_MAX_BYTES + 1);
+    guest(&mut clipboard, CLIPBOARD_GRAB, &ask);
+    guest(&mut clipboard, CLIPBOARD, &text(&big));
+    guest(&mut clipboard, CLIPBOARD, &text("late"));
+    assert!(mac.take_sets().is_empty());
+    assert!(clipboard.warned);
+    guest(&mut clipboard, CLIPBOARD_GRAB, &ask);
+    guest(&mut clipboard, CLIPBOARD, &text("next"));
+    assert_eq!(mac.take_sets(), ["next"]);
+    assert!(!clipboard.warned);
+
+    // A Mac copy over the limit must withdraw the previous offer, not resend stale text.
+    mac.report("old".into());
+    step(&mut clipboard);
+    mac.report(big);
+    assert_eq!(step(&mut clipboard), [(CLIPBOARD_RELEASE, words(&[0]))]);
+    assert_eq!(guest(&mut clipboard, CLIPBOARD_REQUEST, &ask), [(CLIPBOARD, words(&[0, NO_DATA]))]);
+    assert!(clipboard.warned);
+
     // An agent that ends inside a message, then a new one; short messages.
     let mut rx = words(&[12]);
     rx.extend(words(&[CLIENT_PORT, 40, PROTOCOL]));
@@ -90,12 +113,17 @@ fn text_goes_both_ways_and_stays_put_while_sharing_is_off() {
 #[test]
 fn a_message_over_the_limit_is_skipped_and_the_next_one_read() {
     let mut clipboard = SpiceClipboard::new(|| unreachable!());
-    let big = vec![0; GUEST_CLIP_MAX_BYTES + 9];
+    let mut big = vec![0; GUEST_CLIP_MAX_BYTES + 9];
+    big[4] = UTF8_TEXT as u8;
     for data in [&big[..], b"next"] {
         message(&mut |bytes| clipboard.chunks.extend_from_slice(bytes), CLIPBOARD, data);
     }
+    let rest = clipboard.chunks.split_off(8 + MESSAGE_HEADER + 1);
     clipboard.read_chunks();
-    assert_eq!(clipboard.messages, [(CLIPBOARD, b"next".to_vec())]);
+    assert!(clipboard.messages.is_empty());
+    clipboard.chunks = rest;
+    clipboard.read_chunks();
+    assert_eq!(clipboard.messages, [Incoming::OversizedText, Incoming::Message(CLIPBOARD, b"next".to_vec())]);
 }
 
 #[test]
@@ -108,7 +136,7 @@ fn a_long_message_in_one_chunk_is_read_as_its_bytes_come() {
         clipboard.chunks.extend_from_slice(bytes);
         clipboard.read_chunks();
     }
-    assert_eq!(clipboard.messages, [(CLIPBOARD, long)]);
+    assert_eq!(clipboard.messages, [Incoming::Message(CLIPBOARD, long)]);
 }
 
 /// A guest may ask far faster than it reads.
@@ -148,7 +176,7 @@ fn the_end_of_a_message_begun_before_a_suspend_is_dropped() {
         clipboard.read_chunks();
         message(&mut |bytes| clipboard.chunks.extend_from_slice(bytes), CLIPBOARD, b"next");
         clipboard.read_chunks();
-        assert_eq!(clipboard.messages, [(CLIPBOARD, b"next".to_vec())]);
+        assert_eq!(clipboard.messages, [Incoming::Message(CLIPBOARD, b"next".to_vec())]);
     }
 }
 

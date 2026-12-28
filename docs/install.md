@@ -296,6 +296,8 @@ your Mac’s clipboard. Nothing in Linux is replaced.
 Copied text goes both ways between your Mac and a Linux desktop that has
 `spice-vdagent`, which Fedora Workstation and Ubuntu Desktop install by default. Turn
 off **Share clipboard** in the VM's settings to stop it. Images and files are not copied.
+The limit in either direction is 8 MiB of UTF-8 text per copy. If you see a size
+warning, copy smaller sections. The previous clipboard contents may still be there.
 
 To share a Mac folder, shut Linux down and turn on **Share a folder** in the VM's
 settings. From the next start a Linux with systemd 254 or later, such as current Fedora
