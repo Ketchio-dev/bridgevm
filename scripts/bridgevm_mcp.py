@@ -7,6 +7,7 @@
 import argparse
 import asyncio
 import base64
+from collections import Counter
 from datetime import datetime
 import json
 import os
@@ -26,6 +27,8 @@ from jsonschema.exceptions import best_match
 from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
+
+from vmctl import search_key
 
 
 VMCTL = Path(__file__).with_name("vmctl.py")
@@ -124,7 +127,7 @@ TOOLS = {
     "set_field": (("input", "windows"), "Replace the text of an edit, document or combobox from bridgevm_windows. Doesn't press Enter; "
                   "refuses password fields. Returns the new state.",
                   {**CONTROL, "type": {"type": "string", "enum": ["edit", "document", "combobox"]}, "text": text(4096)}, CONTROL_OPTIONS),
-    "launch_app": (("launch",), "Open a Start menu app by name in Windows. Then use bridgevm_windows with waitForTitle.",
+    "launch_app": (("launch",), "Open a Windows Start menu app by name, or by its listed ID for duplicate names. Then use bridgevm_windows with waitForTitle.",
                    {"app": text(1024, minLength=1)}, {}),
     "focus_window": (("input", "windows"), "Bring a window from bridgevm_windows to the front, for keys, text or a window screenshot.",
                      {"window": WINDOW}, {}),
@@ -361,8 +364,8 @@ def compact(data):
         if data["complete"]:
             del data["complete"]
     if "apps" in data:  # Only with a name that didn't match. IDs only tell equal names apart.
-        names = [app["name"] for app in data["apps"]]
-        data["apps"] = [app["name"] if names.count(app["name"]) == 1 else app["id"] for app in data["apps"]]
+        counts = Counter(search_key(app["name"]) for app in data["apps"])
+        data["apps"] = [app["name"] if counts[search_key(app["name"])] == 1 else app["id"] for app in data["apps"]]
     return data
 
 

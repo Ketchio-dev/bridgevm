@@ -965,6 +965,17 @@ class InputTests(Run):
         path = self.root / f"{self.now}-{len(list(self.root.glob('*.png')))}.png"
         return self.result("screenshot", path)["metadata"]["ref"]
 
+    def test_bad_image_references_never_fall_back_to_raw_coordinates(self):
+        ref = self.capture()
+        self.answer = self.receipt(2)
+        for bad in ("", ref.replace("/full/", "/0,0,3,1/"), ref.replace("/2x1/full/", "/0x1/0,0,1,1/"),
+                    ref.replace("/full/-/", "/full/7:9/"), ref.replace("/full/", "/0,0,1/")):
+            with self.subTest(ref=bad):
+                message = self.result("pointer", "click:0x0", "--on", bad, status=1)["error"]
+                self.assertIn("ref", message)
+        self.assertEqual(self.ctl.read_bytes(), b"")
+        self.assertEqual(self.vmm.read_bytes(), b"")
+
     def test_a_click_is_bound_to_the_run_and_guest_session_of_its_screenshot(self):
         self.write("BVAGENT re-")
         ref = self.capture()
@@ -1147,6 +1158,14 @@ class CaptureTests(Run):
         self.assertFalse(path.exists())
         self.assertEqual(set(self.verbs()), {"WINLIST"})
         self.assertFalse(self.vmm.read_bytes())
+
+    def test_an_empty_region_never_saves_the_whole_screen(self):
+        for option in ("--window", "--crop"):
+            with self.subTest(option=option):
+                path = self.root / (option + ".png")
+                self.result("screenshot", path, option, "", status=1)
+                self.assertFalse(path.exists())
+        self.assertEqual(self.ctl.read_bytes(), b"")
 
     def test_crop_metadata_and_exclusive_write(self):
         path = self.root / "secret.png"

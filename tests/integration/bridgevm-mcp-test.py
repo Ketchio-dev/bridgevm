@@ -428,9 +428,27 @@ sys.exit(0 if report['complete'] else 1)
             self.assertEqual(self.fixture.calls, [])
             refused = await self.call(client, "launch_app", app="not listed", error=True)
             self.assertEqual((refused["requested"], refused["apps"]), (False, [vmctl_fixture.APP_NAME]))
-            for app in (vmctl_fixture.APP_NAME, vmctl_fixture.APP_ID):
+            for app in (unicodedata.normalize("NFD", vmctl_fixture.APP_NAME), vmctl_fixture.APP_ID):
                 self.assertIs((await self.call(client, "launch_app", app=app))["requested"], True)
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 2)
+
+    async def test_equivalent_start_menu_names_offer_ids_that_actually_disambiguate(self):
+        reply = vmctl_fixture.reply
+        other = unicodedata.normalize("NFD", vmctl_fixture.APP_NAME)
+
+        def apps(command):
+            label, body = reply(command)
+            if command.startswith("STARTAPPS "):
+                body += "\n| " + base64.b64encode(other.encode()).decode() + "|" + base64.b64encode(b"Other.App").decode()
+            return label, body
+
+        async with self.client("--vm", self.vm, "--allow", "launch") as client:
+            with patch.object(vmctl_fixture, "reply", apps):
+                choices = await self.call(client, "launch_app", app=vmctl_fixture.APP_NAME, error=True)
+                self.assertEqual(choices["apps"], [vmctl_fixture.APP_ID, "Other.App"])
+                self.assertFalse(choices["requested"])
+                await self.call(client, "launch_app", app=choices["apps"][0])
+        self.assertEqual([cmd.split()[0] for cmd in self.fixture.commands], ["STARTAPPS", "STARTAPPS", "STARTAPP"])
 
     async def test_unconfirmed_linux_copy_names_fallbacks_without_repeating_delivery(self):
         f = self.fixture
@@ -519,7 +537,9 @@ sys.exit(0 if report['complete'] else 1)
 
     async def test_windows_can_wait_for_a_title(self):
         async with self.client("--vm", self.vm, "--allow", "windows") as client:
-            await self.call(client, "windows", vm=self.vm, waitForTitle="문서")
+            seen = await self.call(client, "windows", vm=self.vm, waitForTitle=unicodedata.normalize("NFD", "문서"))
+            self.assertEqual(seen["controlsWindow"], "123:456")
+            self.assertEqual(seen["windows"][0]["title"], "문서 🙂")
             closed = await self.call(client, "windows", vm=self.vm, error=True, waitForClosed="123:456")
             self.assertIn("still open", closed["error"])
             self.assertEqual(closed["windows"][0]["title"], "문서 🙂")

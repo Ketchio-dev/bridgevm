@@ -440,14 +440,19 @@ def list_apps(guest, options):
     return report(options, 0, output=summary, apps=apps)
 
 
+def search_key(text):
+    """Compare Mac and Windows spellings without rewriting guest labels or IDs."""
+    return normalize("NFC", text).casefold()
+
+
 def launch_app(guest, options):
     code, apps = start_apps(guest)
     if code:
         return report(options, code, error=apps)
-    wanted = options.app.casefold()
-    found = [a for a in apps if a["id"] == options.app] or [a for a in apps if a["name"].casefold() == wanted]
+    wanted = search_key(options.app)
+    found = [a for a in apps if a["id"] == options.app] or [a for a in apps if search_key(a["name"]) == wanted]
     if len(found) != 1:
-        near = found or [a for a in apps if any(word in a["name"].casefold() for word in wanted.split())]
+        near = found or [a for a in apps if any(word in search_key(a["name"]) for word in wanted.split())]
         return report(options, 1, apps=near or apps, error="No single Start menu app has that name. Choose one from apps.")
     # The relay keeps the UUID in the receipt but strips it on the wire. Never retry untagged.
     code, output = guest.run(f"STARTAPP {b64(found[0]['id'])} {uuid.uuid4()}", action=True)
@@ -563,7 +568,7 @@ def screen_state(guest, rows=None, title=None):
         shown = [row for row in rows if not row["taskbar"] and not row["minimized"]]
         # Windows can open an app behind the others, or leave nothing active: then the topmost window counts.
         if title:
-            front = [row for row in shown if title.casefold() in row["title"].casefold()]
+            front = [row for row in shown if search_key(title) in search_key(row["title"])]
             if not front:
                 raise ControlError("Only minimized windows matched. Restore one and list the windows again to read its controls.")
         else:
@@ -596,7 +601,7 @@ def list_windows(guest, options):
     while True:
         rows = windows(guest)
         if title is not None:
-            seen = any(title.casefold() in row["title"].casefold() for row in rows if not row["taskbar"])
+            seen = any(search_key(title) in search_key(row["title"]) for row in rows if not row["taskbar"])
         else:
             seen = closed is None or all(f"{row['hwnd']}:{row['pid']}" != closed for row in rows)
         if seen:
@@ -819,9 +824,18 @@ def read_ref(text):
         raise ControlError("Second display screenshots are view only. Use the VM window for pointer input.")
     try:
         run, size, region, window, digest = text.split("/")
-        size = tuple(map(int, size.split("x")))
-        crop = None if region == "full" else tuple(map(int, region.split(",")))
-        return run, size, crop, window, digest
+        width, height = map(int, size.split("x"))
+        if not (0 < width <= 16384 and 0 < height <= 16384):
+            raise ValueError
+        crop = None
+        if region != "full":
+            left, top, w, h = map(int, region.split(","))
+            if not (0 <= left < left + w <= width and 0 <= top < top + h <= height):
+                raise ValueError
+            crop = left, top, w, h
+        if window != "-" and (crop is None or not re.fullmatch(r"[0-9]+:[0-9]+", window)):
+            raise ValueError
+        return run, (width, height), crop, window, digest
     except ValueError:
         raise ControlError("Use the ref of a screenshot of this VM.") from None
 
@@ -838,13 +852,14 @@ def screenshot(guest, options):
     if waiting:
         run, size, crop, window, digest = read_ref(options.after_change.removeprefix(SECOND_DISPLAY))
         guest.resume(run)
-    elif options.window:
+    elif options.window is not None:
+        window = window_target(options.window)
         if guest.linux:
             raise ControlError("Linux doesn't report its windows. Take a full screenshot or a crop.")
         crop, place = window_bounds(guest, window, second=second)
         if place:
             size = place[2:]
-    elif options.crop:
+    elif options.crop is not None:
         if not re.fullmatch(r"[0-9]{1,5}(?:,[0-9]{1,5}){3}", options.crop):
             raise ControlError("Expected --crop X,Y,WIDTH,HEIGHT in pixels of the VM's screen.")
         crop = tuple(map(int, options.crop.split(",")))
@@ -1088,7 +1103,7 @@ def check_pointer_frame(guest, size):
 
 def linux_pointer(guest, options):
     value = options.value
-    if options.on:
+    if options.on is not None:
         run, size, crop, *_ = read_ref(options.on)
         value = ":".join(aim(value, size, crop))
         check_pointer_frame(guest, size)
@@ -1152,7 +1167,7 @@ def pointer(guest, options):
     if guest.linux:
         return linux_pointer(guest, options)
     action, value = options.value.partition(":")[0], options.value
-    if options.on:
+    if options.on is not None:
         run, size, crop, window, _ = read_ref(options.on)
         action, points = aim(value, size, crop)
         guest.resume(run)
