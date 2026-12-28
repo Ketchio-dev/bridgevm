@@ -129,6 +129,21 @@ final class HvfGuestStartAppsTests: XCTestCase {
         XCTAssertEqual(HvfGuestStartApps.menuApps(Array(apps.prefix(3))).map(\.name), ["App 36", "App 37", "App 38"])
     }
 
+    func testLocalizedUninstallersDoNotPushAppsOutOfTheMenu() {
+        let folder = "{6D809377-6AF0-444B-8957-A3773F02200E}\\Vendor\\"
+        let apps = (1..<HvfGuestStartApps.menuLimit).map {
+            HvfGuestStartApp(name: String(format: "App %02d", $0), appID: "Demo.App\($0)")
+        } + [HvfGuestStartApp(name: "Vendor Utilities", appID: folder + "UninstallTool.exe")]
+        let uninstallers = [
+            HvfGuestStartApp(name: "Aa Vendor deinstallieren", appID: folder + "unins000.exe"),
+            HvfGuestStartApp(name: "Aa Désinstaller Vendor", appID: folder + "Uninstall.exe"),
+            HvfGuestStartApp(name: "Aa Vendor をアンインストールする", appID: folder + "uninst.exe"),
+        ]
+        XCTAssertEqual(HvfGuestStartApps.menuApps(uninstallers + apps), apps)
+        XCTAssertEqual(HvfGuestStartApps.menuApps(uninstallers), HvfGuestStartApps.sorted(uninstallers),
+                       "with room left they are still listed")
+    }
+
     func testTheReadyMarker() {
         XCTAssertTrue(HvfGuestStartApps.advertised("WIN v3-share2 putdata bigfile startapps agent=0123456789abcdef update=pending"))
         XCTAssertTrue(HvfGuestStartApps.advertised("BVAGENT re-READY host=WIN v3-share2 startapps (handshake) t=4"))

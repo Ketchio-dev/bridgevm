@@ -120,6 +120,8 @@ enum HvfGuestStartApps {
     private static func isSecondary(_ app: HvfGuestStartApp) -> Bool {
         let id = app.appID.uppercased(), name = app.name.lowercased()
         if windowsFolders.contains(where: { id.hasPrefix($0) }) || (id.contains("\\") && !id.hasSuffix(".EXE")) { return true }
+        // A localized shortcut can still point to a standard uninstaller executable.
+        if id.hasSuffix("\\UNINS000.EXE") || id.hasSuffix("\\UNINST.EXE") || id.hasSuffix("\\UNINSTALL.EXE") { return true }
         return ["uninstall", "제거", "readme", "documentation", "release notes"].contains { name.contains($0) }
     }
 
