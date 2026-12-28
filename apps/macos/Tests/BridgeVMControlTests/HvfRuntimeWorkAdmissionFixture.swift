@@ -105,12 +105,8 @@ final class HvfRuntimeWorkAdmissionFixture {
         backends[config.slug] = backend
         return backend
     }
-    func safeRuntimeConfig(_ config: HvfEngineConfig) -> HvfEngineConfig {
-        var safe = config
-        return safe
-    }
     func makeRuntime(_ config: HvfEngineConfig) -> HvfEngineSession {
-        HvfEngineSession(config: safeRuntimeConfig(config), repoRoot: runtimeRepo,
+        HvfEngineSession(config: config, repoRoot: runtimeRepo,
             processIsRunning: { _ in self.access.processLookups += 1; return false }, vtpmKeyProvider: access)
     }
     func library() -> LibraryModel {

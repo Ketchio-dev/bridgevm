@@ -316,7 +316,7 @@ final class HvfSavedSnapshotExportTests: XCTestCase {
         defer { stop.cancel(); group.wait() }
         for _ in 0..<100 {
             let work = try HvfCopyWorkFolder(.export, in: folder)
-            try withExtendedLifetime(work) {
+            withExtendedLifetime(work) {
                 usleep(2000) // a cleanup that locked it first has removed it by now
                 XCTAssertTrue(work.owned)
             }

@@ -145,10 +145,10 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         let f = try Fixture(diskGiB: 1)
         defer { f.remove() }
         let power = ControlAppPower(api: ControlAppPowerTests.API())
-        _ = try await runFreshAttempt(f.plan, FailingInstaller()) { session in
+        _ = try await runFreshAttempt(f.plan, FailingInstaller(), configure: { session in
             session.sleepPrevention = power
             return { XCTAssertTrue(power.held, "held while the attempt runs") }
-        }
+        })
         XCTAssertFalse(power.held, "released when it ends")
     }
 

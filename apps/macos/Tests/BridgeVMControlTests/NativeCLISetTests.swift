@@ -35,6 +35,11 @@ final class NativeCLISetTests: XCTestCase {
         model.setPreference(vmID: vm.slug, savedDigest: try NativeRuntimeConfigurationIdentity.digest(config: vm), setting)
     }
 
+    // The owner handles CLI requests on the main actor. The client must wait off it.
+    private func runCLI(_ setting: NativeRuntimeSetting, root: URL, id: String) async -> NativeCLISetPreference {
+        await Task.detached { NativeCLISetPreference.run(rootURL: root, id: id, setting: setting) }.value
+    }
+
     func testSetTakesOneVMAndOneSetting() throws {
         var commands: [([String], NativeRuntimeSetting)] = [
             (["cpus=1", "memory-mib=2048"], .resources(cpuCount: 1, memoryMiB: 2048)),
@@ -81,10 +86,7 @@ final class NativeCLISetTests: XCTestCase {
         for spelling in [title, title.decomposedStringWithCanonicalMapping] {
             let parsed = try NativeCLIOptions.parse(arguments: ["set", id, "name= " + spelling + " "])
             guard case let .set(_, setting) = parsed.command else { return XCTFail("expected set") }
-            func rename() async -> NativeCLISetPreference {
-                await Task.detached { NativeCLISetPreference.run(rootURL: root, id: id, setting: setting) }.value
-            }
-            let result = await rename()
+            let result = await runCLI(setting, root: root, id: id)
             XCTAssertEqual(result.changed, true, result.text)
             XCTAssertTrue(result.text.contains(id), result.text)
             let saved = try NativeLibraryReader.readConfig(rootURL: root, id: id)
@@ -95,7 +97,7 @@ final class NativeCLISetTests: XCTestCase {
             XCTAssertEqual(Array(saved.displayName.utf8), Array(spelling.utf8))
             XCTAssertEqual(Array(try XCTUnwrap(session.config.libraryContext).config.name.utf8), Array(spelling.utf8))
             let bytes = try Data(contentsOf: file)
-            let repeated = await rename()
+            let repeated = await runCLI(setting, root: root, id: id)
             XCTAssertEqual(repeated.changed, false, repeated.text)
             XCTAssertEqual(try Data(contentsOf: file), bytes)
         }
@@ -110,10 +112,7 @@ final class NativeCLISetTests: XCTestCase {
         var expected = try fields()
         expected["futureOption"] = ["keep": true, "nested": [1, 2]] as [String: Any]
         try JSONSerialization.data(withJSONObject: expected).write(to: file)
-        func set(_ setting: NativeRuntimeSetting) async -> NativeCLISetPreference {
-            await Task.detached { NativeCLISetPreference.run(rootURL: root, id: id, setting: setting) }.value
-        }
-        let closed = await set(.toggle(.network, false))
+        let closed = await runCLI(.toggle(.network, false), root: root, id: id)
         XCTAssertEqual(closed.exitStatus, 1)
         XCTAssertEqual(closed.unavailableReason, "ownerUnavailable")
 
@@ -154,7 +153,7 @@ final class NativeCLISetTests: XCTestCase {
             (.resources(cpuCount: vm.hvfCPUs, memoryMiB: 2048), ("memMiB", 2048)),
         ]
         for (setting, written) in rows {
-            let before = try Data(contentsOf: file), result = await set(setting)
+            let before = try Data(contentsOf: file), result = await runCLI(setting, root: root, id: id)
             XCTAssertEqual(result.exitStatus, 0, result.text)
             let reply = ["schema": "bridgevm.app-set.v1", "vmID": id.precomposedStringWithCanonicalMapping, "complete": true,
                          "changed": written != nil] as [String: Any]
@@ -175,7 +174,8 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertEqual(exit, 0)
         XCTAssertTrue(session.config.virtioNet)
 
-        let limited = await set(.resources(cpuCount: 1, memoryMiB: 3072)) // Within Settings' range, not a Create choice.
+        // Within Settings' range, not a Create choice.
+        let limited = await runCLI(.resources(cpuCount: 1, memoryMiB: 3072), root: root, id: id)
         XCTAssertEqual(limited.exitStatus, 2)
         let limits = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(limited)) as? [String: Any])
         XCTAssertEqual(limits["maximumCPUCount"] as? Int, NativeRuntimeSetting.cpuLimit)
@@ -192,9 +192,7 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertTrue(model.vms.isEmpty)
         HvfOpenFilesAtLaunch.libraryDidStart()
 
-        let result = await Task.detached {
-            NativeCLISetPreference.run(rootURL: root, id: vm.slug, setting: .toggle(.network, false))
-        }.value
+        let result = await runCLI(.toggle(.network, false), root: root, id: vm.slug)
         XCTAssertEqual(result.changed, true, result.text)
         let saved = try NativeLibraryReader.readConfig(rootURL: root, id: vm.slug)
         XCTAssertEqual(saved.networkEnabled, false)
