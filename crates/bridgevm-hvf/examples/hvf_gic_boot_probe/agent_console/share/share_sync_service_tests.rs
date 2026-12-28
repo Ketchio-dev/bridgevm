@@ -483,6 +483,45 @@ fn refused_stale_guest_delete_fetches_the_edit_instead_of_retrying_delete() {
     rig.run(16);
     assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"new guest save"[..]));
     assert_eq!(rig.guest.content("doc.txt"), Some(&b"new guest save"[..]));
+    assert_eq!(rig.host_names(), ["doc.txt"]);
+    assert_eq!(rig.guest.files.len(), 1);
+    rig.assert_settled();
+}
+
+#[test]
+fn mac_recreation_during_a_refused_guest_delete_keeps_both_saves() {
+    let mut rig = Rig::synced("delete-recreate", "doc.txt", b"original");
+    rig.h.note_agent_ready("GUEST v3-share2 delcheck", rig.now);
+    // Leave time for the next host scan before the guest listing is overdue.
+    rig.h.share.as_mut().unwrap().interval = Duration::from_secs(2);
+    let path = rig.dir.join("doc.txt");
+    std::fs::remove_file(&path).unwrap();
+    rig.now += Duration::from_secs(2);
+    rig.h.service_enqueue(rig.now);
+    let req = rig.h.queue.pop_front().unwrap();
+    let wire = rig.h.service_req_line(&req, rig.now).unwrap().to_owned();
+    assert!(wire.starts_with("DEL "), "{wire}");
+    rig.h.last_send = Some(rig.now);
+    rig.h.in_flight = Some((req, rig.now));
+    rig.guest.write("doc.txt", b"Windows edit");
+    let replies = rig.guest.reply(&wire);
+    assert_eq!(replies, ["OK DEL changed"]);
+    std::fs::write(&path, b"Mac recreation").unwrap();
+    rig.h.handle_service_reply(&replies[0], None, None, rig.now);
+
+    let check = |rig: &mut Rig, mac: &[u8]| {
+        rig.run(24);
+        for (name, bytes) in [("doc.txt", mac), ("doc (Windows copy).txt", b"Windows edit")] {
+            assert_eq!(rig.guest.content(name), Some(bytes), "{name} in Windows");
+            assert_eq!(rig.host(name).as_deref(), Some(bytes), "{name} on the Mac");
+        }
+        assert_eq!(rig.guest.files.len(), 2);
+        assert_eq!(rig.host_names().len(), 2);
+        rig.assert_settled();
+    };
+    check(&mut rig, b"Mac recreation");
+    std::fs::write(&path, b"next Mac save").unwrap();
+    check(&mut rig, b"next Mac save");
 }
 
 #[test]

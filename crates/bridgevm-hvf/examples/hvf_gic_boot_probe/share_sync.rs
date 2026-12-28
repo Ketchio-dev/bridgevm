@@ -529,6 +529,8 @@ impl ShareSync {
     /// Forget a stale deletion baseline so the changed copy is fetched as a new file.
     pub fn on_guest_delete_changed(&mut self, name: &str) {
         self.on_guest_deleted(name);
+        // A Mac recreation can be sent before that fetch. Its PUT must keep the Windows edit.
+        self.new_puts.insert(normalize_rel(name));
     }
 
     /// The listed guest time of a file this engine knows.
