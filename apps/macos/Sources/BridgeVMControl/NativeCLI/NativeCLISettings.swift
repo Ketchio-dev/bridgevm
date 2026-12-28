@@ -23,8 +23,12 @@ struct NativeCLISettings: Encodable {
     let printToMac, openGuestFilesOnMac, openGuestLinksOnMac: Bool?
 
     init(rootURL: URL, id: String) throws {
-        guard let saved = try? NativeLibraryReader.readConfig(rootURL: rootURL, id: id) else {
-            throw NativeCLIError.unavailable("Cannot read saved settings. Check the VM ID with `bridgevm app list`.")
+        let saved: VMConfig
+        do { saved = try NativeLibraryReader.readConfig(rootURL: rootURL, id: id) } catch let error as NativeCLIError {
+            throw error
+        } catch {
+            // The ID is right; the file is damaged.
+            throw NativeCLIError.unavailable("Cannot read this VM’s vm.json: \(error.localizedDescription)")
         }
         vmID = saved.slug.precomposedStringWithCanonicalMapping
         backendKind = saved.engineKind.rawValue

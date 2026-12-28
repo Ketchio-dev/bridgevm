@@ -3,6 +3,28 @@ import XCTest
 @testable import BridgeVMControl
 
 final class NativeCLISettingsTests: XCTestCase {
+    /// Every failure said to check the VM ID, even when the ID was right and vm.json was damaged.
+    func testUnreadableSettingsNameTheActualProblem() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let entry = root.appendingPathComponent("dev-vm")
+        try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func message(_ id: String) -> String {
+            var text = ""
+            XCTAssertThrowsError(try NativeCLISettings(rootURL: root, id: id)) { error in
+                guard case NativeCLIError.unavailable(let reason) = error else { return XCTFail("\(error) exits 1") }
+                text = reason
+            }
+            return text
+        }
+        XCTAssertEqual(message("dev-mv"), NativeLibraryConfigLoader.unknownID("dev-mv"))
+        XCTAssertEqual(message("dev-vm"), "Cannot open vm.json as a regular file.")
+        try Data("{\"name\": ".utf8).write(to: entry.appendingPathComponent("vm.json"))
+        let damaged = message("dev-vm")
+        XCTAssertTrue(damaged.hasPrefix("Cannot read this VM’s vm.json: "), damaged)
+        XCTAssertFalse(damaged.contains("VM ID"), damaged)
+    }
+
     func testSavedSettingsPreserveFalseAndOmitUnsetOrPrivateValues() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let id = "개발-vm".decomposedStringWithCanonicalMapping
