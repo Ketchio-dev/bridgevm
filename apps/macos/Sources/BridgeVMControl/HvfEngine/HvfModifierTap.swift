@@ -8,7 +8,7 @@ import AppKit
 /// modifiers a click or scroll carries (HvfPointerModifiers.swift), are whole press-and-release
 /// requests, so the guest never keeps a modifier down; losing focus only has to forget a pending tap here.
 struct HvfModifierTap {
-    private var armed: (tap: String, keyPresses: UInt32, target: HvfTextInputTargetIdentity?)?
+    private var armed: (keyCode: UInt16, keyPresses: UInt32, target: HvfTextInputTargetIdentity?)?
     private static let taps: [UInt16: String] = [0x37: "win", 0x3a: "alt", 0x3d: "alt"]
 
     /// The guest action this flags change completes, if any. `keyPresses` counts every key pressed on the Mac:
@@ -19,13 +19,15 @@ struct HvfModifierTap {
                           keyPresses: UInt32 = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown))
         -> String? {
         let down = flags.intersection([.command, .option, .control, .shift])
-        let tap = Self.taps[keyCode], pending = armed
-        armed = nil
+        let tap = Self.taps[keyCode]
         if let tap, down == (tap == "win" ? .command : .option) {
-            armed = (tap, keyPresses, target)
+            // A repeated down must not reset the shortcut counter or change the guest target.
+            if armed?.keyCode != keyCode { armed = (keyCode, keyPresses, target) }
             return nil
         }
-        guard let tap, let pending, pending == (tap, keyPresses, target), down.isEmpty else { return nil }
+        defer { armed = nil }
+        // Releasing one Option while the other is held still reports .option. Only match the same side.
+        guard let armed, armed == (keyCode, keyPresses, target), down.isEmpty else { return nil }
         return tap
     }
 
