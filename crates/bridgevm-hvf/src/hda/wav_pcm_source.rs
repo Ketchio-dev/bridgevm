@@ -10,6 +10,8 @@ use super::HdaPcmSource;
 /// The largest test WAV read: about 5.8 minutes of 48 kHz stereo s16le.
 const MAX_WAV_BYTES: u64 = 64 << 20;
 const FRAME_BYTES: usize = 4;
+// KSDATAFORMAT_SUBTYPE_PCM in the on-disk GUID byte order.
+const PCM_SUBFORMAT: &[u8; 16] = b"\x01\0\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71";
 
 /// Signed 16-bit little-endian 48 kHz stereo PCM from a WAV file, played in a
 /// loop while the guest's capture stream runs. That is the only format the
@@ -32,8 +34,8 @@ impl WavPcmSource {
         Self::parse(&bytes)
     }
 
-    /// A RIFF WAVE whose `fmt ` chunk is PCM (format tag 1), 2 channels,
-    /// 48000 Hz and 16 bits, followed by a `data` chunk with at least one
+    /// A RIFF WAVE whose `fmt ` chunk is PCM (classic or extensible), 2
+    /// channels, 48000 Hz and 16 bits, followed by a `data` chunk with at least one
     /// frame. Other chunks are skipped; a data chunk that claims more bytes
     /// than the file holds, as a WAV written while recording may, keeps the
     /// whole frames that are there.
@@ -55,7 +57,13 @@ impl WavPcmSource {
                     let u16_at = |at: usize| u16::from_le_bytes([fmt[at], fmt[at + 1]]);
                     let rate = u32::from_le_bytes(fmt[4..8].try_into().unwrap());
                     let (tag, channels, bits) = (u16_at(0), u16_at(2), u16_at(14));
-                    format_ok = Some(if (tag, channels, rate, bits) == (1, 2, 48_000, 16) {
+                    // WAVE_FORMAT_EXTENSIBLE identifies the encoding by a subtype GUID.
+                    let pcm = tag == 1
+                        || (tag == 0xfffe
+                            && fmt.len() >= 40
+                            && u16_at(16) >= 22
+                            && &fmt[24..40] == PCM_SUBFORMAT);
+                    format_ok = Some(if pcm && (channels, rate, bits) == (2, 48_000, 16) {
                         Ok(())
                     } else {
                         Err(format!(

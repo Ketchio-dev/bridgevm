@@ -49,6 +49,23 @@ fn a_wav_plays_its_frames_in_a_loop_as_one_byte_stream() {
 }
 
 #[test]
+fn extensible_wav_plays_pcm_only() {
+    // libsndfile WAVEX/PCM_16: one stereo frame at the two signed extremes.
+    let mut bytes = *b"RIFFL\0\0\0WAVEfmt (\0\0\0\xfe\xff\x02\0\x80\xbb\0\0\0\xee\x02\0\
+                       \x04\0\x10\0\x16\0\x10\0\x03\0\0\0\
+                       \x01\0\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71\
+                       fact\x04\0\0\0\x01\0\0\0data\x04\0\0\0\0\x80\xff\x7f";
+    let mut source = WavPcmSource::parse(&bytes).unwrap();
+    let mut frame = [0; 4];
+    assert_eq!(source.read_pcm(&mut frame, 48_000, 2, 16), 4);
+    assert_eq!(frame, [0, 0x80, 0xff, 0x7f]);
+
+    bytes[44] = 3; // IEEE float subtype instead of PCM
+    assert!(WavPcmSource::parse(&bytes).is_err());
+    assert!(WavPcmSource::parse(&wav(0xfffe, 2, 48_000, 16, &frame)).is_err());
+}
+
+#[test]
 fn only_s16le_48k_stereo_pcm_with_frames_is_accepted() {
     let frame = [0u8; 4];
     for (tag, channels, rate, bits) in [
