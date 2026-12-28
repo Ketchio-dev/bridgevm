@@ -60,15 +60,22 @@ final class ControlAutoStartTests: XCTestCase {
         linux.bootMode = HvfLinuxGuest.bootMode
         f.save(windows); f.save(linux)
         let library = f.library()
-        for config in [windows, linux] {
-            try XCTUnwrap(library.hvfRuntimeDetailSession(for: config)).openSettingsSheets.insert(ObjectIdentifier(self))
-        }
+        // The second VM should still reach start admission for resume after the first is refused.
+        let state = HvfSuspend.stateURL(bundlePath: linux.bundlePath)
+        try FileManager.default.createDirectory(at: state.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let memory = Data("saved".utf8)
+        try memory.write(to: state)
+        let suspended = try XCTUnwrap(library.hvfRuntimeDetailSession(for: linux))
+        XCTAssertTrue(suspended.isSuspended)
+        suspended.openSettingsSheets.insert(ObjectIdentifier(self))
+        try XCTUnwrap(library.hvfRuntimeDetailSession(for: windows)).openSettingsSheets.insert(ObjectIdentifier(self))
 
         await ControlAutoStart.launch(library, optionHeld: true)
         XCTAssertTrue(library.cachedControlModels.isEmpty)
         await ControlAutoStart.launch(library, optionHeld: false)
         XCTAssertEqual(library.model(for: windows).statusNote, "Close Settings before starting Windows.")
         XCTAssertEqual(library.model(for: linux).statusNote, "Close Settings before starting Linux.")
+        XCTAssertEqual(try Data(contentsOf: state), memory)
     }
     func testRegistrationRoundTripAndMissingAndUnknownFields() throws {
         let f = try LibraryDashboardNavigationFixture(); defer { f.clean() }

@@ -58,12 +58,62 @@ final class LibraryPinsTests: XCTestCase {
         library.setPinned(true, for: config)
         library.confirmDeletion(config)
         let job = try XCTUnwrap(pending)
+        pending = nil
         await job()
         XCTAssertTrue(library.vms.isEmpty)
         f.save(config)
         library.reload()
         XCTAssertEqual(library.vms.first?.slug, config.slug)
         XCTAssertTrue(library.pinnedSlugs.isEmpty)
+    }
+
+    func testPinsFollowARenamedVMThroughResortingAndARestoredRegistration() throws {
+        let suite = "library-rename-pin-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let amber = f.config("amber"), blue = f.config("blue"), cyan = f.config("cyan")
+        for config in [amber, blue, cyan] { f.save(config) }
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        library.pinDefaults = defaults
+        library.setPinned(true, for: blue)
+        library.setPinned(true, for: cyan)
+        func listed() -> [String] {
+            LibraryWorkspaceList(library: library, query: .constant(""))
+                .matchingVMs(pinned: library.pinnedSlugs).map(\.slug)
+        }
+        XCTAssertEqual(listed(), ["blue", "cyan", "amber"])
+
+        let draft = HvfVMSettingsDraft(session: try XCTUnwrap(library.hvfRuntimeDetailSession(for: blue)))
+        draft.name = "Zebra"
+        XCTAssertTrue(draft.finish())
+        XCTAssertEqual(library.vms.map(\.name), ["amber", "cyan", "Zebra"])
+        XCTAssertEqual(listed(), ["cyan", "blue", "amber"], "Pins stay on top, sorted by the new name")
+
+        // The library tells users to restore an unreadable vm.json, so its pin must wait for it.
+        let registration = f.registration(blue)
+        let saved = try Data(contentsOf: registration)
+        try Data("{".utf8).write(to: registration)
+        library.reload()
+        XCTAssertEqual(listed(), ["cyan", "amber"])
+        try saved.write(to: registration)
+        library.reload()
+        XCTAssertEqual(listed(), ["cyan", "blue", "amber"])
+    }
+
+    func testAPinnedVMStaysPinnedAfterMovingToAnotherFolder() async throws {
+        let suite = "library-move-pin-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let f = try LibraryMoveSelectionFixture()
+        f.library.pinDefaults = defaults
+        f.library.setPinned(true, for: f.source)
+        try f.admit()
+        try await f.finish()
+        try f.assertMoved()
+        XCTAssertEqual(f.library.pinnedSlugs, [f.source.slug])
+        let list = LibraryWorkspaceList(library: f.library, query: .constant(""))
+        XCTAssertEqual(list.matchingVMs(pinned: f.library.pinnedSlugs).map(\.slug), [f.source.slug, f.other.slug])
     }
 
     func testPinsPreserveOrderWithinSearchResultsAndDistinguishEqualNames() throws {
