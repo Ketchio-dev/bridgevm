@@ -20,6 +20,8 @@ include the separate driver download and a known ISO setup problem on macOS 27.
 curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.sh | bash
 ```
 
+Open BridgeVM from Applications after the installer finishes.
+
 **[Install guide](docs/install.md)** ·
 **[Build from source](docs/install.md#build-the-current-source)** ·
 **[Set up Windows](docs/install.md#what-you-need-after-installing)** ·
@@ -51,7 +53,7 @@ They are not in v0.1.2 or release-verified.
 
 | New in the current source | What it does |
 | --- | --- |
-| Windows setup | Choose an ISO edition in the app or [list and select it in the CLI](docs/cli.md#create-and-install-windows). **Create** downloads and checks drivers and starts installation. [Import an installed disk from the CLI](docs/cli.md#import-an-installed-windows-disk) or in the app. **Install Guest Tools** includes serial and network drivers. |
+| Windows setup | Choose an ISO edition in the app or [list and select it in the CLI](docs/cli.md#create-and-install-windows). **Create** downloads and checks drivers and starts installation. [Import an installed disk from the CLI](docs/cli.md#import-an-installed-windows-disk) as well as the app. **Install Guest Tools** includes serial and network drivers. |
 | [Linux VMs](docs/install.md#install-or-import-linux-experimental) (experimental) | [Create a VM for an ARM64 Linux ISO](docs/cli.md#create-a-linux-vm-experimental) or import a UEFI disk [from the CLI](docs/cli.md#import-an-installed-linux-disk-experimental) or in the app. Share text with `spice-vdagent`, read a Mac folder at `/media/Mac` on recent systemd desktops, and drop files into Linux with `qemu-guest-agent`. |
 | [App Windows](docs/install.md#app-windows) (experimental) | Show each Windows app in its own Mac window. [Find and open apps](docs/install.md#open-a-windows-app) from the Dock or menu bar. |
 | [Second display](docs/install.md#second-display) (experimental) | A second Windows monitor in a window of its own. Off by default. Not with 3D graphics. |
@@ -68,15 +70,19 @@ for each feature.
 
 ## Try BridgeVM
 
-The declared host matrix covers M4 and M5; M1–M3 are not covered. For the
-[download](docs/install.md#what-you-need-after-installing), choose **Install
-Windows** → **Choose ISO…** → **Download Drivers** → **Create** → **Start
-Installation**. For an installed disk, choose **Import an existing disk** instead.
+The declared host matrix covers M4 and M5; M1–M3 are not covered. On the
+[v0.1.2 welcome screen](docs/install.md#what-you-need-after-installing):
+
+- **Install Windows** → **Choose ISO…** → **Download Drivers** → **Create** →
+  **Start Installation**. When it finishes, choose **Start**.
+- **Import an existing disk** → choose a RAW, QCOW2, fixed-size VHD or VHDX disk →
+  **Import** → **Start**. Shut down the source VM first. Unlike current source
+  builds, v0.1.2 Guest Tools don’t supply the VirtIO serial and network drivers.
 
 In a **source build**, choose a card in the empty library or open **New VM**:
 
 - **Install Windows**: select a licensed [Windows 11 Arm ISO](https://www.microsoft.com/en-us/software-download/windows11arm64),
-  not x64. Choose your edition, then **Create**. Keep the Mac awake. When setup
+  not x64. Choose your edition if prompted, then **Create**. Keep the Mac awake. When setup
   finishes, choose **Start** and sign in. Guest Tools install at first sign-in.
 - **Import a Disk**: select an [installed Windows disk](docs/install.md#import-an-installed-windows-disk),
   choose **Create**, then **Start**. Have the recovery key ready if the disk uses

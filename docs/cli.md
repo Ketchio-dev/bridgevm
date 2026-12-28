@@ -50,8 +50,9 @@ bridgevm app import-linux "Linux lab" --disk "/absolute/path/linux.raw" \
   --location "/Volumes/External/VMs" --json
 ```
 
-Choose an existing folder outside other VMs. BridgeVM creates a new subfolder
-for the VM files and keeps the registration in the usual library. Use the ID
+Use an absolute path to an existing folder outside the library and other VMs,
+or to the library itself. BridgeVM creates a new subfolder for the VM files
+and keeps the registration in the library. Use the ID
 it returns; the folder name may have a number if the name was taken. Keep the
 drive connected while using the VM. Without `--location`, the library also
 holds the VM files. `--library` changes which library receives the registration.
@@ -89,6 +90,11 @@ before copying files or stopping it.
 ```sh
 vmctl stop dev-vm
 ```
+
+If a VM won’t start, run `vmctl readiness dev-vm`. It lists what blocks startup, such as
+a missing disk or an unfinished Windows installation, and exits with 1 if anything does.
+It works with BridgeVM closed and doesn’t check whether the VM is running; use `status` for
+that. In JSON, read `launchReady` and `launchBlockers`. `releaseBlockers` don’t prevent startup.
 
 `start` returns when the VM runs, not when Windows is ready. `stop` resumes a paused VM first,
 then asks it to shut down and waits up to 3 minutes.
@@ -137,6 +143,10 @@ Use `windows` or `screenshot` for the VM, `status` for a start or stop, and `set
 
 ## Windows and controls
 
+`vmctl apps dev-vm` lists Windows Start menu names and IDs. `launch-app` matches names
+without regard to case or differences in Unicode composition. If two entries match,
+pass the exact ID from `apps` instead. Only the selected entry gets a launch request.
+
 `windows` lists the windows from front to back, then the controls of the front one, or of the
 window you name. `press-control` and `set-field` take a control's type and exact name from that
 list. By default they read the screen state once afterwards. A dialog can appear later.
@@ -163,7 +173,8 @@ vmctl pointer dev-vm click:37x51 --on REF        # Pixel 37,51 of that image
 vmctl screenshot dev-vm next.png --after-change REF   # Waits until that area looks different
 ```
 
-With `--window` or `--crop`, `--on` counts pixels from the top left of the saved image.
+Pass the whole `ref` printed by `screenshot` as `REF`. With `--window` or `--crop`,
+`--on` counts pixels from the top left of the saved image.
 `drag:X1xY1,X2xY2` and `scroll:-3@XxY` use the same coordinates. Take a new screenshot
 after a restart or screen resize. Only `--window` checks whether the window moved or
 resized. `--crop` targets a fixed area, even if a different window is there now.
@@ -245,6 +256,12 @@ number and edition name. With `--json`, read `editions[].index` and `editions[].
 iso="/absolute/path/Windows 11 ARM.iso"
 bridgevm app windows-editions "$iso"
 bridgevm app create-windows "Dev VM" --iso "$iso" --edition "Windows 11 Pro"
+```
+
+Use the ID printed by `create-windows` in the following commands. Replace `dev-vm`
+if the name was taken and BridgeVM returned a numbered ID such as `dev-vm-2`.
+
+```sh
 bridgevm app install dev-vm
 bridgevm app install-status dev-vm
 ```
@@ -258,7 +275,7 @@ Choose an edition listed on your ISO that matches your license. If two images ha
 the same name, replace `--edition "Windows 11 Pro"` with `--edition-index 3`, using
 the actual image number from the list. Omit both options for the first image.
 
-`create-windows` prints the VM ID. The Microsoft-signed Windows drivers are about 95 MB
+The Microsoft-signed Windows drivers are about 95 MB
 and only need to be downloaded once. The ISO must be a file, not a link, and is
 copied into the VM.
 Installation runs in the app and continues if you close the terminal.
@@ -267,6 +284,13 @@ preparation a percentage refers only to copying the Windows image. With `--json`
 look for `observation.elapsedSeconds` and `observation.sourceActivity` when available.
 If the VM disappears from the library during setup, you can still use its original ID
 with `install-status` or `install-cancel` while the app is running that installation.
+
+To cancel, run `bridgevm app install-cancel dev-vm`, then check `install-status` until it says
+**Canceled**. `install-status` shows this command only while canceling is possible. After a
+failed or canceled attempt, follow the next step it prints: usually `install` again with the
+same ID, not another `create-windows`. For a missing drive, ISO or drivers, see
+[Interrupted setup](install.md#install-windows-from-an-iso).
+
 When installation is done, start the VM from the library and finish setup in its window. If you used `vmctl start`, choose
 **Open Display** in the library.
 
@@ -282,6 +306,10 @@ boot settings against its manifest before adding the VM:
 bridgevm app import-windows "Imported VM" --disk "/absolute/path/backup" \
   --no-network --no-clipboard --no-shared-folder --json
 ```
+
+`--disk` also accepts a Parallels `.pvm` or `.hdd`. Check the
+[supported formats](install.md#import-an-installed-windows-disk) and
+[Parallels limits](install.md#parallels-disks) first.
 
 For a disk file instead of an export folder, you can pass `--vars /absolute/path/vars.fd`
 with matching UEFI settings. Selecting files separately skips the manifest check. This command
@@ -307,9 +335,10 @@ bridgevm app create-linux "Linux test" --iso "/absolute/path/linux-arm64.iso" \
 
 This creates a VM with an empty disk and fresh UEFI settings. It doesn’t install or
 start Linux. Keep the ISO in place: the VM reads it there. Use `start` with the
-returned ID, not the Windows `install` command. Follow the installer in the VM
-window, then [remove the ISO](install.md#install-or-import-linux-experimental)
-or shut down Linux and run `vmctl set linux-lab installer-iso=none` with the VM’s ID.
+returned ID, not the Windows `install` command. Choose **Open Display** in the
+library to follow the installer. Then [remove the ISO](install.md#install-or-import-linux-experimental)
+or shut down Linux and run `vmctl set linux-test installer-iso=none`, replacing
+`linux-test` with the ID returned by `create-linux`.
 
 Disk sizes are 16, 32, 64 (default), 96, 128, 256, 512, 1024 or 2048 GiB.
 CPU and memory choices follow **New VM**. Networking and clipboard sharing are
@@ -360,12 +389,13 @@ changes the ISO file. Keep BridgeVM open and close the VM’s Settings first.
 
 `bridgevm app set dev-vm network=off` saves one setting for the next start; `cpus` and
 `memory-mib` go together. Shut down the VM and close Settings; suspension is not enough. `settings` shows what is
-saved, without the ones that were never set. `--help` lists the names and values. Three have an effect you
-might not expect:
+saved, without the ones that were never set. `bridgevm app --help` lists the names and values. Four have an
+effect you might not expect:
 
 - `resolution` is only for startup. With the display driver installed, Windows then follows its window. `auto` leaves the choice to the firmware.
 - `retina=off`, once it was on, sets Windows to 100% scaling, also over your own choice.
 - `hardware-cursor` needs one more restart of Windows after the next start.
+- `auto-start=on` starts or resumes the VM each time BridgeVM opens. To skip it once, hold Option while opening BridgeVM.
 
 ## Back up a data disk
 
@@ -440,7 +470,7 @@ listed, the command won’t restore another snapshot instead. If an older build 
 and CLI whose `bridgevm app --help` lists `--snapshot`.
 
 Check the hardware settings before restoring a live snapshot. When available,
-`snapshot-list --json` reports `savedCPUCount` and `savedMemoryMiB` for each
+`vmctl snapshot-list dev-vm --json` reports `savedCPUCount` and `savedMemoryMiB` for each
 saved session. Match those values first. They don’t verify the saved state. The next `start`
 tries to resume the saved session. It can’t resume with added data disks attached.
 
@@ -469,8 +499,9 @@ the moved folder and restore the VM from a backup.
 
 ## JSON and exit codes
 
-`--json` prints JSON instead of text, also when a command fails. Read the exit code first: with wrong
-arguments, or an ID that doesn't exist, some commands print only a sentence on standard error.
+Read the exit code first. With `--json`, many failures return a JSON report, but some
+print only a message on standard error. Examples include invalid arguments, an unknown
+VM ID, or a failed driver download. Check `list` before repeating a creation command.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -478,7 +509,7 @@ arguments, or an ID that doesn't exist, some commands print only a sentence on s
 | 1 | Refused, failed or not confirmed. The text, `error` or `unavailableReason` says why |
 | 2 | Wrong arguments |
 | 3 | `stop` finished waiting, but the VM still runs. Check `status` before another `stop` |
-| 130, 143 | A snapshot was canceled |
+| 130, 143 | A snapshot operation, backup verification or data disk export was canceled |
 | Other | `exec` passes on the script's own code in the range 0–255 |
 
 For `vmctl exec VM --json`, `exitCode` matches the shell status. Script codes

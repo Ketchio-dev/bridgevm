@@ -104,18 +104,25 @@ Try: **“Open Calculator, multiply 7 by 6 by pressing its buttons, and tell me 
   A line break can submit a form. Check the field after typing: a Windows receipt
   confirms input, not the contents of the field. One Undo may remove only the
   last character. Read the field again before replacing any partial input.
+- A `bridgevm_exec` script can have about 2,990 characters in Windows and 60,000 bytes in
+  Linux. A timeout doesn't stop it. Even after a timeout, a Windows script can keep Guest
+  Tools busy until it exits. Window queries, file copies and clipboard sync may stall while
+  `guestReady` is `true`. For long jobs, use `Start-Process` without `-Wait` and have the
+  job write its result to a file you can check later.
 - For `bridgevm_exec` on Windows, check `guestExitCode` when present. It preserves
   signed codes outside 0–255 while `exitCode` stays 1, `ok` stays `false` and MCP
   reports a tool error. For example, `guestExitCode: 3010` from Windows Installer
   means a restart is required. `-1` can also mean an output error, so it is not
   reported as `guestExitCode`. Codes 0–255 pass through in `exitCode`.
-- `bridgevm_exec` returns at most 32,768 characters of output. Longer output keeps its start
-  and end around a `[… N characters left out …]` line, with `truncated: true`. To keep all
-  of it, have the script write to a file in the VM.
-- One guest command runs at a time. Status can be read meanwhile.
+- `bridgevm_exec` returns at most 32,768 characters. For longer output, MCP keeps the start
+  and end of what it receives and sets `truncated: true`. Very large replies can be cut short
+  or rejected before reaching MCP. Write to a file in the VM to keep all the output.
+- While a script or file copy is in progress, the server rejects other guest commands
+  rather than queuing them. You can still read status or take a screenshot without `window`.
 - Stopping can take 225 seconds and a snapshot 30 minutes. Raise the client's own
-  tool timeout for them (`tool_timeout_sec` in Codex), and the server's `--timeout`
-  (40 seconds) for slow guest commands.
+  tool timeout for them (`tool_timeout_sec` in Codex). For slow scripts and large files,
+  also add `--timeout` to the server's arguments: 40 seconds by default, up to 900. It covers
+  the whole script or copy. Keep the client's timeout at least 15 seconds longer.
 
 ## Permissions
 
@@ -133,7 +140,7 @@ least one `--vm`. Tool descriptions carry the details.
 | `input` | Keys, text, mouse and display size. **It can open a shell**, so treat it like `exec`. With `windows` it also brings windows to the front and fills in a field by name, never a password field; with `screen` it clicks, drags and scrolls on image pixels |
 | `launch` | Open a Start menu app by name |
 | `exec` | Run PowerShell as the Guest Tools user in Windows or `/bin/sh` as **root** in Linux |
-| `put-file`, `get-file` | Copy one file to the desktop in the VM, or one back. In Linux, `get-file` reads as root. Both need `--files` and the absolute path of the only Mac folder they may use. Nothing is overwritten |
+| `put-file`, `get-file` | Copy one file to the desktop in the VM, or one back. In Linux, `get-file` reads as root. Both need `--files` and the absolute path of the only Mac folder they may use. Put a folder in a ZIP first; names starting with a dot are refused. Nothing is overwritten: `put-file` may choose another name, so check `file.name`, and `get-file` refuses a name already in the Mac folder. The limit is 4 GiB each way in Linux and 16 GiB for `get-file` in Windows |
 | `snapshot-verify` | Check a saved system disk and UEFI variables against the manifest. Pass the exact `id` from `bridgevm_status` (`about: snapshots`) as `snapshotId` to `bridgevm_snapshot_verify`. The VM can keep running. This does not grant snapshot creation or restore, or check memory, TPM state, data disks or bootability. |
 | `snapshot` | Save the disk of a shut-down VM. In current source builds, `bridgevm_snapshot_create` accepts an optional display `name`, such as `Before update`. Names can repeat. Keep the returned `snapshotId` to identify the copy in `bridgevm_status` with `about: snapshots`. If a warning says the name wasn’t saved, rename the existing snapshot in BridgeVM. No restore or deletion. If `rollbackEnabled` is true, shutdown discards system disk changes before the snapshot. |
 | `resources`, `resolution`, `network`, `retina`, `hardware-cursor`, `command-key`, `durability`, `auto-start` | Save that one setting while the VM is shut down and the app is open |

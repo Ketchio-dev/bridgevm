@@ -36,8 +36,8 @@ Useful options (forwarded through the one-liner with `bash -s --`):
 ```text
 --version <tag>   install an exact release carrying the required contract
 --latest          latest verified General Preview (default)
---dry-run         verify everything, install nothing
---dest <dir>      install somewhere other than /Applications
+--dry-run         verify the download without checking or replacing an installed app
+--dest <dir>      install in an existing writable folder (default: /Applications)
 --keep-backup     keep the previous app as a .backup bundle
 --launch          open the app after installing
 --verbose         print each verification step
@@ -55,13 +55,16 @@ usually does. Neither has a Developer ID signature.
 
 ## DMG from the Releases page
 
-Download the `.dmg`, `BridgeVM-release.json`, and `SHA256SUMS` from the
-[General Preview release](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2). Verify
-the DMG, open it, and drag BridgeVM into Applications:
+Download `BridgeVM-v0.1.2.dmg` and `SHA256SUMS` from the
+[General Preview release](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2).
+In the download folder, run:
 
 ```sh
-shasum -a 256 BridgeVM-*.dmg   # compare against SHA256SUMS on the release
+shasum -a 256 BridgeVM-v0.1.2.dmg
 ```
+
+Compare the result with the DMG’s entry in `SHA256SUMS`. If it matches, open
+that DMG and drag BridgeVM into Applications.
 
 Open the installed copy of BridgeVM, not the one on the DMG. If macOS blocks
 first launch with “Apple could not verify…”, follow these steps:
@@ -77,8 +80,9 @@ printed `open` command to try again instead of reinstalling.
 ## What you need after installing
 
 Bring a licensed [Windows 11 Arm64 ISO from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64)
-(not x64), or a disk with Windows 11 Arm already installed. If you use BitLocker,
-have your recovery key ready. A UEFI variables file alone doesn't transfer a TPM.
+(not x64), or a disk with Windows 11 Arm already installed. Before importing,
+shut down the source VM. If you use BitLocker, have your recovery key ready.
+A matching 64 MiB UEFI variables file keeps boot settings, not the TPM.
 
 **Downloaded v0.1.2:**
 
@@ -88,7 +92,11 @@ have your recovery key ready. A UEFI variables file alone doesn't transfer a TPM
 - **Import an existing disk** → choose a RAW, QCOW2, fixed-size VHD or VHDX disk
   → **Import** → **Start**. The disk needs VirtIO Serial for Guest Tools and
   NetKVM for networking. The v0.1.2 Guest Tools drive does not supply these drivers.
-- If offered **Install Guest Tools**, shut down and start the VM again, then run
+- If the library already has VMs, choose **New VM** → **Install from ISO** or
+  **Import an installed disk**. In this form both paths use **Create**.
+- Before the first **Start**, check **Settings › Sharing**. Clipboard sharing and a
+  [writable Mac folder](#shared-folder-and-dropped-files) are on by default.
+- If offered **Install Guest Tools**, choose it, shut down and start the VM again, then run
   **install.cmd** from the **BVTOOLS** drive. [Install the display driver](#display-drivers-after-setup)
   separately to make the desktop follow the window.
 - On macOS 27, v0.1.2 can fail while preparing the installer disk. Import an
@@ -102,16 +110,18 @@ on Mac** are not in v0.1.2.
 
 ### Install Windows from an ISO
 
-1. Choose **Install Windows**. Drop the ISO on the card or use **Choose or Drop File…**.
+**Current source build** (for the download, use the [v0.1.2 steps](#what-you-need-after-installing)):
+
+1. Drop the ISO on **Install Windows**, or choose that card and click **Choose or Drop File…**.
    If **Edition** appears, choose the edition you have a license for. Otherwise
    BridgeVM installs the first image.
 2. Name the VM. Under **Advanced settings**, adjust its location, memory, CPUs,
    disk size and networking. The default disk is 64 GiB. Memory defaults to 6 GiB,
    or 4 GiB on an 8 GiB Mac.
 3. Choose **Create**. BridgeVM downloads the drivers, copies the ISO and starts
-   installation. Keep the Mac awake and its lid open. The **Keep Mac awake**
-   setting under **Settings › All VMs** prevents idle sleep by default, not
-   sleep you request yourself.
+   installation. Keep the Mac awake and its lid open. **Settings › All VMs ›
+   Keep Mac awake while a VM is running or installing** prevents idle sleep
+   by default, not sleep you request yourself.
 4. When installation finishes, choose **Start**. Complete setup in the VM
    window. Guest Tools install when you first sign in. Once connected,
    [install the display driver](#display-drivers-after-setup) to resize the desktop.
@@ -124,8 +134,8 @@ or open **Use drivers you already have**. Choose a folder with signed ARM64
 storage, serial and network drivers and a separate [manifest](../scripts/win-assets/windows-guest-payload-v1.example.tsv)
 listing every file and its SHA-256.
 
-**Which edition did I choose?** Check **Installation settings** in the VM’s
-window or run `bridgevm app install-status VM_ID` during setup. The image number
+**Which edition did I choose?** During setup, select the VM in the library and
+check **Installation settings**, or run `bridgevm app install-status VM_ID`. The image number
 identifies the choice even when two editions have the same name. If the name
 wasn’t saved, only the number appears.
 
@@ -151,17 +161,21 @@ position. Choose **New VM…** to use a different installer or edition.
 
 ### Import an installed Windows disk
 
-1. Choose **Import a Disk** on the first screen or in **New VM**. Keep the
-   prefilled name “Windows 11” or enter a different name.
+**Current source build** (for the download, use the [v0.1.2 steps](#what-you-need-after-installing)):
+
+1. Shut down the source VM. Choose **Import a Disk** on the first screen or in
+   **New VM**. Keep the suggested name or enter a different one.
 2. Beside **Windows disk**, click **Choose or Drop File…** and select the
-   installed Windows 11 Arm disk. If you have its matching UEFI variables file,
+   Windows 11 Arm boot disk. If you have its matching 64 MiB UEFI variables file,
    open **Keep BitLocker and boot settings from the original VM** and select it
    under **UEFI variables file (optional)**. For a BridgeVM export, select or drop
    the **whole export folder** instead. BridgeVM checks the copied disk and boot settings
    against the manifest. The export does not include TPM state. Have your BitLocker
    recovery key ready if needed.
-   A TPM recovery package from **Advanced Controls › Export Package…** keeps working
-   after Windows runs again. After an import or **Reset TPM Identity…**, export a new
+   To keep a BridgeVM TPM, select the original **TPM data folder**, its recovery
+   package and a private text file containing the recovery code shown by
+   **Advanced Controls › TPM and recovery › Export Package…**. The package stays
+   valid across starts. After an import or **Reset TPM Identity…**, export a new
    package from that VM; the old one can’t restore its key.
    If you change the disk path, choose the matching boot and TPM files again.
 3. To keep the VM on another drive, open **Advanced settings** and choose a
@@ -177,16 +191,17 @@ Until then Windows has no network, unless it already has the Red Hat NetKVM
 driver. The first time, **Install Guest Tools** downloads the drivers to your Mac
 (about 95 MB), as creating a new VM does.
 
-Import accepts RAW, QCOW2, VHDX, VHD, VDI, VMDK and Parallels `.hdd` disks. BridgeVM
-copies or converts the disk into the library and leaves the source unchanged.
+BridgeVM makes a RAW copy in the chosen location and leaves the source unchanged.
+For disks that depend on a parent or backing file, export a standalone copy of
+the state you want, not just the base disk. If the VM app encrypts the disk
+image, export a decrypted copy from that app. This is separate from BitLocker.
 
-Current source builds also read standalone dynamic VHD and VirtualBox VDI 1.1
-(fixed or dynamic, 512-byte sectors with standard 1 MiB blocks). Shut down the
-source VM first. If it uses snapshots, export a standalone copy of the state
-you want, not just the base disk. For encrypted disks, export a decrypted copy
-from the original VM app first.
+Both builds accept RAW, QCOW2, fixed-size VHD and VHDX. VHDX needs 512-byte
+logical sectors and no pending changes. Current source builds also read dynamic
+VHD, VirtualBox VDI 1.1 (fixed or dynamic, 512-byte sectors and 1, 2, 4, 8 or
+16 MiB blocks), the VMware format below and [Parallels disks](#parallels-disks).
 
-For VMware disks, choose a single growable VMDK (version 1
+For VMware disks, choose a single growable VMDK up to 2 TiB (version 1
 `monolithicSparse` with standard 64 KiB grains and redundant tables).
 For split, linked or compressed disks, export a standalone RAW copy instead.
 Do not select a descriptor, an individual extent or a snapshot file.
@@ -204,10 +219,11 @@ Choose `Windows.raw` in the import form.
 
 #### Parallels disks
 
-Shut down Windows in Parallels Desktop first; do not suspend it. Then drop the
-VM's `.pvm`, or the `.hdd` inside it, on the disk field. In the file chooser, open
-the `.pvm` and the `.hdd` and choose any `.hds` file: BridgeVM reads the whole
-disk, including split disks, and imports its current state if the VM has snapshots.
+Shut down Windows in Parallels Desktop first; do not suspend it. Drop the Windows
+`.hdd` on the disk field. If the VM has only one disk, you can drop its `.pvm`
+instead. In the file chooser, you can also open the `.pvm` and the Windows `.hdd`
+and choose any `.hds` inside. BridgeVM reads the whole disk, including split disks,
+and imports its current state, not the snapshot history.
 Encrypted disks and disks that keep data outside their own folder are refused.
 
 BridgeVM has been checked against disks made by Parallels Desktop, but no Windows
@@ -226,8 +242,9 @@ Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of
   shut down the VM and choose **Remove** beside **Installer ISO** in
   **Settings › Disk**. BridgeVM reads the ISO where you keep it, so leave it there
   until Linux is installed.
-- A RAW, QCOW2, VDI, VHD or single-file growable VMDK disk with ARM64 Linux that starts with UEFI. If the disk needs a saved
-  boot entry, choose its matching 64 MiB **UEFI variables file** before **Create**.
+- A RAW, QCOW2, VDI, VHD or single-file growable VMDK disk with ARM64 Linux that
+  starts with UEFI. Shut down the source VM first. If the disk needs a saved boot
+  entry, choose its matching 64 MiB **UEFI variables file** before **Create**.
   For a BridgeVM export, choose or drop the whole export folder instead. BridgeVM
   verifies the copied disk and boot settings against the manifest.
   Choose **Create** to copy the disk, then **Start**. You can also
@@ -528,8 +545,9 @@ that disk file only. APFS can share those blocks with copies or snapshots, so
 this isn’t how much space deleting the VM would free. Choose **Refresh Library**
 to update the figures.
 
-The library lists the total capacity of attached data disks separately. If one
-is unavailable, it shows the disk number instead of a partial total.
+The library lists the total capacity of configured data disks separately. If a disk
+is missing, unusable or points to the same file as another disk, the library shows
+its number instead of a partial total. This isn’t a list of live attachments.
 
 ### Data disks
 
@@ -657,8 +675,8 @@ only shown in Finder. Folders have no **Open on Mac**.
 
 ### Display drivers after setup
 
-Turn off **Discard changes at shutdown** before installing or removing a display
-driver. The driver’s **Restart Now** shuts down the VM and starts it again, so
+In source builds, turn off **Discard changes at shutdown** before installing or
+removing a display driver. The driver’s **Restart Now** shuts down the VM and starts it again, so
 changes on a temporary system disk would be lost.
 
 The General Preview bundles no Windows driver and accepts no graphics-driver
@@ -666,8 +684,8 @@ package at creation; Windows is created with the standard display and 3D
 acceleration off. Once Windows runs and BridgeVM is connected, open **Settings**
 → **Display** and choose **Install Display Driver**, or choose **Install Driver** in
 the notice over the Windows display. Windows downloads the Microsoft-signed Red Hat
-virtio-win display driver itself (about 95 MB). Then choose **Restart Now** in
-the notice, or shut down the VM and start it again. Restarting Windows inside
+virtio-win display driver itself (about 95 MB). Close **Settings**, then choose
+**Restart Now** in the notice, or shut down the VM and start it again. Restarting Windows inside
 the VM is not enough: it cannot attach the new display. After that the display
 follows the window size; without it the resolution is fixed per VM (1280x800 by
 default).
@@ -851,7 +869,10 @@ first.
 
 ### Build and package the app
 
-Run these in one shell:
+Run these in one shell. If you’re already at the root of a checkout, skip the
+first two commands. The packager won’t overwrite `target/BridgeVM.app`. Before
+rebuilding, [resume and shut down your VMs](#updating-rolling-back-uninstalling),
+quit BridgeVM and move the old app aside.
 
 ```sh
 git clone https://github.com/Ketchio-dev/bridgevm.git
@@ -860,8 +881,8 @@ export BRIDGEVM_3D_DIR="$PWD/target/native-host"
 export BRIDGEVM_VENUS_PREFIX="$BRIDGEVM_3D_DIR/prefix"
 scripts/build-3d-host-stack.sh --renderer-only
 scripts/verify-venus-native-artifacts.sh
-apps/macos/scripts/package-hvf-control-app.sh --output target/BridgeVM.app
-open target/BridgeVM.app
+apps/macos/scripts/package-hvf-control-app.sh --output target/BridgeVM.app &&
+  open target/BridgeVM.app
 ```
 
 By default a local build reports version `0.1.0` (build `1`), not the source
@@ -883,10 +904,6 @@ Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` installs it).
 Packaging with `BRIDGEVM_BUNDLE_3D_STACK=1` adds the render server, DXMT and
 MoltenVK to that development build. Release builds never carry them: DXMT is
 LGPL-licensed, and shipping it publicly is an operator licensing decision.
-
-The packager won’t overwrite `target/BridgeVM.app`. Before rebuilding,
-[resume and shut down your VMs](#updating-rolling-back-uninstalling), quit
-BridgeVM and move the old app aside.
 
 The result is an ad-hoc-signed app; the packager refuses to finish if a resource
 the app requires for ISO installation is missing. Choose your own Windows ISO,
