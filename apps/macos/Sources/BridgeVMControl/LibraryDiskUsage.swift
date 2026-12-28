@@ -4,6 +4,11 @@ import Foundation
 struct LibraryDiskUsage: Sendable {
     let capacity: UInt64
     let allocated: UInt64
+    private struct FileID: Hashable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+    }
+    private let fileID: FileID
 
     struct DataDisks: Sendable {
         let count: Int
@@ -29,13 +34,17 @@ struct LibraryDiskUsage: Sendable {
         guard config.bundlePath.hasPrefix("/"), !config.bundlePath.utf8.contains(0) else {
             return DataDisks(count: names.count, capacity: nil, unavailable: names)
         }
+        // The runtime leases the system disk first, then data disks in registration order.
+        // Two names for the same inode cannot both attach, even if both are regular files.
+        var claimed = Set<FileID>()
+        if let system = read(config) { claimed.insert(system.fileID) }
         var capacity: UInt64 = 0
         var unavailable: [String] = []
         for name in names {
             // The raw NVMe backend needs a writable file with whole 512-byte sectors.
             let path = HvfDataDisks.url(name, bundlePath: config.bundlePath).path
             guard let disk = measure(path), disk.capacity.isMultiple(of: 512), access(path, R_OK | W_OK) == 0,
-                  disk.capacity <= UInt64.max - capacity else {
+                  claimed.insert(disk.fileID).inserted, disk.capacity <= UInt64.max - capacity else {
                 unavailable.append(name)
                 continue
             }
@@ -46,9 +55,18 @@ struct LibraryDiskUsage: Sendable {
 
     static func read(_ config: VMConfig) -> Self? {
         let media = HvfMediaLeaseSession.finalMediaPaths(config)
-        guard media.disk.hasPrefix("/"), !media.disk.utf8.contains(0) else { return nil }
-        guard media.disk == config.bundlePath + "/disks/hvf-target.raw" else { return measure(media.disk) }
-        return readManaged(disk: media.disk, vars: media.vars)
+        // Resolve aliases to the bundle's own disk before looking for a restored generation.
+        // A link out of the bundle must not select another VM's managed pair.
+        guard let disk = canonical(media.disk) else { return nil }
+        guard let bundle = canonical(config.bundlePath), disk == bundle + "/disks/hvf-target.raw" else { return measure(disk) }
+        return readManaged(disk: disk, vars: canonical(media.vars) ?? media.vars)
+    }
+
+    /// Like Rust's fs::canonicalize, which names legacy pairs: URL would drop /private.
+    private static func canonical(_ path: String) -> String? {
+        guard path.hasPrefix("/"), !path.utf8.contains(0), let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     /// The dashboard and Expand Disk must agree on the selected generation.
@@ -93,7 +111,8 @@ struct LibraryDiskUsage: Sendable {
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_blocks >= 0 else { return nil }
         // Darwin counts allocated blocks in 512-byte units, not the preferred I/O block size.
-        return Self(capacity: UInt64(info.st_size), allocated: UInt64(info.st_blocks) * 512)
+        return Self(capacity: UInt64(info.st_size), allocated: UInt64(info.st_blocks) * 512,
+                    fileID: FileID(device: info.st_dev, inode: info.st_ino))
     }
 
     static func sizeText(_ bytes: UInt64) -> String {

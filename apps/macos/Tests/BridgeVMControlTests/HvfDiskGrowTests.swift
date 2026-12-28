@@ -23,6 +23,16 @@ final class HvfDiskGrowTests: XCTestCase {
         XCTAssertEqual(HvfDiskGrow.gibText(gib * 3 / 2), "1.5 GiB")
     }
 
+    func testUnreadableFreeSpaceDoesNotReportAFullDrive() {
+        let locale = Locale(identifier: "en_US")
+        let unknown = HvfDiskSizeSetting.Capacity(currentBytes: 64 * gib, availableBytes: nil)
+        XCTAssertNil(unknown.range)
+        XCTAssertTrue(unknown.hint(locale: locale).contains("Couldn’t check free space"))
+        let full = HvfDiskSizeSetting.Capacity(currentBytes: 64 * gib, availableBytes: 0)
+        XCTAssertNil(full.range)
+        XCTAssertTrue(full.hint(locale: locale).contains("free up"))
+    }
+
     func testOpenDiskSettingRemeasuresWhenSettingsBecomesKey() async throws {
         let fixture = try LibraryMoveSelectionAssets()
         let saved = try fixture.configuration("work", kind: "hvf-engine")

@@ -61,6 +61,27 @@ final class LibraryDiskUsageTests: XCTestCase {
         XCTAssertEqual(LibraryDiskUsage.readDataDisks(vm)?.unavailable, ["data-1.raw", "data-7.raw"])
     }
 
+    func testDataDiskAliasesCannotCountTheSameFileTwice() throws {
+        var vm = try makeVM()
+        let fm = FileManager.default
+        let disk = URL(fileURLWithPath: vm.bundlePath).appendingPathComponent("disks/hvf-target.raw")
+        let first = HvfDataDisks.url("data-1.raw", bundlePath: vm.bundlePath)
+        let other = HvfDataDisks.url("data-2.raw", bundlePath: vm.bundlePath)
+        try Data(count: 1024).write(to: disk)
+        try Data(count: 1024).write(to: first)
+        vm.dataDisks = ["data-2.raw", "data-1.raw"]
+        try fm.linkItem(at: first, to: other)
+        let duplicate = try XCTUnwrap(LibraryDiskUsage.readDataDisks(vm))
+        XCTAssertEqual(duplicate.unavailable, ["data-1.raw"], "the first registered disk owns the file")
+        XCTAssertNil(duplicate.capacity)
+        try fm.removeItem(at: other)
+        try fm.linkItem(at: disk, to: other)
+        XCTAssertEqual(LibraryDiskUsage.readDataDisks(vm)?.unavailable, ["data-2.raw"])
+        try fm.removeItem(at: other)
+        try fm.copyItem(at: first, to: other)
+        XCTAssertEqual(LibraryDiskUsage.readDataDisks(vm)?.capacity, 2048, "independent copies count separately")
+    }
+
     func testUnavailableExplicitDiskNeverFallsBackToDefaultOrPreviousMeasurement() throws {
         var vm = try makeVM()
         let bundle = URL(fileURLWithPath: vm.bundlePath)
@@ -76,6 +97,36 @@ final class LibraryDiskUsageTests: XCTestCase {
         XCTAssertNil(LibraryDiskUsage.read(vm))
     }
 
+    func testAliasedPathsMeasureTheRestoredDiskInsteadOfItsPlaceholder() throws {
+        let saved = try makeVM()
+        let fm = FileManager.default
+        let bundle = URL(fileURLWithPath: saved.bundlePath)
+        let disk = bundle.appendingPathComponent("disks/hvf-target.raw")
+        try Data(count: 32768).write(to: disk)
+        let links = bundle.appendingPathComponent("links")
+        try fm.createDirectory(at: links, withIntermediateDirectories: false)
+        let ancestor = links.appendingPathComponent("library")
+        try fm.createSymbolicLink(at: ancestor, withDestinationURL: bundle.deletingLastPathComponent())
+        let alias = links.appendingPathComponent("selected.raw")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: disk)
+
+        // The bundle is saved through a linked folder, or the disk through a link; both start and can be duplicated.
+        var throughAncestor = saved
+        throughAncestor.bundlePath = ancestor.appendingPathComponent(bundle.lastPathComponent).path
+        throughAncestor.diskPath = disk.path
+        var throughAlias = saved
+        throughAlias.diskPath = alias.path
+        let configs = [("ancestor", throughAncestor), ("alias", throughAlias)]
+        for (name, vm) in configs { XCTAssertEqual(LibraryDiskUsage.read(vm)?.capacity, 32768, name) }
+
+        let current = disk.deletingLastPathComponent().appendingPathComponent(LibraryDiskUsage.managedPairName + "/current")
+        try fm.createDirectory(at: current, withIntermediateDirectories: true)
+        try Data(count: 16384).write(to: current.appendingPathComponent("disk.raw"))
+        for (name, vm) in configs { XCTAssertEqual(LibraryDiskUsage.read(vm)?.capacity, 16384, name) }
+        try fm.removeItem(at: current.appendingPathComponent("disk.raw"))
+        for (name, vm) in configs { XCTAssertNil(LibraryDiskUsage.read(vm), name) }
+    }
+
     func testRestoreMeasuresSelectedDiskAndNeverFallsBackToPlaceholderWhenCurrentIsMissing() throws {
         let vm = try makeVM()
         let folder = URL(fileURLWithPath: vm.bundlePath).appendingPathComponent("disks")
@@ -86,7 +137,7 @@ final class LibraryDiskUsageTests: XCTestCase {
         try Data(count: 16384).write(to: disk)
         try Data(count: 512).write(to: vars)
         let snapshot = bundle.appendingPathComponent("saved.snapshot")
-        let helper = try HvfMediaImportTestSupport.helper
+        let helper = HvfMediaImportTestSupport.helper
         _ = try HvfWindowsSnapshotCommand.invoke(helper, ["create", disk.path, vars.path, snapshot.path, "work"])
         try Data(count: 32768).write(to: disk)
         _ = try HvfWindowsSnapshotCommand.invoke(helper, ["restore", snapshot.path, disk.path, vars.path])

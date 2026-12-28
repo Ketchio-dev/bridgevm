@@ -4,12 +4,11 @@ import SwiftUI
 struct HvfDiskSizeSetting: View {
     @ObservedObject var session: HvfEngineSession
     let config: HvfEngineConfig
-    var freeSpace: @Sendable (URL) -> Int64? = HvfImportSpace.available
+    var freeSpace: @Sendable (URL) -> Int64? = { HvfImportSpace.available($0) }
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var refreshID = 0
-    @State private var currentBytes: UInt64?
+    @State private var capacity: Capacity?
     @State private var readFailed = false
-    @State private var range: ClosedRange<Int>?
     @Environment(\.locale) private var locale
     @State private var editedSize: String?
     @State private var busy = false
@@ -17,6 +16,29 @@ struct HvfDiskSizeSetting: View {
 
     private var plan: HvfDiskGrow.Plan? { HvfDiskGrow.plan(config: config, repoRoot: session.repoRoot) }
     private var stopped: Bool { session.machineSettingsEditable && !session.hasActiveRuntimeWork }
+
+    struct Capacity {
+        let currentBytes: UInt64
+        let availableBytes: Int64?
+
+        var range: ClosedRange<Int>? {
+            guard let availableBytes else { return nil }
+            return HvfDiskGrow.sizeRange(currentBytes: currentBytes, availableBytes: UInt64(max(0, availableBytes)))
+        }
+
+        func hint(locale: Locale) -> String {
+            guard availableBytes != nil else {
+                return "Couldn’t check free space on the VM’s drive. Reopen Settings to try again."
+            }
+            guard let range else {
+                return "To expand the disk, free up more than 10 GiB on the drive that holds this VM."
+            }
+            return "Up to \(range.upperBound.formatted(.number.locale(locale))) GiB. " + HvfDiskGrow.sparseHelp
+        }
+    }
+
+    private var currentBytes: UInt64? { capacity?.currentBytes }
+    private var range: ClosedRange<Int>? { capacity?.range }
 
     /// Sizes are binary and labelled GiB, as in the create sheet and the dashboard.
     static func sizeText(_ bytes: UInt64) -> String { HvfDiskGrow.gibText(bytes) }
@@ -108,11 +130,7 @@ struct HvfDiskSizeSetting: View {
         }
         if let notice = session.diskGrowNotice { return notice }
         if !stopped { return session.isSuspended ? session.resumeFirstNotice : session.settingsWait(HvfDiskGrow.stopFirst) }
-        if currentBytes != nil, range == nil {
-            return "To expand the disk, free up more than 10 GiB on the drive that holds this VM."
-        }
-        if let range { return "Up to \(range.upperBound.formatted(.number.locale(locale))) GiB. " + HvfDiskGrow.sparseHelp }
-        return HvfDiskGrow.sparseHelp
+        return capacity?.hint(locale: locale) ?? HvfDiskGrow.sparseHelp
     }
 
     /// Reads the selected disk's size and, for the sizes offered while stopped, the volume's free space.
@@ -124,25 +142,24 @@ struct HvfDiskSizeSetting: View {
         let request = refreshID
         let reported = session.diskGrowNoticeBytes
         Task {
-            let measured = await Task.detached { () -> (UInt64, UInt64)? in
+            let measured = await Task.detached { () -> Capacity? in
                 guard let current = try? HvfDiskGrow.currentBytes(plan) else { return nil }
-                let available = freeSpace(plan.disk.deletingLastPathComponent())
-                    .map { UInt64(max(0, $0)) } ?? 0
-                return (current, available)
+                return Capacity(currentBytes: current, availableBytes: freeSpace(plan.disk.deletingLastPathComponent()))
             }.value
             guard request == refreshID, !busy else { return }
+            let previousRange = range
+            capacity = measured
             readFailed = measured == nil
-            guard let (current, available) = measured else {
-                currentBytes = nil
-                range = nil
+            guard let current = measured?.currentBytes else {
                 expansion = nil
                 return
             }
             session.reconcileDiskGrowNotice(measured: current, reported: reported)
-            let previousRange = range
-            currentBytes = current
-            range = HvfDiskGrow.sizeRange(currentBytes: current, availableBytes: available)
-            if range != previousRange, range != nil, validSize == nil { editedSize = nil }
+            guard range != nil else {
+                expansion = nil
+                return
+            }
+            if range != previousRange, validSize == nil { editedSize = nil }
             if confirm, stopped, let target {
                 guard current == original, validSize == target else {
                     session.diskGrowNotice = HvfDiskGrow.reviewSize
