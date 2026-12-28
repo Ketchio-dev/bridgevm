@@ -64,9 +64,10 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         first.stepOff([])
         XCTAssertEqual(one.frame, centred, "alone, it stays centred")
         second.stepOff([one])
-        XCTAssertEqual(two.frame, centred.offsetBy(dx: 28, dy: -28))
+        XCTAssertNotEqual(two.frame.origin, one.frame.origin)
         third.stepOff([two, one])
-        XCTAssertEqual(three.frame, centred.offsetBy(dx: 56, dy: -56), "off both")
+        XCTAssertNotEqual(three.frame.origin, one.frame.origin)
+        XCTAssertNotEqual(three.frame.origin, two.frame.origin)
 
         two.setFrame(moved, display: false)
         second.stepOff([one, three])
@@ -75,6 +76,23 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: second.placement.fullScreenKey)
         second.stepOff([one])
         XCTAssertEqual(two.frame, moved, "about to go full screen, it covers nothing")
+    }
+
+    func testCascadeStaysOnTheRestoredScreenAndBelowItsMenuBar() {
+        let primary = NSRect(x: 0, y: 0, width: 1920, height: 1056)
+        let below = NSRect(x: -1200, y: -900, width: 1440, height: 876) // menu bar above y = -24
+        func step(_ frame: NSRect, clearOf others: [NSRect]) -> NSRect {
+            let origin = HvfDisplayWindowPlacement.origin(of: frame, clearOf: others, visibleFrames: [primary, below])
+            return NSRect(origin: origin, size: frame.size)
+        }
+        let first = NSRect(x: -1100, y: -780, width: 900, height: 660)
+        let second = step(first, clearOf: [first])
+        XCTAssertEqual(second, first.offsetBy(dx: 28, dy: -28))
+        XCTAssertEqual(step(first, clearOf: [second, first]), first.offsetBy(dx: 56, dy: -56))
+
+        // At the bottom right, stepping up would put the title bar under the menu bar. Only left fits.
+        let edge = NSRect(x: -660, y: -900, width: 900, height: 868)
+        XCTAssertEqual(step(edge, clearOf: [edge]), edge.offsetBy(dx: -28, dy: 0))
     }
 
     /// The display view fills the window's content, and only a shown view reports its size

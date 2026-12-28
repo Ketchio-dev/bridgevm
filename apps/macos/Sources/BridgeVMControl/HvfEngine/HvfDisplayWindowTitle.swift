@@ -11,9 +11,10 @@ enum HvfDisplayWindowTitle {
         let disks = disk.deletingLastPathComponent()
         let bundle = disks.deletingLastPathComponent()
         let vm = bundle.deletingLastPathComponent().lastPathComponent
+        let imported = bundle.lastPathComponent == "bundle" && disk.lastPathComponent == "hvf-target.raw"
         guard disks.lastPathComponent == "disks",
-              bundle.lastPathComponent == "bundle.vmbridge",
-              !vm.isEmpty else { return "Windows" }
+              bundle.lastPathComponent == "bundle.vmbridge" || imported,
+              vm != "/", !vm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Windows" }
         return vm
     }
 }

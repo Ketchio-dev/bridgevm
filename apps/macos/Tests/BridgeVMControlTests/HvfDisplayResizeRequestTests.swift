@@ -24,6 +24,18 @@ final class HvfDisplayResizeRequestTests: XCTestCase {
         XCTAssertEqual(Request.Size(width: 1517, height: 931).command, "RESIZE 1517x931")
     }
 
+    /// A window past the largest mode in one direction, on an ultrawide or a portrait 4K screen, keeps its aspect:
+    /// clamping each side alone asked for 3840x1440 and a square 2160x2160, shown with black bars.
+    func testAWindowPastTheLargestModeKeepsItsAspect() {
+        for (width, height, size) in [(5120, 1440, "3840x1080"), (2160, 3840, "1215x2160")] as [(CGFloat, CGFloat, String)] {
+            XCTAssertEqual(Request.size(for: view(width, height), retina: nil)?.command, "RESIZE \(size)")
+            XCTAssertEqual(Request.size(for: view(width, height), retina: false)?.command, "RESIZE \(size)@100")
+            XCTAssertEqual(retina(width, height, scale: 1)?.command, "RESIZE \(size)@100")
+            XCTAssertEqual(retina(width, height, scale: 2)?.command, "RESIZE \(size)@100", "past the Retina limit")
+        }
+        XCTAssertEqual(retina(1080, 1920, scale: 2)?.command, "RESIZE 2160x3840@200", "portrait 4K within the Retina limit")
+    }
+
     /// Turning Retina on or off while Windows runs sends the same window's size for the new setting at once.
     func testAChangedRetinaSettingMakesTheViewsNewSizeDueNow() {
         var request = Request()

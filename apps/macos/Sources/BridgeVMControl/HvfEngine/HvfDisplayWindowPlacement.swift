@@ -65,14 +65,25 @@ final class HvfDisplayWindowPlacement {
         window.setFrameUsingName(frameName)
     }
 
-    /// Where a window at `frame` opens: down and right of each window whose top left corner it has, so that every
-    /// title bar can be seen.
-    static func origin(of frame: NSRect, clearOf others: [NSRect]) -> NSPoint {
-        var frame = frame
-        while others.contains(where: { abs($0.minX - frame.minX) < 1 && abs($0.maxY - frame.maxY) < 1 }) {
-            frame = frame.offsetBy(dx: 28, dy: -28)
+    /// Step off matching top left corners, down and right when possible. Keep a window that fits on its
+    /// screen there rather than pushing it across a screen edge or under the Dock or menu bar.
+    static func origin(of frame: NSRect, clearOf others: [NSRect],
+                       visibleFrames: [NSRect] = NSScreen.screens.map(\.visibleFrame)) -> NSPoint {
+        func cascade(_ dx: CGFloat, _ dy: CGFloat) -> NSRect {
+            var next = frame
+            while others.contains(where: { abs($0.minX - next.minX) < 1 && abs($0.maxY - next.maxY) < 1 }) {
+                next = next.offsetBy(dx: dx, dy: dy)
+            }
+            return next
         }
-        return frame.origin
+        let usual = cascade(28, -28)
+        if let screen = visibleFrames.first(where: { $0.contains(frame) }), !screen.contains(usual) {
+            for (dx, dy): (CGFloat, CGFloat) in [(-28, -28), (28, 28), (-28, 28), (0, -28), (0, 28), (28, 0), (-28, 0)] {
+                let next = cascade(dx, dy)
+                if screen.contains(next) { return next.origin }
+            }
+        }
+        return usual.origin
     }
 
     /// Once the window is shown: back to full screen if it was. macOS can refuse a window while another one is on its

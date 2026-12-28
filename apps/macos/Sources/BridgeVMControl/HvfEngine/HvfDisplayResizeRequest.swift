@@ -45,14 +45,16 @@ struct HvfDisplayResizeRequest {
     /// The request for the view as it is now; nil before it is laid out.
     var latest: Size? { view.flatMap { Self.size(for: $0, retina: retina) } }
 
-    /// nil for an empty or non-finite view (not laid out yet).
+    /// The view's points; past `maximum`, the largest size of the view's aspect within it, so the desktop
+    /// fills the window. nil for an empty or non-finite view (not laid out yet).
     static func size(points: CGSize) -> Size? {
         guard points.width.isFinite, points.height.isFinite, points.width >= 1, points.height >= 1 else { return nil }
         func clamp(_ value: CGFloat, _ low: Int, _ high: Int) -> Int {
             Int(min(max(value.rounded(), CGFloat(low)), CGFloat(high)))
         }
-        return Size(width: clamp(points.width, minimum.width, maximum.width),
-                    height: clamp(points.height, minimum.height, maximum.height))
+        let fit = min(1, CGFloat(maximum.width) / points.width, CGFloat(maximum.height) / points.height)
+        return Size(width: clamp(points.width * fit, minimum.width, maximum.width),
+                    height: clamp(points.height * fit, minimum.height, maximum.height))
     }
 
     /// Never set: `size(points:)`, plain. Set: the points at 100 %, or for `true` on a HiDPI screen within

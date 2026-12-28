@@ -15,6 +15,13 @@ final class HvfDisplayWindowTitleTests: XCTestCase {
             "windows-11-arm64")
     }
 
+    func testFirstRunImportRecoversLocalizedIDOnlyWithoutASavedName() {
+        let path = "/tmp/업무-11/bundle/disks/hvf-target.raw"
+        XCTAssertEqual(HvfDisplayWindowTitle.resolve(libraryName: nil, targetDiskPath: path), "업무-11")
+        let name = "업무 / 開発 – Display 2"
+        XCTAssertEqual(HvfDisplayWindowTitle.resolve(libraryName: name, targetDiskPath: path), name)
+    }
+
     func testWhitespaceNameFallsBackToKnownBundleLayout() {
         XCTAssertEqual(HvfDisplayWindowTitle.resolve(
             libraryName: " \n ",
@@ -22,7 +29,9 @@ final class HvfDisplayWindowTitleTests: XCTestCase {
     }
 
     func testArbitraryAndRelativePathsDoNotBecomeWindowTitles() {
-        for path in ["", "disks/root.raw", "/tmp/disks/root.raw", "/tmp/vm/disk.raw"] {
+        for path in ["", "disks/root.raw", "/tmp/disks/root.raw", "/tmp/vm/disk.raw",
+                     "/bundle.vmbridge/disks/root.raw", "/tmp/   /bundle.vmbridge/disks/root.raw",
+                     "/tmp/vm/bundle/disks/unrelated.raw"] {
             XCTAssertEqual(HvfDisplayWindowTitle.resolve(
                 libraryName: nil, targetDiskPath: path), "Windows")
         }
