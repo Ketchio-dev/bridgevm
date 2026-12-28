@@ -7,6 +7,9 @@ struct HvfClipboardPaste {
     // The RUN wrapper quotes its command on a cmd.exe line that holds 8,191 characters.
     static let maximumCommandCharacters = 8_191 - #""C:\Windows\system32\cmd.exe" /c """#.count
 
+    /// CLIPPASTE sends up to 64 KiB of UTF-8 before base64 encoding.
+    static let maximumRelayBytes = 65_536
+
     let command: String
     let marker: String
     var onPasteSent: (@MainActor () -> Void)?
@@ -18,16 +21,27 @@ struct HvfClipboardPaste {
 
     init(base64: String, now: Date, id: UUID = UUID(), transport: Transport = .shell) {
         marker = "BVPASTE_READY \(id.uuidString)" // relay agent_console/clip_paste.rs keys clipboard sync on it
-        let shell = "powershell -NoProfile -STA -Command \"$ErrorActionPreference='Stop';"
-            + "Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString("
-            + "[Convert]::FromBase64String('\(base64)'))) -ErrorAction Stop;"
-            + "Write-Output '\(marker)'\""
-        let relay = transport == .relay || (transport == .relayForLongText && shell.utf8.count > Self.maximumCommandCharacters)
-        command = relay
-            ? "CLIPPASTE \(id.uuidString) \(base64)"
-            : shell
+        let prefix = "powershell -NoProfile -STA -Command \"$ErrorActionPreference='Stop';"
+            + "Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"
+        let suffix = "'))) -ErrorAction Stop;Write-Output '\(marker)'\""
+        let payload = Self.windowsPayload(base64)
+        let fitsShell = prefix.utf8.count + payload.utf8.count + suffix.utf8.count <= Self.maximumCommandCharacters
+        if transport == .relay || (transport == .relayForLongText && !fitsShell) {
+            command = "CLIPPASTE \(id.uuidString) \(payload)"
+        } else {
+            // An older helper only has cmd.exe. Keep the original line endings rather than refuse a paste.
+            command = prefix + (fitsShell ? payload : base64) + suffix
+        }
         envelope = HvfInputReceiptEnvelope(command: command, redactedLabel: marker)
         deadline = now.addingTimeInterval(30)
+    }
+
+    private static func windowsPayload(_ base64: String) -> String {
+        guard let data = Data(base64Encoded: base64), data.contains(10) else { return base64 }
+        // Swift matches whole Characters, so an existing CRLF is not a bare LF.
+        let text = String(decoding: data, as: UTF8.self).replacing("\n", with: "\r\n")
+        guard text.utf8.count <= maximumRelayBytes else { return base64 }
+        return Data(text.utf8).base64EncodedString()
     }
 
     /// nil: still waiting; true: exact successful frame; false: canceled/failed.

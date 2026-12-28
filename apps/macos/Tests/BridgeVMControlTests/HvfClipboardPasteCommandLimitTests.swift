@@ -85,6 +85,25 @@ final class HvfClipboardPasteCommandLimitTests: XCTestCase {
         }
     }
 
+    func testCRLFExpansionUsesRelayWhenAvailableAndKeepsOriginalIfTooLong() throws {
+        let shellLimit = String(repeating: "a", count: 5_936)
+        let relayLimit = String(repeating: "a", count: 65_535)
+        for (owned, prefix, ending) in [(false, shellLimit, "\n"), (true, shellLimit, "\r\n"), (true, relayLimit, "\n")] {
+            let fixture = try HvfRuntimeKeyboardDraftFixture()
+            defer { fixture.remove() }
+            try fixture.withSession { session in
+                try fixture.connect(session)
+                if owned { session.beginOwnedInputBoot() }
+                XCTAssertEqual(session.sendLegacyText(prefix + "\n"), .acceptedForProcessing)
+                let commands = try fixture.commands()
+                XCTAssertEqual(commands.count, 1)
+                let command = try XCTUnwrap(commands.first)
+                XCTAssertEqual(command.hasPrefix("CLIPPASTE "), owned)
+                XCTAssertTrue(command.contains(Data((prefix + ending).utf8).base64EncodedString()))
+            }
+        }
+    }
+
     func testDisplayKeyEventOverLimitIsConsumedButLogsRefusalWithoutWriting() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }

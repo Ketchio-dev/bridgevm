@@ -7,7 +7,7 @@ extension HvfClipboardPaste {
         // The relay carries base64 like TEXTINPUT. Check the raw bytes before padding.
         let direct = command.hasPrefix("CLIPPASTE ")
         let length = direct ? text.utf8.count : command.utf8.count
-        let limit = direct ? HvfOrderedInputQueue.maximumBytes : Self.maximumCommandCharacters
+        let limit = direct ? Self.maximumRelayBytes : Self.maximumCommandCharacters
         guard length > limit else { return true }
         let line = direct ? "guest input (\(length)/\(limit) UTF-8 bytes)" : "guest cmd.exe command line (\(length)/\(limit) characters)"
         session.append(.unknown("clipboard paste refused: text too long for the \(line); send shorter text"))

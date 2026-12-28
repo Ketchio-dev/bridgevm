@@ -14,6 +14,15 @@ final class HvfClipboardPasteTests: XCTestCase {
         XCTAssertNil(request.consume(lines: ["BVAGENT END \(request.command)"], now: now))
     }
 
+    func testMacLineBreaksReachTheWindowsClipboardAsCRLF() {
+        let base64 = Data("첫 줄\r\n둘째 🙂\n\ne\u{301}\r".utf8).base64EncodedString()
+        let expected = Data("첫 줄\r\n둘째 🙂\r\n\r\ne\u{301}\r".utf8).base64EncodedString()
+        let shell = HvfClipboardPaste(base64: base64, now: now)
+        XCTAssertTrue(shell.command.contains("FromBase64String('\(expected)')"))
+        let relay = HvfClipboardPaste(base64: base64, now: now, transport: .relay)
+        XCTAssertTrue(relay.command.hasSuffix(" " + expected))
+    }
+
     /// The probe prints the echoed marker after `| ` (guest_text.rs guest_lines).
     func testMarkerAfterTheGuestLinePrefixAcknowledgesThePaste() {
         var request = HvfClipboardPaste(base64: "YWJj", now: now)

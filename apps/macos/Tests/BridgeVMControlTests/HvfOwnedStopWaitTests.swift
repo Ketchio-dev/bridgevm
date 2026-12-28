@@ -310,8 +310,24 @@ final class HvfOwnedStopWaitTests: XCTestCase {
 
         XCTAssertTrue(session.guestTakesNonASCIIText, "no Roman-only input sources")
         XCTAssertEqual(session.sendText("\u{E9}"), .acceptedForProcessing)
-        XCTAssertTrue(try XCTUnwrap(try commands(f).last).hasPrefix("TEXTINPUT "))
-        XCTAssertEqual(session.sendLegacyText("\u{E9}"), .acceptedForProcessing)
+        let text = try XCTUnwrap(try commands(f).last)
+        XCTAssertTrue(text.hasPrefix("TEXTINPUT "))
+        let textID = try XCTUnwrap(text.split(separator: " ").dropFirst().first)
+        // The agent didn't advertise QUEUED_DISPATCH: a multiline draft falls back to a clipboard paste.
+        var draft = "첫 줄\n둘째 줄"
+        var sent = 0
+        XCTAssertEqual(HvfKeyboardDraft.submit(&draft, to: session) { sent += 1 }, .acceptedForProcessing)
+        XCTAssertTrue(session.sendKey("tab"))
+        let label = "TEXTINPUT \(textID)"
+        try append("BVAGENT CMD \(label) exit=0\nBVINPUT_INSERTED \(textID) 2\nBVAGENT END \(label)\n", to: log)
+        session.poll()
+        let marker = try XCTUnwrap(session.legacyPaste.pending?.marker)
+        let receipt = "BVAGENT CMD \(marker) exit=0\n\(marker)\nBVAGENT END \(marker)\n"
+        try append(receipt + receipt, to: log)
+        session.poll()
+        XCTAssertEqual(sent, 1)
+        let input = try String(contentsOf: evidence.appendingPathComponent("input.ctl"), encoding: .utf8)
+        XCTAssertTrue(input.hasSuffix("KEY ctrl+v\nKEY tab\n"), input)
     }
 
     /// The window stays open while Windows shows "apps are preventing shutdown": resizing it still resizes

@@ -118,7 +118,8 @@ extension HvfEngineSession {
         guard let ready = legacyPaste.pending?.consume(lines: lines, now: guestNow()) else { return }
         let onPasteSent = legacyPaste.pending?.onPasteSent
         let backlog = legacyPaste.finish()
-        if ready, case .connected = connectionState {
+        // The user may still be answering a Save dialog while Stop waits for Windows.
+        if ready, guestTakesInput {
             if appendLiveInput("KEY ctrl+v") {
                 onPasteSent?()
                 replayDisplayInput(backlog)
