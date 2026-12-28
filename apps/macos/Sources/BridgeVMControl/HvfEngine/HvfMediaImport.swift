@@ -24,8 +24,11 @@ enum HvfMediaImport {
         if let problem = backup?.problem(extraVars: vars) { throw FirstRunImport.ValidationError.media(problem) }
         let parallels = backup == nil ? HvfParallelsDisk.folder(at: disk) : nil
         let disk = backup?.disk.path ?? parallels?.path ?? disk
-        let sources = backup.map { [$0.disk.path, $0.vars.path] }
-            ?? parallels.map { HvfParallelsDisk.files(in: $0).map(\.path) } ?? [disk]
+        // A folder we can't list is not an empty disk: we can't check if another VM has it open.
+        let sources: [String]
+        if let backup { sources = [backup.disk.path, backup.vars.path] }
+        else if let parallels { sources = try HvfParallelsDisk.files(in: parallels).map(\.path) }
+        else { sources = [disk] }
         if sources.contains(where: HvfMediaSourceHolder.othersHaveOpen) { throw HvfMediaSourceHolder.InUse() }
         let directory = toDisk.deletingLastPathComponent()
         let source = URL(fileURLWithPath: disk).resolvingSymlinksInPath()
@@ -163,7 +166,8 @@ enum HvfImportSpace {
 
     static func tooLittle(disk: URL, into directory: URL, available: (URL) -> Int64?) -> Bool {
         if let folder = HvfParallelsDisk.folder(at: disk.path) {
-            let held = HvfParallelsDisk.files(in: folder).reduce(0) {
+            guard let files = try? HvfParallelsDisk.files(in: folder) else { return false }
+            let held = files.reduce(0) {
                 $0 + ((try? $1.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0)
             }
             return tooLittle(Int64(held), into: directory, available: available)

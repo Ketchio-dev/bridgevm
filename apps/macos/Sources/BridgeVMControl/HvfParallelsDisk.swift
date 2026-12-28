@@ -15,7 +15,9 @@ enum HvfParallelsDisk {
             return isDisk(parent) ? parent : nil
         }
         let disks = disks(inVM: url)
-        return disks.count == 1 ? disks[0] : nil
+        guard disks.count == 1 else { return nil }
+        let disk = disks[0].resolvingSymlinksInPath().standardizedFileURL
+        return isDisk(disk) ? disk : nil
     }
 
     /// Whether `path` is a Parallels disk or VM, including a VM the import form asks about.
@@ -26,13 +28,18 @@ enum HvfParallelsDisk {
     }
 
     /// The files another app holds open while its VM runs, and that a copy reads.
-    static func files(in folder: URL) -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    static func files(in folder: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
     }
 
     private static func disks(inVM url: URL) -> [URL] {
-        guard url.pathExtension.lowercased() == "pvm" else { return [] }
-        return files(in: url).filter { $0.pathExtension.lowercased() == "hdd" && isDisk($0) }
+        guard url.pathExtension.lowercased() == "pvm", let entries = try? files(in: url) else { return [] }
+        // Count disconnected disk links too: the one readable disk may be a data disk.
+        return entries.filter { entry in
+            guard entry.pathExtension.lowercased() == "hdd" else { return false }
+            let kind = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            return kind?.isDirectory == true || kind?.isSymbolicLink == true
+        }
     }
 
     private static func isDisk(_ url: URL) -> Bool {

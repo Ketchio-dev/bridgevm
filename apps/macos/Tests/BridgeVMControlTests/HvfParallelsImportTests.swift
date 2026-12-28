@@ -79,10 +79,70 @@ final class HvfParallelsImportTests: XCTestCase {
         defer { fixture.remove() }
         let vm = fixture.root.appendingPathComponent("Windows 11.pvm", isDirectory: true)
         let (first, _) = try makeDisk("harddisk1.hdd", in: vm)
-        _ = try makeDisk("harddisk2.hdd", in: vm)
+        // The empty namesake file inside a disk is not itself a disk folder.
+        try Data().write(to: vm.appendingPathComponent("empty.hdd"))
+        XCTAssertNotNil(HvfParallelsDisk.folder(at: vm.path))
+        let (second, _) = try makeDisk("harddisk2.hdd", in: vm)
         XCTAssertEqual(NewVMDraft.Kind.importDisk.droppedFile([vm]), vm, "the form then says what to choose")
         XCTAssertEqual(VMLibrary.windowsHVFImportError(targetDiskPath: vm.path, varsPath: ""), HvfParallelsDisk.severalDisks)
         XCTAssertNil(VMLibrary.windowsHVFImportError(targetDiskPath: first.path, varsPath: ""))
+
+        // Losing the drive that holds Windows must not silently select the remaining data disk.
+        try FileManager.default.removeItem(at: second)
+        try FileManager.default.createSymbolicLink(at: second, withDestinationURL: fixture.root.appendingPathComponent("Offline.hdd"))
+        XCTAssertNil(HvfParallelsDisk.folder(at: vm.path))
+        XCTAssertEqual(VMLibrary.windowsHVFImportError(targetDiskPath: vm.path, varsPath: ""), HvfParallelsDisk.severalDisks)
+        XCTAssertNil(VMLibrary.windowsHVFImportError(targetDiskPath: first.path, varsPath: ""))
+    }
+
+    func testImportCannotCheckForOpenFilesInAnUnreadableDiskFolder() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        let (disk, _) = try makeDisk("harddisk.hdd", in: fixture.root)
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o300], ofItemAtPath: disk.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: disk.path) }
+        try XCTSkipIf(fm.isReadableFile(atPath: disk.path), "This user can still list the folder")
+        let target = fixture.root.appendingPathComponent("result.raw")
+        XCTAssertThrowsError(try HvfMediaImport.copy(disk: disk.path, vars: fixture.vars.path, toDisk: target,
+            toVars: fixture.root.appendingPathComponent("result.fd"), helper: HvfMediaImportTestSupport.helper))
+        XCTAssertFalse(fm.fileExists(atPath: target.path))
+    }
+
+    /// Runs `body` while another process has `file` open for writing, as a running VM does.
+    private func whileOpenElsewhere<T>(_ file: URL, _ body: () throws -> T) throws -> T {
+        _ = HvfMediaImportTestSupport.helper // A cold build can outlast the holder.
+        let holder = Process()
+        holder.executableURL = URL(fileURLWithPath: "/bin/sh")
+        holder.arguments = ["-c", "exec 3<>\"$0\"; exec sleep 30", file.path]
+        try holder.run()
+        defer { holder.terminate(); holder.waitUntilExit() }
+        let deadline = Date().addingTimeInterval(5)
+        while !HvfMediaSourceHolder.othersHaveOpen(file.path), Date() < deadline { usleep(20_000) }
+        XCTAssertTrue(HvfMediaSourceHolder.othersHaveOpen(file.path))
+        return try body()
+    }
+
+    func testADiskLinkedIntoAVMIsRefusedWhileInUseAndThenImports() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        let (disk, raw) = try makeDisk("harddisk.hdd", in: fixture.root.appendingPathComponent("Other drive"))
+        let vm = fixture.root.appendingPathComponent("Windows 11.pvm", isDirectory: true)
+        try FileManager.default.createDirectory(at: vm, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: vm.appendingPathComponent("harddisk.hdd"), withDestinationURL: disk)
+        let folder = try XCTUnwrap(HvfParallelsDisk.folder(at: vm.path))
+        XCTAssertEqual(try HvfParallelsDisk.files(in: folder).count, 4, "the descriptor, two halves and the empty file")
+
+        var inputs = fixture.inputs()
+        inputs.diskPath = vm.path
+        let held = try whileOpenElsewhere(disk.appendingPathComponent("harddisk.hdd.1.hds")) {
+            FirstRunImportWorker.run(inputs, libraryRoot: fixture.library, snapshotHelper: HvfMediaImportTestSupport.helper)
+        }
+        guard case .failed(let running) = held else { return XCTFail("a disk in use must be refused: \(held)") }
+        XCTAssertEqual(running, "Shut down the VM that uses this disk, then import again.")
+        guard case .committed(let config) = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
+            snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("a linked disk must import") }
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(config.diskPath))), raw)
     }
 
     func testARunningOrRefusedParallelsDiskSaysWhatToDo() throws {
@@ -94,17 +154,9 @@ final class HvfParallelsImportTests: XCTestCase {
         var inputs = fixture.inputs()
         inputs.diskPath = disk.path
 
-        let part = disk.appendingPathComponent("harddisk.hdd.1.hds")
-        let holder = Process()
-        holder.executableURL = URL(fileURLWithPath: "/bin/sh")
-        holder.arguments = ["-c", "exec 3<>\"$0\"; exec sleep 30", part.path]
-        try holder.run()
-        let deadline = Date().addingTimeInterval(5)
-        while !HvfMediaSourceHolder.othersHaveOpen(part.path), Date() < deadline { usleep(20_000) }
-        let held = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
-                                            snapshotHelper: HvfMediaImportTestSupport.helper)
-        holder.terminate()
-        holder.waitUntilExit()
+        let held = try whileOpenElsewhere(disk.appendingPathComponent("harddisk.hdd.1.hds")) {
+            FirstRunImportWorker.run(inputs, libraryRoot: fixture.library, snapshotHelper: HvfMediaImportTestSupport.helper)
+        }
         guard case .failed(let running) = held else { return XCTFail("a disk in use must be refused: \(held)") }
         XCTAssertEqual(running, "Shut down the VM that uses this disk, then import again.")
 
