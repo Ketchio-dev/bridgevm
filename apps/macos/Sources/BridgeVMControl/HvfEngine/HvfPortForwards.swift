@@ -77,7 +77,10 @@ extension HvfEngineSession {
         let message = HvfHostSettingLiveSave.saveNow("Port forwarding", session: self, publish: publish) {
             $0.portForwards = forwards.isEmpty ? nil : HvfPortForwards.text(forwards)
         }
-        return (HvfPortForwards.text(HvfPortForwards.saved(config.libraryContext?.config.portForwards)), message)
+        let saved = HvfPortForwards.saved(config.libraryContext?.config.portForwards)
+        // Reverting an unsaved live edit to what vm.json already holds skips the save callback.
+        if message == nil, config.portForwards != saved { config.portForwards = saved }
+        return (HvfPortForwards.text(saved), message)
     }
 }
 

@@ -35,6 +35,29 @@ final class HvfPortForwardsTests: XCTestCase {
         XCTAssertEqual(library.latestConfiguration(for: saved).portForwards, "9090:90")
     }
 
+    func testClearingAnUnsavedLiveForwardStaysClearedWhenSettingsReopens() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        XCTAssertNil(session.applyPortForwards("8080:80").message)
+        session.connectionState = .stopped
+        XCTAssertNotNil(HvfHostSettingLiveSave.saveIfStopped(session,
+            publish: { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) }))
+
+        let draft = HvfVMSettingsDraft(session: session)
+        XCTAssertEqual(draft.forwards, "8080:80")
+        draft.forwards = ""
+        XCTAssertTrue(draft.commitForwards())
+        XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
+        XCTAssertNil(library.latestConfiguration(for: saved).portForwards)
+        XCTAssertEqual(HvfVMSettingsDraft(session: session).forwards, "")
+        XCTAssertEqual(forwardArguments(session.config), [])
+    }
+
     func testLinuxPortForwardEditorNamesLinuxWhenRejectingAnEdit() throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
