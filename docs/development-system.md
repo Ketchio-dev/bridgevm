@@ -21,8 +21,9 @@ When documents disagree, use this order:
 The registry is first because prose drifts. README, STATUS and the capability
 matrix carry generated blocks rendered from it by
 `scripts/render-capability-status.py`, which also fails when a retracted claim
-reappears in the code or docs it watches. Change the registry, then regenerate;
-never hand-edit a generated block.
+reappears in the code or docs it watches. After a registry change, run
+`python3 scripts/render-capability-status.py` rather than editing generated
+blocks. Only the operator can change `product_state`.
 
 History is preserved. Superseding a document means adding a pointer to the new
 source of truth in the document itself; it does not mean deleting useful
@@ -120,16 +121,17 @@ tests/integration/hvf-secure-boot-provisioning-smoke.sh
 
 It checks the pinned firmware digest and build receipt, validates all four
 Microsoft ESL payloads, and proves PK-last/idempotent/conflict-safe
-provisioning. It is E2 evidence only; the Windows guest and recovery gates stay
-open until their dated live receipts exist.
+provisioning. This is E2 evidence only: it does not test Windows boot or recovery.
 
 ## 5. Documentation maintenance
 
 Use the documentation index and in-document status notes to distinguish current
 guides from plans, references and dated evidence; no separate catalog is required.
 Run `bash scripts/check-documentation-system.sh` to check relative links and
-script/source references. The checker skips relative links in inline code and
-point-in-time snapshots under `docs/archive/`.
+repository paths in tracked documents. The
+[checker](../scripts/check-documentation-system.sh) skips archives, handoffs,
+history, plans and dated Windows evidence. Check links in those files by hand,
+along with `#section` anchors and links in inline code.
 
 Long logs belong in a dated evidence document. Root README and STATUS stay
 short. When their detail is still useful, archive the exact old version before

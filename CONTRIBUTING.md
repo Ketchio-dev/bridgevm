@@ -23,12 +23,13 @@ engine needs the macOS 15 Hypervisor.framework GIC API). The
 workspace requires Xcode/Swift and Rust; the minimum Rust version is 1.85, while
 the deterministic project gate currently defaults to the pinned 1.97 toolchain.
 
-The [macOS app-build CI job](.github/workflows/ci.yml) uses runner-provided
-Swift on `macos-15` and `macos-26`, without pinning a Swift compiler version.
-Current app source uses `nonisolated(unsafe)`, introduced in Swift 5.10;
-Swift 5.9 predates that syntax. The oldest toolchain that builds the complete
-app has not been validated. The package still declares `swift-tools-version: 5.9`;
-that declaration has not been validated against all current app sources.
+[CI](.github/workflows/ci.yml) uses the Swift compiler supplied by `macos-15`
+and `macos-26`. The [package](apps/macos/Package.swift) declares
+`swift-tools-version: 5.9`, not a tested minimum compiler for the app.
+
+`scripts/check-project.sh --repo` needs Python 3 and PowerShell 7 (`pwsh`) to
+check the repository, including guest scripts. ShellCheck is optional locally
+and required in CI.
 
 ```sh
 git clone https://github.com/Ketchio-dev/bridgevm.git
@@ -38,11 +39,11 @@ swift build --package-path apps/macos
 scripts/check-project.sh --repo
 ```
 
-Windows HVF import does not need QEMU: it converts QCOW2 and VHDX disks to RAW
-with BridgeVM's own converter. When `qemu-img` is installed, the converter tests
-also compare against it. Native Venus, packaging, and live Windows work have
-additional dependencies documented beside their scripts; do not install them
-for an unrelated documentation or Rust-only change.
+Windows import copies or converts
+[supported disks](docs/install.md#import-an-installed-windows-disk) to RAW
+without QEMU. With `qemu-img` and `qemu-io` installed, the converter tests also
+compare the output against QEMU's. Documentation work needs none of the
+[native packaging dependencies](docs/install.md#prepare-the-native-dependencies).
 
 ## Choose the right area
 
@@ -55,14 +56,15 @@ for an unrelated documentation or Rust-only change.
 | macOS UI and runtime | [Swift targets and session map](apps/macos/Sources/README.md) | a focused `scripts/run-app-tests.sh --filter …` |
 | Packaging | `apps/macos/scripts/package-hvf-control-app.sh`, release scripts | relevant integration smoke plus full check |
 | Documentation | `README.md`, `STATUS.md`, `docs/` | `bash scripts/check-documentation-system.sh` |
-| Live evidence | `scripts/live-gates/` | policy smoke first; real runs use the physical-Mac live queue |
+| Live evidence | `scripts/live-gates/` | `scripts/run-contracts.sh live-queue` (mock job, no VM) |
 
 The shipped VM process is a Cargo **example**, not the runner or the device
 library. In [the probe](crates/bridgevm-hvf/examples/hvf_gic_boot_probe/),
 start at `probe_runtime.rs` for VM ownership, reboot decisions and final
 persistence. In its `probe_runtime/` directory, `generation_start.rs` prepares
-one boot, `cpu0.rs` runs the primary vCPU and dispatches exits, and
-`cpu0_mmio.rs` handles data aborts and device work. Exercise that target with
+one boot and `cpu0.rs` runs the primary vCPU and dispatches exits. Beside
+`probe_runtime.rs`, `vcpu_exit.rs` handles data aborts, SMCCC calls and trapped
+system registers for every vCPU. Exercise that target with
 `cargo test -p bridgevm-hvf --example hvf_gic_boot_probe --locked`.
 
 The [documentation index](docs/README.md) separates current product guides,
@@ -72,16 +74,12 @@ plans, decisions, and historical evidence.
 
 1. Create a focused branch from current `main`.
 2. Reproduce the problem or state the expected behavior before editing.
-3. Read [AGENTS.md](AGENTS.md). It is the repository's binding evidence and
-   safety policy.
-4. Make a concise plan when a change crosses subsystems or affects a release,
-   security, or guest-contract boundary. File count alone does not require
-   approval. `PLAN.md`, `GOAL.md`, and `HANDOFF.md` are operator-owned and must
-   not be staged.
-5. Add or update a test at the lowest layer that can catch the regression.
-6. Run focused tests before pushing. For build or CI changes, also run
+3. Follow [AGENTS.md](AGENTS.md). Do not stage the operator's `PLAN.md`,
+   `GOAL.md`, or `HANDOFF.md`.
+4. Add or update a test at the lowest layer that can catch the regression.
+5. Run focused tests before pushing. For build or CI changes, also run
    `scripts/check-project.sh --repo`.
-7. Open a pull request that says what is now known, not only what was edited.
+6. Open a pull request that says what is now known, not only what was edited.
 
 Keep each pull request reviewable. A refactor, behavior change, and capability
 promotion usually deserve separate conclusions.
@@ -100,10 +98,10 @@ lower a threshold, rewrite a failed experiment into a pass, or use one live run
 to close a multi-run gate. Capability wording comes from
 [`capabilities/windows-hvf.json`](capabilities/windows-hvf.json).
 
-Most contributions need only deterministic tests. Real Windows media, a GPU,
-WindowServer, or bare-metal Hypervisor.framework work belongs in the
-physical-Mac live queue; it never runs on a public pull-request runner. See the
-[development system](docs/development-system.md) for the full workflow.
+Most contributions need only deterministic tests. Run live guest checks on a
+local Mac or the [physical-Mac queue](docs/testing/apple-silicon-live-gates.md),
+never in public CI. See the [development system](docs/development-system.md)
+for the full workflow.
 
 ## Checks
 
@@ -142,7 +140,7 @@ scripts/check-project.sh
 ```
 
 Do not move an ordinary deterministic check to a private machine to hide a CI
-failure. Hosted CI and Security and quality must pass for the exact pushed SHA.
+failure. Required checks must pass on the exact pull request head.
 
 ## Safety rules that commonly surprise contributors
 

@@ -59,7 +59,8 @@ app, runner, packaging and test code.
 - [Windows engine strategy](decisions/hvf-windows-engine-strategy.md)
 - [Snapshot scope](windows-arm/snapshot-scope-v1.md)
 - [SMCCC TRNG / PSCI contract](windows-arm/smccc-trng-psci-contract.md)
-- [v1 suspend decision](decisions/hvf-windows-v1-suspend-decision.md)
+- [Suspend](install.md#suspend) — current behavior and limitations. The
+  [v1 decision](decisions/hvf-windows-v1-suspend-decision.md) was superseded on 2026-12-22.
 
 ## Engineering plans and research
 
@@ -139,6 +140,8 @@ defined by the present source tree, the current docs above, `LICENSE`, and
 - [Windows platform contract gap](reference/hvf-windows-platform-contract-gap.md) — earlier
   platform bring-up reference.
 - [KD serial bring-up](reference/hvf-kd-serial-bringup.md) — kernel-debugging procedure.
+- [Native runtime control](reference/native-owned-runtime.md) — how `bridgevm app`
+  sends commands to the app that owns the VM and how the runner stops it.
 
 Reference data exists to make interfaces and experiments reproducible. Current
 BridgeVM implementations are governed by the public specifications named in
