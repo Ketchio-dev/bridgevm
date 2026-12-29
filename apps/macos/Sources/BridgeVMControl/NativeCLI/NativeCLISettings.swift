@@ -11,6 +11,7 @@ struct NativeCLISettings: Encodable {
     let guestResolution, commandKeyMode: String?
     let installPending, startWithBridgeVM, secondDisplayEnabled: Bool?
     let gamepadEnabled: Bool?
+    let cameraEnabled: Bool?
     let libraryScreenPreviewEnabled: Bool
     let experimental3DAllowed, virtioDisplayDriverInstalled, hardwareCursor, retinaResolution: Bool?
     let microphoneEnabled, networkEnabled, clipboardSyncEnabled: Bool?
@@ -45,6 +46,7 @@ struct NativeCLISettings: Encodable {
         startWithBridgeVM = saved.startWithBridgeVM
         secondDisplayEnabled = saved.secondDisplayEnabled
         gamepadEnabled = saved.gamepadEnabled
+        cameraEnabled = saved.cameraEnabled
         libraryScreenPreviewEnabled = saved.libraryScreenPreview != nil
         experimental3DAllowed = saved.experimental3DAllowed
         virtioDisplayDriverInstalled = saved.virtioDisplayDriverInstalled

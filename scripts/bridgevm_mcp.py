@@ -302,7 +302,7 @@ def summary(command, report, allowed):
         return select(report, "displayWidth displayHeight cpuCount memoryMiB installPending "
                       "dataDiskCount portForwardCount installerISOConfigured "
                       "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
-                      "retinaResolution secondDisplayEnabled gamepadEnabled libraryScreenPreviewEnabled microphoneEnabled "
+                      "retinaResolution secondDisplayEnabled gamepadEnabled cameraEnabled libraryScreenPreviewEnabled microphoneEnabled "
                       "clipboardSyncEnabled sharedFolderConfigured sharedFolderDirection additionalMacFolderCount "
                       "durableDiskWritesEnabled rollbackEnabled "
                       "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")

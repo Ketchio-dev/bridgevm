@@ -64,7 +64,8 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
                                          hardwareCursor=True, sharedFolderConfigured=True, sharedFolderDirection="mac-to-windows",
                                          additionalMacFolderCount=2,
                                          dataDiskCount=2, portForwardCount=1, installerISOConfigured=False,
-                                         secondDisplayEnabled=True, gamepadEnabled=True, libraryScreenPreviewEnabled=False))
+                                         secondDisplayEnabled=True, gamepadEnabled=True, cameraEnabled=True,
+                                         libraryScreenPreviewEnabled=False))
             snapshots = await self.call(client, "status", vm=self.vm, about="snapshots")
             self.assertEqual(snapshots["snapshots"], [{"id": "20261212-120000.snapshot", "live": False, "date": "2026-12-12T12:00:00Z"}])
         refused = await asyncio.to_thread(subprocess.run, [sys.executable, SERVER, "--allow", "input"],

@@ -78,8 +78,10 @@ vmctl get-file dev-vm 'C:\Users\Public\result.txt' ~/Downloads/result.txt
 vmctl settings dev-vm --json                # Read saved settings without stopping the VM
 ```
 
-`secondDisplayEnabled`, `gamepadEnabled` and `libraryScreenPreviewEnabled`
-report saved choices. A device may be disconnected or a
+`secondDisplayEnabled`, `gamepadEnabled`, `cameraEnabled` and
+`libraryScreenPreviewEnabled` report saved choices. The camera setting adds
+a USB device to Windows. Only the [Mac app](install.md#use-your-mac-camera)
+can connect the Mac camera. A device may be disconnected or a
 [preview](install.md#library-previews) may be missing. Settings omit
 the picture and its filename.
 

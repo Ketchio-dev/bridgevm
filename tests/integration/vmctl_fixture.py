@@ -46,7 +46,8 @@ def native(root, args):
     if command == "settings":
         return dict(schema="bridgevm.app-settings.v1", vmID=vm, scope="saved-configuration", backendKind="hvf-engine",
                     displayWidth=1280, displayHeight=800, networkEnabled=False, hardwareCursor=True,
-                    secondDisplayEnabled=True, gamepadEnabled=True, libraryScreenPreviewEnabled=False, libraryScreenPreview="private",
+                    secondDisplayEnabled=True, gamepadEnabled=True, cameraEnabled=True,
+                    libraryScreenPreviewEnabled=False, libraryScreenPreview="private",
                     dataDiskCount=2, portForwardCount=1, portForwards="8080:80", dataDisks=["private"],
                     installerISOConfigured=False, isoPath="/private/installer.iso",
                     sharedFolderConfigured=True, sharedFolderDirection="mac-to-windows",

@@ -59,6 +59,7 @@ final class NativeCLISettingsTests: XCTestCase {
             XCTAssertEqual(fields["rollbackEnabled"] as? Bool, saved.rollbackEnabled)
             XCTAssertEqual(fields["secondDisplayEnabled"] as? Bool, saved.secondDisplayEnabled)
             XCTAssertEqual(fields["gamepadEnabled"] as? Bool, saved.gamepadEnabled)
+            XCTAssertEqual(fields["cameraEnabled"] as? Bool, saved.cameraEnabled)
             XCTAssertEqual(fields["libraryScreenPreviewEnabled"] as? Bool, saved.libraryScreenPreview != nil)
             if let preview = saved.libraryScreenPreview {
                 XCTAssertFalse(String(decoding: json, as: UTF8.self).contains(preview.uuidString))
@@ -99,6 +100,7 @@ final class NativeCLISettingsTests: XCTestCase {
         saved.bootMode = nil
         saved.secondDisplayEnabled = true
         saved.gamepadEnabled = true
+        saved.cameraEnabled = true
         saved.libraryScreenPreview = UUID()
         saved.rollbackEnabled = true
         _ = try read()
