@@ -340,6 +340,27 @@ exec /bin/mv "$@"
         self.cli(*scroll, fresh)
         self.assertEqual(len(f.commands), 2)
 
+    def test_failed_screenshot_write_leaves_the_name_free_for_retry(self):
+        f = self.fixture
+        display = f.library / f.vm / "logs/hvf/display.fb"
+        image = f.library.parent / "frame.png"
+        header = bytearray(display.read_bytes()[:64])
+        header[8:20] = b"\x80\0\0\0\x80\0\0\0\0\x02\0\0"  # 128 x 128, stride 512
+        display.write_bytes(header + os.urandom(128 * 512))
+        # Limit only this subprocess. The PNG cannot fit, but the tiny app fixtures can.
+        limit = ("import os,resource,signal,sys; signal.signal(signal.SIGXFSZ, signal.SIG_IGN); "
+                 "resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096)); "
+                 "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])")
+        result = subprocess.run([sys.executable, "-c", limit, VMCTL, "--bridgevm", f.bridgevm,
+                                 "--library", f.library, "screenshot", f.vm, image, "--json"],
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertFalse(json.loads(result.stdout)["ok"])
+        self.assertFalse(image.exists(), "an incomplete PNG blocks the next screenshot")
+        self.assertFalse(list(image.parent.glob(".bridgevm-shot-*")))
+        self.cli("screenshot", image)
+        self.assertGreater(image.stat().st_size, 4096)
+
     def test_unpublished_frame_is_not_a_screenshot_or_a_change(self):
         display = self.fixture.library / self.fixture.vm / "logs/hvf/display.fb"
         output = self.fixture.library.parent / "frame.png"

@@ -949,8 +949,11 @@ def screenshot(guest, options):
     if second:
         metadata["display"] = 2
         metadata["ref"] = SECOND_DISPLAY + metadata["ref"]
-    with options.output.open("xb") as output:
-        output.write(png)
+    # A partial PNG would block a retry. Publish only after the write and close succeed.
+    with tempfile.TemporaryDirectory(dir=options.output.parent, prefix=".bridgevm-shot-") as temp:
+        staged = Path(temp) / "frame.png"
+        staged.write_bytes(png)
+        save_download(staged, options.output)
     return report(options, 0, output=str(options.output), metadata=metadata, **({"changed": True} if waiting else {}))
 
 
