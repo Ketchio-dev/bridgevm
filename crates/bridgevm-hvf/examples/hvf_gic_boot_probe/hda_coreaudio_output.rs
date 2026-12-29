@@ -134,6 +134,11 @@ fn supervise(mut queue: OutputQueue, shared: &Arc<Shared>) -> OutputQueue {
                 // racing this pause is either read next or wakes us.
                 control.set_paused(true);
                 queue.pause();
+                // A resumed queue sometimes asked for 30 ms of samples every
+                // 11 ms, draining the reserve in the middle of a short sound.
+                // Prepare a fresh queue during idle. If opening it fails,
+                // the paused one is still available for the next write.
+                let _ = replace(&mut queue, shared, false);
             }
             Some(Step::Start) => {
                 control.set_paused(false);
