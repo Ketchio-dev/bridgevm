@@ -120,19 +120,23 @@ enum HvfLiveSnapshot {
         }
         // The name the VMM clears away at a start (saved_vm.rs staged_path).
         let staged = destination.deletingPathExtension().appendingPathExtension("saving")
+        // These are file slots. Never recursively remove a folder found at either path.
+        guard unlink(staged.path) == 0 || errno == ENOENT else { return memoryLost }
         do {
-            if current.tpm != .absent {
-                let tpm = savedTPM(bundle: bundle)
-                try? files.removeItem(at: tpm)
-                try files.copyItem(at: tpmFile(snapshot), to: tpm)
-            }
-            try? files.removeItem(at: staged)
             try files.copyItem(at: state, to: staged)
             guard hasMemory(staged), Expected(snapshot) == current else { throw CocoaError(.fileReadCorruptFile) }
+            if current.tpm != .absent {
+                let tpm = savedTPM(bundle: bundle)
+                let copy = tpm.appendingPathExtension(UUID().uuidString + ".saving")
+                try files.copyItem(at: tpmFile(snapshot), to: copy)
+                defer { unlink(copy.path) }
+                guard hasMemory(copy), Expected(snapshot) == current else { throw CocoaError(.fileReadCorruptFile) }
+                try DurableFile.rename(copy, to: tpm)
+            }
             try files.moveItem(at: staged, to: destination)
             return hasDataDisks ? "The disk was restored. " + dataDiskWarning : nil
         } catch {
-            try? files.removeItem(at: staged)
+            unlink(staged.path)
             return memoryLost
         }
     }

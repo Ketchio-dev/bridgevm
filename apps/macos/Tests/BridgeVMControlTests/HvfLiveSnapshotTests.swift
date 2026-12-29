@@ -128,6 +128,35 @@ final class HvfLiveSnapshotTests: XCTestCase {
         XCTAssertFalse(left.contains { $0.hasPrefix(snapshot.id) }, "\(left)")
     }
 
+    func testRestoreLeavesUnexpectedFoldersAtSessionFilePathsAlone() throws {
+        let files = FileManager.default
+        for blockMemory in [true, false] {
+            let f = try PublishFixture()
+            defer { f.remove() }
+            let snapshot = f.plan.snapshot
+            try files.createDirectory(at: snapshot, withIntermediateDirectories: true)
+            let state = HvfSuspend.stateURL(bundlePath: f.bundle.path)
+            let staged = state.deletingPathExtension().appendingPathExtension("saving")
+            let tpm = HvfLiveSnapshot.savedTPM(bundle: f.bundle)
+            let obstacle = blockMemory ? staged : tpm
+            try files.createDirectory(at: obstacle, withIntermediateDirectories: true)
+            let note = obstacle.appendingPathComponent("keep.txt")
+            try Data("keep".utf8).write(to: note)
+            try Data("memory".utf8).write(to: HvfLiveSnapshot.stateFile(snapshot))
+            try Data("saved".utf8).write(to: HvfLiveSnapshot.tpmFile(snapshot))
+            if blockMemory {
+                try files.createDirectory(at: tpm.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("previous".utf8).write(to: tpm)
+            }
+            let warning = HvfLiveSnapshot.restoreMemory(snapshot: snapshot, bundle: f.bundle, rollback: false, hasDataDisks: false)
+            XCTAssertEqual(warning, HvfLiveSnapshot.memoryLost)
+            XCTAssertEqual(try Data(contentsOf: note), Data("keep".utf8))
+            XCTAssertFalse(files.fileExists(atPath: state.path))
+            if blockMemory { XCTAssertEqual(try Data(contentsOf: tpm), Data("previous".utf8)) }
+            else { XCTAssertFalse(files.fileExists(atPath: staged.path)) }
+        }
+    }
+
     func testMemoryWaitsForDiscardedMediaToBeCleared() throws {
         let files = FileManager.default
         let bundle = files.temporaryDirectory.appendingPathComponent("restore-" + UUID().uuidString)
