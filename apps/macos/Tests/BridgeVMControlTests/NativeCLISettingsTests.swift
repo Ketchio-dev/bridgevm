@@ -116,6 +116,9 @@ final class NativeCLISettingsTests: XCTestCase {
         XCTAssertNil(try read()["sharedFolderDirection"])
         saved.windowsCopyFolder = .init(hostPath: "/private/source", guestPath: "C:\\private-guest")
         XCTAssertEqual(try read(sharedFolderConfigured: true)["sharedFolderDirection"] as? String, "mac-to-windows")
+        saved.additionalWindowsFolders = [.init(hostPath: "/private/extra", guestPath: "C:\\BridgeVM Copies\\private")]
+        XCTAssertEqual(try read(sharedFolderConfigured: true)["additionalMacFolderCount"] as? Int, 1)
+        saved.additionalWindowsFolders = nil
         saved.windowsCopyFolder = nil
         saved.backendKind = "private"
         saved.guestResolution = "/private/path"

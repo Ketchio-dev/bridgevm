@@ -17,6 +17,7 @@ struct NativeCLISettings: Encodable {
     /// A saved pair only; neither folder is checked for availability.
     let sharedFolderConfigured: Bool
     let sharedFolderDirection: String?
+    let additionalMacFolderCount: Int?
     let dataDiskCount, portForwardCount: Int?
     /// In the form `set port-forwards=` takes, which replaces the whole list.
     let portForwards: String?
@@ -57,6 +58,8 @@ struct NativeCLISettings: Encodable {
             saved.isLinux ? "mac-to-linux" : ($0.toWindowsOnly ? "mac-to-windows" : "both-ways")
         }
         let hvf = saved.engineKind == .hvfEngine
+        additionalMacFolderCount = hvf && !saved.isLinux && saved.sharedFolder != nil
+            ? (saved.additionalWindowsFolders?.count ?? 0) : nil
         dataDiskCount = hvf ? HvfDataDisks.names(saved.dataDisks).count : nil
         let forwards = hvf ? HvfPortForwards.saved(saved.portForwards) : []
         portForwardCount = hvf ? forwards.count : nil
@@ -73,6 +76,7 @@ struct NativeCLISettings: Encodable {
         guard let dataDiskCount, let portForwardCount else { return "" }
         var lines = "  Data disks: \(dataDiskCount)\n  Port forwards: \(portForwardCount)\(portForwards.map { " (\($0))" } ?? "")\n"
         if let installerISOConfigured { lines += "  Installer ISO configured: \(installerISOConfigured ? "yes" : "no")\n" }
+        if let count = additionalMacFolderCount, count > 0 { lines += "  Additional Mac folders copied to Windows: \(count)\n" }
         return lines
     }
 

@@ -381,7 +381,9 @@ port forwards (`dataDiskCount`, `portForwardCount`), the saved rules
 installer ISO is configured (`installerISOConfigured`). It doesn’t open the
 media or check which ports are listening. Turning networking off keeps the rules.
 For a configured shared folder, `sharedFolderDirection` reports `both-ways`,
-`mac-to-windows` or `mac-to-linux` without revealing either path.
+`mac-to-windows` or `mac-to-linux` without revealing either path. On Windows
+VMs with sharing enabled, `additionalMacFolderCount` counts the extra folders
+set to copy from Mac to Windows. It excludes the first folder.
 
 To replace **all** TCP port forwards on a stopped VM, close its Settings, keep
 BridgeVM open and run `vmctl set dev-vm port-forwards=8080:80,2222:22`. Each
