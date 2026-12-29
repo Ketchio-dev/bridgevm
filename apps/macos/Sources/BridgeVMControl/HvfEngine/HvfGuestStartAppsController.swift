@@ -32,6 +32,7 @@ final class HvfGuestStartAppsController: ObservableObject {
         self.pinDefaults = pinDefaults
         pinsKey = session.config.libraryContext.map { HvfGuestStartApps.pinsKey(root: $0.rootURL, slug: $0.config.slug) }
         if let pinsKey { pinned = Set(pinDefaults.stringArray(forKey: pinsKey) ?? []) }
+        if !pinned.isEmpty { session.pinnedAppsWaiting = self }
         // A reboot invalidates even a freshly loaded list and any answers still on their way.
         bootChange = session.$guestBoot.dropFirst().sink { [weak self] _ in
             guard let self else { return }
@@ -41,6 +42,7 @@ final class HvfGuestStartAppsController: ObservableObject {
             recent = []
             apps = []
             status = .idle
+            if !pinned.isEmpty { self.session?.pinnedAppsWaiting = self }
         }
     }
 

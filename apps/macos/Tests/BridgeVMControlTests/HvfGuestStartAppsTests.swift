@@ -320,6 +320,31 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(display.startApps.status, .idle)
     }
 
+    func testFirstDockMenuCanShowPinsWithoutOpeningAnotherMenuAfterBoot() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let suite = "dock-pins-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = makeSession()
+        session.config.libraryContext = HvfLibraryLaunchContext(config: f.config("work"), rootURL: f.root)
+        defaults.set(["demo.calculator!app"], forKey: HvfGuestStartApps.pinsKey(root: f.root, slug: "work"))
+        let display = HvfDisplayWindowState(session: session, pinDefaults: defaults)
+        for boot in 1...2 {
+            session.handle(.ready(host: "WIN startapps", tMs: 1))
+            session.poll()
+            XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPPS ") }.count, boot - 1, "wait for the service")
+            session.serviceStarted = true
+            session.poll()
+            session.poll()
+            XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPPS ") }.count, boot)
+            try answerApps(display)
+            let menu = try XCTUnwrap(HvfDockMenu.make(displays: [display]))
+            XCTAssertNotNil(menu.item(withTitle: "Calculator")?.image)
+            XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") })
+            session.guestBootChanged()
+        }
+    }
+
     func testPinnedAppsUseThisVMsCurrentListEvenAfterReopening() throws {
         let suite = "app-pins-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

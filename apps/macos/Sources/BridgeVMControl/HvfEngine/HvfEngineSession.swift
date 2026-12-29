@@ -161,6 +161,7 @@ final class HvfEngineSession: ObservableObject {
     var liveControlLines: [String: String] = [:]
     @Published var guestToolsID: String?
     var guestStartApps = false // the agent's last READY carried `startapps` (HvfGuestStartApps)
+    weak var pinnedAppsWaiting: HvfGuestStartAppsController?
     var guestOpenShare = false
     var hardwareCursorOffSent = false // HWCursor=0 went to the guest after the setting was turned off
     // Windows links (HvfGuestLinks.swift): the registration's removal went to the guest after the setting was
@@ -367,6 +368,12 @@ final class HvfEngineSession: ObservableObject {
         if runLog.takeService(boot: guestBoot) { agentServiceStarted() }
         appWindows?.consume(lines)
         rememberGuestKeyboard(lines: lines)
+        // AppKit takes the Dock menu all at once. Refresh pins from this boot's Start
+        // menu as soon as Windows is ready, even if the menu bar hasn't been opened.
+        if let apps = pinnedAppsWaiting, runLog.caughtUp, apps.unavailableReason == nil {
+            pinnedAppsWaiting = nil
+            apps.loadIfStale()
+        }
         // Guest Tools from a boot in the attachment backlog is not the one running now.
         if let waiting = appWindowsPending, runLog.caughtUp, HvfAppWindowsController.canEnter(self) {
             appWindowsPending = nil
