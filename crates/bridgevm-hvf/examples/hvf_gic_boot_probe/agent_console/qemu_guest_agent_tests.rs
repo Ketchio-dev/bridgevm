@@ -391,6 +391,37 @@ fn editing_a_mac_file_during_a_linux_upload_does_not_send_a_mixed_copy() {
 }
 
 #[test]
+fn a_linux_download_interrupted_by_stop_or_timeout_removes_only_its_own_partial_file() {
+    for replaced in [true, false] {
+        let mut rig = Rig::new("interrupted-get", false);
+        rig.connect();
+        let mut linux = Files::default();
+        linux.files.insert("/doc".into(), vec![b'd'; 300_000]);
+        let destination = rig.ctl.with_extension("partial");
+        let _ = std::fs::remove_file(&destination);
+        rig.ask("get", "partial", &["/doc", destination.to_str().unwrap()]);
+        let mut call = rig.step(TICK, b"").unwrap();
+        while rig.count("guest-file-read") < 2 {
+            call = rig.step(TICK, &linux.answer(&call)).unwrap();
+        }
+        assert_eq!(std::fs::metadata(&destination).unwrap().len(), 256 << 10);
+        if replaced {
+            std::fs::remove_file(&destination).unwrap();
+            std::fs::write(&destination, b"different file").unwrap();
+            rig.step(Duration::from_secs(61), b"");
+        }
+        drop(rig);
+        let left = std::fs::read(&destination).ok();
+        let _ = std::fs::remove_file(&destination);
+        if replaced {
+            assert_eq!(left.as_deref(), Some(&b"different file"[..]));
+        } else {
+            assert!(left.is_none(), "the service stopped but left a partial download behind");
+        }
+    }
+}
+
+#[test]
 fn a_short_guest_read_is_not_published_as_a_complete_mac_file() {
     let mut rig = Rig::new("short-read", false);
     rig.connect();

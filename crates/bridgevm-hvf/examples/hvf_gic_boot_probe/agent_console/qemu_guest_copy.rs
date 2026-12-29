@@ -7,7 +7,7 @@ use super::*;
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 const CHUNK_BYTES: usize = 256 * 1024;
 /// A guest file such as /dev/zero has no end.
@@ -162,6 +162,10 @@ impl GuestCopy {
             }
             Step::Close => {
                 self.handle = None;
+                if self.source.is_none() && !self.owns_download() {
+                    return Err("the destination on the Mac changed during the copy".into());
+                }
+                self.mac = None; // Complete: Drop must leave this file in place.
                 return Ok(true);
             }
         }
@@ -176,10 +180,19 @@ impl GuestCopy {
         Ok(())
     }
 
-    /// The copy failed: a get leaves no part of a file behind. A put can't
-    /// remove one; whoever asked for it does.
-    pub(super) fn abandon(self) {
-        if self.source.is_none() && self.mac.is_some() {
+    fn owns_download(&self) -> bool {
+        let Some(file) = self.mac.as_ref().and_then(|file| file.metadata().ok()) else { return false };
+        std::fs::symlink_metadata(&self.mac_path).is_ok_and(|path| {
+            path.dev() == file.dev() && path.ino() == file.ino()
+        })
+    }
+}
+
+impl Drop for GuestCopy {
+    fn drop(&mut self) {
+        // Failed or interrupted by a service stop. Never unlink a replacement
+        // at the staging path or the Mac source of an upload.
+        if self.source.is_none() && self.owns_download() {
             let _ = std::fs::remove_file(&self.mac_path);
         }
     }

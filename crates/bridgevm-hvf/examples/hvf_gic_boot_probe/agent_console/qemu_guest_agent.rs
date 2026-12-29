@@ -267,7 +267,6 @@ impl QemuGuestAgent {
             failed(&job.id, reason);
             if let Work::Copy(copy) = job.work {
                 self.open_files.extend(copy.handle);
-                copy.abandon();
             }
         }
     }
