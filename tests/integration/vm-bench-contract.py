@@ -201,9 +201,9 @@ class VmBenchContract(unittest.TestCase):
             publish(2)  # baseline; the next stable samples are 6 and 8
             with mock.patch.object(vm_bench, "time") as timer, mock.patch.object(struct, "unpack_from", read):
                 timer.perf_counter = clock.monotonic
-                timer.sleep = tick
                 timer.clock_gettime_ns = lambda _: int(clock.now * 1e9)
-                scores = vm_bench.consume_display(Path(fb.name), 1.0, hz=4)
+                with mock.patch.object(vm_bench, "wait_for_sample", tick):
+                    scores = vm_bench.consume_display(Path(fb.name), 1.0, hz=4)
         self.assertEqual(scores, {"display-fps": 2.0, "display-request-ms-p50": 250.0,
                                   "display-request-ms-p95": 250.0, "display-request-ms-max": 250.0,
                                   "display-frame-ms-p50": 500.0,
@@ -270,10 +270,10 @@ class VmBenchContract(unittest.TestCase):
                 record = {"errors": [], "bench": {}}
                 with mock.patch.object(vm_bench, "time") as timer, mock.patch.object(threading, "Timer") as delay:
                     timer.perf_counter = timer.monotonic = clock.monotonic
-                    timer.sleep = tick
                     timer.clock_gettime_ns = lambda _: int(clock.now * 1e9)
                     delay.return_value.start.side_effect = lambda: delay.call_args.args[1]()
-                    vm_bench.display_test(engine, record)
+                    with mock.patch.object(vm_bench, "wait_for_sample", tick):
+                        vm_bench.display_test(engine, record)
                 return record["bench"]
 
             yield sample, publish, clock
@@ -479,6 +479,27 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(rows["desktop-width"], ["1280.0", "1920.0"])
         self.assertEqual(rows["display-fps"][:3], ["60.0", "50.0", "bridgevm"])
         self.assertEqual(rows["pointer-cursor-lag-ms-p95"][:3], ["12.0", "22.0", "bridgevm"])
+
+    def test_mixed_timers_show_motion_samples_without_picking_a_winner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for engine, hz in (("bridgevm", 44), ("qemu", 100)):
+                path = Path(tmp) / f"{engine}.json"
+                identity = {"engine": engine}
+                if engine == "qemu":
+                    identity["sample_timer"] = "kqueue"
+                boot = dict(boot=1, errors=[], ready_wall_ms=8000,
+                            bench={"display-fps": hz, "cursor-hz": hz, "pointer-cursor-lag-ms-p95": 5})
+                path.write_text(vm_bench.json.dumps({"identity": identity, "boots": [boot]}))
+                paths.append(str(path))
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                vm_bench.compare(*paths)
+        rows = {line.split()[0]: line.split()[1:] for line in printed.getvalue().splitlines() if line}
+        self.assertEqual(rows["cursor-hz"], ["44.0", "100.0"])
+        self.assertEqual(rows["display-fps"], ["44.0", "100.0"])
+        self.assertEqual(rows["pointer-cursor-lag-ms-p95"], ["5.0", "5.0"])
+        self.assertEqual(rows["ready_wall_ms"][2], "tie")
 
     def test_pointer_injection_failure_does_not_supply_cursor_scores(self):
         clock = Clock()

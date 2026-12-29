@@ -27,6 +27,7 @@ import json
 import os
 import platform
 import re
+import select
 import shutil
 import signal
 import socket
@@ -198,7 +199,7 @@ class Qemu(Engine):
         reader.readline()
         threading.Thread(target=lambda: [None for _ in iter(reader.readline, b"")], daemon=True).start()
         for x, y, due in points:
-            time.sleep(max(0.0, due - time.monotonic()))
+            wait_for_sample(due - time.monotonic())
             event = {"execute": "input-send-event", "arguments": {"events": [
                 {"type": "abs", "data": {"axis": "x", "value": x}},
                 {"type": "abs", "data": {"axis": "y", "value": y}}]}}
@@ -295,7 +296,7 @@ class BridgeVM(Engine):
         """xHCI tablet moves through the live input control file (the legacy route)."""
         with open(self.input_ctl, "a") as handle:
             for x, y, due in points:
-                time.sleep(max(0.0, due - time.monotonic()))
+                wait_for_sample(due - time.monotonic())
                 handle.write(f"POINTER move:{x}x{y}\n")
                 handle.flush()
                 self.sent_moves.append((x, y, time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)))
@@ -382,6 +383,23 @@ def record_guest_metrics(record: dict, name: str, code: int, text: str) -> bool:
     return True
 
 
+_sample_clock = threading.local()
+
+
+def wait_for_sample(seconds: float) -> None:
+    """A timer per sampler thread. Background time.sleep bunched 120 Hz writes up to 74 ms apart."""
+    if seconds <= 0:
+        return
+    if sys.platform != "darwin":
+        return time.sleep(seconds)
+    if not hasattr(_sample_clock, "timer"):
+        _sample_clock.timer = select.kqueue()
+    # sys/event.h NOTE_NSECONDS | NOTE_CRITICAL: request minimal timer coalescing.
+    event = select.kevent(1, filter=select.KQ_FILTER_TIMER, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                          fflags=0x04 | 0x20, data=max(1, int(seconds * 1e9)))
+    _sample_clock.timer.control([event], 1)
+
+
 def host_intervals(name: str, ns: list[int]) -> dict:
     """Actual host sampling or injection cadence. A late timer can bunch 120 Hz requests."""
     gaps = sorted((b - a) / 1e6 for a, b in zip(ns, ns[1:]))
@@ -466,7 +484,7 @@ def watch_cursor(path: Path, seconds: float) -> list[tuple[int, int, int]]:
                     if flags & 1 and (x + hot_x, y + hot_y) != last_pos:
                         last_pos = (x + hot_x, y + hot_y)
                         states.append((published, *last_pos))
-            time.sleep(0.001)
+            wait_for_sample(0.001)
         view.close()
     finally:
         os.close(fd)
@@ -616,7 +634,7 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0, *, animation:
             os.pwrite(fd, struct.pack("<Q", now), 32)
             requests.append(now)
             tick += 1 / hz
-            time.sleep(max(0.0, tick - time.perf_counter()))
+            wait_for_sample(tick - time.perf_counter())
         view.close()
     finally:
         os.close(fd)
@@ -942,6 +960,8 @@ def identity(args) -> dict:
         "source_commit": text(["git", "-C", str(ROOT), "rev-parse", "HEAD"]), "disk": Path(args.disk).name,
         "other_vmms": other_vmms(text),
     }
+    if args.pointer or args.display:
+        ident["sample_timer"] = "kqueue" if sys.platform == "darwin" else "sleep"
     if args.engine == "bridgevm":
         ident["probe_sha256"] = hashlib.sha256(Path(args.probe).read_bytes()).hexdigest()
     else:
@@ -1055,6 +1075,9 @@ def summary(path: str) -> dict:
 def compare(a: str, b: str) -> None:
     left, right = summary(a), summary(b)
     names = (left["identity"]["engine"], right["identity"]["engine"])
+    mixed_timers = left["identity"].get("sample_timer", "sleep") != right["identity"].get("sample_timer", "sleep")
+    if mixed_timers:
+        print("Host sample timers differ. Cursor and display results are shown without a ranking.")
     for name, side in zip(names, (left, right)):
         for reason in side["invalid"]:
             print(f"{name}: left out, {reason}")
@@ -1073,7 +1096,8 @@ def compare(a: str, b: str) -> None:
         if x is None or y is None:
             print(f"{key:28} {x!s:>12} {y!s:>12}")
             continue
-        if key not in HIGHER_IS_BETTER and key not in lower_better:
+        if (mixed_timers and key.startswith(("cursor-", "pointer-", "display-", "guest-render-"))) or (
+                key not in HIGHER_IS_BETTER and key not in lower_better):
             # Resolution, transfer size and other context describe the run, not a winner.
             print(f"{key:28} {x:>12.1f} {y:>12.1f}")
             continue

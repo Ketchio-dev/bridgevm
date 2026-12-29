@@ -58,6 +58,11 @@ bridgevm-hvf` must stay green at every stage boundary.
   60 Hz. The animation and pointer writes target 120 Hz. A delayed host
   timer can bunch several requests together. The comparison shows these
   timings as context and leaves them unranked.
+  On macOS, both engines use a kqueue timer for the pointer writes.
+  The Mac display and cursor readers use the same kind of timer. Compare
+  runs with the same `sample_timer` in the identity. Older runs without the
+  field used ordinary sleep, which can coalesce under background scheduling.
+  When timers differ, `compare` leaves cursor and display scores unranked.
 - With BridgeVM `--display`, `display-bar-gap-ms-max` uses publication times
   for completed bar changes. `display-bar-hold-ms-max` instead measures the
   longest span between host observations (`CLOCK_UPTIME_RAW`) of an unchanged
