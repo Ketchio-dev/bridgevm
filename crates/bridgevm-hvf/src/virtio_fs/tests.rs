@@ -276,6 +276,25 @@ fn a_folder_made_again_at_its_path_is_the_one_shared() {
     assert_eq!(linux.read(new).unwrap(), b"back");
 }
 
+#[test]
+fn a_new_mount_looks_up_the_current_folder_even_before_getattr() {
+    let mut linux = Linux::new("remount");
+    let shared = linux.dir.join("shared");
+    std::fs::write(shared.join("doc"), "before").unwrap();
+    let before = linux.look(1, "doc").unwrap();
+    assert_eq!(linux.read(before).unwrap(), b"before");
+    linux.ask(38, 1, &[]).unwrap(); // DESTROY
+    std::fs::rename(&shared, linux.dir.join("away")).unwrap();
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(shared.join("doc"), "after").unwrap();
+    let mut init = [0; 64];
+    init[0] = 7;
+    init[4] = 31;
+    linux.ask(26, 0, &init).unwrap(); // INIT
+    let current = linux.look(1, "doc").unwrap();
+    assert_eq!(linux.read(current).unwrap(), b"after");
+}
+
 /// The firmware waits for INIT, so a drive that does not answer must not hold
 /// it up. Opening a FIFO waits like such a drive.
 #[test]

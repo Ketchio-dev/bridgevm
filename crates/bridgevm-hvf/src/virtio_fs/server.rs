@@ -122,8 +122,10 @@ impl FolderServer {
         }
     }
 
-    /// Linux starts again, with no nodes or handles.
+    /// Linux starts again, with no nodes or handles. Reopen the root lazily:
+    /// the first request after INIT can be LOOKUP, not GETATTR or OPENDIR.
     pub fn reset(&mut self) {
+        self.root = None;
         if self.has_stale_files() {
             println!("BVAGENT SHARE open-files closed");
         }
@@ -503,8 +505,8 @@ impl FolderServer {
     pub fn restore(&mut self, state: &[u8]) {
         let mut input = StateReader::new(state);
         assert_eq!(input.read_u32(), 1, "unsupported shared folder snapshot");
-        self.open_root();
         self.reset();
+        self.open_root();
         self.nodes.clear();
         self.next = input.read_u64();
         let (before, now) = (input.read_u32() as libc::dev_t, self.device());
