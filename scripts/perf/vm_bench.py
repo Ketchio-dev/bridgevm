@@ -121,6 +121,7 @@ def descendant(root_pid: int, needle: str) -> int | None:
 class Engine:
     proc: subprocess.Popen
     vmm_pid: int | None
+    sent_moves: list[tuple[int, int, int]]
 
     def vmm_alive(self) -> bool:
         if self.vmm_pid is None or self.vmm_pid == self.proc.pid:
@@ -202,6 +203,7 @@ class Qemu(Engine):
                 {"type": "abs", "data": {"axis": "x", "value": x}},
                 {"type": "abs", "data": {"axis": "y", "value": y}}]}}
             qmp.sendall(json.dumps(event).encode() + b"\n")
+            self.sent_moves.append((x, y, time.monotonic_ns()))
         qmp.close()
 
 
@@ -226,7 +228,6 @@ class BridgeVM(Engine):
             [] if self.args.no_xhci else ["--enable-xhci", "--input-control", str(self.input_ctl)])
         self.display_fb = evidence / "display.fb"
         self.display_cursor = evidence / "display.cursor"  # the device's hardware cursor, beside display.fb
-        self.sent_moves = []
         if self.args.display:  # the app's export settings (HvfEngineConfig): frames on request, 33 ms fallback
             cmd += ["--display-export-ms", "100", "--ramfb-display-export-ms", "33",
                     "--display-export-fb", str(self.display_fb)]
@@ -381,6 +382,16 @@ def record_guest_metrics(record: dict, name: str, code: int, text: str) -> bool:
     return True
 
 
+def host_intervals(name: str, ns: list[int]) -> dict:
+    """Actual host sampling or injection cadence. A late timer can bunch 120 Hz requests."""
+    gaps = sorted((b - a) / 1e6 for a, b in zip(ns, ns[1:]))
+    if not gaps:
+        return {}
+    return {f"{name}-ms-p50": round(gaps[len(gaps) // 2], 1),
+            f"{name}-ms-p95": round(gaps[int(len(gaps) * 0.95)], 1),
+            f"{name}-ms-max": round(gaps[-1], 1)}
+
+
 def pointer_test(engine: Engine, record: dict) -> None:
     """Device route: 120 Hz absolute moves for 5 s while a guest logger counts cursor changes.
     Agent route: sequential trivial RUN round trips for 5 s (one command in flight, like the app's
@@ -394,6 +405,7 @@ def pointer_test(engine: Engine, record: dict) -> None:
         except OSError as error:
             injection_error = error
 
+    engine.sent_moves = []
     points = circle(600, 120.0, time.monotonic() + 1.5)
     injector = threading.Thread(target=inject)
     injector.start()
@@ -414,6 +426,7 @@ def pointer_test(engine: Engine, record: dict) -> None:
     if injection_error is not None:
         record["errors"].append(f"pointer injection: {type(injection_error).__name__}: {injection_error}")
     elif record_guest_metrics(record, "pointer", code, text):
+        record["bench"].update(host_intervals("pointer-send", [ns for _, _, ns in engine.sent_moves]))
         record["bench"].update({"pointer-" + k: v for k, v in seen.items()})
         if states:
             with open(engine.display_fb, "rb") as handle:  # the guest frame's size, for the moves' pixels
@@ -580,7 +593,7 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0, *, animation:
         if struct.unpack_from("<I", view, 0)[0] != 0x42564642:
             return {}
         frames, last_seq, ages, stamps = 0, None, [], []
-        bars = []
+        bars, requests = [], []
         start = time.perf_counter()
         tick = start
         while time.perf_counter() - start < seconds:
@@ -601,6 +614,7 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0, *, animation:
                 # header is not a gap if the next stable sequence is still adjacent.
                 bars.append((delta, published, now, animation_bar(view, seq)))
             os.pwrite(fd, struct.pack("<Q", now), 32)
+            requests.append(now)
             tick += 1 / hz
             time.sleep(max(0.0, tick - time.perf_counter()))
         view.close()
@@ -609,6 +623,7 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0, *, animation:
     gaps = sorted((b - a) / 1e6 for a, b in zip(stamps, stamps[1:]))
     ages.sort()
     out = {"display-fps": round(frames / seconds, 1)}
+    out.update(host_intervals("display-request", requests))
     if animation:
         out.update(animation_metrics(bars))
     if gaps:

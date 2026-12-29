@@ -204,7 +204,9 @@ class VmBenchContract(unittest.TestCase):
                 timer.sleep = tick
                 timer.clock_gettime_ns = lambda _: int(clock.now * 1e9)
                 scores = vm_bench.consume_display(Path(fb.name), 1.0, hz=4)
-        self.assertEqual(scores, {"display-fps": 2.0, "display-frame-ms-p50": 500.0,
+        self.assertEqual(scores, {"display-fps": 2.0, "display-request-ms-p50": 250.0,
+                                  "display-request-ms-p95": 250.0, "display-request-ms-max": 250.0,
+                                  "display-frame-ms-p50": 500.0,
                                   "display-frame-ms-p95": 500.0, "display-age-ms-p95": 250.0})
 
     def test_animation_accepts_dpi_blur_only_at_bar_edges(self):
@@ -287,6 +289,7 @@ class VmBenchContract(unittest.TestCase):
             self.assertEqual(scores["display-bar-changes"], 1)
             self.assertEqual(scores["display-bar-unreadable"], 1)
             self.assertEqual(scores["display-skipped-publishes"], 1)
+            self.assertEqual(scores["display-request-ms-p95"], 125.0)
 
             still = sample([(4, 10), (6, 10)])
             self.assertEqual(still["display-bar-unreadable"], 0)
@@ -442,10 +445,16 @@ class VmBenchContract(unittest.TestCase):
                     clock.sleep(1)
                     return next(answers)
 
-                engine = types.SimpleNamespace(run=run, inject_moves=lambda points: None)
+                def inject(points):
+                    engine.sent_moves = [(x, y, ns) for (x, y, _), ns in zip(points, (0, 1_000_000, 9_000_000, 41_000_000))]
+
+                engine = types.SimpleNamespace(run=run, inject_moves=inject)
                 record = {"bench": {}, "errors": []}
                 with mock.patch.object(vm_bench.time, "monotonic", clock.monotonic):
                     vm_bench.pointer_test(engine, record)
+                self.assertEqual(record["bench"].pop("pointer-send-ms-p95"), 32)
+                self.assertEqual(record["bench"].pop("pointer-send-ms-p50"), 8)
+                self.assertEqual(record["bench"].pop("pointer-send-ms-max"), 32)
                 if len(replies) == 5:
                     self.assertEqual(record["errors"], [])
                     self.assertEqual(record["bench"], {"cursor-hz": 120.0, "agent-cmd-hz": 1.0,

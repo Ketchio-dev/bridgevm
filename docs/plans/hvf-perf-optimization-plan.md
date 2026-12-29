@@ -50,6 +50,14 @@ bridgevm-hvf` must stay green at every stage boundary.
   are live single runs on a shared host, never a criterion pass. The earlier
   boot-timer matrix and T15 A/A–A/B campaign scripts were removed; their
   results stay in the dated records.
+- Check the timing of the host running the test before interpreting a gap.
+  `pointer-send-ms-p50`, `-p95` and `-max` describe the actual spacing between host
+  pointer writes. `display-request-ms-p50`, `-p95` and `-max` describe the spacing
+  between frame requests, including requests that followed a torn read.
+  The pointer phase prefixes its frame metrics with `pointer-` and requests
+  60 Hz. The animation and pointer writes target 120 Hz. A delayed host
+  timer can bunch several requests together. The comparison shows these
+  timings as context and leaves them unranked.
 - With BridgeVM `--display`, `display-bar-gap-ms-max` uses publication times
   for completed bar changes. `display-bar-hold-ms-max` instead measures the
   longest span between host observations (`CLOCK_UPTIME_RAW`) of an unchanged
