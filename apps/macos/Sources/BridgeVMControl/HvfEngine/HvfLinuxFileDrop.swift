@@ -69,14 +69,15 @@ enum HvfLinuxFileDrop {
     /// are unpacked beside their final place, then moved to names that are free.
     private static let unpack = #"""
     trap 'echo "drop=$?"; rm -rf "$stage"' EXIT
-    [ "$(wc -c < "$stage/files.tar")" -eq "$size" ] || exit 2
+    [ -f "$stage/files.tar" ] && [ "$(wc -c < "$stage/files.tar")" -eq "$size" ] || exit 2
     command -v tar >/dev/null || exit 4
     umask 022
     unpack='cd "$1" || exit 1
     new=$(mktemp -d ./.bridgevm-XXXXXXXXXX) || exit 1
     trap "rm -rf $new" EXIT
-    tar --no-same-owner --no-same-permissions -C "$new" -xf - || exit 1
-    for item in "$new"/* "$new"/.[!.]* "$new"/..?*; do
+    mkdir "$new/items" || exit 1
+    tar --no-same-owner --no-same-permissions -C "$new/items" -xf - || exit 1
+    for item in "$new/items"/* "$new/items"/.[!.]* "$new/items"/..?*; do
       [ -e "$item" ] || continue
       name=${item##*/} stem=${item##*/} end= n=1
       [ -d "$item" ] || case $name in ?*.*) stem=${name%.*} end=.${name##*.} ;; esac
@@ -98,7 +99,13 @@ enum HvfLinuxFileDrop {
         fi
         name="$stem$suffix$end"
       done
-      mv -n "$item" "./$name" && [ ! -e "$item" ] || exit 3
+      # Move into the parent, not a path that may now be someone else’s folder.
+      # Rename numbered items outside the unpacked list to avoid a sibling collision.
+      if [ "$name" != "${item##*/}" ]; then
+        mv "$item" "$new/$name" || exit 3
+        item=$new/$name
+      fi
+      mv -n "$item" . && [ ! -e "$item" ] || exit 3
     done'
     user=
     for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
@@ -125,10 +132,11 @@ enum HvfLinuxFileDrop {
     # Only the user gets to open the files, or only root if there is none. They change owner while still in root's
     # private folder, where that user can't swap one for a link.
     umask 077
-    mkdir "$stage/new" && tar --no-same-owner --no-same-permissions -C "$stage/new" -xf "$stage/files.tar" >/dev/null 2>&1 || exit 1
+    copy=$stage/${shared##*/}
+    mkdir "$copy" && tar --no-same-owner --no-same-permissions -C "$copy" -xf "$stage/files.tar" >/dev/null 2>&1 || exit 1
     code=12
-    [ -z "$user" ] || ! chown -hR "$user:" "$stage/new" 2>/dev/null || code=11
-    mv "$stage/new" "$shared" && exit $code
+    [ -z "$user" ] || ! chown -hR "$user:" "$copy" 2>/dev/null || code=11
+    mv -n "$copy" "$folder" && [ ! -e "$copy" ] && exit $code
     exit 1
     """#
 }
