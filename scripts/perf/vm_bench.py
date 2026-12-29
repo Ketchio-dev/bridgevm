@@ -8,7 +8,7 @@
 Every boot reuses one APFS clone of the disk and vars (canonical media are never
 opened for writing); boot 1 is a warm-up that settles first-boot device setup.
 Per boot: wall time from VMM launch to the resident agent's handshake, the
-VMM's idle host CPU and RSS, then the shared in-guest suite. Results are live
+VMM's idle host CPU, RSS and physical footprint, then the shared in-guest suite. Results are live
 single runs (evidence rank 2) on a shared host, never a criterion pass.
 """
 
@@ -81,6 +81,26 @@ def cpu_and_rss(pid: int) -> tuple[float, int] | None:
     for part in clock.split(":"):
         seconds = seconds * 60 + float(part)
     return days * 86400 + seconds, int(fields[1])
+
+
+def footprint_mib(pid: int) -> int | None:
+    """macOS's memory charge for the VMM. RSS can exceed guest RAM by several GiB."""
+    if sys.platform != "darwin":
+        return None
+
+    # sys/resource.h, RUSAGE_INFO_V0. Keep the whole result, including both timestamps.
+    class Usage(ctypes.Structure):
+        _fields_ = [("uuid", ctypes.c_ubyte * 16), ("user_time", ctypes.c_uint64),
+                    ("system_time", ctypes.c_uint64), ("pkg_idle_wkups", ctypes.c_uint64),
+                    ("interrupt_wkups", ctypes.c_uint64), ("pageins", ctypes.c_uint64),
+                    ("wired_size", ctypes.c_uint64), ("resident_size", ctypes.c_uint64),
+                    ("phys_footprint", ctypes.c_uint64), ("proc_start_abstime", ctypes.c_uint64),
+                    ("proc_exit_abstime", ctypes.c_uint64)]
+
+    usage = Usage()
+    if ctypes.CDLL("libproc.dylib").proc_pid_rusage(pid, 0, ctypes.byref(usage)) != 0:
+        return None
+    return round(usage.phys_footprint / (1 << 20))
 
 
 def descendant(root_pid: int, needle: str) -> int | None:
@@ -744,6 +764,8 @@ def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
                 record["idle_window_s"] = round(idle_elapsed, 3)
                 record["idle_cpu_pct"] = round((second[0] - first[0]) / idle_elapsed * 100, 1)
                 record["rss_mib"] = round(second[1] / 1024)
+                if engine.vmm_pid and (footprint := footprint_mib(engine.vmm_pid)) is not None:
+                    record["footprint_mib"] = footprint
             if args.pointer:
                 try:
                     pointer_test(engine, record)
@@ -1006,7 +1028,7 @@ def summary(path: str) -> dict:
         # Existing receipts may have collected a rate without validating the payload.
         if not verified_download(boot["bench"]):
             boot["bench"].pop("net-download", None)
-    keys = ["ready_wall_ms", "boot_timer_desktop_ms", "idle_cpu_pct", "rss_mib", "guest_off_ms", "shutdown_ms"]
+    keys = ["ready_wall_ms", "boot_timer_desktop_ms", "idle_cpu_pct", "rss_mib", "footprint_mib", "guest_off_ms", "shutdown_ms"]
     table = {k: [b[k] for b in boots if k in b] for k in keys}
     for name in sorted({n for b in boots for n in b["bench"]}):
         table[name] = [b["bench"][name] for b in boots if name in b["bench"]]
@@ -1024,7 +1046,7 @@ def compare(a: str, b: str) -> None:
         if not side["median"]:
             print(f"{name}: no valid measured boot")
     print(f"{'metric':28} {names[0]:>12} {names[1]:>12}  better")
-    lower_better = {"ready_wall_ms", "boot_timer_desktop_ms", "idle_cpu_pct", "rss_mib", "guest_off_ms", "shutdown_ms",
+    lower_better = {"ready_wall_ms", "boot_timer_desktop_ms", "idle_cpu_pct", "rss_mib", "footprint_mib", "guest_off_ms", "shutdown_ms",
                     "cursor-interval-p50", "cursor-interval-p95", "agent-rtt-p50", "agent-rtt-p95",
                     "stall-max", "stall-p99", "stall-over-20ms", "stall-idle-max", "stall-idle-p99",
                     "stall-idle-over-5ms", "display-frame-ms-p50", "display-frame-ms-p95",

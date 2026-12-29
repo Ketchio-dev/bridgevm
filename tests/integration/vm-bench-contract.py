@@ -99,7 +99,7 @@ class VmBenchContract(unittest.TestCase):
 
     def test_idle_cpu_uses_the_interval_between_samples_not_the_requested_sleep(self):
         engine = CleanShutdown()
-        engine.vmm_pid = 4242
+        engine.vmm_pid = os.getpid()
         clock = Clock()
         with mock.patch.dict(BOOT_ARGS, idle_s=30), mock.patch.dict(os.environ, BVBENCH_SAMPLE=""), \
                 mock.patch.object(vm_bench.time, "monotonic", clock.monotonic), \
@@ -110,6 +110,10 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(result["idle_cpu_pct"], 10.0)
         self.assertEqual(result["idle_window_s"], 36.0)
         self.assertEqual(result["rss_mib"], 768)
+        if sys.platform == "darwin":
+            self.assertGreater(result["footprint_mib"], 0)
+        else:
+            self.assertNotIn("footprint_mib", result)
 
     def test_guest_exit_status_controls_which_metrics_reach_the_summary(self):
         engine = CleanShutdown()
