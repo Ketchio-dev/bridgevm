@@ -28,7 +28,8 @@ enum Step {
 }
 
 pub(super) struct GuestCopy {
-    put: bool,
+    /// A put reads one open Mac file, never chunks from different saves.
+    source: Option<SourceVersion>,
     linux: String,
     mac_path: PathBuf,
     /// The source of a put; the new file of a get, once Linux's file opened.
@@ -48,23 +49,27 @@ impl GuestCopy {
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&mac)
             .map_err(|error| format!("the Mac file: {error}"))?;
-        if !file.metadata().is_ok_and(|data| data.is_file()) {
+        let metadata = file.metadata().map_err(|error| format!("the Mac file: {error}"))?;
+        if !metadata.is_file() {
             return Err("the Mac file is not a regular file".into());
         }
-        Ok(Self::new(true, linux, mac, Some(file), Step::Check))
+        if metadata.len() > MAX_BYTES {
+            return Err("the file is over 4 GiB".into());
+        }
+        Ok(Self::new(Some(source_version(&metadata)), linux, mac, Some(file), Step::Check))
     }
 
     pub(super) fn get(linux: String, mac: PathBuf) -> Self {
-        Self::new(false, linux, mac, None, Step::Test)
+        Self::new(None, linux, mac, None, Step::Test)
     }
 
-    fn new(put: bool, linux: String, mac_path: PathBuf, mac: Option<File>, step: Step) -> Self {
-        Self { put, linux, mac_path, mac, handle: None, step, bytes: 0, sent: 0 }
+    fn new(source: Option<SourceVersion>, linux: String, mac_path: PathBuf, mac: Option<File>, step: Step) -> Self {
+        Self { source, linux, mac_path, mac, handle: None, step, bytes: 0, sent: 0 }
     }
 
     pub(super) fn request(&mut self) -> Result<Value, String> {
         let open = |mode| json!({"execute": "guest-file-open", "arguments": {"path": self.linux, "mode": mode}});
-        if self.step == Step::Data && !self.put {
+        if self.step == Step::Data && self.source.is_none() {
             return Ok(json!({"execute": "guest-file-read",
                 "arguments": {"handle": self.handle, "count": CHUNK_BYTES}}));
         }
@@ -74,6 +79,9 @@ impl GuestCopy {
             mac.take(CHUNK_BYTES as u64)
                 .read_to_end(&mut chunk)
                 .map_err(|error| format!("the Mac file: {error}"))?;
+            if mac.metadata().map(|data| source_version(&data)).ok() != self.source {
+                return Err("the Mac file changed during the copy; wait for it to finish saving".into());
+            }
             if !chunk.is_empty() {
                 self.sent = chunk.len();
                 self.add(chunk.len())?;
@@ -87,7 +95,7 @@ impl GuestCopy {
                 "arguments": {"path": "/usr/bin/test", "arg": ["-f", self.linux]}}),
             Step::Tested(pid) => json!({"execute": "guest-exec-status", "arguments": {"pid": pid}}),
             Step::Check => open("r"),
-            Step::Open => open(if self.put { "ab" } else { "rb" }),
+            Step::Open => open(if self.source.is_some() { "ab" } else { "rb" }),
             Step::Seek => json!({"execute": "guest-file-seek",
                 "arguments": {"handle": self.handle, "offset": 0, "whence": 2}}),
             Step::Data | Step::Close => close_request(self.handle),
@@ -113,8 +121,8 @@ impl GuestCopy {
                 if self.step == Step::Check {
                     return Err("a file with this name already exists in Linux".into());
                 }
-                self.step = if self.put { Step::Seek } else { Step::Data };
-                if !self.put {
+                self.step = if self.source.is_some() { Step::Seek } else { Step::Data };
+                if self.source.is_none() {
                     let new = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&self.mac_path);
                     self.mac = Some(new.map_err(|error| format!("the new Mac file: {error}"))?);
                 }
@@ -125,7 +133,7 @@ impl GuestCopy {
                 }
                 self.step = Step::Data;
             }
-            Step::Data if self.put => {
+            Step::Data if self.source.is_some() => {
                 if value["count"].as_u64() != Some(self.sent as u64) {
                     return Err("Linux wrote only part of the file".into());
                 }
@@ -171,7 +179,7 @@ impl GuestCopy {
     /// The copy failed: a get leaves no part of a file behind. A put can't
     /// remove one; whoever asked for it does.
     pub(super) fn abandon(self) {
-        if !self.put && self.mac.is_some() {
+        if self.source.is_none() && self.mac.is_some() {
             let _ = std::fs::remove_file(&self.mac_path);
         }
     }

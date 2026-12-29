@@ -338,6 +338,12 @@ fn a_file_goes_to_linux_and_back_and_replaces_nothing() {
     }
     assert_eq!((rig.sent.len(), rig.count("guest-file-write")), (asked, writes));
 
+    // Reject a sparse oversized file before Linux creates a partial upload.
+    let huge = std::fs::File::create(path("huge")).unwrap();
+    huge.set_len((4 << 30) + 1).unwrap();
+    rig.ask("put", "huge", &[&path("huge"), "/x/huge"]);
+    assert!(rig.step(TICK, b"").is_none());
+
     // The time limit ends a get halfway: no part stays, and Linux's file is closed.
     rig.ask("get", "late", &["/x/two", &path("late")]);
     let mut open = rig.step(TICK, b"").unwrap();
@@ -353,6 +359,35 @@ fn a_file_goes_to_linux_and_back_and_replaces_nothing() {
     linux.answer(&close);
     assert!(linux.open.is_empty() && !folder.join("late").exists());
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn editing_a_mac_file_during_a_linux_upload_does_not_send_a_mixed_copy() {
+    let mut rig = Rig::new("put-edited", false);
+    rig.connect();
+    let mut linux = Files::default();
+    let path = rig.ctl.with_extension("source");
+    let len = 300_000;
+    std::fs::write(&path, vec![b'a'; len]).unwrap();
+    rig.ask("put", "edited", &[path.to_str().unwrap(), "/doc"]);
+    let mut request = rig.step(TICK, b"");
+    while let Some(call) = request {
+        let reply = linux.answer(&call);
+        if call["execute"] == "guest-file-write" && rig.count("guest-file-write") == 1 {
+            assert!(!linux.files["/doc"].is_empty() && linux.files["/doc"].len() < len);
+            let mut file = std::fs::File::create(&path).unwrap();
+            std::io::Write::write_all(&mut file, &vec![b'b'; len]).unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000)).unwrap();
+        }
+        request = rig.step(TICK, &reply);
+    }
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(rig.count("guest-file-write"), 1, "the second chunk was from a different save");
+    // A local failure queues a close for the next service tick.
+    let close = rig.step(TICK, b"").unwrap();
+    assert_eq!(close["execute"], "guest-file-close");
+    assert!(rig.step(TICK, &linux.answer(&close)).is_none());
+    assert!(linux.open.is_empty());
 }
 
 #[test]
