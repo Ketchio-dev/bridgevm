@@ -279,6 +279,29 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertTrue(later.config.virtioGpu2d)
     }
 
+    func testDiscardDoesNotRemoveAFolderInPlaceOfSavedMemory() throws {
+        let (fixture, library, saved, _, state) = try suspendedVM(); defer { fixture.clean() }
+        let files = FileManager.default
+        try files.removeItem(at: state)
+        try files.createDirectory(at: state, withIntermediateDirectories: false)
+        let note = state.appendingPathComponent("notes.txt")
+        try Data("notes".utf8).write(to: note)
+        XCTAssertNotNil(library.discardSuspendedState(saved))
+        XCTAssertEqual(try Data(contentsOf: note), Data("notes".utf8))
+    }
+
+    func testDiscardDoesNotFollowLinkedMetadataIntoAnotherVM() throws {
+        let (fixture, library, saved, _, state) = try suspendedVM(); defer { fixture.clean() }
+        let files = FileManager.default
+        let metadata = state.deletingLastPathComponent()
+        let other = metadata.deletingLastPathComponent().appendingPathComponent("other")
+        let memory = try Data(contentsOf: state)
+        try files.moveItem(at: metadata, to: other)
+        try files.createSymbolicLink(at: metadata, withDestinationURL: other)
+        XCTAssertNotNil(library.discardSuspendedState(saved))
+        XCTAssertEqual(try Data(contentsOf: other.appendingPathComponent("suspend.state")), memory)
+    }
+
     func testDiscardKeepsSavedMemoryWhenTheVMChangedBeforeConfirmation() throws {
         let (fixture, library, saved, _, state) = try suspendedVM(); defer { fixture.clean() }
         XCTAssertTrue(library.canDiscardSuspendedState(saved))

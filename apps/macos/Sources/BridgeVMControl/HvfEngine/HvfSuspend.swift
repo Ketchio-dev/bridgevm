@@ -181,8 +181,13 @@ extension LibraryModel {
         guard VMLibrary.isCurrentRegistration(config, rootURL: rootURL) else {
             return "This VM changed. Refresh the library and check the VM before discarding its saved state."
         }
-        do { try FileManager.default.removeItem(at: HvfSuspend.stateURL(bundlePath: config.bundlePath)) }
-        catch { return "Couldn’t remove the suspended state. Check access to the VM’s folder, then try again." }
+        // Discard one file. A replacement folder, or metadata linked to another VM, is not ours to clear.
+        let state = HvfSuspend.stateURL(bundlePath: config.bundlePath)
+        let metadata = open(state.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        defer { if metadata >= 0 { close(metadata) } }
+        guard metadata >= 0, unlinkat(metadata, state.lastPathComponent, 0) == 0 else {
+            return "Couldn’t remove the suspended state. Check the VM’s metadata folder and its permissions, then try again."
+        }
         // The warning said these changes are lost. Only the saved state still needed the copies, and Move and
         // Duplicate would take them along. What can’t be removed now goes at the next start.
         _ = HvfRollback.discardCopies(bundlePath: config.bundlePath)
