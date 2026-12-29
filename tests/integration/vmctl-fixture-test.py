@@ -204,8 +204,9 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual([line.split()[1] for line in f.commands], ["exec", "put", "exec"])
         self.cli("get-file", vmctl_fixture.LINUX_FILE, root / "result.txt")
         self.assertEqual((root / "result.txt").read_text(), "from Linux")
-        mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", root / "result.txt"], capture_output=True, text=True)
-        self.assertRegex(mark.stdout, "^0083;")
+        if sys.platform == "darwin":
+            mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", root / "result.txt"], capture_output=True, text=True)
+            self.assertRegex(mark.stdout, "^0083;")
         self.assertIn("No such file", self.cli("get-file", "/nope", root / "nope", success=False))
         self.assertFalse((root / "nope").exists())
         (root / "full").touch()

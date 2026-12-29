@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 from collections import deque
+import errno
 import fcntl
 import hashlib
 import html
@@ -799,20 +800,79 @@ def windows_get(guest, options, folder):
     return folder / (folder / "items").read_text().splitlines()[0][2:]
 
 
+def publish_download(staged, output):
+    """Expose a completed file only if the name is still free, on the same volume."""
+    if sys.platform != "darwin":
+        os.link(staged, output)  # The temporary directory removes the staging name.
+        return
+    # Mac destinations need not support hard links. Never fall back to a replacing rename.
+    import ctypes
+    move = ctypes.CDLL(None, use_errno=True).renamex_np
+    move.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    move.restype = ctypes.c_int
+    if move(os.fsencode(staged), os.fsencode(output), 0x4) != 0:  # RENAME_EXCL
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(output))
+
+
+def copy_to_new_file(staged, output):
+    """exFAT has neither exclusive rename nor hard links. Copy only through our own new descriptor."""
+    import ctypes
+    copy = ctypes.CDLL(None, use_errno=True).fcopyfile
+    copy.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint]
+    copy.restype = ctypes.c_int
+    with staged.open("rb") as source, output.open("xb") as target:
+        try:
+            if copy(source.fileno(), target.fileno(), None, 0xf) != 0:  # COPYFILE_ALL, including quarantine
+                code = ctypes.get_errno()
+                raise OSError(code, os.strerror(code))
+            if not os.path.samestat(os.fstat(target.fileno()), output.lstat()):
+                raise FileExistsError("Another file took this name during the copy.")
+        except BaseException:
+            if os.path.lexists(output) and os.path.samestat(os.fstat(target.fileno()), output.lstat()):
+                output.unlink()
+            raise
+
+
+def save_download(staged, output):
+    try:
+        publish_download(staged, output)
+        return
+    except OSError as error:
+        if error.errno == errno.ENOTSUP and sys.platform == "darwin":
+            return copy_to_new_file(staged, output)
+        if error.errno != errno.EXDEV:
+            raise
+    # On another volume, check exclusive rename before copying gigabytes.
+    # Without it, copying here and again to the final name would need twice the space.
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".bridgevm-get-") as local:
+        ready = Path(local) / "file"
+        probe = Path(local) / "probe"
+        probe.touch()
+        try:
+            publish_download(probe, ready)
+        except OSError as error:
+            if error.errno == errno.ENOTSUP and sys.platform == "darwin":
+                return copy_to_new_file(staged, output)
+            raise
+        try:
+            subprocess.run(["/bin/cp", "-p", staged, ready], check=True, capture_output=True)
+        except subprocess.CalledProcessError:
+            raise ControlError("Could not save the file. Check the destination’s free space and permissions.") from None
+        publish_download(ready, output)
+
+
 def get_file(guest, options):
     if os.path.lexists(options.output):
         raise FileExistsError(f"{options.output} already exists. Choose a new path.")
     with tempfile.TemporaryDirectory(prefix="bridgevm-get-") as temp:
         folder = Path(os.path.realpath(temp)) / "file"
         staged = (linux_get if guest.linux else windows_get)(guest, options, folder)
-        size = staged.stat().st_size
-        options.output.open("xb").close()  # Claim the name; cp then keeps the quarantine mark.
-        try:
-            subprocess.run(["/bin/cp", "-p", staged, options.output], check=True, capture_output=True)
-        except BaseException:
-            options.output.unlink()
-            raise
-    return report(options, 0, output=str(options.output), file=dict(name=options.output.name, bytes=size))
+        info = staged.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ControlError("Choose a single file, not a folder.")
+        save_download(staged, options.output)
+    return report(options, 0, output=str(options.output), file=dict(name=options.output.name, bytes=info.st_size))
 
 
 SECOND_DISPLAY = "display2:"

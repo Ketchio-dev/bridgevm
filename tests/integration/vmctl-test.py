@@ -3,6 +3,7 @@
 import io
 import base64
 from contextlib import ExitStack
+import errno
 import fcntl
 import hashlib
 import json
@@ -818,7 +819,9 @@ class FileTests(Run):
             (folder / "0").mkdir(parents=True)
             staged = folder / "0/결과 1.txt"
             staged.write_bytes(b"result")
-            vmctl.subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", "0081;0;BridgeVM;", staged], check=True)
+            self.download_inode = staged.stat().st_ino
+            if sys.platform == "darwin":
+                vmctl.subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", "0081;0;BridgeVM;", staged], check=True)
             (folder / "items").write_text("f 0/결과 1.txt\n")
             self.write(f"BVAGENT DRAGOUT offered {request} items=1 files=1 bytes=6\n" + state.format(request))
         return answer
@@ -836,13 +839,102 @@ class FileTests(Run):
         self.answer = self.get("BVAGENT DRAGOUT done {} files=1 bytes=6 t=3\n")
         self.assertEqual(self.result(*get)["file"], dict(name="result.txt", bytes=6))
         self.assertEqual(get[2].read_bytes(), b"result")
-        mark = vmctl.subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", get[2]], capture_output=True, text=True)
-        self.assertTrue(mark.stdout.startswith("0081;"))  # Still quarantined, like any other file from Windows.
+        self.assertEqual(get[2].stat().st_ino, self.download_inode)  # No second copy on the same volume.
+        self.assert_quarantined(get[2])
         sent = len(self.ctl.read_text())
         self.assertIn("already exists", self.result(*get, status=1)["error"])
         self.assertIn("file or folder", self.result(*get[:2], self.root, status=1)["error"])
         self.assertEqual(len(self.ctl.read_text()), sent)
         self.assertFalse([folder for folder in self.staged if folder.exists()])
+
+    def assert_quarantined(self, path):
+        if sys.platform == "darwin":
+            mark = vmctl.subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", path], capture_output=True, text=True)
+            self.assertTrue(mark.stdout.startswith("0081;"))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS fcopyfile and quarantine metadata")
+    def test_get_to_a_drive_without_exclusive_rename_preserves_quarantine_and_a_competing_save(self):
+        self.answer = self.get("BVAGENT DRAGOUT done {} files=1 bytes=6 t=3\n")
+        output = self.root / "download"
+        for conflict in (False, True):
+            def unsupported(source, dest):
+                if source.is_relative_to(self.staged[-1]):
+                    raise OSError(errno.EXDEV, "Cross-device link")
+                if conflict:
+                    output.write_bytes(b"other save")
+                raise OSError(errno.ENOTSUP, "Operation not supported")
+
+            with patch.object(vmctl, "publish_download", unsupported):
+                result = self.result("get-file", r"C:\out\결과 1.txt", output, status=int(conflict))
+            if conflict:
+                self.assertIn("already exists", result["error"])
+                self.assertEqual(output.read_bytes(), b"other save")
+            else:
+                self.assertEqual(output.read_bytes(), b"result")
+                self.assert_quarantined(output)
+            output.unlink()
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS fcopyfile")
+    def test_get_without_exclusive_rename_keeps_a_save_that_replaces_the_open_target(self):
+        source = self.root / "staged"
+        source.write_bytes(b"guest")
+        output = self.root / "download"
+
+        def replacing_copy(src, dst, state, flags):
+            save = self.root / "editor-save"
+            save.write_bytes(b"my work")
+            save.replace(output)
+            os.write(dst, os.read(src, 5))
+            if failed:
+                raise OSError(errno.ENOSPC, "Full drive")
+            return 0
+
+        for failed in (False, True):
+            with patch("ctypes.CDLL") as library:
+                library.return_value.fcopyfile.side_effect = replacing_copy
+                with self.assertRaises(FileExistsError if not failed else OSError):
+                    vmctl.copy_to_new_file(source, output)
+            self.assertEqual(output.read_bytes(), b"my work")
+            output.unlink()
+
+    def test_get_across_volumes_publishes_only_the_completed_copy_and_never_removes_another_save(self):
+        self.answer = self.get("BVAGENT DRAGOUT done {} files=1 bytes=6 t=3\n")
+        publish, run = vmctl.publish_download, vmctl.subprocess.run
+
+        def across_volumes(source, output):
+            if source.is_relative_to(self.staged[-1]):
+                raise OSError(errno.EXDEV, "Cross-device link")
+            return publish(source, output)
+
+        def slow_copy(args, **kwargs):
+            if args[0] != "/bin/cp":
+                return run(args, **kwargs)
+            self.assertFalse(output.exists())
+            if outcome != "success":
+                save = folder / "editor-save"
+                save.write_bytes(b"my work")
+                save.replace(output)
+            if outcome == "copy error":
+                args[-1].write_bytes(b"partial")
+                raise vmctl.subprocess.CalledProcessError(1, args)
+            return run(args, **kwargs)
+
+        for outcome in ("competing save", "copy error", "success"):
+            with self.subTest(outcome=outcome), patch.object(vmctl, "publish_download", across_volumes), \
+                    patch.object(vmctl.subprocess, "run", slow_copy):
+                folder = self.root / outcome
+                folder.mkdir()
+                output = folder / "result.txt"
+                result = self.result("get-file", r"C:\out\결과 1.txt", output, status=int(outcome != "success"))
+                self.assertEqual(list(folder.iterdir()), [output])
+                self.assertFalse(self.staged[-1].exists())
+                if outcome == "success":
+                    self.assertEqual(result["file"], dict(name="result.txt", bytes=6))
+                    self.assertEqual(output.read_bytes(), b"result")
+                    self.assert_quarantined(output)
+                else:
+                    self.assertIn("already exists" if outcome == "competing save" else "Could not save", result["error"])
+                    self.assertEqual(output.read_bytes(), b"my work")
 
 
 class ControlTests(Run):
