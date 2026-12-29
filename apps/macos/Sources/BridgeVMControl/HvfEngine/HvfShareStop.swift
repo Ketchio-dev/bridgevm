@@ -32,6 +32,9 @@ extension HvfShareRootNotice {
             if let paused {
                 let limit = paused.limit.formatted()
                 switch paused.reason {
+                case .needsKeepCopy:
+                    return ("Copying to Windows is waiting for newer Guest Tools.",
+                            "Let the Guest Tools update finish or reinstall Guest Tools in Windows.")
                 case .tooManyEntries:
                     return ("Folder sync paused because the Windows folder has more than \(limit) items.",
                             "Move some items out of the Windows folder, or shut down the VM and choose a smaller shared folder.")
@@ -123,7 +126,7 @@ enum HvfShareWriteRefused: Equatable {
 /// Windows edit, so it sends, deletes and fetches nothing until `BVAGENT SHARE resumed` (a listing
 /// applied).
 struct HvfSharePaused: Equatable {
-    enum Reason: Equatable { case tooManyEntries, tooManyBytes, windowsFolderUnreadable }
+    enum Reason: Equatable { case tooManyEntries, tooManyBytes, windowsFolderUnreadable, needsKeepCopy }
     let reason: Reason
     let limit: Int
     /// The Windows folder, which ends the unreadable line; an older runtime's line has none.
@@ -138,6 +141,11 @@ struct HvfSharePaused: Equatable {
     init?(line: String) {
         let prefix = "BVAGENT SHARE paused "
         guard line.hasPrefix(prefix) else { return nil }
+        if line == prefix + "needs-keepcopy" {
+            reason = .needsKeepCopy
+            limit = 0
+            return
+        }
         let words = line.dropFirst(prefix.count).split(separator: " ", omittingEmptySubsequences: false)
         if words.first == "windows-folder-unreadable" {
             reason = .windowsFolderUnreadable

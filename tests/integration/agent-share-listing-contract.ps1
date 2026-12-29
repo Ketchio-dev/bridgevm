@@ -563,6 +563,12 @@ try {
     Assert ($script:sent -clike 'ERR LSR *') "a replaced shared folder was listed: $script:sent"
     & $lsr
     Assert ($script:sent -ceq 'LSOK ') "the new folder is listed next: $script:sent"
+    # A one-way share asks for conflict protection even with an empty listing after resume.
+    $arg += ' 0 keepcopy'
+    & $lsr
+    Assert ($script:sent -cmatch '^LSOK  [0-9a-f]{32} keepcopy$') "missing conflict protection: $script:sent"
+    $arg = & $b64 $root
+    $cases++
     [IO.Directory]::Delete($root)
     [IO.Directory]::Move($moved, $root)
     & $lsr  # says so again

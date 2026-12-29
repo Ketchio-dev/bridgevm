@@ -56,10 +56,12 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             share: args
                 .agent_share_host
                 .as_ref()
+                .or(args.agent_share_to_windows.as_ref())
                 .zip(args.agent_share_guest.as_ref())
                 .map(|(host, guest)| ShareSurface {
                     host_dir: host.clone(),
                     guest_dir: guest.clone(),
+                    to_windows_only: args.agent_share_to_windows.is_some(),
                     interval_ms: args.agent_share_ms.unwrap_or(2000),
                     max_kb: args.agent_share_max_kb.unwrap_or(65536),
                 }),

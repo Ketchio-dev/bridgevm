@@ -47,6 +47,7 @@ Guest agent:
   --agent-service-command CMD   First command (whoami).
   --agent-clipboard-sync     Sync the clipboard.
   --agent-share-host DIR --agent-share-guest DIR   Shared folder.
+  --agent-share-to-windows DIR   Copy from this Mac folder instead of syncing both ways.
   --agent-share-ms N (2000)  --agent-share-max-kb N (8192)
 USAGE
 }
@@ -56,7 +57,7 @@ parse_args() {
   RAM_MIB="" SMP_CPUS="" WATCHDOG_MS="" ENABLE_XHCI=0 DISPLAY_EXPORT=0 DISPLAY_EXPORT_MS=500
   VIRTIO_GPU=0 VIRTIO_GPU_3D=0 GPU_DEVICE_ID="" GPU_TRACE=""
   VTPM_STATE_DIR="" VTPM_KEY_STDIN=0
-  AGENT_CONTROL="" AGENT_COMMAND=whoami SHARE_HOST="" SHARE_GUEST="" SHARE_MS=2000 SHARE_MAX_KB=8192
+  AGENT_CONTROL="" AGENT_COMMAND=whoami SHARE_HOST="" SHARE_SOURCE=HOST SHARE_GUEST="" SHARE_MS=2000 SHARE_MAX_KB=8192
   OPTION_ENV=()
   local option
   while (( $# )); do
@@ -105,6 +106,7 @@ parse_args() {
       --agent-service-control) AGENT_CONTROL="$1" ;;
       --agent-service-command) AGENT_COMMAND="$1" ;;
       --agent-share-host) SHARE_HOST="$1" ;;
+      --agent-share-to-windows) SHARE_HOST="$1"; SHARE_SOURCE=TO_WINDOWS ;;
       --agent-share-guest) SHARE_GUEST="$1" ;;
       --agent-share-ms) SHARE_MS="$1" ;;
       --agent-share-max-kb) SHARE_MAX_KB="$1" ;;
@@ -189,7 +191,7 @@ build_probe_env() {
       "BRIDGEVM_VIRTIO_CONSOLE_CMDS=$AGENT_COMMAND" "BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS=$WATCHDOG_MS"
       BRIDGEVM_VIRTIO_CONSOLE_SERVICE=1 "BRIDGEVM_VIRTIO_CONSOLE_CTL=$AGENT_CONTROL"
       "BRIDGEVM_VIRTIO_CONSOLE_PRINT_DIR=$EVIDENCE_DIR/print")
-    [[ -z "$SHARE_HOST" ]] || PROBE_ENV+=("BRIDGEVM_VIRTIO_CONSOLE_SHARE_HOST=$SHARE_HOST"
+    [[ -z "$SHARE_HOST" ]] || PROBE_ENV+=("BRIDGEVM_VIRTIO_CONSOLE_SHARE_${SHARE_SOURCE}=$SHARE_HOST"
       "BRIDGEVM_VIRTIO_CONSOLE_SHARE_GUEST=$SHARE_GUEST"
       "BRIDGEVM_VIRTIO_CONSOLE_SHARE_MS=$SHARE_MS" "BRIDGEVM_VIRTIO_CONSOLE_SHARE_MAX_KB=$SHARE_MAX_KB")
   fi

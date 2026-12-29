@@ -153,16 +153,68 @@ pub(super) fn vars(rig: &Rig) -> PathBuf {
 
 /// A new session (a VM start or guest restart), with the state at `vars` when given.
 pub(super) fn new_session(rig: &mut Rig, vars: Option<&Path>) {
+    let one_way = rig.h.share.as_ref().is_some_and(|share| share.engine.to_windows_only());
     // Existing adoption tests model a normal shutdown unless they explicitly drop the share.
     if let Some(share) = rig.h.share.as_mut() {
         if let Some(file) = share.sync_file.as_mut() { file.finish_clean(&mut share.engine); }
     }
     rig.h.share = None; // the old session ends first and leaves its state on disk
-    let mut share = ShareState::new(ShareSync::new(512), rig.dir.clone(), ROOT.into(), Duration::from_millis(500));
+    let engine = if one_way { ShareSync::to_windows(512, false) } else { ShareSync::new(512) };
+    let mut share = ShareState::new(engine, rig.dir.clone(), ROOT.into(), Duration::from_millis(500));
     if let Some(vars) = vars {
         share.attach_sync_state(vars);
     }
     rig.h.share = Some(share);
+}
+
+#[test]
+fn copying_to_windows_keeps_the_name_of_a_guest_edit_until_the_mac_changes() {
+    let mut rig = Rig::new("copy-windows-restart");
+    rig.h.share.as_mut().unwrap().engine = ShareSync::to_windows(512, false).into();
+    let vars = vars(&rig);
+    new_session(&mut rig, Some(&vars));
+    std::fs::write(rig.dir.join("doc.bin"), b"Mac source").unwrap();
+    std::fs::write(rig.dir.join("other.txt"), b"old Mac").unwrap();
+    rig.run(8);
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"Mac source"[..]));
+    assert_eq!(rig.guest.content("other.txt"), Some(&b"old Mac"[..]));
+    settle(&mut rig);
+    rig.guest.write("doc.bin", b"work in progress");
+    std::fs::write(rig.dir.join("other.txt"), b"newer Mac").unwrap();
+    new_session(&mut rig, Some(&vars));
+    rig.run(20);
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"work in progress"[..]));
+    assert_eq!(rig.guest.content("other.txt"), Some(&b"newer Mac"[..]));
+    assert_eq!(rig.guest.content("other (Windows copy).txt"), None);
+    std::fs::write(rig.dir.join("doc.bin"), b"Mac revision").unwrap();
+    rig.run(10);
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"Mac revision"[..]));
+    assert_eq!(rig.guest.content("doc (Windows copy).bin"), Some(&b"work in progress"[..]));
+    assert!(rig.guest.gets.is_empty());
+    new_session(&mut rig, None);
+    let _ = self::vars(&rig);
+}
+
+#[test]
+fn copying_to_windows_resumes_an_edit_even_before_the_copy_mark_settles() {
+    let mut rig = Rig::new("copy-windows-quick-resume");
+    let vars = vars(&rig);
+    rig.h.share.as_mut().unwrap().engine = ShareSync::to_windows(512, false).into();
+    new_session(&mut rig, Some(&vars));
+    std::fs::write(rig.dir.join("doc.bin"), b"Mac source").unwrap();
+    rig.run(8);
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"Mac source"[..]));
+    rig.guest.write("doc.bin", b"work in progress");
+    rig.h.share = None; // Suspend does not run SYSTEM_OFF.
+    let mut share = ShareState::new(ShareSync::to_windows(512, true), rig.dir.clone(), ROOT.into(), Duration::from_millis(500));
+    share.attach_sync_state(&vars);
+    assert!(share.engine.marked("doc.bin"));
+    rig.h.share = Some(share);
+    rig.run(12);
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"work in progress"[..]));
+    assert_eq!(rig.guest.content("doc (Windows copy).bin"), None);
+    new_session(&mut rig, None);
+    let _ = self::vars(&rig);
 }
 
 /// A file Windows made at `guest_ms` (its clock), synced to the Mac with that time.

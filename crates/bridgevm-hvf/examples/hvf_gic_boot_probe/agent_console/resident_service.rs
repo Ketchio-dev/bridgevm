@@ -374,6 +374,9 @@ impl AgentConsoleHarness {
                 self.service_line_scratch.push_str("LSR ");
                 base64_encode_into(share.guest_dir.as_bytes(), &mut self.service_line_scratch);
                 share.listing_same.write_lsr_gen(&mut self.service_line_scratch);
+                if share.engine.to_windows_only() {
+                    self.service_line_scratch.push_str(" keepcopy");
+                }
                 self.service_line_scratch.push('\n');
                 true
             }

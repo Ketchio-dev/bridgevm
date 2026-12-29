@@ -17,6 +17,46 @@ final class HvfSharedFolderPreferenceSaveTests: XCTestCase {
         }
     }
 
+    func testDirectionOnlyEditSurvivesRelaunchWithoutGivingOlderAppsAWritablePath() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.enableNewWindowsShare(otherRegistrations: [], home: fixture.root)
+        let host = try XCTUnwrap(saved.sharedFolderHostPath)
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let draft = HvfVMSettingsDraft(session: session)
+        draft.toWindowsOnly = true
+        XCTAssertTrue(draft.commitShare())
+        XCTAssertTrue(session.config.shareToWindowsOnly)
+
+        let copy = try NativeLibraryReader.readConfig(rootURL: fixture.root, id: saved.slug)
+        XCTAssertNil(copy.sharedFolderHostPath)
+        XCTAssertNil(copy.sharedFolderGuestPath)
+        XCTAssertEqual(copy.sharedFolder?.hostPath, host)
+        XCTAssertEqual(copy.createSharedFolderOnStart, true)
+        let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(copy, rootURL: fixture.root))
+        let args = launch.runnerArguments(manifestPath: "spec", runnerPath: "run", firmwareCodePath: "fw", probePath: "probe")
+        XCTAssertFalse(args.contains("--agent-share-host"))
+        let index = try XCTUnwrap(args.firstIndex(of: "--agent-share-to-windows"))
+        XCTAssertEqual(args[index + 1], host)
+        XCTAssertTrue(args.contains("C:\\bridgevm-share"))
+        var another = saved
+        another.enableNewWindowsShare(otherRegistrations: [copy], home: fixture.root)
+        XCTAssertNotEqual(another.shareHostPath, host)
+        XCTAssertNil(copy.windowsCloneRegistration(slug: "new", name: "New", bundle: fixture.root).sharedFolder)
+
+        let reopened = HvfVMSettingsDraft(session: session)
+        XCTAssertTrue(reopened.toWindowsOnly)
+        reopened.toWindowsOnly = false
+        XCTAssertTrue(reopened.commitShare())
+        XCTAssertFalse(session.config.shareToWindowsOnly)
+        let restored = try NativeLibraryReader.readConfig(rootURL: fixture.root, id: saved.slug)
+        XCTAssertNil(restored.windowsCopyFolder)
+        XCTAssertEqual(restored.sharedFolder, saved.sharedFolder)
+    }
+
     func testSavingAddsOnlyShareKeysAndStoppingRestoresOriginalBytesAndDigest() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
@@ -153,7 +193,7 @@ final class HvfSharedFolderPreferenceSaveTests: XCTestCase {
         let library = fixture.library()
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         let settings = HvfSharedFolderSettings(session: session, enabled: .constant(true),
-            hostDir: .constant(selection.hostPath), guestDir: .constant(""))
+            hostDir: .constant(selection.hostPath), guestDir: .constant(""), toWindowsOnly: .constant(false))
         XCTAssertFalse(settings.isDisabled)
         XCTAssertNil(settings.draft, "An empty guest path is still a draft")
         session.connectionState = .connected(host: "fixture")

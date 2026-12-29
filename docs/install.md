@@ -641,11 +641,24 @@ A folder left by an earlier VM can contain files. To start without sharing them,
 turn off **Share a folder** in **New VM** before choosing **Create**. VMs
 created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
-down Windows and change it in the VM's **Settings** under **Sharing**. Files already
-in the Windows folder are then copied to the new Mac folder; to keep them apart,
-enter a new Windows folder too. A file you
-delete from it in Windows moves to the Mac's Trash; on a drive without a Trash,
-such as some network drives, it is deleted. If both sides changed a file while
+down Windows and change it in the VM's **Settings** under **Sharing**.
+
+Use **Direction** to choose how files move.
+
+- **Both ways** is the default. Windows can replace or delete Mac files. Changing
+  the Mac folder or switching back to this mode copies existing Windows files
+  into it. Choose a new Windows folder too if you want to keep them apart.
+  Deleting a file in Windows moves the Mac copy to the Trash. On a drive without
+  a Trash, such as some network drives, BridgeVM deletes the file.
+- **Mac to Windows only** copies new and changed Mac files into Windows. You
+  can edit your Windows copies. Those edits stay in Windows, and deleting a
+  file on either side leaves the other copy in place. A copy deleted in Windows
+  can return after a restart or another Mac edit. If a Mac update would replace
+  a Windows edit, current Guest Tools keep the edit beside it as **(Windows
+  copy)**. Copying waits for Guest Tools that support this. Older versions of
+  BridgeVM see sharing as off for this setting.
+
+If both sides changed a file while
 disconnected, check the shared folder on both sides for the Windows copy. It
 may not have synced to the other side yet. BridgeVM shows up to three recent
 copy names for the current run.
@@ -714,7 +727,8 @@ its default, choose your Windows browser again under **Default apps**.
 
 With Guest Tools running, turn on **Open Windows files on Mac** in the VM’s
 settings. Then right-click a file in Windows, choose **Show more options** and
-**Open on Mac**. A file in the shared folder opens in place. Any other file is
+**Open on Mac**. A file in a two-way shared folder opens in place. Any other
+file, including a Windows edit in a **Mac to Windows only** folder, is
 copied to your Mac’s Downloads folder and the copy opens there, so changes you
 make to it don’t go back to Windows. Documents, pictures, sound and video open
 in the Mac’s default app; anything else, such as a script or an installer, is

@@ -104,6 +104,8 @@ Leave **Discard changes at shutdown** off during setup. Once Windows connects,
 **Restart Now** to make the desktop follow the VM window. By default, new Windows
 VMs sync files both ways between `C:\bridgevm-share` and
 `~/BridgeVM Shared Folders/<VM name>`. [Windows can change or delete these Mac files](docs/install.md#shared-folder-and-dropped-files).
+To keep Windows edits on the VM, shut down Windows and set **Settings › Sharing ›
+Direction** to **Mac to Windows only**.
 With the VM display active, choose **Virtual Machine › Shared Folder** to show
 the folder in Finder or open it in Windows with current Guest Tools.
 

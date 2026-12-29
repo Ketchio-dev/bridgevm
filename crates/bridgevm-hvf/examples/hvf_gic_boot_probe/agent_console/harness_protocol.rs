@@ -53,7 +53,7 @@ impl AgentConsoleHarness {
     pub(super) fn t_ms(&self, now: Instant) -> u128 {
         now.duration_since(self.start).as_millis()
     }
-    pub fn from_env(start: Instant) -> Option<Self> {
+    pub fn from_env(start: Instant, resumed: bool) -> Option<Self> {
         if !env_flag(TEST_ENV) {
             return None;
         }
@@ -75,7 +75,7 @@ impl AgentConsoleHarness {
             .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| m.len())
             .unwrap_or(0);
-        let share = service.then(init_share_from_env).flatten();
+        let share = service.then(|| init_share_from_env(resumed)).flatten();
         Some(Self {
             start,
             timeout: Duration::from_millis(env_u64(TIMEOUT_MS_ENV, DEFAULT_TIMEOUT_MS)),

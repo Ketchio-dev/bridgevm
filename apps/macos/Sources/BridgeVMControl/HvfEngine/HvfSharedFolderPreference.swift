@@ -4,6 +4,7 @@ import Foundation
 struct HvfSharedFolderSelection: Equatable {
     var hostPath: String
     var guestPath: String
+    var toWindowsOnly = false
 }
 
 extension VMLibrary {
@@ -19,7 +20,7 @@ extension VMConfig {
         let cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         let safeName = cleaned == "." || cleaned == ".." ? slug : cleaned
         let parent = Self.sharedFoldersParent(home: home)
-        let occupied = Set(otherRegistrations.compactMap(\.sharedFolderHostPath).map(Self.sharePathKey))
+        let occupied = Set(otherRegistrations.compactMap(\.shareHostPath).map(Self.sharePathKey))
         var component = safeName
         var suffix = 2
         while occupied.contains(Self.sharePathKey(parent.appendingPathComponent(component, isDirectory: true).path)) {
@@ -27,6 +28,7 @@ extension VMConfig {
             suffix += 1
         }
         // Registrations, not disk contents, own names: deleting a VM frees its folder for reuse.
+        windowsCopyFolder = nil
         sharedFolderHostPath = parent.appendingPathComponent(component, isDirectory: true).path
         sharedFolderGuestPath = "C:\\bridgevm-share"
         createSharedFolderOnStart = true
@@ -43,11 +45,26 @@ extension VMConfig {
             .folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 
+    var shareHostPath: String? { windowsCopyFolder?.hostPath ?? sharedFolderHostPath }
+    var shareGuestPath: String? { windowsCopyFolder?.guestPath ?? sharedFolderGuestPath }
+
     /// nil unless vm.json holds both halves. An incomplete hand-edited pair still reaches the
     /// launch config, where readiness refuses it instead of sharing anything else.
     var sharedFolder: HvfSharedFolderSelection? {
-        guard let host = sharedFolderHostPath, let guest = sharedFolderGuestPath else { return nil }
-        return HvfSharedFolderSelection(hostPath: host, guestPath: guest)
+        guard let host = shareHostPath, let guest = shareGuestPath else { return nil }
+        return HvfSharedFolderSelection(hostPath: host, guestPath: guest, toWindowsOnly: windowsCopyFolder != nil)
+    }
+
+    mutating func setSharedFolder(_ selection: HvfSharedFolderSelection?) {
+        if let selection, selection.toWindowsOnly {
+            windowsCopyFolder = .init(hostPath: selection.hostPath, guestPath: selection.guestPath)
+            sharedFolderHostPath = nil
+            sharedFolderGuestPath = nil
+        } else {
+            windowsCopyFolder = nil
+            sharedFolderHostPath = selection?.hostPath
+            sharedFolderGuestPath = selection?.guestPath
+        }
     }
 }
 
@@ -115,6 +132,7 @@ extension HvfEngineSession {
         guard persistsLibraryPreferences else {
             config.shareHostDir = selection?.hostPath
             config.shareGuestDir = selection?.guestPath
+            config.shareToWindowsOnly = selection?.toWindowsOnly == true
             return (selection, nil)
         }
         let message = saveSharedFolderPreference(selection, publish: publish)
@@ -143,9 +161,8 @@ extension HvfEngineSession {
                 == VMConfig.sharedFoldersParent(home: home).standardizedFileURL.path
         } ?? false
         return saveLibraryPreference("Shared folder", publish: publish) {
-            if $0.sharedFolderHostPath != selection?.hostPath { $0.createSharedFolderOnStart = ownFolder ? true : nil }
-            $0.sharedFolderHostPath = selection?.hostPath
-            $0.sharedFolderGuestPath = selection?.guestPath
+            if $0.shareHostPath != selection?.hostPath { $0.createSharedFolderOnStart = ownFolder ? true : nil }
+            $0.setSharedFolder(selection)
         }
     }
 
@@ -153,8 +170,8 @@ extension HvfEngineSession {
     /// saved first. Returns nil when the start may proceed, otherwise why it may not.
     func saveSharedFolderBeforeStart(_ visible: HvfSharedFolderSelection?) -> String? {
         guard persistsLibraryPreferences, let saved = config.libraryContext?.config,
-              visible?.hostPath != saved.sharedFolderHostPath
-                || visible?.guestPath != saved.sharedFolderGuestPath else { return nil }
+              visible?.hostPath != saved.shareHostPath || visible?.guestPath != saved.shareGuestPath
+                || (visible?.toWindowsOnly == true) != (saved.windowsCopyFolder != nil) else { return nil }
         let result = applySharedFolderSelection(visible)
         guard result.selection == visible else {
             return result.message ?? "Couldn’t save the shared folder. Check the folder settings and try starting again."

@@ -19,6 +19,7 @@ struct HvfEngineConfig: Equatable {
     var clipboardSync: Bool
     var shareHostDir: String?
     var shareGuestDir: String?
+    var shareToWindowsOnly = false
     var virtioNet: Bool
     /// Attach the Intel HDA audio device and play the guest's sound through the
     /// Mac speakers via CoreAudio. On by default for parity with a real machine.
@@ -142,7 +143,7 @@ struct HvfEngineConfig: Equatable {
         if clipboardSync { args.append("--agent-clipboard-sync") }
         if let host = shareHostDir, let guest = shareGuestDir, !host.isEmpty, !guest.isEmpty {
             args.append(contentsOf: [
-                "--agent-share-host", host,
+                shareToWindowsOnly ? "--agent-share-to-windows" : "--agent-share-host", host,
                 "--agent-share-guest", guest,
                 "--agent-share-ms", "2000",
                 "--agent-share-max-kb", String(HvfEngineConfig.shareMaxKiB)

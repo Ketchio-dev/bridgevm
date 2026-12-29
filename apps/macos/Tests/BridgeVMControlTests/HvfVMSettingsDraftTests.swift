@@ -485,6 +485,7 @@ final class HvfVMSettingsDraftTests: XCTestCase {
             enabled: Binding(get: { draft.shareEnabled }, set: { draft.shareEnabled = $0 }),
             hostDir: Binding(get: { draft.host }, set: { draft.host = $0 }),
             guestDir: Binding(get: { draft.guest }, set: { draft.guest = $0 }),
+            toWindowsOnly: Binding(get: { draft.toWindowsOnly }, set: { draft.toWindowsOnly = $0 }),
             commit: { draft.commitShare() })
         settings.setEnabled(true)
         XCTAssertTrue(draft.shareEnabled)

@@ -165,7 +165,7 @@ fn the_agent_console_surface_appears_only_when_asked_for() {
 fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
     let (disk, vars) = scratch("surfaces");
     let manifest = manifest_for(&disk, &vars);
-    let launch = HelperLaunch {
+    let mut launch = HelperLaunch {
         helper: "/bin/true".into(),
         firmware_code: "/fw/code.fd".into(),
         watchdog_ms: Some(600_000),
@@ -187,6 +187,7 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             share: Some(ShareSurface {
                 host_dir: "/host/share::work".into(),
                 guest_dir: "C:\\BVShare".to_string(),
+                to_windows_only: false,
                 interval_ms: 2000,
                 max_kb: 65536,
             }),
@@ -253,6 +254,17 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
         .map(|(_, v)| v.as_str())
         .collect();
     assert_eq!(readbacks, vec!["100"]);
+    let surfaces = launch.surfaces.as_mut().unwrap();
+    surfaces.share.as_mut().unwrap().to_windows_only = true;
+    let env = helper_env(&manifest, &launch);
+    assert!(env.contains(&(
+        "BRIDGEVM_VIRTIO_CONSOLE_SHARE_TO_WINDOWS",
+        "/host/share::work".into()
+    )));
+    assert!(!env.iter().any(|(k, _)| matches!(
+        *k,
+        "BRIDGEVM_VIRTIO_CONSOLE_SHARE_HOST" | "BRIDGEVM_VIRTIO_CONSOLE_SHARE"
+    )));
     let _ = std::fs::remove_file(&disk);
     let _ = std::fs::remove_file(&vars);
 }

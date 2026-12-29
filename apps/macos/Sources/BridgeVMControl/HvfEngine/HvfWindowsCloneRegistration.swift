@@ -14,8 +14,7 @@ extension VMConfig {
         cfg.diskPath = bundle.appendingPathComponent("disks/hvf-target.raw").path
         cfg.guestName = slug
         cfg.installPending = false
-        cfg.sharedFolderHostPath = nil
-        cfg.sharedFolderGuestPath = nil
+        cfg.setSharedFolder(nil)
         cfg.createSharedFolderOnStart = nil
         cfg.portForwards = nil
         cfg.startWithBridgeVM = nil

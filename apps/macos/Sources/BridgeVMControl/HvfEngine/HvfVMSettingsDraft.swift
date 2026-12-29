@@ -11,6 +11,7 @@ final class HvfVMSettingsDraft: ObservableObject {
     @Published var shareEnabled: Bool
     @Published var host: String
     @Published var guest: String
+    @Published var toWindowsOnly: Bool
     @Published var forwards: String
     @Published var shareMessage: String?
     @Published var forwardsMessage: String?
@@ -25,6 +26,7 @@ final class HvfVMSettingsDraft: ObservableObject {
         shareEnabled = session.config.shareHostDir != nil
         host = session.config.shareHostDir ?? ""
         guest = session.config.shareGuestDir ?? session.defaultShareGuestDir
+        toWindowsOnly = session.config.shareToWindowsOnly
         let initialForwards = HvfPortForwards.text(session.config.portForwards)
         forwards = initialForwards
         savedForwards = initialForwards
@@ -34,11 +36,12 @@ final class HvfVMSettingsDraft: ObservableObject {
     var currentShare: HvfSharedFolderSelection? { Self.sharedFolder(in: session.config) }
 
     private static func sharedFolder(in config: HvfEngineConfig) -> HvfSharedFolderSelection? {
-        config.shareHostDir.map { HvfSharedFolderSelection(hostPath: $0, guestPath: config.shareGuestDir ?? "") }
+        config.shareHostDir.map { HvfSharedFolderSelection(hostPath: $0, guestPath: config.shareGuestDir ?? "",
+                                                           toWindowsOnly: config.shareToWindowsOnly) }
     }
 
     private var shareSelection: HvfSharedFolderSelection? {
-        shareEnabled ? HvfSharedFolderSelection(hostPath: host, guestPath: guest) : nil
+        shareEnabled ? HvfSharedFolderSelection(hostPath: host, guestPath: guest, toWindowsOnly: toWindowsOnly) : nil
     }
 
     func refreshShare() {
@@ -52,6 +55,7 @@ final class HvfVMSettingsDraft: ObservableObject {
         shareEnabled = selection != nil
         host = selection?.hostPath ?? ""
         guest = selection?.guestPath ?? session.defaultShareGuestDir
+        toWindowsOnly = selection?.toWindowsOnly == true
     }
 
     // Swift String equality treats composed and decomposed spellings as the same edit.

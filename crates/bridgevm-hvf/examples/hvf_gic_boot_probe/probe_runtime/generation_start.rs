@@ -70,7 +70,8 @@ impl BootAutomation {
         // On VM time, like the service's ticks: its timeouts leave VM pauses out.
         let boot_started = bridgevm_hvf::vm_clock::active_now();
         let services = &mut *probe.services;
-        let agent_harness = AgentConsoleHarness::from_env(boot_started).map(|mut harness| {
+        let resumed = probe.config.suspended().is_some();
+        let agent_harness = AgentConsoleHarness::from_env(boot_started, resumed).map(|mut harness| {
             harness.share_agent_survives_battery(&services.agent_survives_battery);
             harness
         });
@@ -90,7 +91,7 @@ impl BootAutomation {
         // The agent notes the control file's end before the clipboard reads the
         // file, and neither runs yet: no switch falls between them.
         let linux = probe.config.qemu_guest_agent.then(|| {
-            (QemuGuestAgent::from_env(probe.config.suspended().is_some()), SpiceClipboard::from_env())
+            (QemuGuestAgent::from_env(resumed), SpiceClipboard::from_env())
         });
         let (linux_agent, clipboard) = linux.map_or((None, None), |(agent, clipboard)| (agent, Some(clipboard)));
         let agent_console = if probe.config.qemu_guest_agent {

@@ -119,6 +119,7 @@ extension VMConfig {
         copy.printToMac = other.printToMac
         copy.sharedFolderHostPath = other.sharedFolderHostPath
         copy.sharedFolderGuestPath = other.sharedFolderGuestPath
+        copy.windowsCopyFolder = other.windowsCopyFolder
         copy.createSharedFolderOnStart = other.createSharedFolderOnStart
         copy.portForwards = other.portForwards
         copy.dataDisks = other.dataDisks
@@ -152,10 +153,12 @@ extension HvfEngineConfig {
             rebound.virtioGpu3d = launch.virtioGpu3d
             rebound.virtioGpu2d = launch.virtioGpu2d
         }
-        if saved.sharedFolderHostPath != previous.sharedFolderHostPath
+        if saved.windowsCopyFolder != previous.windowsCopyFolder
+            || saved.sharedFolderHostPath != previous.sharedFolderHostPath
             || saved.sharedFolderGuestPath != previous.sharedFolderGuestPath {
             rebound.shareHostDir = launch.shareHostDir
             rebound.shareGuestDir = launch.shareGuestDir
+            rebound.shareToWindowsOnly = launch.shareToWindowsOnly
         }
         return rebound
     }

@@ -81,6 +81,11 @@ impl AgentConsoleHarness {
         if let Some(share) = self.share.as_mut() {
             share.engine.for_pass().note_guest_root_lost();
             share.host_actions.clear();
+            if share.engine.to_windows_only() {
+                // Replan the upload after the new agent confirms it can keep a Windows copy.
+                share.held_put = None;
+                self.queue.retain(|req| !is_share_req(req));
+            }
             self.queue
                 .retain(|req| !matches!(req, ServiceReq::ShareLs | ServiceReq::ShareGet { .. } | ServiceReq::ShareDel { .. }));
             self.queue.push_front(ServiceReq::ShareLs);

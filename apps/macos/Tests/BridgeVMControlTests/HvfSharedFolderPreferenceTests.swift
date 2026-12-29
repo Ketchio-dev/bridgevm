@@ -100,7 +100,7 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
             func settings(_ path: String, enabled: Bool = true) -> HvfSharedFolderSettings {
                 HvfSharedFolderSettings(session: session, enabled: .constant(enabled),
                     hostDir: .constant(path), guestDir: .constant(session.defaultShareGuestDir),
-                    commit: { XCTFail("Showing a folder must not commit edits") })
+                    toWindowsOnly: .constant(false), commit: { XCTFail("Showing a folder must not commit edits") })
             }
             let sharing = settings(folder.hostPath)
             XCTAssertTrue(sharing.isDisabled)
@@ -125,7 +125,7 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         let session = HvfEngineSession(config: config, repoRoot: fixture.root)
         session.revealInFinder = { _ in XCTFail("Not a directory") }
         let sharing = HvfSharedFolderSettings(session: session, enabled: .constant(true),
-            hostDir: .constant(folder.hostPath), guestDir: .constant(folder.guestPath))
+            hostDir: .constant(folder.hostPath), guestDir: .constant(folder.guestPath), toWindowsOnly: .constant(false))
         XCTAssertTrue(sharing.caption.contains("files already in the Windows folder are copied to it"))
         let url = URL(fileURLWithPath: folder.hostPath)
         XCTAssertTrue(try XCTUnwrap(sharing.revealSharedFolder()).contains(url.lastPathComponent))

@@ -43,6 +43,8 @@ pub(in crate::agent_console) struct ShareState {
     /// The latest guest listing failed after files had synced (the Windows folder renamed, deleted or
     /// unreadable): the share is paused too.
     listing_failed: bool,
+    /// Older Guest Tools can overwrite a Windows-only edit without saving it beside the Mac copy.
+    copy_tools_missing: bool,
     /// The last applied listing, for an LSSAME reply (share_listing_same.rs).
     pub(in crate::agent_console) listing_same: listing_same::ListingSame,
     /// Windows key of a share key -> the name the last listing showed for it,
@@ -109,6 +111,7 @@ impl ShareState {
             guest_root_create_sent: false,
             listing_too_large: false,
             listing_failed: false,
+            copy_tools_missing: false,
             listing_same: listing_same::ListingSame::default(),
             guest_names: std::collections::HashMap::new(),
             host_actions: VecDeque::new(),

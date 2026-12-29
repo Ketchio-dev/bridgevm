@@ -92,6 +92,9 @@ struct GuestFileStat {
 /// Clone and PartialEq for the debug check of a skipped pass (share_sync_idle.rs).
 #[derive(Default, Clone, PartialEq)]
 pub struct ShareSync {
+    /// Mac files are copied to Windows, without importing edits or propagating deletions.
+    to_windows_only: bool,
+    resumed: bool,
     records: HashMap<String, FileRecord>,
     max_bytes: u64,
     guest_skip_seen: HashSet<(String, String, SkipKey)>,
@@ -158,6 +161,12 @@ impl ShareSync {
         }
     }
 
+    pub fn to_windows(max_kb: u64, resumed: bool) -> Self {
+        Self { to_windows_only: true, resumed, ..Self::new(max_kb) }
+    }
+
+    pub fn to_windows_only(&self) -> bool { self.to_windows_only }
+
     /// The share's size cap.
     pub fn max_bytes(&self) -> u64 {
         self.max_bytes
@@ -168,6 +177,10 @@ impl ShareSync {
     pub fn recovery_pending(&self) -> bool { !self.recovery_puts.is_empty() }
 
     pub fn note_guest_root_lost(&mut self) {
+        if self.to_windows_only {
+            self.listed = false;
+            self.listings = 0;
+        }
         self.guest_root_lost = true;
         self.pass_changed = true;
     }
@@ -335,13 +348,20 @@ impl ShareSync {
                 let records = &self.records;
                 self.pending_guest_mtime.retain(|name, _| records.contains_key(name));
             }
-            self.prefer_changed_guest_copies();
+            if !self.to_windows_only {
+                self.prefer_changed_guest_copies();
+            }
             if std::mem::take(&mut self.host_was_away) {
                 self.keep_unsynced_guest_copies();
             }
         }
         if std::mem::take(&mut self.guest_root_lost) {
             self.forget_files_not_as_synced();
+        }
+        // A one-way share still needs a listing for aliases, adoption and safe PUTs.
+        // Never plan a download, a Mac deletion or a pending Windows edit.
+        if self.to_windows_only {
+            return self.finish_listing(actions, false);
         }
         let held = self.pull_held_keys();
         self.drop_fetched_over_cap();
@@ -411,6 +431,10 @@ impl ShareSync {
             }
             actions.push(SyncAction::DeleteHost { name: name.clone() });
         }
+        self.finish_listing(actions, flagged)
+    }
+
+    fn finish_listing(&mut self, mut actions: Vec<SyncAction>, flagged: bool) -> Vec<SyncAction> {
         if self.host_away {
             // A later listing plans these again.
             actions.retain(|action| matches!(action, SyncAction::Skip { .. }));

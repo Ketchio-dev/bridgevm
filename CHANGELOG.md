@@ -64,8 +64,10 @@ administrator rights.
 - **Capture Mouse** (experimental, ⌃⌘M) sends relative mouse movement to
   Windows. It hasn't been tested in a game.
 - **Move files between desktops.** Drop a file on a Windows app or folder,
-  or drag it out to Finder. Turn on **Open Windows files on Mac** to open
-  shared files in place and other files as copies in Downloads.
+  or drag it out to Finder. Choose **Mac to Windows only** under **Settings ›
+  Sharing** to copy new and changed Mac files without syncing Windows changes
+  back. **Open Windows files on Mac** opens two-way shared files in place
+  and other files as copies in Downloads.
 - **Manage storage.** Insert an ISO while Windows runs or add up to eight
   data disks. With **Discard changes at shutdown**, copy important files
   outside the VM first. Later snapshots can’t recover discarded system-disk

@@ -14,7 +14,14 @@ impl ShareState {
     /// The latest guest listing was refused for its size, or failed after files synced: no PUT and no
     /// guest deletion goes out.
     pub(in crate::agent_console) fn listing_held(&self) -> bool {
-        self.listing_too_large || self.listing_failed
+        self.listing_too_large || self.listing_failed || self.copy_tools_missing
+    }
+
+    pub(in crate::agent_console) fn note_copy_tools_missing(&mut self) {
+        if !self.copy_tools_missing {
+            self.copy_tools_missing = true;
+            print_pause_line("BVAGENT SHARE paused needs-keepcopy".into());
+        }
     }
 
     /// A guest listing failed (`ERR LSR`) after files synced: the Windows folder was renamed, deleted
@@ -50,7 +57,8 @@ impl ShareState {
     /// A guest listing is applied: a paused share goes on.
     pub(in crate::agent_console) fn note_listing_applied(&mut self) {
         let too_large = std::mem::take(&mut self.listing_too_large);
-        if std::mem::take(&mut self.listing_failed) || too_large {
+        let waiting = std::mem::take(&mut self.copy_tools_missing);
+        if std::mem::take(&mut self.listing_failed) || too_large || waiting {
             print_pause_line("BVAGENT SHARE resumed".into());
         }
     }

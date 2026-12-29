@@ -85,6 +85,12 @@ impl ShareSync {
         self.retain_put_rejected();
         self.new_puts.retain(|name| self.host_files_scratch.contains_key(name) || self.put_rejected.contains_key(name));
 
+        if self.to_windows_only {
+            // Deleting a Mac source leaves the Windows copy where it is.
+            self.records.retain(|name, _| self.host_files_scratch.contains_key(name));
+            self.end_pass(&actions, false);
+            return actions;
+        }
         let mut flagged = false;
         for (name, record) in &self.records {
             flagged |= record.flagged();

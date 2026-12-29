@@ -49,8 +49,10 @@ pub(super) fn is_share_req(req: &ServiceReq) -> bool {
     )
 }
 
-pub(super) fn init_share_from_env() -> Option<ShareState> {
-    let pair = match (std::env::var(SHARE_HOST_ENV), std::env::var(SHARE_GUEST_ENV)) {
+pub(super) fn init_share_from_env(resumed: bool) -> Option<ShareState> {
+    let one_way = std::env::var_os(SHARE_TO_WINDOWS_ENV).is_some();
+    let source = if one_way { SHARE_TO_WINDOWS_ENV } else { SHARE_HOST_ENV };
+    let pair = match (std::env::var(source), std::env::var(SHARE_GUEST_ENV)) {
         (Ok(host), Ok(guest)) if !host.is_empty() && !guest.is_empty() => Some((host, guest)),
         (Err(std::env::VarError::NotPresent), Err(std::env::VarError::NotPresent)) => {
             parse_share_spec(&std::env::var(SHARE_ENV).ok()?)
@@ -64,7 +66,7 @@ pub(super) fn init_share_from_env() -> Option<ShareState> {
     let interval_ms = env_u64(SHARE_MS_ENV, DEFAULT_SHARE_MS).max(SHARE_MS_FLOOR);
     let max_kb = env_u64(SHARE_MAX_KB_ENV, DEFAULT_SHARE_MAX_KB);
     let mut share = ShareState::new(
-        ShareSync::new(max_kb),
+        if one_way { ShareSync::to_windows(max_kb, resumed) } else { ShareSync::new(max_kb) },
         PathBuf::from(host),
         guest,
         Duration::from_millis(interval_ms),
@@ -219,10 +221,12 @@ pub(super) fn write_share_guest_path_into(share: &ShareState, name: &str, out: &
 /// After a PUT's Mac time: ` <size> <time>` of the guest copy last synced, when known. The agent
 /// keeps a different file there as "(Windows copy)" before replacing it; older agents ignore it.
 pub(super) fn write_put_guest_version(share: &ShareState, name: &str, out: &mut String) {
+    use std::fmt::Write as _;
     if let Some((size, stamp)) = share.engine.synced_guest_stat(name) {
-        use std::fmt::Write as _;
         let _ = write!(out, " {size} {stamp}");
-    } else if share.engine.put_expects_absent(name) {
+    } else if let Some((size, stamp)) = share.engine.last_windows_copy(name) {
+        let _ = write!(out, " {size} {stamp}");
+    } else if share.engine.to_windows_only() || share.engine.put_expects_absent(name) {
         // No LastWriteTimeUtc is "-". Even a zero-byte file created since
         // the listing must be kept before Windows installs this new name.
         out.push_str(" 0 -");

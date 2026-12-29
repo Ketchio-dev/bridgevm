@@ -9,6 +9,16 @@ final class HvfShareStopNoticeTests: XCTestCase {
     private let failed = "BVAGENT SHARE disabled failed-destination-limit"
 
     @MainActor
+    func testOneWaySharingWaitsForGuestToolsAndResumesWhenTheyUpdate() {
+        let notice = HvfShareRootNotice()
+        notice.consume(.unknown("BVAGENT SHARE paused needs-keepcopy"))
+        XCTAssertEqual(notice.paused?.reason, .needsKeepCopy)
+        XCTAssertTrue(notice.displayed?.text.contains("Guest Tools") == true)
+        notice.consume(.unknown("BVAGENT SHARE resumed"))
+        XCTAssertNil(notice.displayed)
+    }
+
+    @MainActor
     func testExactStopLinesSetTheirReasonAndVariantsDoNot() {
         let notice = HvfShareRootNotice()
         for variant in [tooOld + " ", "BVAGENT SHARE agent-too-old", failed + " t=1", "BVAGENT SHARE disabled",

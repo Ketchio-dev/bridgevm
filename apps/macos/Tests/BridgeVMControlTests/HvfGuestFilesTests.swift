@@ -99,6 +99,10 @@ final class HvfGuestFilesTests: XCTestCase {
         let opener = Opener(), downloads = fixture.root.appendingPathComponent("Downloads")
         try files.createDirectory(at: downloads, withIntermediateDirectories: true)
         try Data("old".utf8).write(to: downloads.appendingPathComponent("a.txt"))
+        // The same name in a one-way share can have different contents. Open the Windows edit.
+        session.config.shareHostDir = downloads.path
+        session.config.shareGuestDir = #"C:\d"#
+        session.config.shareToWindowsOnly = true
         var revealed: [URL] = []
         session.guestLinkOpener = opener
         session.guestFilesFolder = downloads

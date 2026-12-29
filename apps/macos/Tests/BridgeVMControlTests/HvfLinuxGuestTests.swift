@@ -39,7 +39,8 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertEqual(args.firstIndex(of: "--agent-share-host").map { args[$0 + 1] }, root.path)
 
         let sharing = HvfSharedFolderSettings(session: session, enabled: .constant(true),
-                                             hostDir: .constant(root.path), guestDir: .constant(draft.guest))
+                                             hostDir: .constant(root.path), guestDir: .constant(draft.guest),
+                                             toWindowsOnly: .constant(false))
         XCTAssertTrue(sharing.caption.contains("read-only at /media/Mac"))
         XCTAssertFalse(sharing.caption.contains("Windows folder"))
         XCTAssertTrue(sharing.caption.contains("systemd 254 or later and virtiofs"))

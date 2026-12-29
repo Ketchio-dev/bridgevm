@@ -66,6 +66,18 @@ fn missing_folder_reply(h: &mut AgentConsoleHarness) {
     assert!(h.in_flight.is_none());
 }
 
+#[test]
+fn an_old_agent_tries_to_decode_the_options_as_part_of_the_folder_path() {
+    ShareState::take_pause_lines();
+    let mut h = share_with(ShareSync::to_windows(512, false));
+    let now = Instant::now();
+    h.in_flight = Some((ServiceReq::ShareLs, now));
+    h.handle_service_reply(r#"ERR LSR Exception calling "FromBase64String" with "1" argument(s)"#, None, None, now);
+    assert!(h.in_flight.is_none());
+    assert!(h.queue.is_empty(), "a protocol mismatch should not create a directory");
+    assert_eq!(ShareState::take_pause_lines(), ["BVAGENT SHARE paused needs-keepcopy"]);
+}
+
 fn powershell_script(command: &str) -> String {
     let b64 = command.rsplit(' ').next().unwrap();
     let utf16: Vec<u16> = base64_decode(b64)

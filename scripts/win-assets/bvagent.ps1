@@ -4060,7 +4060,9 @@ while ($true) {
                         } elseif ($lsrGen -ceq $lineGen) {
                             Write-Line $h ('LSSAME ' + $lineGen) 'LSSAME'
                         } else {
-                            Write-Line $h ($line + ' ' + $lineGen) 'LSOK'
+                            # Only a host copying one way asks whether we keep a conflicting Windows save.
+                            $keep = if ($lsrArgs.Count -gt 2 -and $lsrArgs[2] -ceq 'keepcopy') { ' keepcopy' } else { '' }
+                            Write-Line $h ($line + ' ' + $lineGen + $keep) 'LSOK'
                         }
                     } catch { Write-Line $h ('ERR LSR ' + $_.Exception.Message) 'ERR' }
                 }

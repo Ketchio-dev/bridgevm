@@ -160,6 +160,8 @@ impl NtfsGuest {
                 vec!["OUT 0 ".into()]
             }
             "LSR" => {
+                let keep = !self.old_agent && arg.ends_with(" keepcopy");
+                let arg = arg.strip_suffix(" keepcopy").unwrap_or(arg);
                 let mut listing: String =
                     self.files.iter().map(|(n, b, m)| format!("{n}|{}|0|{}\n", b.len(), self.listed_time(n, *m))).collect();
                 // As the agent: each folder is listed too.
@@ -190,7 +192,8 @@ impl NtfsGuest {
                     }
                 }
                 let (listing, gen) = self.last_listing.as_ref().unwrap();
-                vec![format!("LSOK {} {gen}", b64(listing.as_bytes()))]
+                let support = if keep { " keepcopy" } else { "" };
+                vec![format!("LSOK {} {gen}{support}", b64(listing.as_bytes()))]
             }
             "GETRANGE" => {
                 let mut parts = arg.split(' ');
@@ -401,6 +404,52 @@ impl Drop for Rig {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+#[test]
+fn copying_to_windows_leaves_mac_files_alone_and_keeps_both_edits_in_windows() {
+    let mut rig = Rig::new("mac-to-windows");
+    rig.h.share.as_mut().unwrap().engine = ShareSync::to_windows(512, false).into();
+    let old = ".bridgevm-sync-2147483647-1";
+    for name in ["doc.txt", "removed.txt", "keep.txt", old] {
+        std::fs::write(rig.dir.join(name), b"original").unwrap();
+    }
+    rig.guest.write("only.txt", b"private");
+    rig.run(12);
+    assert_eq!(rig.host("only.txt"), None);
+    assert_eq!(rig.host(old).as_deref(), Some(&b"original"[..]));
+    assert_eq!(rig.guest.content("doc.txt"), Some(&b"original"[..]));
+    rig.guest.write("doc.txt", b"Windows edit");
+    rig.guest.files.retain(|(name, _, _)| name != "removed.txt");
+    std::fs::remove_file(rig.dir.join("keep.txt")).unwrap();
+    rig.run(10);
+    assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"original"[..]));
+    assert_eq!(rig.host("removed.txt").as_deref(), Some(&b"original"[..]));
+    assert_eq!(rig.guest.content("keep.txt"), Some(&b"original"[..]));
+    std::fs::write(rig.dir.join("doc.txt"), b"Mac edit two").unwrap();
+    rig.run(8);
+    assert_eq!(rig.guest.content("doc.txt"), Some(&b"Mac edit two"[..]));
+    assert_eq!(rig.guest.content("doc (Windows copy).txt"), Some(&b"Windows edit"[..]));
+    assert!(rig.guest.gets.is_empty());
+    rig.assert_settled();
+}
+
+#[test]
+fn copying_to_windows_waits_for_tools_that_can_save_a_conflicting_file() {
+    let mut rig = Rig::new("mac-to-windows-upgrade");
+    rig.h.share.as_mut().unwrap().engine = ShareSync::to_windows(512, false).into();
+    rig.guest.old_agent = true;
+    rig.guest.write("a.txt", b"unsent");
+    std::fs::write(rig.dir.join("a.txt"), b"Mac original").unwrap();
+    rig.run(8);
+    assert!(rig.guest.puts.is_empty());
+    assert!(rig.guest.gets.is_empty());
+    rig.guest.old_agent = false;
+    rig.h.resync_after_agent_restart("Windows", rig.now);
+    rig.run(8);
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"Mac original"[..]));
+    assert_eq!(rig.guest.content("a (Windows copy).txt"), Some(&b"unsent"[..]));
+    rig.assert_settled();
 }
 
 #[test]

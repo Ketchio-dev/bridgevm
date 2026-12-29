@@ -7,6 +7,7 @@ struct HvfSharedFolderSettings: View {
     @Binding var enabled: Bool
     @Binding var hostDir: String
     @Binding var guestDir: String
+    @Binding var toWindowsOnly: Bool
     @State private var message: String?
     var commit: (() -> Void)? = nil
     @FocusState private var focusedField: Field?
@@ -14,6 +15,9 @@ struct HvfSharedFolderSettings: View {
 
     private var linux: Bool { session.isLinuxGuest }
     var caption: String {
+        if !linux && toWindowsOnly {
+            return "New and changed Mac files are copied to Windows. Windows edits stay in Windows. Deleting a file on either side leaves the other copy in place."
+        }
         guard linux else { return "Files sync both ways. Windows can delete or replace files in the shared folder on your Mac. If you choose another Mac folder, files already in the Windows folder are copied to it. To keep them apart, enter a new Windows folder too." }
         guard session.isSuspended else { return HvfLinuxGuest.sharedFolderText }
         return "To resume Linux, match the saved session’s sharing setting (on or off). If it was on, we recommend choosing the same folder."
@@ -24,7 +28,8 @@ struct HvfSharedFolderSettings: View {
     var isDisabled: Bool { !session.canChange(.saved) }
     /// The visible pair, or nil while either half is still empty.
     var draft: HvfSharedFolderSelection? {
-        hostDir.isEmpty || guestDir.isEmpty ? nil : HvfSharedFolderSelection(hostPath: hostDir, guestPath: guestDir)
+        hostDir.isEmpty || guestDir.isEmpty ? nil
+            : HvfSharedFolderSelection(hostPath: hostDir, guestPath: guestDir, toWindowsOnly: toWindowsOnly)
     }
 
     // A refused edit or a change in another window can leave a different pair on screen.
@@ -60,6 +65,17 @@ struct HvfSharedFolderSettings: View {
                 Toggle("Share a folder", isOn: Binding(get: { enabled }, set: setEnabled))
                     .accessibilityIdentifier("bridgevm.runtime.share.enabled")
                     .help(session.persistsLibraryPreferences ? "The folder you choose while the VM is stopped is saved for future starts." : "")
+                if enabled && !linux {
+                    Picker("Direction", selection: Binding(get: { toWindowsOnly }, set: { value in
+                        toWindowsOnly = value
+                        if draft != nil { commitDraft() }
+                    })) {
+                        Text("Both ways").tag(false)
+                        Text("Mac to Windows only").tag(true)
+                    }
+                    .accessibilityLabel("Shared folder direction")
+                    .accessibilityIdentifier("bridgevm.runtime.share.direction")
+                }
                 Text(caption)
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -124,6 +140,7 @@ struct HvfSharedFolderSettings: View {
         if let saved = result.selection {
             hostDir = saved.hostPath
             guestDir = saved.guestPath
+            toWindowsOnly = saved.toWindowsOnly
         }
     }
 }

@@ -194,6 +194,7 @@ pub struct AgentUpdateSurface {
 pub struct ShareSurface {
     pub host_dir: PathBuf,
     pub guest_dir: String,
+    pub to_windows_only: bool,
     pub interval_ms: u64,
     pub max_kb: u64,
 }

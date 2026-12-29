@@ -152,7 +152,9 @@ extension HvfEngineSession {
     /// A probe `BVAGENT OPENFILE` line, while the setting is on.
     func guestFileReported(_ line: String, now: Date = Date()) {
         guard guestFilesWanted, let path = HvfGuestFiles.path(in: line, now: now, notBefore: guestLinksNotBefore) else { return }
-        if let original = HvfGuestFiles.shared(path, guestDir: config.shareGuestDir, hostDir: config.shareHostDir) {
+        // A one-way copy may hold a Windows edit that never reached the Mac.
+        if !config.shareToWindowsOnly,
+           let original = HvfGuestFiles.shared(path, guestDir: config.shareGuestDir, hostDir: config.shareHostDir) {
             return openGuestFile(original, copied: false)
         }
         guard guestFilesWaiting.count + dragOuts.count < HvfGuestFiles.mostWaiting else { return }

@@ -9,13 +9,27 @@ use crate::agent_console::listing_same::{usable_gen, MAX_LISTING_GEN_BYTES};
 // A listing at its byte bound, in base64 after `LSOK ` and with its gen, fits one agent line:
 // one past the bound is refused for its length below, not discarded unread.
 const _: () = assert!(
-    "LSOK ".len() + share_sync::MAX_LISTING_BYTES.div_ceil(3) * 4 + 1 + MAX_LISTING_GEN_BYTES
+    "LSOK ".len() + share_sync::MAX_LISTING_BYTES.div_ceil(3) * 4 + 1 + MAX_LISTING_GEN_BYTES + " keepcopy".len()
         < MAX_AGENT_LINE_BYTES
 );
 
 impl AgentConsoleHarness {
     pub(in crate::agent_console) fn handle_share_listing_reply(&mut self, line: &str) {
+        // The first full listing confirms conflict handling even on resume without READY.
+        // Early agents decode the entire argument as the path. That failure says nothing
+        // about whether the folder exists, so don't ask Windows to make one.
+        if let Some(share) = self.share.as_mut().filter(|s| s.engine.to_windows_only()) {
+            if (line.starts_with("LSOK ") && !line.ends_with(" keepcopy"))
+                || (line.starts_with("ERR LSR ") && line.contains("FromBase64String"))
+            {
+                share.listing_same.forget();
+                share.note_copy_tools_missing();
+                self.complete_in_flight();
+                return;
+            }
+        }
         if let Some(rest) = line.strip_prefix("LSOK ") {
+            let rest = rest.strip_suffix(" keepcopy").unwrap_or(rest);
             // `LSOK <b64> <gen>` from an agent asked with a gen (share_listing_same.rs).
             let (b64, gen) = rest.split_once(' ').map_or((rest, None), |(b64, gen)| (b64, Some(gen)));
             self.apply_share_listing(b64, gen);

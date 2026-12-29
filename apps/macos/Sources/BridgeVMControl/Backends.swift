@@ -65,7 +65,13 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var guestResolution: String? = nil  // Windows display "WxH"; nil == automatic: the VMM's 1280x800 unless the VM's firmware already has one (HVF only)
     var commandKeyMode: String? = nil  // nil == Mac-like: Command chords are Ctrl chords, a bare Command tap is the Windows key; "windows": Command is the Windows key (HVF only)
     var windowsKeyboard: String? = nil  // nil == as a US keyboard; else what Guest Tools last reported, for typing at the sign-in screen (HvfGuestKeyboard)
-    var sharedFolderHostPath: String? = nil, sharedFolderGuestPath: String? = nil  // nil == no sharing (HVF only)
+    var sharedFolderHostPath: String? = nil, sharedFolderGuestPath: String? = nil
+    // Keep both paths out of the two-way fields. Older apps see sharing as off.
+    struct WindowsCopyFolder: Codable, Equatable, Sendable {
+        var hostPath: String
+        var guestPath: String
+    }
+    var windowsCopyFolder: WindowsCopyFolder? = nil
     var createSharedFolderOnStart: Bool? = nil  // only new Windows VMs; never inferred for existing registrations
     var dataDisks: [String]? = nil  // file names in the bundle's disks folder, "data-1.raw", in the order Windows gets them; nil == none (HVF only, HvfDataDisks.swift)
     var portForwards: String? = nil  // "8080:80, 3390:3389": the Mac's 127.0.0.1:8080 reaches the guest's TCP port 80; nil == none (HVF only)

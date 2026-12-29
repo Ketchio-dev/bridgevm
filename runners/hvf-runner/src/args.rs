@@ -20,6 +20,9 @@ pub(crate) struct Args {
     pub(crate) agent_clipboard_sync: bool,
     #[arg(long, value_name = "DIR")]
     pub(crate) agent_share_host: Option<PathBuf>,
+    /// Copy Mac files into Windows without writing back into this folder.
+    #[arg(long, value_name = "DIR", conflicts_with = "agent_share_host")]
+    pub(crate) agent_share_to_windows: Option<PathBuf>,
     #[arg(long, value_name = "DIR")]
     pub(crate) agent_share_guest: Option<String>,
     #[arg(long)]

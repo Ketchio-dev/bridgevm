@@ -25,7 +25,7 @@ use super::*;
 impl ShareSync {
     /// An unrecorded Mac file waits for this session's first guest listing.
     pub fn waits_for_first_listing(&self, name: &str) -> bool {
-        !self.listed && !self.records.contains_key(name)
+        !self.listed && (self.to_windows_only || !self.records.contains_key(name))
     }
 
     /// Failed/refused listings never increment this count. Empty applied listings count too:
@@ -59,26 +59,38 @@ impl ShareSync {
         let Some(entry) = self.guest_file_entries_scratch.get(name) else {
             return false;
         };
-        if entry.size != size {
-            return false;
-        }
-        let Some(guest_ms) = share_mtime::guest_mtime_ms(&entry.mtime) else {
-            return false;
-        };
-        let guest = share_synced::SyncedVersion { size, mtime_ms: guest_ms };
-        // A known split pair is still one revision. Recording the Mac time as a new
-        // revision would evict the previous Windows version needed to detect rollback.
-        if guest_ms != mtime_ms {
-            let Some(file) = self.synced.get(name) else { return false };
-            if file.last != guest || file.mac_mtime_ms != Some(mtime_ms) {
+        // A one-way source that hasn't changed doesn't displace work in Windows
+        // each time the VM starts. Check a future PUT against the version we sent.
+        let sent = self.synced.get(name).filter(|file| {
+            // A cold boot can bring back a cut-short transfer. Resume also
+            // restores Windows' pending writes, and a mark with a deadline
+            // can just be from batching this scan's next PUTs.
+            self.to_windows_only && (self.resumed || !matches!(self.marks.get(name), Some(None)))
+                && file.last.size == size && file.mac_mtime_ms.unwrap_or(file.last.mtime_ms) == mtime_ms
+        });
+        let guest_mtime = if let Some(sent) = sent {
+            share_mtime::put_mtime(sent.last.mtime_ms)
+        } else {
+            if entry.size != size {
                 return false;
             }
-        }
-        let guest_mtime = Some(entry.mtime.clone());
+            let Some(guest_ms) = share_mtime::guest_mtime_ms(&entry.mtime) else {
+                return false;
+            };
+            let guest = share_synced::SyncedVersion { size, mtime_ms: guest_ms };
+            let stamp = entry.mtime.clone();
+            if guest_ms == mtime_ms {
+                self.note_synced(name.to_string(), guest);
+            } else {
+                // Keep a known split pair as one revision for rollback.
+                let Some(file) = self.synced.get(name) else { return false };
+                if file.last != guest || file.mac_mtime_ms != Some(mtime_ms) {
+                    return false;
+                }
+            }
+            Some(stamp)
+        };
         let hash = hash();
-        if guest_ms == mtime_ms {
-            self.note_synced(name.to_string(), guest);
-        }
         // Both copies agree: a mark an earlier session left settles like a finished transfer.
         if self.marks.contains_key(name) {
             self.mark_settling(name, std::time::Instant::now());
@@ -98,5 +110,12 @@ impl ShareSync {
             },
         );
         true
+    }
+
+    /// An offline Mac change can replace the previous Windows copy in place.
+    pub fn last_windows_copy(&self, name: &str) -> Option<(u64, String)> {
+        if !self.to_windows_only || self.put_expects_absent(name) { return None; }
+        let last = self.synced.get(name)?.last;
+        Some((last.size, share_mtime::put_mtime(last.mtime_ms)?))
     }
 }

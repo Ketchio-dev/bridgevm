@@ -41,7 +41,7 @@ pub(in crate::agent_console) fn scan_share_host_dir(share: &mut ShareState, now:
     let listed = scan_share_host_dir_inner(
         &share.host_dir,
         &share.host_dir,
-        share.engine.max_bytes(),
+        &share.engine,
         &mut share.host_skip_seen,
         &mut share.host_scan_work,
         &mut unseen,
@@ -98,11 +98,12 @@ fn settle_returned_root(share: &mut ShareState) {
 fn scan_share_host_dir_inner(
     root: &Path,
     dir: &Path,
-    max_bytes: u64,
+    engine: &ShareSync,
     host_skip_seen: &mut HashSet<(String, u128, HostSkipKind)>,
     files: &mut Vec<HostFile>,
     unseen: &mut Vec<String>,
 ) -> bool {
+    let max_bytes = engine.max_bytes();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
@@ -125,11 +126,13 @@ fn scan_share_host_dir_inner(
         // A temporary, the host's or the agent's (host_destination.rs), is never shared; the
         // host's own is removed once the process that wrote it is gone.
         if meta.as_ref().is_ok_and(|meta| meta.is_file()) && host_destination::is_share_temporary(&name) {
-            remove_stale_temporary(&path, &entry.file_name());
+            if !engine.to_windows_only() {
+                remove_stale_temporary(&path, &entry.file_name());
+            }
             continue;
         }
         if meta.as_ref().is_ok_and(|meta| meta.is_dir()) {
-            if !scan_share_host_dir_inner(root, &path, max_bytes, host_skip_seen, files, unseen) {
+            if !scan_share_host_dir_inner(root, &path, engine, host_skip_seen, files, unseen) {
                 unseen.push(name);
             }
             continue;
