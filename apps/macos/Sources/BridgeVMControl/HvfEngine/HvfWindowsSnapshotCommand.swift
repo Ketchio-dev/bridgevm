@@ -183,15 +183,34 @@ enum HvfWindowsSnapshotCommand {
         guard canonical(parent), regularDirectory(parent) else {
             throw failure("snapshot directory is unsafe", .unsafeFolder)
         }
-        var claimed = plan
-        while mkdir(claimed.snapshot.path, 0o700) != 0 {
-            guard errno == EEXIST else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            var occupied = Set(try FileManager.default.contentsOfDirectory(atPath: parent.path))
-            occupied.insert(claimed.snapshot.lastPathComponent)
-            claimed.snapshot = HvfWindowsSnapshotStore.nextURL(bundle: bundle ?? plan.bundle,
-                now: HvfWindowsSnapshotStore.timestamp(plan.snapshot.lastPathComponent) ?? Date(), occupied: occupied)
+        func occupiedSidecar(_ url: URL) throws -> Bool {
+            var info = stat()
+            if lstat(url.path, &info) == 0 { return true }
+            guard errno == ENOENT else { throw DurableFile.posixError() }
+            return false
         }
-        return claimed
+        var claimed = plan
+        while true {
+            let target = claimed.snapshot
+            if mkdir(target.path, 0o700) == 0 {
+                // A live save can take seconds between planning and claiming. Never
+                // pair a new disk with memory or TPM state left behind in that gap.
+                let sidecars = [HvfLiveSnapshot.stateFile(target), HvfLiveSnapshot.tpmFile(target)]
+                do {
+                    if try !sidecars.contains(where: occupiedSidecar) { return claimed }
+                } catch {
+                    rmdir(target.path)
+                    throw error
+                }
+                guard rmdir(target.path) == 0 else { throw DurableFile.posixError() }
+            } else if errno != EEXIST {
+                throw DurableFile.posixError()
+            }
+            var occupied = Set(try FileManager.default.contentsOfDirectory(atPath: parent.path))
+            occupied.insert(target.lastPathComponent)
+            claimed.snapshot = HvfWindowsSnapshotStore.nextURL(bundle: bundle ?? plan.bundle,
+                now: HvfWindowsSnapshotStore.timestamp(target.lastPathComponent) ?? Date(), occupied: occupied)
+        }
     }
 
     /// `prepare` runs once the snapshot's folder is reserved, before the helper.

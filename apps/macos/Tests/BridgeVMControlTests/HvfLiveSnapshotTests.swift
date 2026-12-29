@@ -198,6 +198,39 @@ final class HvfLiveSnapshotTests: XCTestCase {
         }
     }
 
+    func testAStalePlanSkipsMemoryLeftByAnInterruptedSnapshot() throws {
+        for live in [false, true] {
+            let f = try PublishFixture()
+            defer { f.remove() }
+            try f.helper("\"$REAL\" \"$@\"")
+            let plan = f.plan, stale = HvfLiveSnapshot.stateFile(plan.snapshot)
+            try FileManager.default.createDirectory(at: f.store, withIntermediateDirectories: true)
+            // Another creator used this ID after planning. Its directory is gone
+            // but its saved session is still waiting for cleanup.
+            try Data("unrelated".utf8).write(to: stale)
+            let next = f.store.appendingPathComponent("20261224-120001.snapshot")
+            try Data("previous".utf8).write(to: HvfLiveSnapshot.tpmFile(next))
+            let id: String
+            if live {
+                id = try HvfLiveSnapshot.publish(plan: plan, hasTPM: true).id
+            } else {
+                for url in [plan.disk, plan.vars] {
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try Data([1]).write(to: url)
+                }
+                let created = try HvfWindowsSnapshotCommand.create(plan: plan, arguments: plan.arguments(for: .create))
+                id = created.snapshot.lastPathComponent
+            }
+            XCTAssertEqual(id, "20261224-120002.snapshot")
+            XCTAssertEqual(try Data(contentsOf: stale), Data("unrelated".utf8))
+            XCTAssertEqual(try Data(contentsOf: HvfLiveSnapshot.tpmFile(next)), Data("previous".utf8))
+            let entry = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: f.bundle).first)
+            XCTAssertEqual(entry.id, id)
+            XCTAssertEqual(entry.live, live, "a powered-off snapshot inherited an unrelated session")
+            if live { XCTAssertEqual(try Data(contentsOf: HvfLiveSnapshot.stateFile(entry.url)), Data("memory".utf8)) }
+        }
+    }
+
     func testAFailedHelperLeavesNoMemoryUnlessItPublishedTheSnapshot() throws {
         let failed = try PublishFixture()
         defer { failed.remove() }
