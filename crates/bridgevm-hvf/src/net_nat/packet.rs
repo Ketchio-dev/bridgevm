@@ -455,14 +455,17 @@ pub fn internet_checksum(bytes: &[u8]) -> u16 {
 }
 
 pub(crate) fn checksum_add_bytes(mut sum: u32, bytes: &[u8]) -> u32 {
-    let mut chunks = bytes.chunks_exact(2);
-    for chunk in &mut chunks {
-        sum = sum.wrapping_add(u32::from(u16::from_be_bytes([chunk[0], chunk[1]])));
-        sum = (sum & 0xffff) + (sum >> 16);
-    }
-    let rem = chunks.remainder();
-    if let Some(byte) = rem.first() {
-        sum = sum.wrapping_add(u32::from(*byte) << 8);
+    // A full IP packet fits in one batch. Even 32,768 words of 0xffff plus
+    // the incoming carry fit in u32, so the word sum can be vectorized.
+    for batch in bytes.chunks(65_536) {
+        let mut words = batch.chunks_exact(2);
+        sum = words
+            .by_ref()
+            .map(|word| u32::from(u16::from_be_bytes([word[0], word[1]])))
+            .fold(sum, u32::wrapping_add);
+        if let [last] = words.remainder() {
+            sum += u32::from(*last) << 8;
+        }
         sum = (sum & 0xffff) + (sum >> 16);
     }
     sum

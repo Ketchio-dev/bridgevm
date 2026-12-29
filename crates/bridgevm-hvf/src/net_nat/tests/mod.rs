@@ -283,6 +283,9 @@ fn checksums_match_known_vectors() {
         0x01, 0xc0, 0xa8, 0x00, 0xc7,
     ];
     assert_eq!(internet_checksum(&ipv4), 0xb890);
+    // More carries than fit in one u32, and a final high byte.
+    let full = vec![0xff; 131_078];
+    assert_eq!(internet_checksum(&full[1..]), 0x00ff);
     // An odd length, and a pseudo-header.
     let icmp = [
         8, 0, 0, 0, 0x12, 0x34, 0x00, 0x01, b'h', b'e', b'l', b'l', b'o',
