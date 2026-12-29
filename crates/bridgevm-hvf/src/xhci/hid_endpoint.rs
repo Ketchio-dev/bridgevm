@@ -38,6 +38,7 @@ impl XhciController {
             DCI3 => &mut self.hid_endpoints[0],
             DCI5 => &mut self.hid_endpoints[1],
             DCI7 => &mut self.gamepad.as_mut()?.endpoint,
+            super::camera::CAMERA_DCI => &mut self.camera.as_mut()?.endpoint,
             _ => return None,
         })
     }
@@ -81,6 +82,10 @@ impl XhciController {
     pub(super) fn write_output_dequeue(&self, mem: &mut dyn GuestMemoryMut, ep: u32) {
         let (dequeue, dcs) = match ep {
             EP0 => (self.slot1_ep0_dequeue, self.slot1_ep0_dcs),
+            super::camera::CAMERA_DCI => {
+                let Some(camera) = &self.camera else { return };
+                (camera.endpoint.dequeue, camera.endpoint.dcs)
+            }
             DCI7 => {
                 let Some(pad) = &self.gamepad else { return };
                 (pad.endpoint.dequeue, pad.endpoint.dcs)

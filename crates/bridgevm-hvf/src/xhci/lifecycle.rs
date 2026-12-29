@@ -32,6 +32,7 @@ impl XhciController {
             port_status_change_pending: false,
             hid_endpoints: Default::default(),
             gamepad: None,
+            camera: None,
             slot1_ep0_dequeue: 0,
             slot1_ep0_dcs: false,
             boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue::default(),
@@ -57,6 +58,9 @@ impl XhciController {
         self.hid_endpoints = Default::default();
         if self.gamepad_enabled() {
             self.enable_gamepad();
+        }
+        if self.camera_enabled() {
+            self.enable_camera();
         }
         self.boot_keyboard_report_queue.clear();
         self.pointer_input_report_queue.clear();

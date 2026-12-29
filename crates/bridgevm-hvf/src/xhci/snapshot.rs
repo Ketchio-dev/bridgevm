@@ -46,6 +46,7 @@ impl XhciController {
             port_status_change_pending,
             hid_endpoints,
             gamepad,
+            camera,
             slot1_ep0_dequeue,
             slot1_ep0_dcs,
             boot_keyboard_report_queue,
@@ -58,7 +59,7 @@ impl XhciController {
 
         let mut out = StateWriter::new();
         // Keep the two-interface layout byte for byte when the gamepad is off.
-        out.write_u32(if gamepad.is_some() { 3 } else { 2 });
+        out.write_u32(2 + u32::from(gamepad.is_some()) + 2 * u32::from(camera.is_some()));
         out.write_blob(&msix.snapshot_state());
         for port in ports {
             port.snapshot(&mut out);
@@ -115,6 +116,13 @@ impl XhciController {
             out.write_u64(pad.endpoint.dequeue);
             out.write_bool(pad.endpoint.dcs);
         }
+        if let Some(camera) = camera {
+            write_hid_endpoint(&mut out, &camera.endpoint);
+            out.write_u64(camera.endpoint.dequeue);
+            out.write_bool(camera.endpoint.dcs);
+            out.write_bool(camera.committed);
+            out.write_bool(camera.frame_id);
+        }
         out.into_inner()
     }
 
@@ -124,7 +132,7 @@ impl XhciController {
         let mut input = StateReader::new(data);
         let version = input.read_u32();
         assert!(
-            matches!(version, 1..=3),
+            matches!(version, 1..=5),
             "unsupported xHCI snapshot version"
         );
         self.msix.restore_state(&input.read_blob());
@@ -148,6 +156,7 @@ impl XhciController {
             port_status_change_pending: input.read_bool(),
             hid_endpoints: std::array::from_fn(|_| read_hid_endpoint(&mut input)),
             gamepad: None,
+            camera: None,
             slot1_ep0_dequeue: input.read_u64(),
             slot1_ep0_dcs: input.read_bool(),
             boot_keyboard_report_queue: Default::default(),
@@ -199,7 +208,7 @@ impl XhciController {
         // Version 1 does not say. A message sent just before it may not have reached the guest's
         // handler, which needs EINT; the bit set without one is harmless.
         self.event_interrupt = version == 1 || input.read_bool();
-        if version >= 3 {
+        if matches!(version, 3 | 5) {
             let mut endpoint = read_hid_endpoint(&mut input);
             endpoint.dequeue = input.read_u64();
             endpoint.dcs = input.read_bool();
@@ -208,6 +217,15 @@ impl XhciController {
                 endpoint,
                 ..Default::default()
             });
+        }
+        if version >= 4 {
+            self.enable_camera();
+            let camera = self.camera.as_mut().unwrap();
+            camera.endpoint = read_hid_endpoint(&mut input);
+            camera.endpoint.dequeue = input.read_u64();
+            camera.endpoint.dcs = input.read_bool();
+            camera.committed = input.read_bool();
+            camera.frame_id = input.read_bool();
         }
         input.finish();
     }

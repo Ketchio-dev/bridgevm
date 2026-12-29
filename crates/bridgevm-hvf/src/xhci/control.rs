@@ -75,7 +75,9 @@ impl XhciController {
         }
         let next_gpa = setup.gpa.checked_add(TRB_SIZE)?;
         let set_configuration = set_configuration_value(packet);
-        if set_configuration.is_some() || is_request_without_effect(packet, self.gamepad.is_some())
+        if set_configuration.is_some()
+            || is_request_without_effect(packet, self.gamepad.is_some())
+            || self.camera.as_ref().is_some_and(|c| c.acknowledges(packet))
         {
             let completion = find_control_completion(mem, next_gpa)?;
             let posted = self.post_control_completion_events(mem, setup, None, completion, 0);
@@ -93,6 +95,28 @@ impl XhciController {
             return None;
         }
         let device_to_host = data.control & TRB_DATA_STAGE_DIRECTION_IN != 0;
+        if self.camera.as_ref().is_some_and(|c| c.sets_stream(packet)) {
+            // A fixed mode: no value written by the guest sizes a transfer.
+            if device_to_host
+                || data.control & TRB_IMMEDIATE_DATA != 0
+                || !mem.read_into(data.parameter, &mut [0; 34][..data_length as usize])
+            {
+                return None;
+            }
+            let posted = self.post_control_completion_events(
+                mem,
+                setup,
+                Some(data),
+                completion,
+                data_length,
+            );
+            if posted && packet.value == 0x200 {
+                let camera = self.camera.as_mut().unwrap();
+                camera.committed = true;
+                camera.reset_delivery();
+            }
+            return Some(posted);
+        }
         if is_hid_set_report_request(packet) {
             // Immediate data (IDT) travels in the TRB's parameter field, not at a
             // guest address: Windows sends the keyboard LED report this way.

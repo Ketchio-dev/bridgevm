@@ -1,3 +1,4 @@
+use super::camera::CAMERA_DCI;
 use crate::fwcfg::GuestMemoryMut;
 
 use super::{
@@ -56,6 +57,10 @@ impl XhciController {
                 self.restart_hid(mem, DCI5);
                 // Reports leave only through VirtPlatform's pacing path.
                 self.process_hid_input(mem, DCI5, true)
+            }
+            CAMERA_DCI if self.camera_enabled() => {
+                self.restart_hid(mem, CAMERA_DCI);
+                self.process_camera(mem)
             }
             DCI7 if self.gamepad_enabled() => {
                 self.restart_hid(mem, DCI7);
@@ -235,6 +240,11 @@ impl XhciController {
                     let code = COMPLETION_CODE_ENDPOINT_NOT_ENABLED;
                     return self.complete_command(mem, command_trb, slot_id, code);
                 }
+                if endpoint_id == CAMERA_DCI {
+                    if let Some(c) = self.camera.as_mut() {
+                        c.reset_delivery();
+                    }
+                }
                 if !self.stop_hid(mem, endpoint_id) {
                     return false;
                 }
@@ -286,6 +296,7 @@ impl XhciController {
             }
             DCI3 | DCI5 => self.set_hid_ring(endpoint_id, raw_dequeue),
             DCI7 if self.gamepad_enabled() => self.set_hid_ring(endpoint_id, raw_dequeue),
+            CAMERA_DCI if self.camera_enabled() => self.set_hid_ring(endpoint_id, raw_dequeue),
             _ => return,
         }
         self.write_output_dequeue(mem, endpoint_id);
@@ -304,6 +315,9 @@ impl XhciController {
         if posted && slot_id == SLOT_ID {
             self.usb_configuration = 0;
             self.hid_endpoints = Default::default();
+            if self.camera_enabled() {
+                self.enable_camera();
+            }
             if self.gamepad_enabled() {
                 self.enable_gamepad();
             }

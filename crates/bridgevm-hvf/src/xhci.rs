@@ -2,6 +2,9 @@ use crate::fwcfg::GuestMemoryMut;
 use crate::msix::MsixTable;
 use crate::pcie::{XHCI_MSIX_PBA_OFFSET, XHCI_MSIX_TABLE_OFFSET};
 
+mod camera;
+#[cfg(test)]
+mod camera_tests;
 mod commands;
 mod control;
 mod device_context;
@@ -21,6 +24,8 @@ mod trb;
 mod usb;
 mod usb_descriptors;
 
+/// One YUY2 image delivered to the optional USB video function.
+pub const CAMERA_FRAME_BYTES: usize = camera::FRAME_BYTES;
 pub use gamepad::GamepadReport;
 pub use pointer_input_report::{
     PointerInputAction, PointerPosition, XhciPointerInputQueueError, XhciPointerInputReportStats,
@@ -62,6 +67,7 @@ pub struct XhciController {
     port_status_change_pending: bool,
     hid_endpoints: [hid_endpoint::HidEndpoint; 2],
     gamepad: Option<gamepad::Gamepad>,
+    camera: Option<Box<camera::Camera>>,
     slot1_ep0_dequeue: u64,
     slot1_ep0_dcs: bool,
     boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue,

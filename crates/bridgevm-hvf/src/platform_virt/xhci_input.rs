@@ -31,6 +31,22 @@ pub(crate) fn report_pacing_allows_emission(
 }
 
 impl VirtPlatform {
+    pub fn enable_xhci_camera(&mut self) {
+        if self.devices.xhci_present {
+            self.xhci.enable_camera();
+        }
+    }
+
+    pub fn camera_needs_frame(&self) -> bool {
+        self.xhci.camera_needs_frame()
+    }
+    pub fn camera_frame(&mut self, mem: &mut dyn GuestMemoryMut, yuy2: &[u8]) {
+        if self.xhci.camera_frame(mem, yuy2) {
+            self.queue_xhci_completion_msix();
+            self.flush_xhci_pending_msix();
+        }
+    }
+
     pub fn enable_xhci_gamepad(&mut self) {
         if self.devices.xhci_present {
             self.xhci.enable_gamepad();

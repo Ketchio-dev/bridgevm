@@ -75,6 +75,9 @@ impl XhciController {
             self.write_output_dequeue(mem, DCI3);
         }
         self.capture_hid_input_context(mem, input_context, DCI5);
+        if self.camera_enabled() {
+            self.capture_hid_input_context(mem, input_context, super::camera::CAMERA_DCI);
+        }
         if self.gamepad_enabled() {
             self.capture_hid_input_context(mem, input_context, DCI7);
         }
@@ -92,9 +95,13 @@ impl XhciController {
         let input_context = input_context & CONTEXT_POINTER_MASK;
         let drop_context = read_mem_u32(mem, input_context).unwrap_or(0);
         let pad = self.gamepad_enabled().then_some(DCI7);
-        for ep in [DCI3, DCI5].into_iter().chain(pad) {
+        let camera = self.camera_enabled().then_some(super::camera::CAMERA_DCI);
+        for ep in [DCI3, DCI5].into_iter().chain(pad).chain(camera) {
             if drop_context & (1 << ep) != 0 {
                 *self.hid(ep) = Default::default();
+                if ep == super::camera::CAMERA_DCI {
+                    self.camera.as_mut().unwrap().reset_delivery();
+                }
                 self.disable_output_endpoint(mem, ep);
             }
             self.capture_hid_input_context(mem, input_context, ep);
@@ -113,6 +120,10 @@ impl XhciController {
         if self.gamepad_enabled() {
             self.enable_gamepad();
             self.disable_output_endpoint(mem, DCI7);
+        }
+        if self.camera_enabled() {
+            self.enable_camera();
+            self.disable_output_endpoint(mem, super::camera::CAMERA_DCI);
         }
         for ep in [EP0, DCI3, DCI5] {
             self.disable_output_endpoint(mem, ep);

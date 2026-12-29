@@ -52,6 +52,9 @@ pub(super) fn data_in_for_setup_packet(
     packet: SetupPacket,
     controller: &super::XhciController,
 ) -> Option<&[u8]> {
+    if let Some(data) = controller.camera.as_ref().and_then(|c| c.data_in(packet)) {
+        return Some(data);
+    }
     let get_configuration = packet.bm_request_type
         == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE
         && packet.request == USB_REQUEST_GET_CONFIGURATION
@@ -93,7 +96,11 @@ pub(super) fn is_supported_setup_packet(
     packet: SetupPacket,
     controller: &super::XhciController,
 ) -> bool {
-    set_configuration_value(packet).is_some()
+    controller
+        .camera
+        .as_ref()
+        .is_some_and(|c| c.sets_stream(packet) || c.acknowledges(packet))
+        || set_configuration_value(packet).is_some()
         || is_request_without_effect(packet, controller.gamepad.is_some())
         || is_hid_set_report_request(packet)
         || data_in_for_setup_packet(packet, controller).is_some()
