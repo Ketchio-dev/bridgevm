@@ -101,6 +101,9 @@ struct LibraryDashboardDetail: View {
                     // A Quit waits for this VM's move, duplicate or delete; it can be called off here.
                     if library.fileOperationTitle(for: config.slug) != nil { VMPreparationQuitStatus(library: library) }
                     actionStrip
+                    if let owner = settingsSession?.ownedController, owner.activeHelperGeneration != nil {
+                        LibraryVMUsageDisclosure(owner: owner)
+                    }
                 }
                 .padding(20).modifier(LibraryCardSurface())
                 configurationCard

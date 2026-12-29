@@ -372,6 +372,17 @@ To go straight to a section of that VM’s settings, type its name, such as
 **Snapshots** or **Sharing**, and choose **Settings › Snapshots** or
 **Settings › Sharing**. Opening settings doesn’t start the VM.
 
+### Mac resource use
+
+In current source builds, select a running or paused VM in the library
+and expand **Mac resource use**. It shows the VM engine’s CPU usage and
+memory footprint on the Mac. One fully used Mac core counts as 100%, so
+you can see more than 100%. The figures update about every two seconds
+while the section is open.
+
+**Pause** keeps the VM in memory. To free that memory while keeping
+your open apps, use [Suspend](#suspend) when available.
+
 ### Library previews
 
 With the VM stopped, open **Settings › General** and turn on **Show screen in

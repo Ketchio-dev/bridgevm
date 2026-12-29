@@ -58,7 +58,7 @@ They are not in v0.1.2 or release-verified.
 | [App Windows](docs/install.md#app-windows) (experimental) | Show each Windows app in its own Mac window. [Find and pin apps](docs/install.md#open-a-windows-app) from the Dock or menu bar. Open a pin from the library to start or resume Windows. |
 | [Second display](docs/install.md#second-display) (experimental) | A second Windows monitor in a window of its own. Off by default. Not with 3D graphics. |
 | [Keyboard and trackpad](docs/install.md#send-a-key-to-the-vm) | Send keys missing from a Mac keyboard. With current Windows Guest Tools, pinch to zoom or use a macOS page swipe for Back and Forward in supported apps. |
-| [Screenshots](docs/install.md#save-a-screenshot) and [library previews](docs/install.md#library-previews) | Save a Windows or Linux display as a PNG, [pin VMs](docs/install.md#pin-a-vm) or opt in to a small picture of the main screen in the library. |
+| [Screenshots](docs/install.md#save-a-screenshot) and [library previews](docs/install.md#library-previews) | Save a Windows or Linux display as a PNG, [pin VMs](docs/install.md#pin-a-vm), check [Mac resource use](docs/install.md#mac-resource-use) or opt in to a small picture of the main screen in the library. |
 | [Capture Mouse](docs/install.md#capture-mouse) (experimental) | For Windows games that turn with the mouse. Not yet tried in a game. |
 | [Gamepad](docs/install.md#use-a-gamepad) (experimental) | Opt in under **Settings › Hardware** to send one Mac controller to Windows as a generic USB gamepad. Games that require XInput may not recognize it. |
 | [Camera](docs/install.md#use-your-mac-camera) (experimental) | Add a USB camera to Windows, then connect your Mac camera for this session. Tested with synthetic video only. |
