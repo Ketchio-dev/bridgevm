@@ -803,6 +803,9 @@ function New-PutStage([string]$path, [bool]$writeThrough = $false) {
     # Windows came back holding only that file, and the host took every other file for deleted on
     # the Mac. The host makes a new guest's folder itself, before its first listing.
     $root = $script:BvShareRoot
+    foreach ($copy in $script:BvCopyRoots.Values) {
+        if ($path.StartsWith($copy, [StringComparison]::OrdinalIgnoreCase)) { $root = $copy; break }
+    }
     if ($root -and $path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) -and -not [System.IO.Directory]::Exists($root)) {
         throw 'The shared folder is missing in Windows.'
     }
@@ -2849,6 +2852,7 @@ $script:BvShareWatchReady = $null
 $script:BvLsrRoot = $null
 # The shared folder the host lists (LSR), whether or not it is watched: a PUT never makes it (New-PutStage).
 $script:BvShareRoot = $null
+$script:BvCopyRoots = @{}
 $script:BvLsrChanges = [long]-1
 $script:BvLsrAt = [long]0
 $script:BvLsrLine = $null
@@ -2872,9 +2876,9 @@ function Get-ShareShellPath([string]$root) {
 
 # Ask the interactive user's shell to open only the folder already listed for sync.
 # The request carries no path or shell command. It never creates or pins a folder.
-function Open-BvShare {
+function Open-BvShare([string]$copyNumber) {
     try {
-        $root = $script:BvShareRoot
+        $root = if ($copyNumber) { $script:BvCopyRoots[$copyNumber] } else { $script:BvShareRoot }
         if (-not [IO.Directory]::Exists($root)) { return @{ Exit = 1; Out = 'BVOPENSHARE missing' } }
         $root = Get-ShareShellPath $root
         if (([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
@@ -3739,7 +3743,7 @@ while ($true) {
                 'CONTROLS' { Write-CommandResult $h (Invoke-BvControls $arg) }
                 'STARTAPPS' { Write-CommandResult $h (Get-BvStartApps) }
                 'STARTAPP' { Write-CommandResult $h (Start-BvStartApp $arg) }
-                'OPENSHARE' { Write-CommandResult $h (Open-BvShare) }
+                'OPENSHARE' { Write-CommandResult $h (Open-BvShare $arg) }
                 # App windows (READY appwindows). WINLIST -> 'WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title>
                 # [min=1] [fg=1] [exe=<b64>] [own=<hwnd>] [pop=1] [outer=<x>,<y>,<w>,<h>]' lines in z-order,
                 # front first, then WINEND; an owned window or popup names the app window it belongs to with
@@ -4009,6 +4013,31 @@ while ($true) {
                         }
                         Write-Line $h ('LSOK ' + [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($sb.ToString()))) 'LSOK'
                     } catch { Write-Line $h ('ERR LS ' + $_.Exception.Message) 'ERR' }
+                }
+                'LSCOPY' {
+                    # A numbered, one-way folder. It never takes over LSR's root, Quick Access
+                    # pin or change watcher. A successful listing promises Save-WindowsCopy.
+                    $number = ''
+                    try {
+                        $number, $encoded = $arg.Split(' ')
+                        if ($number -cnotmatch '^[1-9][0-9]*$') { throw 'Invalid folder number.' }
+                        $root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+                        $dest = [IO.Path]::GetFullPath($root)
+                        $parent = 'C:\BridgeVM Copies'
+                        if ([IO.Path]::GetDirectoryName($dest) -ne $parent) { throw 'Invalid copy destination.' }
+                        foreach ($dir in @($parent, $dest)) {
+                            if (-not [IO.Directory]::Exists($dir)) {
+                                if ($script:BvCopyRoots[$number] -eq ($dest + [IO.Path]::DirectorySeparatorChar)) { throw 'The folder is missing.' }
+                                [void][IO.Directory]::CreateDirectory($dir)
+                            }
+                            if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) { throw 'Not a folder.' }
+                        }
+                        $listRoot = Get-IoPath ($dest + [IO.Path]::DirectorySeparatorChar) $true
+                        $listing = Get-ShareListing $listRoot
+                        $script:BvCopyRoots[$number] = $dest + [IO.Path]::DirectorySeparatorChar
+                        $data = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($listing))
+                        Write-Line $h ("COPYLS $data $number") 'COPYLS'
+                    } catch { Write-Line $h ("ERR LSCOPY $number") 'ERR' }
                 }
                 'LSR' {
                     # LSR <b64(root)> -> LSOK <b64(listing)>; recursive entries

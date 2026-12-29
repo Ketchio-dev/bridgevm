@@ -567,6 +567,29 @@ try {
     $arg += ' 0 keepcopy'
     & $lsr
     Assert ($script:sent -cmatch '^LSOK  [0-9a-f]{32} keepcopy$') "missing conflict protection: $script:sent"
+    # List an independent copy without replacing the watched folder, even on an empty result.
+    $body = [regex]::Match($source, "(?s)\n                'LSCOPY' \{(?<body>.*?)\r?\n                \}\r?\n").Groups['body'].Value
+    $testParent = Join-Path $root 'BridgeVM Copies'
+    Assert ($body.Contains("'C:\BridgeVM Copies'")) 'redirect copies into the test directory'
+    $copyList = [scriptblock]::Create($body.Replace("'C:\BridgeVM Copies'",'$testParent'))
+    $primary = $script:BvShareRoot
+    $other = Join-Path $testParent 'Documents'
+    $arg = '1 ' + (& $b64 $other)
+    & $copyList
+    Assert ($script:sent -ceq 'COPYLS  1') "empty numbered listing: $script:sent"
+    [IO.File]::WriteAllText((Join-Path $other 'copy.txt'), 'content')
+    & $copyList
+    $rows = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:sent.Split(' ')[1]))
+    Assert ($rows.StartsWith('copy.txt|7|0|')) 'only the named copy is listed'
+    Assert ($script:BvShareRoot -ceq $primary) 'a copy does not take over the primary share'
+    [IO.Directory]::Delete($other, $true)
+    & $copyList
+    Assert ($script:sent -ceq 'ERR LSCOPY 1') 'a copy removed while running stays missing'
+    $arg = (& $b64 (Join-Path $other 'copy.txt')) + ' ' + (& $b64 'new')
+    & $verbs['PUT']
+    Assert (-not [IO.Directory]::Exists($other)) 'a PUT does not recreate the missing root'
+    [IO.Directory]::Delete($testParent)
+    $cases++
     $arg = & $b64 $root
     $cases++
     [IO.Directory]::Delete($root)

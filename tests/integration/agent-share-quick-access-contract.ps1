@@ -81,6 +81,12 @@ try {
     $script:BvShareRoot += [IO.Path]::DirectorySeparatorChar
     Assert ((Open-BvShare).Exit -eq 0) 'open the listed folder'
     Assert ($script:opened.Count -eq 1 -and $script:opened[0] -ceq $expected) 'one literal path, no arguments'
+    $other = Join-Path $temp 'Another folder'
+    [void][IO.Directory]::CreateDirectory($other)
+    $script:BvCopyRoots = @{ '1' = $other + [IO.Path]::DirectorySeparatorChar }
+    Assert ((Open-BvShare '2').Exit -eq 1) 'an unlisted copy cannot open the main folder'
+    Assert ((Open-BvShare '1').Exit -eq 0 -and $script:opened[1] -ceq $other) 'open the numbered copy'
+    Assert ((Open-BvShare).Exit -eq 0 -and $script:opened[2] -ceq $expected) 'the main folder remains selected'
     $script:fail = $true
     Assert ((Open-BvShare).Exit -eq 1) 'report a missing shell'
     'PASS: Quick Access and opening the shared folder'
