@@ -57,6 +57,7 @@ administrator rights.
   folder in File Explorer. In **Settings › Hardware**, adjust playback volume
   for just that VM. BridgeVM can pause a VM on minimize or after five
   minutes with its window completely out of view.
+  Choose **Send Text…** to edit and send multiple lines to Windows.
   In Windows, pinch to zoom, use page swipes for Back and Forward in supported
   apps, and press ⌘⇧Z to redo. A held letter repeats.
 - **Use Windows apps alongside Mac apps.** Press ⌃⌘C to enter or leave

@@ -30,11 +30,7 @@ struct HvfLiveDisplaySurface: View {
                 }
             }
             .environment(\.hvfLinuxGuest, session.isLinuxGuest)
-            .sheet(isPresented: $window.showsSettings) { HvfVMSettingsSheet(session: session) }
-            .sheet(isPresented: $window.showsWindowInventory) { HvfWindowInventoryPanel(session: session) }
-            .sheet(isPresented: $window.showsAllApps) {
-                HvfGuestStartAppsPanel(apps: window.startApps) { [window] in window.perform(.startApp($0)) }
-            }
+            .sheet(item: $window.sheet) { window.content(for: $0) }
     }
 }
 

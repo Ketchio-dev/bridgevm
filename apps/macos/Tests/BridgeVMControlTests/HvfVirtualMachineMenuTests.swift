@@ -15,13 +15,14 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuContent())
         menu.update()
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), [
-            "Settings…", "Save Screenshot…", "Copy Files to VM…", "Copy File from Windows…", "Send Ctrl+Alt+Delete", "Send Key", "Open Snipping Tool", "Mute Sound", "Pause", "Suspend", "Take Snapshot", "Restart", "Shut Down",
+            "Settings…", "Save Screenshot…", "Copy Files to VM…", "Copy File from Windows…", "Send Ctrl+Alt+Delete", "Send Key", "Send Text…", "Open Snipping Tool", "Mute Sound", "Pause", "Suspend", "Take Snapshot", "Restart", "Shut Down",
             "Insert Disc Image…", "Eject Disc Image",
             "Windows Apps", "Show Open Windows", "Enter App Windows"
         ])
         XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Save Screenshot…")).isEnabled)
         XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Take Snapshot")).isEnabled)
         XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Copy Files to VM…")).isEnabled)
+        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Send Text…")).isEnabled)
         XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Mute Sound")).isEnabled)
         XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Copy File from Windows…")).isEnabled)
         let settings = try XCTUnwrap(menu.items.first)
@@ -220,8 +221,8 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         XCTAssertNil(target.display, "the library window is in front")
 
         a.perform(.windows)
-        XCTAssertTrue(a.showsWindowInventory, "Show Open Windows opens the window's sheet")
-        XCTAssertFalse(b.showsWindowInventory)
+        XCTAssertEqual(a.sheet, .windows, "Show Open Windows opens the window's sheet")
+        XCTAssertNil(b.sheet)
     }
 
     /// Open Snipping Tool sends Windows+Shift+S, the capture bar's own chord, in both Command key
@@ -237,6 +238,39 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
             XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("input.ctl"), encoding: .utf8),
                            "KEY win+shift+s\n", mode.rawValue)
         }
+    }
+
+    func testSendTextOpensThisWindowsDraftWithoutSendingIt() throws {
+        guard #available(macOS 14.4, *) else { throw XCTSkip("Requires NSHostingMenu") }
+        _ = NSApplication.shared
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        defer { session.closeLiveInput() }
+        f.controller.receive(.ready)
+        session.beginOwnedInputBoot()
+        session.connectionState = .booting
+        let display = HvfDisplayWindowState(session: session)
+        session.keyboardDraft.text = "Line 1\n서울 🖋"
+        func menu() -> NSMenu {
+            let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuItems(
+                state: HvfVirtualMachineMenuState(session: session), startApps: nil, perform: display.perform))
+            menu.update()
+            return menu
+        }
+        let windows = menu()
+        let item = try XCTUnwrap(windows.item(withTitle: "Send Text…"))
+        XCTAssertTrue(item.isEnabled)
+        windows.performActionForItem(at: windows.index(of: item))
+        XCTAssertEqual(display.sheet, .sendText)
+        XCTAssertEqual(session.keyboardDraft.text, "Line 1\n서울 🖋")
+        XCTAssertEqual(try String(contentsOfFile: session.config.evidenceDir + "/input.ctl", encoding: .utf8), "")
+        display.sheet = nil
+        session.pause = .paused
+        XCTAssertFalse(try XCTUnwrap(menu().item(withTitle: "Send Text…")).isEnabled)
+        display.perform(.sendText)
+        XCTAssertNil(display.sheet)
+        session.config.linuxGuest = true
+        XCTAssertNil(menu().item(withTitle: "Send Text…"))
     }
 
     func testSendKeyMenuReachesTheGuestKeyboardWithoutHostShortcuts() throws {

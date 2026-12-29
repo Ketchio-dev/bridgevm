@@ -1195,18 +1195,25 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertTrue(rig.controller.enter())
         let display = HvfDisplayWindowState(session: rig.session)
         display.perform(.windows)
-        XCTAssertFalse(display.showsWindowInventory, "not a sheet of the hidden VM window")
+        XCTAssertNil(display.sheet, "not a sheet of the hidden VM window")
         let shown = try XCTUnwrap(display.detachedSheet, "Show Open Windows opens a window")
         XCTAssertTrue(shown.isVisible)
         XCTAssertEqual(shown.title, "Open Windows")
         display.perform(.allApps)
         XCTAssertTrue(display.detachedSheet === shown, "one at a time, as sheets")
-        XCTAssertFalse(display.showsAllApps)
+        XCTAssertNil(display.sheet)
 
         display.closeDetachedSheet()
         XCTAssertFalse(shown.isVisible)
         XCTAssertNil(shown.contentViewController, "its views went, as a closed sheet's do")
         XCTAssertNil(display.detachedSheet)
+
+        rig.session.keyboardDraft.text = "a line\nanother line"
+        display.show(.sendText)
+        XCTAssertEqual(display.detachedSheet?.title, "Send Text to Windows")
+        XCTAssertNil(display.sheet)
+        display.closeDetachedSheet()
+        XCTAssertEqual(rig.session.keyboardDraft.text, "a line\nanother line")
 
         // Settings registers as an open sheet while shown (Start waits for it) and no longer once closed.
         display.show(.settings)
@@ -1221,7 +1228,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
 
         rig.controller.leave()
         display.perform(.windows)
-        XCTAssertTrue(display.showsWindowInventory, "the VM window's own sheet again")
+        XCTAssertEqual(display.sheet, .windows, "the VM window's own sheet again")
         XCTAssertNil(display.detachedSheet)
     }
 

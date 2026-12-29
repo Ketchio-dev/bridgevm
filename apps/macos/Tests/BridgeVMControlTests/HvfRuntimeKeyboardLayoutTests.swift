@@ -10,6 +10,42 @@ final class HvfRuntimeKeyboardLayoutTests: XCTestCase {
         return view.subviews.lazy.compactMap { self.editableField(in: $0) }.first
     }
 
+    func testSendTextKeepsLinesAndDoesNotSubmitWhileComposing() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            let draft = session.keyboardDraft
+            draft.text = "First line"
+            let editor = HvfDraftTextArea.Editor()
+            try autoreleasepool {
+                let host = NSHostingView(rootView: HvfDraftTextArea(draft: draft, editor: editor))
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 154),
+                                      styleMask: [], backing: .buffered, defer: true)
+                window.contentView = host
+                defer { window.contentView = nil }
+                host.layoutSubtreeIfNeeded()
+                let view = try XCTUnwrap(editor.view)
+                XCTAssertTrue(window.makeFirstResponder(view))
+                XCTAssertEqual(view.string, draft.text)
+                view.insertNewline(nil)
+                let line = "First line\n"
+                XCTAssertEqual(draft.text, line)
+                let current = NSRange(location: NSNotFound, length: 0)
+                view.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: current)
+                XCTAssertTrue(view.hasMarkedText())
+                XCTAssertFalse(editor.canSend(line))
+                XCTAssertFalse(editor.canSend(view.string))
+                view.insertText("한글 🖋", replacementRange: current)
+                XCTAssertTrue(editor.canSend(draft.text))
+                XCTAssertEqual(draft.text, line + "한글 🖋")
+                _ = window.makeFirstResponder(nil)
+                XCTAssertEqual(try fixture.commands().count, 1, "Only INPUTCAPS before Send")
+            }
+            XCTAssertEqual(draft.text, "First line\n한글 🖋")
+        }
+    }
+
     func testReturnAndSendUseTheTextShownAfterUndo() throws {
         for useReturn in [true, false] {
             let fixture = try HvfRuntimeKeyboardDraftFixture()

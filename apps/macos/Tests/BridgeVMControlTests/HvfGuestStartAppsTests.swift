@@ -729,8 +729,7 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
     func testTheMenuOpensTheAllAppsSheet() {
         let display = HvfDisplayWindowState(session: makeSession())
         display.perform(.allApps)
-        XCTAssertTrue(display.showsAllApps)
-        XCTAssertFalse(display.showsWindowInventory)
+        XCTAssertEqual(display.sheet, .allApps)
     }
 
     private func answerApps(_ display: HvfDisplayWindowState, id: String = "Demo.Calculator!App") throws {

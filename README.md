@@ -114,10 +114,15 @@ the folder in Finder or open it in Windows with current Guest Tools.
 
 ## Send text to Windows
 
-Click where you want the text to appear in Windows. In the Mac library,
-select the running VM and click **Advanced Controls** (the wrench button). Under
-**Windows keyboard**, enter your draft in **Text to send to Windows**, and click
-**Send**. Check what appeared in the editor before sending or pasting again.
+Click where you want the text to appear in Windows. In a current source build,
+choose **Virtual Machine › Send Text…** in the Mac menu bar. Return adds a
+line. Click **Send** or press **⌘Return** to send the draft.
+
+In v0.1.2, select the running VM in the library and click **Advanced Controls**
+(the wrench button). Under **Windows keyboard**, enter your draft in **Text to
+send to Windows** and click **Send**.
+
+Check what appeared in the editor before sending or pasting again.
 If only part arrived, select that part before replacing it.
 
 BridgeVM may paste through the Windows clipboard, replacing its contents even

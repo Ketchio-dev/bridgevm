@@ -89,7 +89,7 @@ final class HvfDockMenuTests: XCTestCase {
         defer { HvfDockMenu.appIsActive = active }
         HvfDockMenu.appIsActive = { true }
         all.run()
-        XCTAssertTrue(display.showsAllApps, "the full list opens even before the guest answers")
+        XCTAssertEqual(display.sheet, .allApps, "the full list opens even before the guest answers")
     }
 
     /// Start Menu presses the Windows key alone, which opens Start.

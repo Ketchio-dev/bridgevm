@@ -337,6 +337,16 @@ Guest Tools, pinch on the trackpad to zoom in Windows apps that zoom with Ctrl+s
 If macOS sends a page swipe, BridgeVM sends Back or Forward to Windows apps that
 support those mouse buttons. Horizontal scrolling still scrolls the document.
 
+In Windows, click where you want to type, then choose **Virtual Machine ›
+Send Text…** in the Mac menu bar. Type or paste a draft. Press Return for a
+new line, then **⌘Return** or **Send** to send it to the active Windows
+field. This can replace the Windows clipboard even if sharing is off.
+Check the result in Windows before sending again.
+
+**Close** keeps unsent text in memory for that VM. You can also edit the
+same draft under **Advanced Controls › Windows keyboard** in the library.
+In that single-line field, Return sends the text.
+
 ### Save a screenshot
 
 Bring a running Windows or Linux display to the front and choose **Virtual Machine ›

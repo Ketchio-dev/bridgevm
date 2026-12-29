@@ -25,7 +25,24 @@ struct HvfRuntimeKeyboardInput: View {
                     .accessibilityIdentifier("bridgevm.runtime.keyboard.send")
                     .help("When BridgeVM uses paste to send text, it replaces the contents of the Windows clipboard.")
             }
-            if !session.isLinuxGuest && HvfTextInputPlan.needsPasteOnLegacyInput(draft.text) {
+            HvfDraftFeedback(draft: draft, draftPending: draftPending, windows: !session.isLinuxGuest)
+        }
+    }
+
+    private func submit() {
+        guard editor.canSend(draft.text) else { return }
+        draft.submit(to: session)
+    }
+}
+
+struct HvfDraftFeedback: View {
+    @ObservedObject var draft: HvfKeyboardDraft
+    let draftPending: Bool
+    let windows: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if windows && HvfTextInputPlan.needsPasteOnLegacyInput(draft.text) {
                 Text("If BridgeVM pastes this text, it replaces what’s on the Windows clipboard even when Share clipboard is off.")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -46,11 +63,6 @@ struct HvfRuntimeKeyboardInput: View {
                                              : "bridgevm.runtime.keyboard.refusal")
             }
         }
-    }
-
-    private func submit() {
-        guard editor.canSend(draft.text) else { return }
-        draft.submit(to: session)
     }
 }
 

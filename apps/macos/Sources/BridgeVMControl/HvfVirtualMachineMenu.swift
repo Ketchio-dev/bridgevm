@@ -3,17 +3,14 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// One VM display window (HvfDisplayWindowController): its session, its Guest windows sheet, and its Windows apps
-/// (the Virtual Machine > Windows Apps submenu and its All Apps… sheet).
+/// One VM display window, its session, its current sheet and its Windows apps.
 @MainActor
 final class HvfDisplayWindowState: ObservableObject {
     let session: HvfEngineSession
     let startApps: HvfGuestStartAppsController
     weak var window: NSWindow?
-    @Published var showsWindowInventory = false
-    @Published var showsAllApps = false
-    @Published var showsSettings = false
-    /// In App Windows the VM window, which the sheets above belong to, is hidden: they open in this window instead.
+    @Published var sheet: HvfDisplaySheet?
+    /// In App Windows the VM window is hidden, so its sheets open in this window.
     private(set) var detachedSheet: NSWindow?
     private var sheetEnd: AnyCancellable?
 
@@ -88,14 +85,19 @@ struct HvfVirtualMachineMenuState: Equatable {
     var taskbarShown = false // App Windows shows Windows' taskbar (offered while App Windows is on)
 }
 
+extension HvfEngineSession {
+    var canSendMenuKeys: Bool {
+        vmmControlAvailable && !runtimeStartupWorkerPending && !pause.holdsInput && !controlAltDeleteWouldOnlyWake
+    }
+}
+
 extension HvfVirtualMachineMenuState {
     @MainActor init(session: HvfEngineSession?) {
         self.init()
         guard let session else { return }
         linux = session.isLinuxGuest
         discardChanges = session.config.rollback
-        let running = session.vmmControlAvailable && !session.runtimeStartupWorkerPending
-        sendsKeys = running && !session.pause.holdsInput && !session.controlAltDeleteWouldOnlyWake
+        sendsKeys = session.canSendMenuKeys
         copiesFiles = session.canCopyFilesFromMac || session.copyFilesRefusal != nil // choosing it says why
         copiesFromWindows = session.canCopyFromWindows
         sharesFolder = session.sharedFolderPath != nil
@@ -124,7 +126,14 @@ extension HvfVirtualMachineMenuState {
     }
 }
 
-enum HvfDisplaySheet { case settings, windows, allApps }
+enum HvfDisplaySheet: String, Identifiable {
+    case settings = "Settings"
+    case windows = "Open Windows"
+    case allApps = "Windows Apps"
+    case sendText = "Send Text to Windows"
+
+    var id: Self { self }
+}
 
 /// Closes a VM window sheet shown in a window of its own (HvfDisplayWindowState.show); nil in a real sheet.
 private struct HvfCloseSheetKey: EnvironmentKey {
@@ -141,7 +150,7 @@ extension EnvironmentValues {
 enum HvfVirtualMachineMenuAction {
     case ctrlAltDelete, screenCapture, saveScreenshot, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
-    case sendKey(String), takeSnapshot, copyFiles, copyFromWindows
+    case sendKey(String), sendText, takeSnapshot, copyFiles, copyFromWindows
     case showSharedFolder, openWindowsShare
     case mute(Bool)
 }
@@ -150,8 +159,11 @@ extension HvfDisplayWindowState {
     func perform(_ action: HvfVirtualMachineMenuAction) {
         switch action {
         case .sendKey(let key):
-            guard HvfVirtualMachineMenuState(session: session).sendsKeys else { return }
+            guard session.canSendMenuKeys else { return }
             if !session.sendToolbarKey(key) { tell("Couldn’t send the key to the VM. Try again in a moment.") }
+        case .sendText:
+            guard session.runsWindows, session.canSendMenuKeys else { return }
+            show(.sendText)
         case .ctrlAltDelete:
             guard !session.controlAltDeleteWouldOnlyWake else { return }
             if !session.sendToolbarKey("ctrl+alt+delete") { tell(session.guestText("Couldn’t send Ctrl+Alt+Delete to Windows. Try again in a moment.")) }
@@ -204,32 +216,24 @@ extension HvfDisplayWindowState {
         }
     }
 
-    /// One of the VM window's sheets; in App Windows, where that window is hidden, in a window of its own, one at a time
-    /// as sheets are.
+    @ViewBuilder func content(for sheet: HvfDisplaySheet) -> some View {
+        switch sheet {
+        case .settings: HvfVMSettingsSheet(session: session)
+        case .windows: HvfWindowInventoryPanel(session: session)
+        case .allApps:
+            HvfGuestStartAppsPanel(apps: startApps) { [weak self] in self?.perform(.startApp($0)) }
+        case .sendText: HvfSendTextPanel(session: session)
+        }
+    }
+
     func show(_ sheet: HvfDisplaySheet) {
         if let detachedSheet { detachedSheet.makeKeyAndOrderFront(nil); return }
-        guard session.appWindows != nil else {
-            switch sheet {
-            case .settings: showsSettings = true
-            case .windows: showsWindowInventory = true
-            case .allApps: showsAllApps = true
-            }
-            return
-        }
-        let content: AnyView, title: String
-        switch sheet {
-        case .settings:
-            content = AnyView(HvfVMSettingsSheet(session: session)); title = "Settings"
-        case .windows:
-            content = AnyView(HvfWindowInventoryPanel(session: session)); title = "Open Windows"
-        case .allApps:
-            content = AnyView(HvfGuestStartAppsPanel(apps: startApps) { [weak self] in self?.perform(.startApp($0)) })
-            title = "Windows Apps"
-        }
+        guard self.sheet == nil else { return }
+        guard session.appWindows != nil else { self.sheet = sheet; return }
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        window.title = title
-        window.contentViewController = NSHostingController(rootView: content.environment(\.hvfCloseSheet) {
+        window.title = sheet.rawValue
+        window.contentViewController = NSHostingController(rootView: content(for: sheet).environment(\.hvfCloseSheet) {
             [weak self] in self?.closeDetachedSheet()
         })
         window.center()
@@ -252,11 +256,8 @@ extension HvfDisplayWindowState {
     func hideForAppWindows(then hid: @escaping @MainActor () -> Void = {}) {
         // The Dock menu lists Windows' apps (HvfDockMenu) and cannot fill in once open: ask for them now.
         if startApps.unavailableReason == nil { startApps.loadIfStale() }
-        let open: HvfDisplaySheet? = showsSettings ? .settings : showsWindowInventory ? .windows : showsAllApps ? .allApps : nil
-        guard let open else { window?.orderOut(nil); return hid() }
-        showsSettings = false
-        showsWindowInventory = false
-        showsAllApps = false
+        guard let open = sheet else { window?.orderOut(nil); return hid() }
+        sheet = nil
         let hide: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self else { return }
             sheetEnd = nil
@@ -373,6 +374,7 @@ private struct HvfVirtualMachineSessionMenuItems: View {
             if case .mute = $0, session.guestBoot != boot { return }
             if case .startApp = $0, session.guestBoot != boot { return }
             if case .sendKey = $0, session.guestBoot != boot { return }
+            if case .sendText = $0, session.guestBoot != boot { return }
             if case .takeSnapshot = $0, session.guestBoot != boot { return }
             if case .copyFiles = $0, session.guestBoot != boot { return }
             if case .copyFromWindows = $0, session.guestBoot != boot { return }
@@ -428,7 +430,11 @@ struct HvfVirtualMachineMenuItems: View {
         }
         .disabled(!state.sendsKeys)
         .accessibilityIdentifier("runtime.sendKey")
-        if !state.linux { Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys) }
+        if !state.linux {
+            Button("Send Text…") { perform(.sendText) }.disabled(!state.sendsKeys)
+                .accessibilityIdentifier("runtime.sendText")
+            Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys)
+        }
         Divider()
         Button(state.muted ? "Unmute Sound" : "Mute Sound") { perform(.mute(!state.muted)) }
             .disabled(!state.canMute)
