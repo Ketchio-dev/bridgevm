@@ -161,13 +161,16 @@ pub const DISK_NAME: &str = "disk.raw";
 pub const VARS_NAME: &str = "vars.fd";
 pub const MANIFEST_NAME: &str = "manifest.json";
 
-/// The shared-folder sync state the VM keeps beside its vars, as `<vars><suffix>`: the versions
-/// it last synced, then the marks of transfers under way. It describes the guest disk it was
+pub const COPY_VERSIONS_SUFFIX: &str = ".share-sync-copies";
+
+/// Shared-folder state beside the VM’s vars includes synced versions, transfers in progress
+/// and the additional folders' Windows copies. It describes the guest disk it was
 /// written with. A restore rolls that disk back while the Mac folder stays current, so the state
 /// would take the guest's older copy for an edit and fetch it over the Mac file: a restore removes
 /// it (versions first) and the next start begins without one, the Mac copy winning. A copied
 /// bundle or a Time Machine restore of the bundle moves the state with its disk.
-pub const SHARE_STATE_SUFFIXES: [&str; 2] = [".share-sync", ".share-sync-puts"];
+pub const SHARE_STATE_SUFFIXES: [&str; 3] =
+    [".share-sync", ".share-sync-puts", COPY_VERSIONS_SUFFIX];
 
 /// Removes the share state beside `vars`, durably. Missing is fine; any other error is returned.
 fn remove_share_state(vars: &Path) -> io::Result<()> {

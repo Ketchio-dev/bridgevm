@@ -25,6 +25,9 @@ pub(crate) struct Args {
     pub(crate) agent_share_to_windows: Option<PathBuf>,
     #[arg(long, value_name = "DIR")]
     pub(crate) agent_share_guest: Option<String>,
+    /// Extra Mac folders are sources only. Each has its own non-overlapping Windows destination.
+    #[arg(long, num_args = 2, value_names = ["MAC_DIR", "WINDOWS_DIR"])]
+    pub(crate) agent_copy_folder: Vec<String>,
     #[arg(long)]
     pub(crate) agent_share_ms: Option<u64>,
     #[arg(long)]

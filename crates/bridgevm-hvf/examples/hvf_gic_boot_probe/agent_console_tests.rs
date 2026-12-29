@@ -95,6 +95,7 @@ pub(super) mod tests {
             last_send: None,
             last_alive: None,
             share: None,
+            waiting_shares: VecDeque::new(),
             share_old_agent_warned: false,
             clock: HostClock::default(),
             dns_flush: DnsFlush::default(),

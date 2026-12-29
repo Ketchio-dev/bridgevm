@@ -464,7 +464,7 @@ impl AgentConsoleHarness {
         self.ready_survives_battery = rest.split(' ').any(|token| token == SURVIVES_BATTERY_MARKER);
         // A new agent process may have the display verbs (an update brings them).
         self.display_verbs_refused = false;
-        if let Some(share) = self.share.as_mut() {
+        for share in self.share.iter_mut().chain(&mut self.waiting_shares) {
             // A new agent process knows no listing.
             share.listing_same.forget();
         }

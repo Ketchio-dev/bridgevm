@@ -56,7 +56,7 @@ pub trait HostService: Send + 'static {
     fn advance(&mut self, now: Instant, send: &mut dyn FnMut(&[u8]));
     fn note_vm_pause(&mut self, paused: Duration);
     fn note_dns_changes(&mut self, _changes: u64) {}
-    fn guest_powered_off(&mut self) {}
+    fn finish_session(&mut self, _powered_off: bool) {}
 }
 
 impl HostService for AgentConsoleHarness {
@@ -72,8 +72,16 @@ impl HostService for AgentConsoleHarness {
     fn note_dns_changes(&mut self, changes: u64) {
         self.dns_flush.seen = changes;
     }
-    fn guest_powered_off(&mut self) {
-        if let Some(share) = self.share.as_mut() {
+    fn finish_session(&mut self, powered_off: bool) {
+        if !self.waiting_shares.is_empty() || self.share.as_ref().is_some_and(|s| s.copy_number.is_some()) {
+            if let Some(vars) = share_vars() {
+                if let Err(error) = self.save_copy_versions(&vars, powered_off) {
+                    println!("BVAGENT SHARE copy-versions not-saved {error}");
+                }
+            }
+        }
+        if !powered_off { return; }
+        for share in self.share.iter_mut().chain(&mut self.waiting_shares) {
             // A still-running piecewise publisher has not finished the share state.
             if share.big.is_none() {
                 if let Some(file) = share.sync_file.as_mut() { file.finish_clean(&mut share.engine); }
@@ -249,9 +257,7 @@ fn serve(
         // so an unpark is never used up elsewhere.
         std::thread::park_timeout(tick);
         if shared.stop.load(Ordering::Acquire) {
-            if shared.guest_powered_off.load(Ordering::Acquire) {
-                harness.guest_powered_off();
-            }
+            harness.finish_session(shared.guest_powered_off.load(Ordering::Acquire));
             return;
         }
         // A paused VM takes nothing; the exchange that does brings the next step.

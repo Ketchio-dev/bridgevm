@@ -153,6 +153,8 @@ pub struct AgentConsoleHarness {
     /// Optional shared-folder sync. Empty directories are not represented in
     /// the engine: file parent directories are created implicitly on write.
     pub(super) share: Option<ShareState>,
+    /// A share keeps its own scans and versions. Only the active one owns wire requests.
+    pub(super) waiting_shares: VecDeque<ShareState>,
     pub(super) share_old_agent_warned: bool,
     /// Host suspension detection for the guest clock resync.
     pub(super) clock: HostClock,

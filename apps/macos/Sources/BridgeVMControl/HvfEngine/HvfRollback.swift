@@ -29,7 +29,7 @@ enum HvfRollback {
         let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return errno == ENOENT }
         defer { close(fd) }
-        for name in ["disk.raw", "vars.fd", "vars.fd.share-sync", "vars.fd.share-sync-puts"] {
+        for name in ["disk.raw", "vars.fd", "vars.fd.share-sync", "vars.fd.share-sync-puts", "vars.fd.share-sync-copies"] {
             if unlinkat(fd, name, 0) != 0, errno != ENOENT { return false }
         }
         _ = rmdir(path)

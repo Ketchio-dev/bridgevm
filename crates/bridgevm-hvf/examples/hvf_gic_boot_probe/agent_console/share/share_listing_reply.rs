@@ -15,6 +15,23 @@ const _: () = assert!(
 
 impl AgentConsoleHarness {
     pub(in crate::agent_console) fn handle_share_listing_reply(&mut self, line: &str) {
+        if let Some(number) = self.share.as_ref().and_then(|s| s.copy_number) {
+            // LSCOPY leaves the two-way root and its watcher alone. Only Guest Tools
+            // that preserve a Windows edit understand this request.
+            if let Some((b64, id)) = line.strip_prefix("COPYLS ").and_then(|r| r.split_once(' ')) {
+                if id.parse::<usize>() != Ok(number) { return; }
+                self.apply_share_listing(b64, None);
+            } else if line == format!("ERR LSCOPY {number}") {
+                self.share.as_mut().unwrap().note_listing_failed();
+            } else if parse_out_line(line).is_some_and(|(exit, _)| exit == 255) {
+                self.share.as_mut().unwrap().note_copy_tools_missing();
+            } else {
+                return;
+            }
+            self.complete_in_flight();
+            return;
+        }
+        if line.starts_with("ERR LSCOPY ") { return; }
         // The first full listing confirms conflict handling even on resume without READY.
         // Early agents decode the entire argument as the path. That failure says nothing
         // about whether the folder exists, so don't ask Windows to make one.

@@ -78,6 +78,11 @@ impl AgentConsoleHarness {
         // The shared folder may have been renamed or replaced while no agent looked. First a listing,
         // which also tells the new agent the folder (a PUT makes any other missing one). It and the
         // next scan plan again what the old folder's listing did.
+        for share in &mut self.waiting_shares {
+            share.engine.for_pass().note_guest_root_lost();
+            share.host_actions.clear();
+            share.last_poll = None;
+        }
         if let Some(share) = self.share.as_mut() {
             share.engine.for_pass().note_guest_root_lost();
             share.host_actions.clear();

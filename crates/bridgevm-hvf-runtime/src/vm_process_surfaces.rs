@@ -68,6 +68,12 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
             "BRIDGEVM_VIRTIO_CONSOLE_SHARE_MAX_KB",
             share.max_kb.to_string(),
         ));
+        if !share.extra_copies.is_empty() {
+            env.push((
+                "BRIDGEVM_VIRTIO_CONSOLE_COPY_FOLDERS",
+                serde_json::to_string(&share.extra_copies).expect("string pairs"),
+            ));
+        }
     }
     // Checked at each start: the user may delete the ISO, or unplug its drive,
     // once Linux is installed. The helper can't start without a named ISO.

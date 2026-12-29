@@ -188,6 +188,10 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
                 host_dir: "/host/share::work".into(),
                 guest_dir: "C:\\BVShare".to_string(),
                 to_windows_only: false,
+                extra_copies: vec![[
+                    "/work/참고::A".into(),
+                    "C:\\BridgeVM Copies\\참고--A".into(),
+                ]],
                 interval_ms: 2000,
                 max_kb: 65536,
             }),
@@ -262,6 +266,10 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
     assert!(env.contains(&(
         "BRIDGEVM_VIRTIO_CONSOLE_SHARE_TO_WINDOWS",
         "/host/share::work".into()
+    )));
+    assert!(env.contains(&(
+        "BRIDGEVM_VIRTIO_CONSOLE_COPY_FOLDERS",
+        r#"[["/work/참고::A","C:\\BridgeVM Copies\\참고--A"]]"#.into()
     )));
     assert!(!env.iter().any(|(k, _)| matches!(
         *k,

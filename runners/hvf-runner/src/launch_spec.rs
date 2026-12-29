@@ -140,6 +140,7 @@ fn discard_rollback(directory: Option<&Path>, suspend_state: Option<&Path>) -> s
         "vars.fd",
         "vars.fd.share-sync",
         "vars.fd.share-sync-puts",
+        "vars.fd.share-sync-copies",
     ] {
         if let Err(error) = std::fs::remove_file(directory.join(name)) {
             if error.kind() != std::io::ErrorKind::NotFound {
@@ -191,6 +192,7 @@ mod tests {
             "vars.fd",
             "vars.fd.share-sync",
             "vars.fd.share-sync-puts",
+            "vars.fd.share-sync-copies",
         ] {
             std::fs::write(directory.join(name), b"copy").unwrap();
         }

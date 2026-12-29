@@ -21,6 +21,8 @@ pub(in crate::agent_console) struct ShareState {
     pub(in crate::agent_console) engine: idle::Engine,
     pub(in crate::agent_console) host_dir: PathBuf,
     pub(in crate::agent_console) guest_dir: String,
+    /// Extra folders have one-based numbers in the VM settings. None is the original share.
+    pub(in crate::agent_console) copy_number: Option<usize>,
     pub(in crate::agent_console) interval: Duration,
     pub(in crate::agent_console) last_poll: Option<Instant>,
     pub(in crate::agent_console) host_skip_seen: HashSet<(String, u128, HostSkipKind)>,
@@ -92,11 +94,22 @@ impl ShareState {
         guest_dir: String,
         interval: Duration,
     ) -> Self {
+        Self::for_folder(engine, host_dir, guest_dir, interval, None)
+    }
+
+    pub(in crate::agent_console) fn for_folder(
+        engine: ShareSync,
+        host_dir: PathBuf,
+        guest_dir: String,
+        interval: Duration,
+        copy_number: Option<usize>,
+    ) -> Self {
         let root = root::ShareRoot::new(&host_dir);
         let mut share = Self {
             engine: engine.into(),
             host_dir,
             guest_dir,
+            copy_number,
             interval,
             last_poll: None,
             host_skip_seen: HashSet::new(),

@@ -195,7 +195,7 @@ impl SyncStateFile {
         root.push(' ');
         base64_encode_into(guest_dir.to_lowercase().as_bytes(), &mut root);
         // One list with the snapshot restore, which removes these files when it rolls the disk back.
-        let [versions, marks] = bridgevm_hvf::snapshot_pair::SHARE_STATE_SUFFIXES;
+        let [versions, marks, _] = bridgevm_hvf::snapshot_pair::SHARE_STATE_SUFFIXES;
         let mut file = Self {
             versions: side(versions),
             marks: Arc::new(MarksFile {

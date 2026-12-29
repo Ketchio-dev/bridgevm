@@ -76,6 +76,13 @@ impl AgentConsoleHarness {
             .map(|m| m.len())
             .unwrap_or(0);
         let share = service.then(|| init_share_from_env(resumed)).flatten();
+        let mut waiting_shares = share.as_ref().map(|main| {
+            std::env::var("BRIDGEVM_VIRTIO_CONSOLE_COPY_FOLDERS")
+                .map(|pairs| copy_folders(main, &pairs, resumed)).unwrap_or_default()
+        }).unwrap_or_default();
+        if !waiting_shares.is_empty() {
+            if let Some(vars) = share_vars() { load_copy_versions(&vars, &mut waiting_shares); }
+        }
         Some(Self {
             start,
             timeout: Duration::from_millis(env_u64(TIMEOUT_MS_ENV, DEFAULT_TIMEOUT_MS)),
@@ -125,6 +132,7 @@ impl AgentConsoleHarness {
             last_send: None,
             last_alive: None,
             share,
+            waiting_shares,
             share_old_agent_warned: false,
             clock: HostClock::from_env(),
             dns_flush: DnsFlush::default(),

@@ -35,13 +35,13 @@ use std::time::{Duration, Instant};
 /// guest copy both sides now share is on the guest's disk before it can be told from an edit.
 pub const SYNC_SETTLE: Duration = Duration::from_secs(20);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SyncedVersion {
     pub size: u64,
     pub mtime_ms: u128,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SyncedFile {
     pub last: SyncedVersion,
     pub prev: Option<SyncedVersion>,
@@ -51,6 +51,14 @@ pub struct SyncedFile {
 }
 
 impl ShareSync {
+    /// An additional folder never fetches Windows files. Keep its confirmed versions
+    /// at session end so an unchanged source leaves an edit in Windows in place.
+    pub fn take_copy_versions(&mut self, powered_off: bool) -> (HashMap<String, SyncedFile>, HashSet<String>) {
+        debug_assert!(self.to_windows_only);
+        if powered_off { self.retire_confirmed_marks(); }
+        (std::mem::take(&mut self.synced), self.marks.drain().map(|(name, _)| name).collect())
+    }
+
     /// The state a previous session left (empty when there is none or it cannot be trusted).
     /// What an earlier session left: a loaded mark holds until this session syncs the name.
     pub fn load_synced(&mut self, files: HashMap<String, SyncedFile>, marks: HashSet<String>) {

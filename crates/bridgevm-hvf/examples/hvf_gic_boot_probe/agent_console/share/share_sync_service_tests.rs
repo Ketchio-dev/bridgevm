@@ -41,6 +41,8 @@ mod listing_scale_tests;
 mod listing_same_tests;
 #[path = "share_idle_tests.rs"]
 mod idle_tests;
+#[path = "copy_folders_tests.rs"]
+mod copy_folders_tests;
 
 const ROOT: &str = "C:\\share";
 

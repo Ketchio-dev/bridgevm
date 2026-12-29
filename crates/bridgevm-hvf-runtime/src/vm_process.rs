@@ -197,6 +197,8 @@ pub struct ShareSurface {
     pub host_dir: PathBuf,
     pub guest_dir: String,
     pub to_windows_only: bool,
+    /// [Mac source, Windows destination] pairs. Never two-way, even with a writable primary.
+    pub extra_copies: Vec<[String; 2]>,
     pub interval_ms: u64,
     pub max_kb: u64,
 }

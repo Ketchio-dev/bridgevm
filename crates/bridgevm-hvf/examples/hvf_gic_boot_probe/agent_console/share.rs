@@ -3,6 +3,10 @@
 use super::*;
 use crate::env_u64;
 
+#[path = "share/copy_folders.rs"]
+mod copy_folders;
+pub(super) use copy_folders::{copy_folders, load_copy_versions};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ShareFileReadError {
     Io,
@@ -74,12 +78,16 @@ pub(super) fn init_share_from_env(resumed: bool) -> Option<ShareState> {
     share.host_watch = HostWatch::Pending;
     // What synced in earlier sessions, kept beside the UEFI vars this session runs on: a Discard
     // changes session's copies (managed/runtime.rs), else the VM's own (share_sync_file.rs).
-    let path = |name| std::env::var_os(name).filter(|path| !path.is_empty()).map(PathBuf::from);
-    let copies = path("BRIDGEVM_ROLLBACK_DIR").map(|dir| dir.join(bridgevm_hvf::snapshot_pair::VARS_NAME));
-    if let Some(vars) = copies.or_else(|| path("BRIDGEVM_AARCH64_UEFI_VARS")) {
+    if let Some(vars) = share_vars() {
         share.attach_sync_state(&vars);
     }
     Some(share)
+}
+
+pub(super) fn share_vars() -> Option<PathBuf> {
+    let path = |name| std::env::var_os(name).filter(|path| !path.is_empty()).map(PathBuf::from);
+    path("BRIDGEVM_ROLLBACK_DIR").map(|dir| dir.join(bridgevm_hvf::snapshot_pair::VARS_NAME))
+        .or_else(|| path("BRIDGEVM_AARCH64_UEFI_VARS"))
 }
 
 pub(super) fn parse_share_spec(spec: &str) -> Option<(String, String)> {

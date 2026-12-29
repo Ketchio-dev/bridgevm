@@ -206,6 +206,14 @@ impl ShareState {
         if let Some(line) = root_state_transition(&mut self.root_blocked, blocked) {
             #[cfg(test)]
             NOTICES.with(|notices| notices.borrow_mut().push(line));
+            self.report_folder_line(line);
+        }
+    }
+
+    pub(super) fn report_folder_line(&self, line: &str) {
+        if let Some(number) = self.copy_number {
+            println!("BVAGENT COPYFOLDER {number} {}", line.trim_start_matches("BVAGENT SHARE "));
+        } else {
             println!("{line}");
         }
     }

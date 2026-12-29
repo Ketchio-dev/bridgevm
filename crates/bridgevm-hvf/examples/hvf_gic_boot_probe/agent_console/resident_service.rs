@@ -101,11 +101,8 @@ impl AgentConsoleHarness {
         // range (share_big.rs).
         self.release_held_share_put(now);
         self.advance_big_share(now);
-        let share_due = self.share.as_ref().is_some_and(|share| {
-            share
-                .last_poll
-                .is_none_or(|t| now.duration_since(t) >= share.interval)
-        });
+        self.select_due_share(now);
+        let share_due = self.share.as_ref().is_some_and(|share| share.poll_due(now));
         // A Mac file that keeps changing (a log being written, a long copy) is found changed by
         // every new scan, so a listing never got its turn and changes from Windows stopped. Once
         // listings are overdue, one goes when a plan made since the last one is done, before the
@@ -117,11 +114,16 @@ impl AgentConsoleHarness {
                     && share.host_actions_at.is_some_and(|scanned| scanned > listed)
             })
         });
-        if share_due
-            && !self.share_pending()
-            && (listing_overdue || !self.enqueue_one_share_host_change(now))
-        {
-            self.queue.push_back(ServiceReq::ShareLs);
+        if share_due && !self.share_pending() {
+            // A new folder first scans the Mac so existing names are held back from
+            // the first GETs. After a Guest Tools restart a previously scanned
+            // folder instead needs to tell the new agent its root before a PUT.
+            let restarted = self.share.as_ref().is_some_and(|s| {
+                s.last_poll.is_none() && s.host_actions_at.is_some()
+            });
+            if restarted || listing_overdue || !self.enqueue_one_share_host_change(now) {
+                self.request_share_listing(now);
+            }
         }
 
         // 6. A guest tools update, after the boot traffic and before any stop.
@@ -371,6 +373,12 @@ impl AgentConsoleHarness {
                     return false;
                 };
                 share.last_poll = Some(now);
+                if let Some(number) = share.copy_number {
+                    let _ = write!(self.service_line_scratch, "LSCOPY {number} ");
+                    base64_encode_into(share.guest_dir.as_bytes(), &mut self.service_line_scratch);
+                    self.service_line_scratch.push('\n');
+                    return true;
+                }
                 self.service_line_scratch.push_str("LSR ");
                 base64_encode_into(share.guest_dir.as_bytes(), &mut self.service_line_scratch);
                 share.listing_same.write_lsr_gen(&mut self.service_line_scratch);
