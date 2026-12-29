@@ -148,6 +148,7 @@ extension HvfEngineSession {
         lastHeartbeatDate = nil
         lastHeartbeatAge = nil
         guestBoot += 1
+        diskSyncNotice.reclaim = .idle
         if quickSnapshotNotice != nil { quickSnapshotNotice = nil }
         pauseEnded()
         agentSilenceNotice.reset()

@@ -81,7 +81,8 @@ administrator rights.
   **Open Windows files on Mac** opens two-way shared files in place
   and other files as copies in Downloads.
 - **Manage storage.** Insert an ISO while Windows runs or add up to eight
-  data disks. With **Discard changes at shutdown**, copy important files
+  data disks. Choose **Settings › Disk › Reclaim Space** to ask Windows to
+  return unused space on its system drive. With **Discard changes at shutdown**, copy important files
   outside the VM first. Later snapshots can’t recover discarded system-disk
   changes. Shared folders, data disks and the TPM keep their changes.
 - **Automate a test VM.** The [CLI](docs/cli.md) and [MCP server](docs/agent-control.md)

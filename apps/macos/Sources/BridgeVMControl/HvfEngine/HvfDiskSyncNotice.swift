@@ -11,8 +11,9 @@ final class HvfDiskSyncNotice: ObservableObject {
     @Published private(set) var isVisible = false
     @Published private(set) var finalSaveFailed = false
     @Published private(set) var trimUnsupportedVisible = false
+    @Published var reclaim: HvfDiskReclaim = .idle
     private var reported = false
-    private var trimReported = false
+    private(set) var trimReported = false
 
     func consume(_ event: BvAgentEvent) {
         if case .diskFinalSaveFailed = event { finalSaveFailed = true; return }

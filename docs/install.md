@@ -603,6 +603,17 @@ that disk file only. APFS can share those blocks with copies or snapshots, so
 this isn’t how much space deleting the VM would free. Choose **Refresh Library**
 to update the figures.
 
+In current source builds, choose **Settings › Disk › Reclaim Space** while
+Windows is running and Guest Tools is connected. Windows tells BridgeVM which
+parts of the system drive are unused. You can keep working while it checks.
+The virtual capacity stays the same. This option is unavailable with
+**Discard changes at shutdown**.
+
+On APFS, the disk file may shrink a few seconds after Windows finishes.
+Keep **Disk** open to see the change, or choose **Refresh Library** later.
+Windows also returns unused space automatically, so there may be nothing
+to reclaim.
+
 The library lists the total capacity of configured data disks separately. If a disk
 is missing, unusable or points to the same file as another disk, the library shows
 its number instead of a partial total. This isn’t a list of live attachments.
