@@ -60,7 +60,8 @@ enum HvfWindowsInstallISOCheck {
         return Result(editions: HvfWindowsEdition.read(image))
     }
 
-    private static func mountsOfOpenImage(_ path: String) -> [String]? {
+    /// An attached image can have no mounted volume. Never detach another process's image.
+    static func mountsOfOpenImage(_ path: String) -> [String]? {
         var file = stat()
         guard stat(path, &file) == 0,
               let images = plist(hdiutil(["info", "-plist"]).output)?["images"] as? [[String: Any]] else { return nil }

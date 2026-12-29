@@ -217,6 +217,12 @@ extension HvfWindowsInstallSession {
                 failUnlessCancelled(Self.editionMismatch, replacing: .installer)
             } else if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
                 failUnlessCancelled(Self.notArm64ISO, replacing: .installer)
+            } else if !cancelled, logLines.contains("[build-src] attaching ISO"),
+                      !logLines.contains(where: { $0.hasPrefix("[build-src] ISO mounted at ") }),
+                      await Task.detached(priority: .utility, operation: { [plan] in
+                          HvfWindowsInstallISOCheck.mountsOfOpenImage(plan.request.isoPath) != nil
+                      }).value {
+                failUnlessCancelled("The Windows ISO is already open. Eject it in Finder, or restart your Mac if it isn’t listed, then choose Try Again.")
             } else if let message = Self.unusableDrivers(logLines) {
                 failUnlessCancelled(message, replacing: .drivers)
             } else {

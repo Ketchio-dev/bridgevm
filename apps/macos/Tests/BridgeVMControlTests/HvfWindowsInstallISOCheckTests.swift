@@ -135,6 +135,40 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: mount.appendingPathComponent("efi/boot/bootaa64.efi").path))
     }
 
+    @MainActor
+    func testFailedAttachOfAnOpenInstallerOffersRetryNotAnotherDownload() async throws {
+        let iso = try image("busy", bootFile: "efi/boot/bootaa64.efi")
+        let mount = root.appendingPathComponent("already-open", isDirectory: true)
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        _ = try hdiutil(["attach", "-readonly", "-nobrowse", "-mountpoint", mount.path, iso.path])
+        defer { _ = try? hdiutil(["detach", mount.path, "-force"]) }
+        let fixture = try HvfWindowsInstallStagingFixture()
+        defer { fixture.remove() }
+        let plan = HvfWindowsInstallPlan(repoRoot: fixture.root, libraryRoot: fixture.library,
+            bundlePath: fixture.bundle.path, slug: fixture.plan.slug, request: .init(isoPath: iso.path, diskGiB: 64))
+        let scripts = fixture.root.appendingPathComponent("scripts")
+        try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: false)
+        let failed = "echo '[build-src] attaching ISO'\necho 'hdiutil: attach failed - 리소스 사용 중' >&2\nexit 1\n"
+        try Data(failed.utf8).write(to: scripts.appendingPathComponent("build-hvf-windows-scripted-source.sh"))
+        let session = HvfWindowsInstallSession(plan: plan, execution: .init(prepareMedia: { _ in }))
+        session.attemptActive = true
+        await session.run()
+        guard case let .failed(message) = session.stage else { return XCTFail("Expected a failed attach") }
+        XCTAssertTrue(message.contains("already open"), message)
+        XCTAssertTrue(message.contains("Try Again"))
+        XCTAssertNil(session.replacement)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mount.appendingPathComponent("sources/install.wim").path))
+
+        // A failure later in the copy isn't an attach failure, even if the image is still open.
+        let later = "echo '[build-src] attaching ISO'\necho '[build-src] ISO mounted at /example'\nexit 1\n"
+        try Data(later.utf8).write(to: scripts.appendingPathComponent("build-hvf-windows-scripted-source.sh"))
+        let retry = HvfWindowsInstallSession(plan: plan, execution: .init(prepareMedia: { _ in }))
+        retry.attemptActive = true
+        await retry.run()
+        XCTAssertEqual(retry.stage, .failed(HvfWindowsInstallSession.setupFilesFailed))
+        XCTAssertEqual(retry.replacement, .installer)
+    }
+
     /// The menu's names and numbers come from the image itself; an install.esd has the same header.
     func testTheEditionsAreReadFromTheImageAndTheChosenOneReachesTheSetupScript() throws {
         let xml = "<WIM><IMAGE INDEX=\"1\"><NAME>Windows 11 Home</NAME></IMAGE>"
