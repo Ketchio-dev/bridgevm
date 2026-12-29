@@ -26,6 +26,46 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         other.close()
     }
 
+    func testPictureInPictureKeepsTheNormalFrameAfterMovingClosingOrUsingFullScreen() throws {
+        let vm = config()
+        defer { forget(vm) }
+        let first = controller(vm)
+        let window = try XCTUnwrap(first.window)
+        window.setFrame(moved, display: false)
+        first.state.enterPictureInPicture()
+        XCTAssertEqual(window.level, .floating)
+        XCTAssertTrue(first.state.pictureInPicture)
+        XCTAssertLessThan(window.frame.width, moved.width)
+        XCTAssertLessThan(window.frame.height, moved.height)
+        window.setFrameOrigin(NSPoint(x: 50, y: 130))
+        window.setContentSize(NSSize(width: 400, height: 250))
+        let restore = try XCTUnwrap(window.titlebarAccessoryViewControllers.last?.view as? NSButton)
+        XCTAssertNotNil(restore.image)
+        XCTAssertEqual(restore.accessibilityLabel(), "Exit Picture in Picture")
+        restore.performClick(nil)
+        XCTAssertFalse(first.state.pictureInPicture)
+        XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty)
+        XCTAssertEqual(window.frame, moved)
+        XCTAssertEqual(window.level, .normal)
+
+        first.state.enterPictureInPicture()
+        post(NSWindow.willEnterFullScreenNotification, window)
+        XCTAssertEqual(window.level, .normal)
+        XCTAssertFalse(first.state.pictureInPicture)
+        XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty)
+        post(NSWindow.didEnterFullScreenNotification, window)
+        post(NSWindow.didExitFullScreenNotification, window)
+        XCTAssertEqual(window.frame, moved)
+        XCTAssertFalse(first.state.pictureInPicture)
+
+        first.state.enterPictureInPicture()
+        window.close()
+        let next = controller(vm)
+        XCTAssertEqual(next.window?.frame, moved)
+        XCTAssertEqual(next.window?.level, .normal)
+        next.close()
+    }
+
     func testFullScreenIsKeptPerVMAndItsFrameIsNeverSaved() throws {
         let a = config(), b = config()
         defer { forget(a, b) }

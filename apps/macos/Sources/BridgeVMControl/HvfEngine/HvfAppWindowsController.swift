@@ -609,6 +609,7 @@ extension HvfDisplayWindowState {
         if let active = session.appWindows { placement.appWindows = false; active.leave(); return }
         if session.appWindowsPending != nil { placement.appWindows = false; session.appWindowsPending = nil; return }
         guard let controller = makeAppWindows() else { return }
+        exitPictureInPicture()
         if controller.enter() { placement.appWindows = true } else { tell(HvfAppWindows.notEnteredNotice) }
     }
 
@@ -625,7 +626,7 @@ extension HvfDisplayWindowState {
     /// and until then the menu offers Leave, which keeps the VM window. A window reopening in full screen stays so.
     func resumeRememberedAppWindows() {
         let placement = HvfDisplayWindowPlacement(config: session.config)
-        guard placement.appWindows, !placement.fullScreen, session.appWindows == nil,
+        guard placement.appWindows, !placement.fullScreen, !pictureInPicture, session.appWindows == nil,
               session.appWindowsPending == nil, let controller = makeAppWindows() else { return }
         session.appWindowsPending = controller
     }

@@ -177,21 +177,33 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         covered.update(state.session, covered: hidden, enabled: UserDefaults.standard.bool(forKey: HvfCoveredPause.preferenceKey))
     }
 
-    func windowDidMove(_ notification: Notification) { if let window { placement.frameChanged(window) } }
+    func windowDidMove(_ notification: Notification) { saveFrame() }
 
-    func windowDidResize(_ notification: Notification) { if let window { placement.frameChanged(window) } }
+    func windowDidResize(_ notification: Notification) { saveFrame() }
+
+    private func saveFrame() {
+        if let window, !state.pictureInPicture { placement.frameChanged(window) }
+    }
 
     /// App Windows waiting for Guest Tools would hide the full-screen window: the user chose the VM window.
     func windowWillEnterFullScreen(_ notification: Notification) {
         placement.willEnterFullScreen()
+        if state.pictureInPicture { state.removePictureInPictureControl() }
+        state.fullScreen = true
         state.session.appWindowsPending = nil
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) { placement.didEnterFullScreen() }
 
-    func windowDidExitFullScreen(_ notification: Notification) { if let window { placement.didExitFullScreen(window) } }
+    func windowDidExitFullScreen(_ notification: Notification) { restoreWindow() }
 
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { placement.didExitFullScreen(window) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { restoreWindow() }
+
+    private func restoreWindow() {
+        state.fullScreen = false
+        state.exitPictureInPicture()
+        if let window { placement.didExitFullScreen(window) }
+    }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         let session = state.session
@@ -235,6 +247,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         coverObservation = nil
         state.startApps.cancelOpening()
         covered.waiting?.cancel() // closing a paused window leaves it paused
+        if state.pictureInPicture { state.exitPictureInPicture() }
         if let window { placement.willClose(window) }
         state.session.secondDisplay.close()
         HvfVirtualMachineMenuTarget.shared.resigned(state)

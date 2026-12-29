@@ -31,6 +31,8 @@ administrator rights.
   Share a Mac folder read-only at `/media/Mac` on recent systemd desktops.
   Copy text both ways with `spice-vdagent` and drop files into Linux with
   `qemu-guest-agent`. See [Linux setup](docs/install.md#install-or-import-linux-experimental).
+- **Keep a VM in view.** Choose **View › Enter Picture in Picture** for a
+  small floating window. Resizing it keeps the guest’s desktop resolution.
 - **Recognize a VM by its screen.** Turn on [Show screen in library](docs/install.md#library-previews)
   in the VM’s General settings to keep a small picture of its main display.
   Off by default. Not available with 3D graphics.

@@ -98,7 +98,11 @@ private struct HvfMouseCaptureMenuItem: View {
     @ObservedObject var target = HvfVirtualMachineMenuTarget.shared
 
     var body: some View {
-        if let session = target.display?.session { Item(session: session) } else {
+        if let display = target.display {
+            HvfPictureInPictureCommand(display: display, session: display.session)
+            Item(session: display.session)
+        } else {
+            Button("Enter Picture in Picture") {}.disabled(true)
             Button("Keep Guest Resolution") {}.disabled(true)
             Button("Capture Mouse") {}.disabled(true)
         }

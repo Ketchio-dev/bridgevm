@@ -9,6 +9,8 @@ final class HvfDisplayWindowState: ObservableObject {
     let session: HvfEngineSession
     let startApps: HvfGuestStartAppsController
     weak var window: NSWindow?
+    @Published var fullScreen = false
+    @Published var frameBeforePictureInPicture: NSRect?
     @Published var sheet: HvfDisplaySheet?
     /// In App Windows the VM window is hidden, so its sheets open in this window.
     private(set) var detachedSheet: NSWindow?

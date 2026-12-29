@@ -872,6 +872,17 @@ resolution** under **Settings** → **Display**. It is experimental and off by
 default: on a Retina display, Windows uses the window's native pixels with 200%
 scaling, which uses more CPU.
 
+### Picture in Picture
+
+In current source builds, bring the VM window forward and choose
+**View › Enter Picture in Picture**. The same display floats above ordinary
+windows on your Mac. Move it by the title bar, drag a corner to resize it
+or click inside to use the VM. The guest keeps its desktop resolution.
+
+Click **Exit Picture in Picture** in the title bar or choose it from
+**View** to restore the previous window size and position. Going full
+screen or entering App Windows also ends Picture in Picture.
+
 ### Keep the guest resolution
 
 In a running Windows or Linux VM, choose **View › Keep Guest Resolution**

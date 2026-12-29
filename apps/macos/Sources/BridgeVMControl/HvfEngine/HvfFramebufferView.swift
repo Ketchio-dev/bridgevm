@@ -198,6 +198,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     private func reportDisplaySize(settled: Bool) {
         guard crop == nil, let session, let window, window.isVisible else { return }
         if display == .second { return session.secondDisplay.viewResized(to: bounds.size, scale: window.backingScaleFactor, settled: settled) }
+        if (window.windowController as? HvfDisplayWindowController)?.state.pictureInPicture == true { return }
         session.displayViewResized(to: bounds.size, scale: window.backingScaleFactor, settled: settled)
     }
 
