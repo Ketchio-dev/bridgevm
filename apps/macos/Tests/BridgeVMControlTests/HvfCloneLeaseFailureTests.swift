@@ -64,6 +64,38 @@ final class HvfCloneLeaseFailureTests: XCTestCase {
         try f.assertOnlySourceRemains()
     }
 
+    func testInterruptedExternalDuplicateRevealsItsCopyNotAnEmptyLibraryEntry() throws {
+        let f = try Fixture(), fm = FileManager.default
+        let storage = f.root.appendingPathComponent("VM copies")
+        let destination = storage.appendingPathComponent("copy")
+        let entry = f.library.appendingPathComponent("copy")
+        let parked = f.root.appendingPathComponent("parked")
+        // Set aside the reservation as it stands before publication, so the scan sees
+        // what would survive a Force Quit rather than the result of cancellation.
+        XCTAssertNil(VMLibrary.cloneWindowsHVF(name: "Copy", template: f.config, storageDir: storage,
+            libraryRoot: f.library, keyStore: VTPMDeletionTestKeyStore(), afterCopy: {
+                do { try fm.moveItem(at: entry, to: parked) } catch { XCTFail("\(error)") }
+                return false
+            }))
+        try fm.moveItem(at: parked, to: entry)
+        let scan = VMLibrary.scan(rootURL: f.library)
+        XCTAssertTrue(scan.configs.isEmpty)
+        let issue = try XCTUnwrap(scan.issues.first)
+        XCTAssertEqual(issue.entry.resolvingSymlinksInPath().path, entry.resolvingSymlinksInPath().path)
+        XCTAssertEqual(issue.revealURL.path, destination.path)
+        XCTAssertEqual(issue.displayPath, destination.path)
+        XCTAssertFalse(issue.message.contains("Trash"))
+
+        // The same mount point and name may now belong to someone else's folder.
+        try fm.moveItem(at: destination, to: parked)
+        try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+        let replaced = try XCTUnwrap(VMLibrary.scan(rootURL: f.library).issues.first)
+        XCTAssertEqual(replaced.revealURL, issue.entry)
+        XCTAssertFalse(replaced.message.contains("Trash"))
+        XCTAssertEqual(try Data(contentsOf: parked.appendingPathComponent("bundle.vmbridge/disks/hvf-target.raw")),
+                       Data("source-disk".utf8))
+    }
+
     func testCancelAfterCopyDiscardsTheReservationBeforePreparingANewIdentity() throws {
         let f = try Fixture(), keys = VTPMDeletionTestKeyStore(), job = VMCloneJob()
         let result = VMLibrary.cloneWindowsHVF(name: "Copy", template: f.config, libraryRoot: f.library,

@@ -93,8 +93,10 @@ final class FirstRunImportDestinationTests: XCTestCase {
         let scan = VMLibrary.scan(rootURL: fixture.library)
         XCTAssertEqual(scan.configs.map(\.slug), ["windows-11-2"])
         XCTAssertEqual(scan.issues.map(\.entry.lastPathComponent), ["windows-11"])
-        XCTAssertEqual(scan.issues.first?.message, "This folder has no vm.json, so it is usually left from a VM "
-            + "setup or import that did not finish. If BridgeVM is not setting up a VM right now, you can move the folder to the Trash.")
+        let message = try XCTUnwrap(scan.issues.first?.message)
+        XCTAssertTrue(message.contains("no vm.json"))
+        XCTAssertTrue(message.contains("import"))
+        XCTAssertFalse(message.contains("Trash"), "The folder may contain the only copy of a disk.")
     }
 
     func testSelfImportPreservesItsSelectedSourceFiles() throws {

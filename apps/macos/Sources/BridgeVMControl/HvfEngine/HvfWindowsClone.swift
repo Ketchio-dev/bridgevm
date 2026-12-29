@@ -1,5 +1,38 @@
 import Foundation
 
+// An external duplicate reserves an empty library entry until vm.json is published.
+// Leave Finder a hint if the app exits during the copy. It never authorizes cleanup.
+struct VMCloneLocation: Codable {
+    let path: String
+    let folder: VMRelocationJournal.Folder
+    static let attribute = "io.bridgevm.duplicate"
+
+    static func remember(_ destination: URL, at entry: URL) -> Bool {
+        guard let folder = VMRelocationJournal.Folder(destination.path),
+              let data = try? JSONEncoder().encode(Self(path: destination.path, folder: folder)) else { return false }
+        return data.withUnsafeBytes {
+            setxattr(entry.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW | XATTR_CREATE) == 0
+        }
+    }
+
+    static func issue(at entry: URL) -> VMLibraryIssue? {
+        var bytes = [UInt8](repeating: 0, count: 8192)
+        let n = bytes.withUnsafeMutableBytes {
+            getxattr(entry.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+        }
+        guard n > 0, let hint = try? JSONDecoder().decode(Self.self, from: Data(bytes.prefix(n))),
+              hint.path.hasPrefix("/"), !hint.path.utf8.contains(0) else { return nil }
+        let destination = URL(fileURLWithPath: hint.path, isDirectory: true)
+        guard destination.lastPathComponent == entry.lastPathComponent else { return nil }
+        let present = VMRelocationJournal.Folder(hint.path) == hint.folder
+        let message = present
+            ? "This duplicate hasn’t finished. If copying stopped, check the original VM and keep this folder until you’ve verified its contents."
+            : "BridgeVM couldn’t find the unfinished duplicate. Reconnect its drive and refresh the library. Last location: \(hint.path)"
+        return VMLibraryIssue(entry, file: entry.appendingPathComponent("vm.json"),
+                              unfinishedCopy: present ? destination : nil, message: message)
+    }
+}
+
 extension VMLibrary {
     /// APFS-clone an installed Windows HVF bundle while deliberately starting
     /// the copy with a distinct TPM identity. The copied encrypted TPM state is
@@ -44,8 +77,12 @@ extension VMLibrary {
             NativeRuntimeFileIdentity(directoryAt: entry.path) == entryID
                 && NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) == storageID
         }
+        let remembered = entryID != storageID && VMCloneLocation.remember(destinationRoot, at: entry)
         var succeeded = false
         defer {
+            if remembered, NativeRuntimeFileIdentity(directoryAt: entry.path) == entryID {
+                _ = removexattr(entry.path, VMCloneLocation.attribute, XATTR_NOFOLLOW)
+            }
             if !succeeded, stillReserved() {
                 VMCreationDestinationCleanup.removeIfUnpublished(destinationRoot, libraryRoot: libraryRoot)
             } else if !succeeded, entryID != storageID, NativeRuntimeFileIdentity(directoryAt: entry.path) == entryID {

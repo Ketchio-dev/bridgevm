@@ -517,6 +517,11 @@ while the files are being copied. Wait for the cancellation to finish before
 disconnecting the drive. Once BridgeVM starts registering the copy it’s too
 late to cancel.
 
+If the app quits during a duplicate to another folder, reconnect the drive and
+open **Library warnings**. **Show in Finder** selects the unfinished copy when
+BridgeVM can identify its folder. Otherwise, check the location you chose.
+Keep the files until you’ve verified the original VM and the folder contents.
+
 The duplicate gets its own disks and boot settings. By default it also gets copies
 of the snapshots. Turn off **Include snapshots** to leave the snapshot history
 and its saved memory on the original VM. The copy still uses the current system
