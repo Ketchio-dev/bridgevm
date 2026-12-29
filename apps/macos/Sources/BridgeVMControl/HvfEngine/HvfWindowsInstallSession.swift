@@ -223,6 +223,10 @@ extension HvfWindowsInstallSession {
                           HvfWindowsInstallISOCheck.mountsOfOpenImage(plan.request.isoPath) != nil
                       }).value {
                 failUnlessCancelled("The Windows ISO is already open. Eject it in Finder, or restart your Mac if it isn’t listed, then choose Try Again.")
+            } else if logLines.contains(where: {
+                $0.hasPrefix("BLOCKER[guest-tools-missing]:") || $0.hasPrefix("BLOCKER[guest-payload-signature-tool]:")
+            }) {
+                failUnlessCancelled(WindowsFileFailureFeedback.reinstall)
             } else if let message = Self.unusableDrivers(logLines) {
                 failUnlessCancelled(message, replacing: .drivers)
             } else {

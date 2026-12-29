@@ -23,6 +23,35 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
                      "BridgeVM's own tool is not the user's drivers")
     }
 
+    func testMissingBridgeVMToolsAfterValidationDoNotBlameTheISOOrDrivers() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let queue = HvfWindowsInstallPipelineQueue()
+        defer { queue.discard() }
+        let builder = FailingInstaller()
+        let session = HvfWindowsInstallSession(plan: f.plan, validate: { _ in nil }, schedule: queue.enqueue,
+            execution: .init(process: builder, prepareMedia: { _ in }))
+        session.sleepPrevention = ControlAppPower(api: ControlAppPowerTests.API())
+
+        for line in ["BLOCKER[guest-tools-missing]: missing BridgeVM asset: bvagent.ps1",
+                     "BLOCKER[guest-payload-signature-tool]: catalog verifier must be an absolute regular executable"] {
+            builder.outputLine = line
+            let attempt = try XCTUnwrap(session.start())
+            await attempt.value
+            XCTAssertTrue(session.logLines.isEmpty)
+            await queue.runNext()
+            XCTAssertEqual(session.logLines, [line])
+            XCTAssertEqual(session.stage, .failed(WindowsFileFailureFeedback.reinstall))
+            XCTAssertNil(session.replacement)
+        }
+
+        // After repairing BridgeVM, a failure in the sealed drivers must stand on its own.
+        builder.outputLine = "BLOCKER[guest-payload-hash]: SHA-256 mismatch: storage/viostor.sys"
+        await session.start()?.value
+        await queue.runNext()
+        XCTAssertEqual(session.replacement, .drivers)
+    }
+
     func testBadSavedDiskSizeStopsBeforePreparingOrDiscardingMedia() async throws {
         let f = try Fixture(diskGiB: -1)
         defer { f.remove() }
@@ -176,7 +205,7 @@ private final class FailingInstaller: HvfWindowsInstallProcessRunning {
     static let log = Data("BVINSTALL synthetic failure\n".utf8)
     private(set) var mediaPresentAtRun: [Bool] = []
     /// A line the failing command prints first, as the source builder does.
-    let outputLine: String?
+    var outputLine: String?
     init(output: String? = nil) { outputLine = output }
     private(set) var cancels = 0
     func reset() {}
