@@ -68,7 +68,18 @@ fn a_saved_vm_reads_back_the_same_and_its_zero_pages_take_no_space() {
     let dir = Dir::new("round-trip");
     let path = dir.0.join("suspend.state");
     let ram = ram();
-    saved().save(&path, &ram).unwrap();
+    let progress = std::sync::Mutex::new(Vec::new());
+    saved()
+        .save_with_progress(&path, &ram, |percent| {
+            assert!(!path.exists(), "even 100% of memory precedes publication");
+            progress.lock().unwrap().push(percent);
+        })
+        .unwrap();
+    let progress = progress.into_inner().unwrap();
+    assert_eq!(progress.first(), Some(&0));
+    assert_eq!(progress.last(), Some(&100));
+    #[cfg(target_os = "macos")]
+    assert!(progress.iter().any(|&n| n > 0 && n < 100));
     let meta = fs::metadata(&path).unwrap();
     assert_eq!(meta.mode() & 0o777, 0o600);
     assert!(

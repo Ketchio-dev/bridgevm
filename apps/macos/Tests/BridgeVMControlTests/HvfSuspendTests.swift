@@ -56,11 +56,18 @@ final class HvfSuspendTests: XCTestCase {
         session.ownedStartNow = { now }
         XCTAssertEqual(session.requestSuspend(), .requested)
         session.suspendReported("BVSUSPEND saving")
+        XCTAssertNil(session.suspendMemoryPercent)
+        session.handle(.unknown("BVSUSPEND memory=65"))
+        session.handle(.unknown("BVSUSPEND memory=60"))
+        XCTAssertEqual(session.suspendMemoryPercent, 65)
+        session.handle(.unknown("BVSUSPEND memory=100"))
+        XCTAssertEqual(session.suspendLabel, "Finishing the save…")
         now += 60
         session.expireUnansweredPause()
         XCTAssertEqual(session.pause, .suspending)
         session.suspendReported("BVSUSPEND failed: x")
         XCTAssertEqual(session.requestSuspend(), .requested)
+        XCTAssertNil(session.suspendMemoryPercent)
         now += 5
         session.expireUnansweredPause()
         XCTAssertEqual(session.pause, .running)

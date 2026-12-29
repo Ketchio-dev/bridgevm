@@ -7,6 +7,7 @@ import SwiftUI
 /// change is refused (`BVSUSPEND refused: …`) and work on the disk waits while it exists.
 enum HvfSuspend {
     static let command = "SUSPEND"
+    static let savingAdvice = "Keep the drive connected until saving finishes."
     static let resumeFirst = "The VM is suspended. Start it and shut it down, or choose Discard Suspended State in the VM’s menu, then try again."
 
     static func resumeFirst(discardChanges: Bool) -> String {
@@ -103,6 +104,12 @@ extension HvfEngineSession {
 
     var suspendAvailable: Bool { suspendRefusal == nil }
 
+    /// All memory handled still leaves the disk sync and publication of the saved state.
+    var suspendLabel: String {
+        guard let percent = suspendMemoryPercent else { return "Suspending…" }
+        return percent == 100 ? "Finishing the save…" : "Saving VM memory (\(percent)%)"
+    }
+
     private var suspendRefusal: String? {
         if config.virtioGpu3d { return guestText(HvfSuspend.failedNotice("3D graphics")) }
         if guestToolsDriveAttached { return HvfSuspend.failedNotice("Guest Tools drive", discardChanges: config.rollback) }
@@ -130,6 +137,15 @@ extension HvfEngineSession {
 
     /// A `BVSUSPEND` line from run.log.
     func suspendReported(_ line: String) {
+        let prefix = "BVSUSPEND memory="
+        if line.hasPrefix(prefix) {
+            // Workers can report out of order. Only the save result ends a suspend.
+            if pause == .suspending, let field = line.dropFirst(prefix.count).split(whereSeparator: \.isWhitespace).first,
+               let value = Int(field), (0...100).contains(value), value > (suspendMemoryPercent ?? -1) {
+                suspendMemoryPercent = value
+            }
+            return
+        }
         if line.hasPrefix(HvfSuspend.savedShape) {
             savedResumeResources = HvfSuspend.savedResources(line, current: config)
             return

@@ -29,7 +29,11 @@ struct LibraryDashboardRuntimeControls: View {
                 // into a narrow block and pushed Restart and Pause aside.
                 HvfForceStopControl(session: session, identifier: "bridgevm.dashboard.runtime") { EmptyView() }
             }
-            if let pending = session.runtimePendingWorkText {
+            if session.isSuspending {
+                Label(session.suspendLabel, systemImage: "moon.zzz")
+                    .accessibilityIdentifier("bridgevm.dashboard.runtime.suspend-progress")
+                Text(HvfSuspend.savingAdvice).font(.caption).foregroundStyle(.secondary)
+            } else if let pending = session.runtimePendingWorkText {
                 Label(pending, systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
             }
             if let failure = session.runtimeFailureText {

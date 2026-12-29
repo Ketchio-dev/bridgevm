@@ -109,7 +109,12 @@ struct HvfPausedDisplayOverlay: View {
                 Color.black.opacity(0.55)
                 VStack(spacing: 12) {
                     if session.pause == .suspending {
-                        ProgressView().accessibilityHidden(true)
+                        if let percent = session.suspendMemoryPercent, percent < 100 {
+                            ProgressView(value: Double(percent), total: 100)
+                                .frame(maxWidth: 220).tint(.white).accessibilityHidden(true)
+                        } else {
+                            ProgressView().accessibilityHidden(true)
+                        }
                     } else {
                         Button { _ = session.requestResume() } label: {
                             Label("Resume", systemImage: "play.fill").font(.title2)
@@ -119,6 +124,11 @@ struct HvfPausedDisplayOverlay: View {
                         .accessibilityIdentifier("bridgevm.display.resume")
                     }
                     Text(label).font(.headline).foregroundStyle(.white)
+                    if session.pause == .suspending {
+                        Text(HvfSuspend.savingAdvice)
+                            .font(.callout).foregroundStyle(.white.opacity(0.85))
+                            .multilineTextAlignment(.center)
+                    }
                     if let notice = session.pauseNotice {
                         HvfGuestText(notice).font(.callout).foregroundStyle(.white.opacity(0.85))
                     }
@@ -144,7 +154,7 @@ struct HvfPausedDisplayOverlay: View {
         switch session.pause {
         case .pausing: return "Pausing…"
         case .resuming: return "Resuming…"
-        case .suspending: return "Suspending…"
+        case .suspending: return session.suspendLabel
         case .paused, .running: return "Paused"
         }
     }

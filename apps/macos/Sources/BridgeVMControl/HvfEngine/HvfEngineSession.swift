@@ -119,8 +119,10 @@ final class HvfEngineSession: ObservableObject {
     @Published var resetConfirmation: HvfResetConfirmation? // the Reset the user is asked to confirm
     @Published var restartNotice: String? // a Reset that no helper took
     @Published var guestBoot = 0 // bumps at every guest reset record and at every run start or end
+    @Published var suspendMemoryPercent: Int?
     @Published var pause = HvfPauseState.running { // what the probe last said about Pause (HvfGuestPause)
         didSet {
+            if oldValue == .suspending && pause != .suspending { suspendMemoryPercent = nil }
             if pause.holdsInput && !oldValue.holdsInput { displayPauseGeneration &+= 1 }
             guestRunClock.hold(pause.holdsInput, host: hostNow())
             updateSleepPrevention()

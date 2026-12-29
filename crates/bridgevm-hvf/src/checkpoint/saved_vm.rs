@@ -161,11 +161,22 @@ impl SavedVm {
     /// Write this state and `ram` durably to `path`. On an error nothing is
     /// left behind: the VM runs on, ahead of what was saved.
     pub fn save(&self, path: &Path, ram: &[u8]) -> io::Result<()> {
+        self.save_with_progress(path, ram, |_| {})
+    }
+
+    /// The percentage describes guest memory only. At 100 the file still has
+    /// to be synced and published. Workers may report intermediate values out of order.
+    pub fn save_with_progress(
+        &self,
+        path: &Path,
+        ram: &[u8],
+        progress: impl Fn(u8) + Sync,
+    ) -> io::Result<()> {
         let parent = nonempty_parent(path);
         let staged = staged_path(path);
         // What a killed save left; one VM process at a time owns this path.
         remove_if_present(&staged)?;
-        let result = self.write_to(&staged, ram).and_then(|()| {
+        let result = self.write_to(&staged, ram, &progress).and_then(|()| {
             fs::rename(&staged, path)?;
             sync_directory(parent).or_else(|error| {
                 // One that can't be removed is whole, and right as long as the VM stops with it.
@@ -178,17 +189,23 @@ impl SavedVm {
         result
     }
 
-    fn write_to(&self, staged: &Path, ram: &[u8]) -> io::Result<()> {
+    fn write_to(
+        &self,
+        staged: &Path,
+        ram: &[u8],
+        progress: &(impl Fn(u8) + Sync),
+    ) -> io::Result<()> {
         // The guest's memory holds its secrets: only the user may read it.
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(staged)?;
+        progress(0);
         #[cfg(target_os = "macos")]
         let (magic, state_offset, state) = {
             let mut state = self.encode();
-            let offset = packed::write(&file, ram, &mut state)?;
+            let offset = packed::write(&file, ram, &mut state, progress)?;
             (packed::MAGIC, offset, state)
         };
         #[cfg(not(target_os = "macos"))]
@@ -214,6 +231,7 @@ impl SavedVm {
         #[cfg(target_os = "macos")]
         header.extend(state_offset.to_le_bytes());
         file.write_all_at(&header, 0)?;
+        progress(100);
         file.sync_all()
     }
 }

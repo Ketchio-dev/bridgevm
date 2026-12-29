@@ -5,7 +5,7 @@
 
 use super::{in_parallel, invalid, is_zero, File, FileExt, RAM_OFFSET, THREADS};
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub(super) const MAGIC: [u8; 8] = *b"BVMSUSP2";
 const BLOCK: usize = 1 << 20;
@@ -37,9 +37,16 @@ unsafe extern "C" {
     ) -> usize;
 }
 
-pub(super) fn write(file: &File, ram: &[u8], state: &mut Vec<u8>) -> io::Result<u64> {
+pub(super) fn write(
+    file: &File,
+    ram: &[u8],
+    state: &mut Vec<u8>,
+    progress: &(impl Fn(u8) + Sync),
+) -> io::Result<u64> {
     let next = AtomicU64::new(RAM_OFFSET);
+    let done = AtomicUsize::new(0);
     let count = ram.len().div_ceil(BLOCK);
+    let step = count.div_ceil(20);
     let start = state.len();
     state.resize(start + count * ENTRY, 0);
     let pieces = count.div_ceil(workers()).max(1);
@@ -50,31 +57,43 @@ pub(super) fn write(file: &File, ram: &[u8], state: &mut Vec<u8>) -> io::Result<
             for (i, entry) in entries.chunks_exact_mut(ENTRY).enumerate() {
                 let at = (worker * pieces + i) * BLOCK;
                 let block = &ram[at..(at + BLOCK).min(ram.len())];
-                if is_zero(block) {
-                    continue;
+                if !is_zero(block) {
+                    let data = compress(block, &mut buf);
+                    let offset = next.fetch_add(data.len() as u64, Ordering::Relaxed);
+                    file.write_all_at(data, offset)?;
+                    entry[..8].copy_from_slice(&offset.to_le_bytes());
+                    entry[8..].copy_from_slice(&(data.len() as u32).to_le_bytes());
                 }
-                // SAFETY: distinct in-bounds slices, scratch space allocated by the system.
-                let n = unsafe {
-                    compression_encode_buffer(
-                        buf.as_mut_ptr(),
-                        block.len() - 1,
-                        block.as_ptr(),
-                        block.len(),
-                        std::ptr::null_mut(),
-                        LZ4_RAW,
-                    )
-                };
-                // No saving, or the encoder couldn't allocate scratch: keep the original bytes.
-                let data = if n == 0 { block } else { &buf[..n] };
-                let offset = next.fetch_add(data.len() as u64, Ordering::Relaxed);
-                file.write_all_at(data, offset)?;
-                entry[..8].copy_from_slice(&offset.to_le_bytes());
-                entry[8..].copy_from_slice(&(data.len() as u32).to_le_bytes());
+                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if n < count && n % step == 0 {
+                    progress((n * 100 / count) as u8);
+                }
             }
             Ok(())
         },
     )?;
     Ok(next.into_inner())
+}
+
+fn compress<'a>(block: &'a [u8], buf: &'a mut [u8]) -> &'a [u8] {
+    debug_assert!(!block.is_empty() && block.len() <= buf.len());
+    // SAFETY: distinct in-bounds slices, scratch space allocated by the system.
+    let n = unsafe {
+        compression_encode_buffer(
+            buf.as_mut_ptr(),
+            block.len() - 1,
+            block.as_ptr(),
+            block.len(),
+            std::ptr::null_mut(),
+            LZ4_RAW,
+        )
+    };
+    // No saving, or the encoder couldn't allocate scratch: keep the original bytes.
+    if n == 0 {
+        block
+    } else {
+        &buf[..n]
+    }
 }
 
 #[derive(Debug)]

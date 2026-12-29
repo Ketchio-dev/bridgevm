@@ -134,7 +134,12 @@ pub(crate) unsafe fn save(
     // SAFETY: the vCPUs are stopped and the caller holds the platform, whose
     // lock every device thread takes to touch guest RAM.
     let bytes = std::slice::from_raw_parts(ram.ptr, ram.len);
-    saved.save(path, bytes)
+    if config.suspend_state.as_deref() == Some(path) {
+        saved.save_with_progress(path, bytes, |percent| println!("BVSUSPEND memory={percent}"))
+    } else {
+        // A live snapshot reports its own progress and leaves the VM running.
+        saved.save(path, bytes)
+    }
 }
 
 /// For a snapshot of the running VM, whose vCPUs are all stopped: `save` its

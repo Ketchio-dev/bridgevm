@@ -493,6 +493,10 @@ to the front.
 **Resume** to continue. Keep attached images in place. Suspend needs 3D off and
 the Guest Tools drive detached.
 
+The display and library show how much of the VM’s memory has been saved.
+**Finishing the save…** means BridgeVM is still writing to disk. Keep the
+drive connected until the library shows **Suspended** or the app quits.
+
 BridgeVM compresses the memory saved by Suspend and live snapshots. How much
 space you save depends on what’s in memory. Keep at least the VM’s memory size
 free on the drive, plus room for any disk copies a snapshot needs.
