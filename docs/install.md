@@ -672,10 +672,26 @@ Use **Direction** in **New VM** or **Settings › Sharing** to choose how files 
   copy)**. Copying waits for Guest Tools that support this. Older versions of
   BridgeVM see sharing as off for this setting.
 
-If both sides changed a file while
-disconnected, check the shared folder on both sides for the Windows copy. It
-may not have synced to the other side yet. BridgeVM shows up to three recent
-copy names for the current run.
+For two-way sharing, if both sides changed a file while disconnected, check
+both folders for the Windows copy. It may still be syncing. BridgeVM shows
+up to three recent copy names for the current run.
+
+**Additional Mac folders** are available in current source builds. Shut down
+Windows, enable **Share a folder** in **Settings › Sharing** and choose
+**Add Folder…**. Pick a separate folder. It can’t contain another shared
+folder or sit inside one. The extra folders always copy **Mac to Windows
+only**, even if the first folder syncs both ways.
+
+Settings shows the destination of each copy under `C:\BridgeVM Copies`.
+Two folders named `Projects`, for example, appear as `Projects` and
+`Projects (2)`. Start Windows and let Guest Tools update. Choose **Virtual
+Machine › Shared Folders**, then the folder name, to open it in Finder or
+File Explorer. The first folder’s commands are at the top of that menu.
+
+To stop copying one folder, click its minus button in **Settings › Sharing**.
+Turning off **Share a folder** clears all the folder selections for this VM.
+Both actions leave existing files in place. If **Discard changes at shutdown**
+is on, save important Windows edits outside the VM before shutdown.
 
 To copy without dragging, choose **Virtual Machine › Copy Files to VM…** in a
 running VM’s display. Select files or folders on your Mac and choose **Copy**.

@@ -20,7 +20,9 @@ extension VMConfig {
         let cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         let safeName = cleaned == "." || cleaned == ".." ? slug : cleaned
         let parent = Self.sharedFoldersParent(home: home)
-        let occupied = Set(otherRegistrations.compactMap(\.shareHostPath).map(Self.sharePathKey))
+        let occupied = Set(otherRegistrations.flatMap {
+            [$0.shareHostPath].compactMap { $0 } + ($0.additionalWindowsFolders ?? []).map(\.hostPath)
+        }.map(Self.sharePathKey))
         var component = safeName
         var suffix = 2
         while occupied.contains(Self.sharePathKey(parent.appendingPathComponent(component, isDirectory: true).path)) {
@@ -55,6 +57,7 @@ extension VMConfig {
     }
 
     mutating func setSharedFolder(_ selection: HvfSharedFolderSelection?) {
+        if selection == nil { additionalWindowsFolders = nil }
         if let selection, selection.toWindowsOnly {
             windowsCopyFolder = .init(hostPath: selection.hostPath, guestPath: selection.guestPath)
             sharedFolderHostPath = nil
@@ -145,6 +148,7 @@ extension HvfEngineSession {
         home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
         guard persistsLibraryPreferences else { return nil }
         if let selection {
+            if let message = selection.conflict(with: config.additionalWindowsFolders) { return message }
             var isDirectory: ObjCBool = false
             let exists = FileManager.default.fileExists(atPath: selection.hostPath, isDirectory: &isDirectory)
             guard selection.hostPath.hasPrefix("/"), !exists || isDirectory.boolValue,

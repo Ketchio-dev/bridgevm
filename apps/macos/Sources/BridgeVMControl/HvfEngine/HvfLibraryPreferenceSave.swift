@@ -121,6 +121,7 @@ extension VMConfig {
         copy.sharedFolderHostPath = other.sharedFolderHostPath
         copy.sharedFolderGuestPath = other.sharedFolderGuestPath
         copy.windowsCopyFolder = other.windowsCopyFolder
+        copy.additionalWindowsFolders = other.additionalWindowsFolders
         copy.createSharedFolderOnStart = other.createSharedFolderOnStart
         copy.portForwards = other.portForwards
         copy.dataDisks = other.dataDisks

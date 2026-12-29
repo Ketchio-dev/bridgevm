@@ -76,7 +76,9 @@ administrator rights.
   or drag it out to Finder. Finder’s **Open With › BridgeVM** can start
   or resume Windows to open a copy. Choose **Mac to Windows only** under **Settings ›
   Sharing** to copy new and changed Mac files without syncing Windows changes
-  back. **Open Windows files on Mac** opens two-way shared files in place
+  back. Choose **Add Folder…** in the same panel to copy more Mac folders
+  to separate destinations in Windows. Extra folders always copy one way.
+  **Open Windows files on Mac** opens two-way shared files in place
   and other files as copies in Downloads.
 - **Manage storage.** Insert an ISO while Windows runs or add up to eight
   data disks. With **Discard changes at shutdown**, copy important files

@@ -47,7 +47,9 @@ extension HvfEngineSession {
     }
 
     var sharedFolderNotice: (text: String, help: String)? {
-        guard isLinuxGuest, let path = config.shareHostDir else { return shareRootNotice.displayed }
+        guard isLinuxGuest, let path = config.shareHostDir else {
+            return shareRootNotice.displayed ?? shareRootNotice.copyNotice(config.additionalWindowsFolders)
+        }
         if shareRootNotice.missingFolder == nil, !shareRootNotice.isBlocked {
             guard shareRootNotice.needsReopen else { return shareRootNotice.displayed }
             return ("Close and reopen affected shared files in Linux.",

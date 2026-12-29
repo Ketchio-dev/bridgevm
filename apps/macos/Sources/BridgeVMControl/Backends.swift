@@ -73,6 +73,8 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
         var guestPath: String
     }
     var windowsCopyFolder: WindowsCopyFolder? = nil
+    /// Extra Mac sources never use the writable share fields. Older builds ignore them.
+    var additionalWindowsFolders: [WindowsCopyFolder]? = nil
     var createSharedFolderOnStart: Bool? = nil  // only new Windows VMs; never inferred for existing registrations
     var dataDisks: [String]? = nil  // file names in the bundle's disks folder, "data-1.raw", in the order Windows gets them; nil == none (HVF only, HvfDataDisks.swift)
     var portForwards: String? = nil  // "8080:80, 3390:3389": the Mac's 127.0.0.1:8080 reaches the guest's TCP port 80; nil == none (HVF only)

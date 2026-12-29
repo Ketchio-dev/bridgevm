@@ -25,6 +25,10 @@ final class HvfShareRootNotice: ObservableObject {
     /// and the runtime shares the folder once it appears (`root-state ready`). A guest restart clears it;
     /// the next boot reports a still missing folder as blocked.
     @Published private(set) var missingFolder: String?
+    /// OPENSHARE with a number is safe only once these Guest Tools have listed that folder.
+    @Published private(set) var listedCopies: Set<Int> = []
+    @Published private var blockedCopies: Set<Int> = []
+    @Published private var pausedCopies: [Int: String] = [:]
     @Published private var recoveredCopies: [String] = []
     private var omittedOlderCopies = false
     var lastRecoveredCopy: String? { recoveredCopies.first }
@@ -39,6 +43,7 @@ final class HvfShareRootNotice: ObservableObject {
     }
 
     func consume(_ event: BvAgentEvent) {
+        if case .ready = event, !listedCopies.isEmpty { listedCopies = [] }
         // A whole file's arrival; a large one logs this line too.
         if case let .shareEvent(.guestToHost, name, _, _) = event { synced(name); return arrived(name) }
         if case let .shareEvent(.hostToGuest, name, _, _) = event {
@@ -49,6 +54,8 @@ final class HvfShareRootNotice: ObservableObject {
         guard case let .unknown(raw) = event else { return }
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         switch line {
+        case _ where line.hasPrefix("BVAGENT COPYFOLDER "): consumeCopy(line)
+        case _ where line.hasPrefix("BVAGENT re-READY"): if !listedCopies.isEmpty { listedCopies = [] }
         case HvfEngineConfig.shareUnavailableMessage: launchUnavailable = true; missingFolder = nil
         case _ where HvfGuestResetRecord.matches(line):
             // Sharing turned off at Start stays off for the run (the same manifest starts a recreated VMM),
@@ -91,6 +98,40 @@ final class HvfShareRootNotice: ObservableObject {
                 arrived(String(kept.1))
             }
         }
+    }
+
+    private func consumeCopy(_ line: String) {
+        let parts = line.split(separator: " ", maxSplits: 3)
+        guard parts.count == 4, let number = Int(parts[2]), number > 0 else { return }
+        let event = parts[3]
+        switch event {
+        case "listed": listedCopies.insert(number)
+        case "root-state blocked": blockedCopies.insert(number)
+        case "root-state ready": blockedCopies.remove(number)
+        case "resumed": pausedCopies[number] = nil
+        case "invalid": pausedCopies[number] = "Check that the folders in Settings › Sharing are separate."
+        case "paused needs-keepcopy":
+            listedCopies.remove(number)
+            pausedCopies[number] = "Let Guest Tools finish updating in Windows."
+        case _ where event.hasPrefix("paused windows-folder-unreadable"):
+            pausedCopies[number] = "Check that Windows can open this folder."
+        case _ where event.hasPrefix("paused too-many-"):
+            pausedCopies[number] = "Shorten file names or move some files out of the Windows folder."
+        default: break
+        }
+    }
+
+    func copyNotice(_ folders: [VMConfig.WindowsCopyFolder]) -> (text: String, help: String)? {
+        for (index, folder) in folders.enumerated() {
+            let number = index + 1
+            if blockedCopies.contains(number) {
+                return ("Reconnect the Mac folder “\(folder.name)” to resume copying.", folder.hostPath)
+            }
+            if let action = pausedCopies[number] {
+                return ("Copying “\(folder.name)” is paused. \(action)", folder.guestPath)
+            }
+        }
+        return nil
     }
 
     /// The actual leaf name reported by whichever side kept the Windows edit.
@@ -144,6 +185,9 @@ final class HvfShareRootNotice: ObservableObject {
 
     /// A new run or boot generation; at Start, `missingFolder` names a shared folder missing then.
     func reset(missingFolder folder: String? = nil) {
+        if !listedCopies.isEmpty { listedCopies = [] }
+        if !blockedCopies.isEmpty { blockedCopies = [] }
+        if !pausedCopies.isEmpty { pausedCopies = [:] }
         if needsReopen { needsReopen = false }
         if launchUnavailable { launchUnavailable = false }
         if missingFolder != folder { missingFolder = folder }

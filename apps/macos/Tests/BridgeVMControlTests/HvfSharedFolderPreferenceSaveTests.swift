@@ -57,6 +57,48 @@ final class HvfSharedFolderPreferenceSaveTests: XCTestCase {
         XCTAssertEqual(restored.sharedFolder, saved.sharedFolder)
     }
 
+    func testAdditionalMacFoldersKeepSeparateStableDestinationsAndStopWithSharing() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.enableNewWindowsShare(otherRegistrations: [], home: fixture.root)
+        let main = try XCTUnwrap(saved.sharedFolder)
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let first = fixture.root.appendingPathComponent("one/자료::A")
+        let second = fixture.root.appendingPathComponent("two/자료--a")
+        for folder in [first, second] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            XCTAssertNil(session.addWindowsFolder(folder))
+        }
+        XCTAssertNotNil(session.addWindowsFolder(first.deletingLastPathComponent()))
+        XCTAssertNotNil(session.addWindowsFolder(URL(fileURLWithPath: main.hostPath + "/nested")))
+        let alias = fixture.root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: first)
+        XCTAssertNotNil(session.addWindowsFolder(alias))
+        XCTAssertNotNil(session.saveSharedFolderPreference(.init(hostPath: second.path, guestPath: main.guestPath)))
+        XCTAssertNotNil(session.saveSharedFolderPreference(.init(hostPath: main.hostPath, guestPath: "c:/BRIDGEVM copies")))
+        let copy = try NativeLibraryReader.readConfig(rootURL: fixture.root, id: saved.slug)
+        let folders = try XCTUnwrap(copy.additionalWindowsFolders)
+        XCTAssertEqual(folders.map(\.name), ["자료--A", "자료--a (2)"])
+        XCTAssertEqual(copy.sharedFolder, main)
+        XCTAssertNil(copy.windowsCloneRegistration(slug: "new", name: "New", bundle: fixture.root).additionalWindowsFolders)
+        let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(copy, rootURL: fixture.root))
+        let args = launch.runnerArguments(manifestPath: "spec", runnerPath: "run", firmwareCodePath: "fw", probePath: "probe")
+        XCTAssertTrue(args.contains("--agent-share-host"))
+        let indices = args.indices.filter { args[$0] == "--agent-copy-folder" }
+        XCTAssertEqual(indices.map { args[$0 + 1] }, [first.path, second.path])
+        XCTAssertEqual(indices.map { args[$0 + 2] }, ["C:\\BridgeVM Copies\\자료--A", "C:\\BridgeVM Copies\\자료--a (2)"])
+        let folder = try XCTUnwrap(folders.first)
+        XCTAssertNil(session.removeWindowsFolder(folder))
+        XCTAssertEqual(session.config.additionalWindowsFolders.map(\.name), ["자료--a (2)"])
+        XCTAssertNil(session.saveSharedFolderPreference(nil))
+        XCTAssertNil(try NativeLibraryReader.readConfig(rootURL: fixture.root, id: saved.slug).additionalWindowsFolders)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+    }
+
     func testSavingAddsOnlyShareKeysAndStoppingRestoresOriginalBytesAndDigest() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

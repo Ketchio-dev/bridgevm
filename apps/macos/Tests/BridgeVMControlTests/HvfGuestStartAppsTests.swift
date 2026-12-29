@@ -579,6 +579,36 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(sent().filter { $0.hasPrefix("OPENSHARE ") }.count, 1)
     }
 
+    func testOpenCopyWaitsForItsOwnListingAndForgetsTheNumberAfterAnAgentRestart() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let session = makeSession(marker: true)
+        session.config.shareHostDir = session.config.evidenceDir
+        session.config.shareGuestDir = "C:\\Main"
+        var saved = fixture.config()
+        let copy = VMConfig.WindowsCopyFolder.make(source: fixture.root.appendingPathComponent("Work"), others: [])
+        saved.additionalWindowsFolders = [copy]
+        session.config.libraryContext = .init(config: saved, rootURL: fixture.root)
+        let display = HvfDisplayWindowState(session: session)
+        try log(["BVAGENT re-READY host=WIN startapps openshare t=2", "BVAGENT COPYFOLDER 1 root-state blocked"], session)
+        session.poll()
+        XCTAssertTrue(session.sharedFolderNotice?.text.contains("Work") == true)
+        XCTAssertFalse(session.shareRootNotice.isBlocked)
+        XCTAssertFalse(display.startApps.openSharedFolder(number: 1))
+        try log(["BVAGENT COPYFOLDER 1 root-state ready", "BVAGENT COPYFOLDER 1 listed"], session)
+        session.poll()
+        XCTAssertNil(session.sharedFolderNotice)
+        XCTAssertEqual(HvfVirtualMachineMenuState(session: session).listedCopies, [1])
+        display.perform(.openCopy(copy))
+        let command = try XCTUnwrap(sent().last)
+        XCTAssertTrue(command.hasPrefix("OPENSHARE 1 "))
+        XCTAssertNotNil(UUID(uuidString: String(command.dropFirst("OPENSHARE 1 ".count))))
+        try log(["BVAGENT re-READY host=WIN startapps openshare t=3"], session)
+        session.poll()
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).listedCopies.isEmpty)
+        XCTAssertFalse(display.startApps.openSharedFolder(number: 1))
+    }
+
     func testWindowsAppsMenuWaitsForTheNewBootsList() throws {
         guard #available(macOS 14.4, *) else { throw XCTSkip("Requires NSHostingMenu") }
         let session = makeSession(marker: true)

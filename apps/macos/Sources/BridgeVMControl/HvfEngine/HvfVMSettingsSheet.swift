@@ -41,7 +41,7 @@ struct HvfVMSettingsSheet: View {
                 + (linux ? "" : " gamepad controller joystick USB gaming")
             case .display: linux ? "startup resolution automatic firmware desktop" : "startup resolution automatic install display driver GPU second monitor"
             case .sharing: linux ? "share a shared Mac folder clipboard copy paste read-only mount systemd virtiofs \(HvfLinuxGuest.sharedFolderPath)"
-                : "share a shared Mac Windows folder direction both ways one-way Mac to Windows only clipboard copy paste print to Mac open Windows links files on Mac"
+                : "share a shared Mac Windows folder additional Mac folders add folder copies direction both ways one-way Mac to Windows only clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet network cable disconnect reconnect offline"
             case .keyboard: "Command key Windows Mac shortcuts"
             case .disk: "installer ISO new virtual disk size expand remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown data disks add import attach export backup raw"

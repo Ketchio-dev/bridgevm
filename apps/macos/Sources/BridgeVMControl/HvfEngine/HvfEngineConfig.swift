@@ -150,6 +150,9 @@ struct HvfEngineConfig: Equatable {
                 "--agent-share-ms", "2000",
                 "--agent-share-max-kb", String(HvfEngineConfig.shareMaxKiB)
             ])
+            for folder in additionalWindowsFolders {
+                args.append(contentsOf: ["--agent-copy-folder", folder.hostPath, folder.guestPath])
+            }
         }
         if let vtpmStateDir {
             args.append(contentsOf: ["--helper-vtpm-state", vtpmStateDir])

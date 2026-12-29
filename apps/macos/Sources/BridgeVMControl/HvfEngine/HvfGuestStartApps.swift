@@ -206,9 +206,9 @@ struct HvfGuestStartAppLaunch {
         deadline = now.addingTimeInterval(Self.timeout)
     }
 
-    init(sharedFolderAt now: Date) {
+    init(sharedFolderAt now: Date, number: Int? = nil) {
         app = nil
-        command = "OPENSHARE " + UUID().uuidString
+        command = "OPENSHARE " + (number.map { "\($0) " } ?? "") + UUID().uuidString
         deadline = now.addingTimeInterval(Self.timeout)
     }
 

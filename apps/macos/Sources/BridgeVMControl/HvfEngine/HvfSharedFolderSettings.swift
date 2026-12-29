@@ -65,10 +65,58 @@ struct HvfSharedFolderSettings: View {
                     .accessibilityLabel("Show shared Mac folder in Finder")
                     .accessibilityIdentifier("bridgevm.runtime.share.host.reveal")
                     .disabled(savedHostPath == nil)
+                if !linux { additionalFolders }
             }
         }
         .onChange(of: focusedField) { old, _ in if old != nil { commitDraft() } }
         .settingAlert("Shared folder settings", $message)
+    }
+
+    private var additionalFolders: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack {
+                Text("Additional Mac folders").font(.headline)
+                Spacer()
+                Button("Add Folder…", systemImage: "folder.badge.plus", action: addFolder)
+                    .accessibilityIdentifier("bridgevm.runtime.share.add")
+                    .disabled(isDisabled || savedHostPath == nil)
+            }
+            Text("These folders copy from Mac to Windows only. Removing a folder or turning sharing off clears the selection and leaves the files on both sides.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(session.config.additionalWindowsFolders, id: \.guestPath) { folder in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: folder.hostPath).help(folder.hostPath)
+                        Text(verbatim: folder.guestPath).foregroundStyle(.secondary).help(folder.guestPath)
+                    }
+                    .font(.callout).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    Spacer()
+                    Button { message = session.revealSharedFolder(at: folder.hostPath) } label: {
+                        Image(systemName: "folder")
+                    }
+                    .accessibilityLabel("Show \(folder.name) in Finder").help("Show in Finder")
+                    Button { message = session.removeWindowsFolder(folder) } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .accessibilityLabel("Remove \(folder.name)").help("Stop copying this folder")
+                    .disabled(isDisabled)
+                }
+            }
+        }
+    }
+
+    private func addFolder() {
+        #if canImport(AppKit)
+        guard let saved = draft, savedHostPath != nil else { return }
+        FileSelection.choose(directories: true) { url in
+            guard savedHostPath != nil, draft == saved else {
+                message = "The shared folder changed. Check it and add the folder again."
+                return
+            }
+            message = session.addWindowsFolder(url)
+        }
+        #endif
     }
 
     private var editor: some View {

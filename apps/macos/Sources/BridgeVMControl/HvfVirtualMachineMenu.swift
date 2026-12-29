@@ -64,6 +64,8 @@ struct HvfVirtualMachineMenuState: Equatable {
     var copiesFromWindows = false
     var sharesFolder = false
     var opensWindowsShare = false
+    var additionalFolders: [VMConfig.WindowsCopyFolder] = []
+    var listedCopies: Set<Int> = []
     var pauses = false
     var paused = false
     var canMute = false
@@ -102,6 +104,8 @@ extension HvfVirtualMachineMenuState {
         copiesFromWindows = session.canCopyFromWindows
         sharesFolder = session.sharedFolderPath != nil
         opensWindowsShare = session.canOpenWindowsShare
+        additionalFolders = session.config.additionalWindowsFolders
+        if opensWindowsShare { listedCopies = session.shareRootNotice.listedCopies }
         paused = session.pause.showsResume
         canMute = session.canMuteSound
         muted = session.audioNotice.muted
@@ -152,6 +156,7 @@ enum HvfVirtualMachineMenuAction {
     case startApp(HvfGuestStartApp), allApps, refreshApps
     case sendKey(String), sendText, takeSnapshot, copyFiles, copyFromWindows
     case showSharedFolder, openWindowsShare
+    case showCopy(VMConfig.WindowsCopyFolder), openCopy(VMConfig.WindowsCopyFolder)
     case mute(Bool)
 }
 
@@ -180,6 +185,13 @@ extension HvfDisplayWindowState {
         case .openWindowsShare:
             guard session.catchUpForAppLaunch(), session.canOpenWindowsShare else { return }
             if !startApps.openSharedFolder() { tell(HvfGuestStartApps.notSent) }
+        case .showCopy(let folder):
+            guard session.config.additionalWindowsFolders.contains(folder) else { return }
+            tell(session.revealSharedFolder(at: folder.hostPath))
+        case .openCopy(let folder):
+            guard session.catchUpForAppLaunch(), session.canOpenWindowsShare,
+                  let index = session.config.additionalWindowsFolders.firstIndex(of: folder) else { return }
+            if !startApps.openSharedFolder(number: index + 1) { tell(HvfGuestStartApps.notSent) }
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
@@ -354,7 +366,8 @@ struct HvfVirtualMachineMenuContent: View {
         .disabled(target.display == nil && showSettings == nil && libraryVM?.canShowSettings != true)
         Divider()
         if let display = target.display {
-            HvfVirtualMachineSessionMenuItems(display: display, session: display.session, audio: display.session.audioNotice)
+            HvfVirtualMachineSessionMenuItems(display: display, session: display.session,
+                audio: display.session.audioNotice, shares: display.session.shareRootNotice)
         } else if let libraryVM {
             libraryVM
         } else {
@@ -367,6 +380,7 @@ private struct HvfVirtualMachineSessionMenuItems: View {
     let display: HvfDisplayWindowState
     @ObservedObject var session: HvfEngineSession
     @ObservedObject var audio: HvfAudioNotice
+    @ObservedObject var shares: HvfShareRootNotice
 
     var body: some View {
         let boot = session.guestBoot
@@ -379,6 +393,7 @@ private struct HvfVirtualMachineSessionMenuItems: View {
             if case .copyFiles = $0, session.guestBoot != boot { return }
             if case .copyFromWindows = $0, session.guestBoot != boot { return }
             if case .openWindowsShare = $0, session.guestBoot != boot { return }
+            if case .openCopy = $0, session.guestBoot != boot { return }
             display.perform($0)
         }
     }
@@ -399,12 +414,22 @@ struct HvfVirtualMachineMenuItems: View {
                 .accessibilityIdentifier("runtime.copyFromWindows")
         }
         if state.sharesFolder {
-            Menu("Shared Folder") {
+            Menu(state.additionalFolders.isEmpty ? "Shared Folder" : "Shared Folders") {
                 Button("Show in Finder") { perform(.showSharedFolder) }
                     .accessibilityIdentifier("runtime.share.finder")
                 if !state.linux {
                     Button("Open in Windows") { perform(.openWindowsShare) }.disabled(!state.opensWindowsShare)
                         .accessibilityIdentifier("runtime.share.windows")
+                }
+                if !state.additionalFolders.isEmpty {
+                    Divider()
+                    ForEach(Array(state.additionalFolders.enumerated()), id: \.offset) { index, folder in
+                        Menu(folder.name) {
+                            Button("Show in Finder") { perform(.showCopy(folder)) }
+                            Button("Open in Windows") { perform(.openCopy(folder)) }
+                                .disabled(!state.listedCopies.contains(index + 1))
+                        }
+                    }
                 }
             }
         }

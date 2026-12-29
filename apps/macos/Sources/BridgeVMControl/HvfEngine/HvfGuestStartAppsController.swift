@@ -144,9 +144,10 @@ final class HvfGuestStartAppsController: ObservableObject {
         return send(launch, to: session)
     }
 
-    func openSharedFolder() -> Bool {
+    func openSharedFolder(number: Int? = nil) -> Bool {
         guard let session, session.canOpenWindowsShare else { return false }
-        return send(.init(sharedFolderAt: session.guestNow()), to: session)
+        if let number, !session.shareRootNotice.listedCopies.contains(number) { return false }
+        return send(.init(sharedFolderAt: session.guestNow(), number: number), to: session)
     }
 
     private func send(_ launch: HvfGuestStartAppLaunch, to session: HvfEngineSession) -> Bool {

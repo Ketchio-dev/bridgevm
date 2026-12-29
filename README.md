@@ -109,8 +109,10 @@ VMs sync files both ways between `C:\bridgevm-share` and
 `~/BridgeVM Shared Folders/<VM name>`. [Windows can change or delete these Mac files](docs/install.md#shared-folder-and-dropped-files).
 To keep Windows edits on the VM, choose **Mac to Windows only** in **New VM**
 or shut down Windows and change **Direction** in **Settings › Sharing**.
-With the VM display active, choose **Virtual Machine › Shared Folder** to show
-the folder in Finder or open it in Windows with current Guest Tools.
+In a current source build, **Settings › Sharing › Add Folder…** also lets
+you copy other Mac folders to Windows. Each goes into its own folder under
+`C:\BridgeVM Copies`. With the VM display active, use **Virtual Machine ›
+Shared Folder** (or **Shared Folders**) to open either side.
 
 ## Send text to Windows
 
