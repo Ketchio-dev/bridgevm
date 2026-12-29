@@ -35,6 +35,7 @@ struct HvfAllVMsSettings: View {
     @ObservedObject var power = ControlAppPower.shared
     @AppStorage(ControlDisplayClose.preferenceKey) private var closeChoice = ""
     @AppStorage(HvfMinimizePause.preferenceKey) private var pauseOnMinimize = false
+    @AppStorage(HvfCoveredPause.preferenceKey) private var pauseWhenCovered = false
     var body: some View {
         Section("All VMs") {
             HvfSettingToggle(title: "Keep Mac awake while a VM is running or installing", id: "keep-awake", isOn: power.enabled,
@@ -45,6 +46,11 @@ struct HvfAllVMsSettings: View {
             HvfSettingToggle(title: "Pause when the VM window is minimized", id: "pause-on-minimize", isOn: pauseOnMinimize,
                 caption: "Restore the window to resume. Background work stops while paused. Single-display VMs only, outside App Windows.") {
                 pauseOnMinimize = $0
+                return nil
+            }
+            HvfSettingToggle(title: "Pause after 5 minutes out of view", id: "pause-when-covered", isOn: pauseWhenCovered,
+                caption: "Stops background work when the whole VM window is hidden or covered. Show it to resume. Single-display VMs only, outside App Windows.") {
+                pauseWhenCovered = $0
                 return nil
             }
             Picker("When the VM window closes", selection: $closeChoice) {

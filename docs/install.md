@@ -465,8 +465,15 @@ if the disk is encrypted.
 
 In current source builds, **Settings › All VMs › Pause when the VM window is
 minimized** pauses a running VM when you minimize its window to the Dock.
-Restore the window to resume. It’s off by default: leave it off if downloads or
-other work should continue in the background. Pausing keeps the VM in memory.
+Restore the window to resume.
+
+In the same section, **Pause after 5 minutes out of view** waits until the
+whole window has been hidden or covered for five minutes. Bring any part back
+into view to resume. An active macOS window-sharing session keeps the window
+in view for this setting. If both options are on, minimizing pauses immediately.
+
+Both options are off by default. Leave them off if downloads or other work
+should continue in the background. Pausing keeps the VM in memory.
 
 This applies to single-display VMs started by the app, outside App Windows.
 It doesn’t change what happens when you close a window. A VM you paused

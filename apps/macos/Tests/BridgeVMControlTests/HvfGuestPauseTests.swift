@@ -7,6 +7,30 @@ import XCTest
 final class HvfGuestPauseTests: XCTestCase {
     private typealias Owned = HvfOwnedRuntimeControllerTests.Fixture
 
+    func testOnlyAnUninterruptedHiddenIntervalPausesTheSameRun() async throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .connected(host: "WIN")
+        session.beginOwnedInputBoot()
+        let window = HvfCoveredPause(delay: .zero)
+        window.update(session, covered: true, enabled: false)
+        window.update(session, covered: true, enabled: true)
+        window.update(session, covered: false, enabled: true)
+        await Task.yield()
+        XCTAssertEqual(try input(f), "")
+        window.update(session, covered: true, enabled: true)
+        await window.waiting?.value
+        XCTAssertEqual(try input(f), "PAUSE\n")
+        session.pauseReported("BVPAUSE paused")
+        window.update(session, covered: true, enabled: false)
+        XCTAssertEqual(try input(f), "PAUSE\nRESUME\n")
+        session.pauseReported("BVPAUSE resumed")
+        window.update(session, covered: true, enabled: true)
+        session.guestBootChanged()
+        await window.waiting?.value
+        XCTAssertEqual(try input(f), "PAUSE\nRESUME\n")
+    }
+
     func testRestoreOnlyResumesItsOwnMinimizePauseEvenBeforeTheReceipt() throws {
         let f = try Owned(inputFile: true); defer { f.clean() }
         let session = bind(f)

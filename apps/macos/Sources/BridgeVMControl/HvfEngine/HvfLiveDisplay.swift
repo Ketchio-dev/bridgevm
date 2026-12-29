@@ -14,6 +14,8 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
     private let runObservation: AnyCancellable
     private var closeQuestionOpen = false
     private var minimized = HvfMinimizePause()
+    private let covered = HvfCoveredPause()
+    private var coverObservation: AnyCancellable?
     let placement: HvfDisplayWindowPlacement
 
     /// A new display window for the session, not shown yet: where this VM's window was last
@@ -66,6 +68,14 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
             .sink { [weak state] _ in MainActor.assumeIsolated { state?.resumeRememberedAppWindows() } }
         super.init(window: window)
         window.delegate = self
+        let preference = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in UserDefaults.standard.bool(forKey: HvfCoveredPause.preferenceKey) }
+            .prepend(UserDefaults.standard.bool(forKey: HvfCoveredPause.preferenceKey))
+            .removeDuplicates()
+        coverObservation = window.publisher(for: \.hasActiveWindowSharingSession)
+            .combineLatest(preference)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateCover() } }
     }
 
     required init?(coder: NSCoder) {
@@ -157,6 +167,14 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidDeminiaturize(_ notification: Notification) { minimized.restore(state.session) }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) { updateCover() }
+
+    private func updateCover() {
+        guard coverObservation != nil, let window else { return }
+        let hidden = !window.occlusionState.contains(.visible) && !window.hasActiveWindowSharingSession
+        covered.update(state.session, covered: hidden, enabled: UserDefaults.standard.bool(forKey: HvfCoveredPause.preferenceKey))
+    }
+
     func windowDidMove(_ notification: Notification) { if let window { placement.frameChanged(window) } }
 
     func windowDidResize(_ notification: Notification) { if let window { placement.frameChanged(window) } }
@@ -212,6 +230,8 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        coverObservation = nil
+        covered.waiting?.cancel() // closing a paused window leaves it paused
         if let window { placement.willClose(window) }
         state.session.secondDisplay.close()
         HvfVirtualMachineMenuTarget.shared.resigned(state)
