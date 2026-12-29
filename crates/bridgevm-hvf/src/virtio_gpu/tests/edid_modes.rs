@@ -38,6 +38,23 @@ fn driver_timing(edid: &[u8]) -> ((u64, u64), f64) {
     panic!("no timing the driver reads: {edid:02x?}");
 }
 
+#[test]
+fn edid_white_point_is_d65() {
+    let edid = build_edid(1280, 800, 120);
+    // EDID stores each coordinate as a 10-bit fraction, low bits in byte 26.
+    let x = (u16::from(edid[33]) << 2) | u16::from((edid[26] >> 2) & 3);
+    let y = (u16::from(edid[34]) << 2) | u16::from(edid[26] & 3);
+    assert_eq!((x, y), (320, 337)); // nearest to (0.3127, 0.3290) × 1024
+}
+
+fn get_edid_req() -> Vec<u8> {
+    use super::*;
+    let mut request = ctrl_req(VIRTIO_GPU_CMD_GET_EDID);
+    request.extend_from_slice(&0u32.to_le_bytes()); // scanout 0
+    request.extend_from_slice(&0u32.to_le_bytes()); // padding
+    request
+}
+
 /// GNOME scales the desktop by the header's centimetres. Windows keeps each
 /// display's settings under its EDID, so there they stay as they always were.
 #[test]
@@ -48,7 +65,7 @@ fn only_linux_is_told_the_real_screen_size() {
     linux.linux_guest = true;
     let edid = |gpu: &VirtioGpu| {
         let mut out = Vec::new();
-        let hdr = CtrlHdr::parse(&ctrl_req(VIRTIO_GPU_CMD_GET_EDID)).unwrap();
+        let hdr = CtrlHdr::parse(&get_edid_req()).unwrap();
         gpu.response_edid_into(hdr, &mut out);
         out[32..32 + 256].to_vec()
     };
@@ -88,6 +105,8 @@ fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
             assert_eq!(edid.len(), 128 * (1 + usize::from(edid[126])), "{case}");
             assert!(edid.chunks(128).all(|block| sum(block) == 0), "{case}");
             assert_eq!(edid[128], 0x02, "CTA first: {case}");
+            let base_clock = u16::from_le_bytes([edid[54], edid[55]]);
+            assert_eq!(edid[24] & 0x02 != 0, base_clock != 0, "{case}");
             if edid[126] == 2 {
                 // No truncated base timing before the preferred DisplayID type I timing.
                 let did = &edid[256..];
@@ -161,7 +180,8 @@ fn edid_matches_display_info_when_only_the_clock_fits() {
     use super::*;
 
     let info = ctrl_req(VIRTIO_GPU_CMD_GET_DISPLAY_INFO);
-    let edid = ctrl_req(VIRTIO_GPU_CMD_GET_EDID);
+    let edid = get_edid_req();
+    assert_eq!(edid.len(), 32, "virtio_gpu_cmd_get_edid");
     for mut dev in [VirtioPciGpu::new(1280, 800), dev_with_mock().0] {
         dev.gpu.refresh_hz = 120;
         let mut mem = TestMem::new(0x4000_0000, 0x20000);
@@ -171,7 +191,9 @@ fn edid_matches_display_info_when_only_the_clock_fits() {
             assert_eq!(read_le_u32(&mode, 32), Some(w));
             assert_eq!(read_le_u32(&mode, 36), Some(h));
             let reply = submit_control(&mut dev, &mut mem, &edid, 1056);
-            let bytes = &reply[32..32 + read_le_u32(&reply, 24).unwrap() as usize];
+            assert_eq!(read_le_u32(&reply, 0), Some(VIRTIO_GPU_RESP_OK_EDID));
+            assert_eq!(read_le_u32(&reply, 24), Some(384)); // base, CTA, DisplayID
+            let bytes = &reply[32..32 + 384];
             assert_eq!(driver_timing(bytes).0, (u64::from(w), u64::from(h)));
         }
     }

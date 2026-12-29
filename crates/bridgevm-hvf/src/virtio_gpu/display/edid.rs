@@ -41,15 +41,17 @@ pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     edid[21] = ((width / 100).clamp(1, 255)) as u8;
     edid[22] = ((height / 100).clamp(1, 255)) as u8;
     edid[23] = 0x78;
-    edid[24] = 0x0a;
     edid[25] = 0xcf;
-    edid[26] = 0x74;
+    edid[26] = 0x71; // Blue low bits, then D65 white x/y low bits (0, 1).
     edid[27] = 0xa3;
     edid[28] = 0x57;
     edid[29] = 0x4c;
     edid[30] = 0xb0;
     edid[31] = 0x23;
     edid[32] = 0x09;
+    edid[33] = 0x50; // D65 x = 320/1024
+    edid[34] = 0x54; // D65 y = 337/1024
+
     // Established timings I/II. viogpu3d builds its entire mode list from these
     // bits plus the standard timings below (VioGpuVidPN::AddEdidModes), so an
     // EDID that advertises almost nothing leaves the guest with almost no modes
@@ -84,6 +86,9 @@ pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     // Even when the clock fits, 4096x720 would advertise zero active pixels.
     let pixel_clock_10khz = required_pixel_clock_10khz(width, height, refresh_hz);
     let fits_base = width <= 0xfff && height <= 0xfff && pixel_clock_10khz <= u64::from(u16::MAX);
+    // Only claim a preferred refresh in the base block when its first timing
+    // carries one. DisplayID has its own preferred flag.
+    edid[24] = if fits_base { 0x0a } else { 0x08 };
     edid[54..72].copy_from_slice(&if fits_base {
         detailed_timing_descriptor(width, height, refresh_hz)
     } else {
