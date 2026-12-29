@@ -203,9 +203,10 @@ acknowledged by the guest, not characters read back from the app. If input stops
 more text may have arrived than the count shows. Check the field before typing
 again, even after Undo: one Ctrl+Z may remove only the last character.
 
-`key` is for `enter`, `ctrl+c`
-or `win+r`. For a game, `pointer VM moveby:40,-10` moves the mouse by a distance, and
-`key VM down:w` holds a key until `key VM up:w`; not every game accepts it.
+`key` is for `enter`, `ctrl+c` or `win+r`. For a game, `key VM down:w` holds a
+key until `key VM up:w`. In Linux these are physical US keyboard positions; use
+`text` to type letters. In Windows, `pointer VM moveby:40,-10` moves the mouse
+by a distance. Not every game accepts these inputs.
 
 ## Scripts and files
 

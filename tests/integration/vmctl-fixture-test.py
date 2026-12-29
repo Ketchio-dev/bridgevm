@@ -106,13 +106,15 @@ class FixtureTest(unittest.TestCase):
     def test_linux_uses_the_vms_own_devices_and_names_what_needs_guest_tools(self):
         f = self.fixture
         (f.library / f.vm / "linux").touch()
+        self.cli("key", "down:w")
+        self.cli("key", "up:w")
         self.cli("key", "ctrl+alt+t")
         self.cli("text", "ls -la\n" + "x" * 40)
         self.cli("pointer", "rightclick:120x80")
         ref = json.loads(self.cli("screenshot", f.library.parent / "linux.png"))["ref"]
         self.cli("pointer", "middleclick:1x0", "--on", ref)
         self.cli("pointer", "scroll:-3@120x80")
-        self.assertEqual(f.live, ["KEY ctrl+alt+t", "KEY text-hex:" + b"ls -la".hex(), "KEY enter",
+        self.assertEqual(f.live, ["KEY down:w", "KEY up:w", "KEY ctrl+alt+t", "KEY text-hex:" + b"ls -la".hex(), "KEY enter",
                                   "KEY text-hex:" + "78" * 32, "KEY text-hex:" + "78" * 8, "POINTER right-click:120x80",
                                   "POINTER middle-press:24576x16384", "POINTER release:24576x16384", "POINTER scroll:-3@120x80"])
         sent = len(f.live)

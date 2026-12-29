@@ -22,13 +22,13 @@ pub(super) fn parse_command(value: &str) -> Result<KeyCommand, &'static str> {
     if key.contains([':', ',']) {
         return Err("hold");
     }
-    // Linux viewer only: the ISO grave position, right Alt (often AltGr) and keypad Enter.
-    // No raw usages, text conversions or changes to the Windows chord grammar.
+    // Linux physical holds also take US key positions (vmctl key down:w).
+    // Bare character taps still use the text path. Windows grammar is unchanged.
     let physical = match key {
         "isograve" => Some((0, 0x35)),
         "rightalt" => Some((0x40, 0)),
         "keypadenter" => Some((0, 0x58)),
-        _ => None,
+        _ => key_chords::character(key).map(|usage| (0, usage)),
     };
     if let Some((modifier, usage)) = physical.filter(|_| crate::env_flag("BRIDGEVM_LINUX_KEYBOARD")) {
         let action = SetupInputAction::Key { name: "chord", modifier, usage };
@@ -132,7 +132,7 @@ mod tests {
         for line in [
             "down:",
             "up:",
-            "down:a",
+            "down:abc",
             "down:text:ab",
             "down:text-hex:61",
             "down:left,right",

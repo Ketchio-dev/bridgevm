@@ -90,7 +90,7 @@ fn named(key: &str) -> Option<u8> {
 }
 
 /// Letters at 0x04 (A), digits at 0x1e (1) through 0x27 (0), then the punctuation keys.
-fn character(key: &str) -> Option<u8> {
+pub(super) fn character(key: &str) -> Option<u8> {
     match key.as_bytes() {
         [letter @ b'a'..=b'z'] => Some(0x04 + (letter - b'a')),
         [b'0'] => Some(0x27),

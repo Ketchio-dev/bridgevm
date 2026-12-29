@@ -107,7 +107,7 @@ fn linux_physical_keys_reach_the_boot_keyboard() {
     // Exercise both launcher modes without changing the environment of parallel tests.
     const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
     if !crate::env_flag(FLAG) {
-        for name in ["isograve", "rightalt", "keypadenter"] {
+        for name in ["isograve", "rightalt", "keypadenter", "a", "w", "1", "slash"] {
             assert!(key_actions::parse_command(&format!("down:{name}")).is_err());
         }
         let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -129,6 +129,24 @@ fn linux_physical_keys_reach_the_boot_keyboard() {
         (0x02, 0), (0, 0), (0, 0x35), (0, 0),
     ].into_iter().enumerate() {
         assert_eq!(read_bytes(&mem, buffer(i as u64), 8), [modifier, 0, usage, 0, 0, 0, 0, 0]);
+    }
+
+    // vmctl key down:w is a physical hold, not a text tap. Keep it down
+    // across another key and release the two independently.
+    let (mut platform, mut mem) = keyboard(6);
+    for (index, (command, keys)) in [
+        ("KEY down:w", [0x1a, 0]),
+        ("KEY down:1", [0x1a, 0x1e]),
+        ("KEY up:w", [0x1e, 0]),
+        ("KEY up:1", [0, 0]),
+        ("KEY down:slash", [0x38, 0]),
+        ("KEY up:slash", [0, 0]),
+    ].into_iter().enumerate() {
+        apply(&mut input, &mut platform, &mut mem, command);
+        assert_eq!(read_bytes(&mem, buffer(index as u64), 8), [0, 0, keys[0], keys[1], 0, 0, 0, 0], "{command}");
+    }
+    for invalid in ["w", "down:word", "down:text:w", "down:usage:26"] {
+        assert!(key_actions::parse_command(invalid).is_err(), "{invalid}");
     }
 
     // One burst, with Return and keypad Enter held together. Only the first
