@@ -22,6 +22,29 @@ fn fetched_mark_is_on_disk_after_stage_sync_and_before_replacement() {
 }
 
 #[test]
+fn a_save_replacing_the_mac_file_during_comparison_is_not_a_match() {
+    let f = Fixture::new();
+    let root = f.root();
+    let path = root.join("doc.bin");
+    std::fs::write(&path, b"saved").unwrap();
+    let destination = Destination::open(&root, "doc.bin", true).unwrap();
+    let seen = destination.stat().unwrap();
+    let replacement = root.join("replacement");
+    std::fs::write(&replacement, b"other").unwrap();
+    let mut guest = b"saved".as_slice();
+    struct SaveWhileReading<F>(F);
+    impl<F: FnMut(&mut [u8]) -> io::Result<usize>> Read for SaveWhileReading<F> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> { (self.0)(buf) }
+    }
+    let read = SaveWhileReading(|buf: &mut [u8]| {
+        std::fs::rename(&replacement, &path).unwrap();
+        guest.read(buf)
+    });
+    assert!(!destination.same_content(read, 5, seen));
+    assert_eq!(std::fs::read(path).unwrap(), b"other");
+}
+
+#[test]
 fn mac_save_during_mark_callback_is_kept_for_memory_and_staged_publication() {
     for staged in [false,true] {
         let f=Fixture::new();let root=f.root();let path=root.join("doc.bin");

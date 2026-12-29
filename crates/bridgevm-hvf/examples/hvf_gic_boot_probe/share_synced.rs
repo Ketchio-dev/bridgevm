@@ -261,10 +261,23 @@ impl ShareSync {
     /// A preferred copy turned out to hold the bytes of the Mac file `mac` (size, time) it was
     /// preferred to, so it was not published (#651: an agent from before putmtime keeps its own
     /// write time on an upload). Keep both clocks just as for a same-content save during sync.
-    pub fn on_host_copy_same(&mut self, name: &str, mac: (u64, u128)) {
+    pub fn on_host_copy_same(&mut self, name: &str, mac: (u64, u128), now: Instant) {
         let name = normalize_rel(name);
+        // A crash may have left only the mark. Exact agreement finishes recovery
+        // without a PUT and saves both clocks even when no version was recorded.
+        if self.recovery_copies.remove(&name).is_some() {
+            self.recovery_puts.remove(&name);
+            if self.marks.contains_key(&name) { self.mark_settling(&name, now); }
+            // A new revision needs a baseline. A touch of the last Mac version
+            // must NOT evict its predecessor, which can still return on rollback.
+            if self.synced.get(&name).is_none_or(|file| {
+                (file.last.size, file.mac_mtime_ms.unwrap_or(file.last.mtime_ms)) != mac
+            }) {
+                self.on_host_write_succeeded(&name, Some(mac.1));
+                return;
+            }
+        }
         self.guest_changed.remove(&name);
-        self.recovery_copies.remove(&name);
         let Some(record) = self.records.get_mut(&name) else {
             return;
         };

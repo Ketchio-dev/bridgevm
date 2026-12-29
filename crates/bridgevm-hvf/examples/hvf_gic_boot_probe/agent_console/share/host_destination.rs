@@ -316,21 +316,26 @@ impl Destination {
         file_stat(&self.existing(libc::O_RDONLY).ok()??)
     }
 
-    /// Whether the destination is the plain file `mac` says (size and time, as the scan saw it)
-    /// and holds exactly `bytes`, the same file before and after it is read.
-    pub(super) fn same_content(&self, bytes: &[u8], mac: (u64, u128)) -> bool {
-        let Ok(Some(mut file)) = self.existing(libc::O_RDONLY) else {
-            return false;
-        };
-        if mac.0 != bytes.len() as u64 || file_stat(&file) != Some(mac) {
-            return false;
-        }
-        // One byte past the expected size: a file that grew since differs.
-        let mut content = Vec::with_capacity(bytes.len());
-        if (&mut file).take(mac.0 + 1).read_to_end(&mut content).is_err() || content != bytes {
+    /// Compare the whole fetch, not just a hash or a rounded timestamp. A changed
+    /// destination or any read error falls back to keeping the Windows copy.
+    pub(super) fn same_content(&self, mut guest: impl Read, size: u64, mac: (u64, u128)) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        if size != mac.0 { return false; }
+        let Ok((mut file, before)) = self.open_source() else { return false };
+        if before.len() != size || super::file_mtime_ms_from_meta(&before) != Some(mac.1) {
             return false;
         }
-        file_stat(&file) == Some(mac)
+        let (mut a, mut b) = ([0; 16 * 1024], [0; 16 * 1024]);
+        let mut left = size;
+        while left > 0 {
+            let n = left.min(a.len() as u64) as usize;
+            if file.read_exact(&mut a[..n]).is_err() || guest.read_exact(&mut b[..n]).is_err() || a[..n] != b[..n] {
+                return false;
+            }
+            left -= n as u64;
+        }
+        let Ok((_, after)) = self.open_source() else { return false };
+        before.ino() == after.ino() && before.dev() == after.dev() && snapshot::version(&before) == snapshot::version(&after)
     }
 
     /// Seal, date, F_FULLFSYNC and rename the filled temporary, not over a Mac file that is no
@@ -362,7 +367,7 @@ impl Destination {
             let temporary = CString::new(format!("{TEMP_PREFIX}{}-{id}", std::process::id())).unwrap();
             if temporary == self.leaf { continue; }
             match open_at(&self.parent, &temporary,
-                          libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW, policy::NEW_FILE_MODE) {
+                          libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW, policy::NEW_FILE_MODE) {
                 Ok(file) => return Ok((temporary, file)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),

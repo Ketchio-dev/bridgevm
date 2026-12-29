@@ -281,6 +281,13 @@ impl AgentConsoleHarness {
         while let Some(answer) = self.big_get().and_then(|get| get.writer.poll()) {
             match answer {
                 FromWriter::Hashed(hash) => self.big_get_hashed(hash),
+                FromWriter::SameAsMac(mtime) => {
+                    let share = share_state_mut(&mut self.share);
+                    if let Some(BigTransfer::Get(get)) = share.big.take() {
+                        share.fetch_mac.remove(&get.name);
+                        share.engine.on_host_copy_same(&get.name, (get.size, mtime), now);
+                    }
+                }
                 FromWriter::Published(result, marked) => self.big_get_published(result, marked, now),
                 FromWriter::Failed(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                     self.abort_big_share("bad-chunk", now)

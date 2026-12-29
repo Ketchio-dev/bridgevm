@@ -183,6 +183,42 @@ fn a_large_guest_file_is_reassembled_range_by_range_and_appears_only_complete() 
 }
 
 #[test]
+fn multirange_recovery_compares_all_bytes_before_skipping_a_duplicate() {
+    let bytes = data(SHARE_RANGE_BYTES as usize + 1);
+    let size = bytes.len() as u64;
+    for changed in [false, true] {
+        let mut rig = rig("rounded-recovery", 1 << 30);
+        let mut mac = bytes.clone();
+        if changed { *mac.last_mut().unwrap() ^= 1; }
+        let path = rig.dir.join("doc.bin");
+        std::fs::write(&path, &mac).unwrap();
+        let share = rig.h.share.as_mut().unwrap();
+        share.engine.set_previous_unclean(true);
+        share.engine.mark_put("doc.bin");
+        scan_share_host_dir(share, rig.now).unwrap();
+        share.plan_host_scan();
+        rig.list("doc.bin", size, TIME);
+        assert!(rig.h.share.as_ref().unwrap().engine.recovery_copy("doc.bin"));
+        for _ in 0..2 {
+            let line = rig.step().unwrap();
+            for reply in range_reply(&line, &bytes, size, TIME) { rig.reply(&reply); }
+            rig.wait(|r| writer_backlog(r) <= SHARE_RANGE_BYTES);
+        }
+        rig.wait(|r| !r.h.big_share_active());
+        assert!(std::fs::read(&path).unwrap() == mac);
+        if changed {
+            assert!(std::fs::read(rig.dir.join("doc (Windows copy).bin")).unwrap() == bytes);
+        } else {
+            assert_eq!(rig.files(), ["doc.bin"]);
+            let share = rig.h.share.as_mut().unwrap();
+            assert!(!share.engine.recovery_pending());
+            scan_share_host_dir(share, rig.now).unwrap();
+            assert!(share.plan_host_scan().is_empty());
+        }
+    }
+}
+
+#[test]
 fn unclean_multirange_recovery_keeps_both_versions_and_then_accepts_normal_edits() {
     let mut rig = rig("unclean-recovery", 1 << 30);
     let vars = rig.dir.with_extension("vars");

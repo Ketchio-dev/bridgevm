@@ -411,6 +411,42 @@ fn kept_before_put(clean: bool, edited: bool) {
 }
 
 #[test]
+fn comparing_equal_bytes_after_a_crash_preserves_the_previous_version_for_rollback() {
+    let (mut rig, vars, v0) = synced_v1("unclean-touch-rollback");
+    rig.h.share = None;
+    rig.guest.stamps.insert("DOC.BIN".into(), v0 + 120_000);
+    restart_then_rollback(rig, &vars, v0, &["doc.bin"]);
+}
+
+#[test]
+fn a_mark_without_versions_does_not_duplicate_the_same_bytes_on_a_rounded_drive() {
+    let mut rig = Rig::new("rounded-mark-only");
+    let vars = vars(&rig);
+    let path = rig.dir.join("doc.bin");
+    let stamp = now_ms() / 2_000 * 2_000;
+    std::fs::write(&path, b"saved").unwrap();
+    std::fs::File::options().write(true).open(&path).unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(stamp as u64)).unwrap();
+    let inode = rig.inode("doc.bin");
+    rig.guest.write("doc.bin", b"saved");
+    rig.guest.stamps.insert("DOC.BIN".into(), stamp + 123);
+    // As after a kill between the rename and the first versions write.
+    new_session(&mut rig, Some(&vars));
+    rig.h.share.as_mut().unwrap().mark_fetched("doc.bin", rig.now);
+    rig.h.share = None;
+    new_session(&mut rig, Some(&vars));
+    rig.run(24);
+    assert_eq!(rig.guest.gets, ["doc.bin"]);
+    assert_eq!(rig.host_names(), ["doc.bin"]);
+    assert_eq!(rig.inode("doc.bin"), inode);
+    assert!(rig.guest.puts.is_empty());
+    assert!(!rig.h.share.as_ref().unwrap().engine.recovery_pending());
+    new_session(&mut rig, Some(&vars));
+    assert!(!rig.h.share.as_ref().unwrap().sync_file.as_ref().unwrap().previous_unclean);
+    rig.assert_settled();
+}
+
+#[test]
 fn unclean_first_listing_keeps_mac_and_windows_versions() {
     for empty in [false, true] {
         let (mut rig, vars) = synced_from_guest(if empty { "unclean-empty" } else { "unclean-edit" }, now_ms()-2*HOUR_MS, true);

@@ -11,7 +11,7 @@
 use super::host_destination::{Destination, MacStat, Staged};
 use crate::agent_console::state::sync_file::{mark, SharedMarks};
 use super::*;
-use std::io::{self, Write as _};
+use std::io::{self, Seek as _, Write as _};
 use std::sync::mpsc;
 use std::time::SystemTime;
 
@@ -25,6 +25,8 @@ enum ToWriter {
 pub(in crate::agent_console) enum FromWriter {
     /// Every byte of the file is written; its FNV-1a hash.
     Hashed(u64),
+    /// The recovery copy already exists, with this Mac timestamp.
+    SameAsMac(u128),
     /// The publish's result: the Mac file's modification time, or why it failed.
     Published(io::Result<Option<u128>>, bool),
     /// A chunk could not be decoded or written; the temporary is gone.
@@ -131,6 +133,14 @@ fn run(
             ToWriter::Publish(mtime, mac, recovery) => {
                 if written != size {
                     break;
+                }
+                // Compare large recoveries here, never on the service thread.
+                if let (true, Some(Some(expected))) = (recovery, mac) {
+                    if staged.file.rewind().is_ok() && destination.same_content(&staged.file, size, expected.stat) {
+                        destination.discard(staged);
+                        let _ = outbox.send((0, Some(FromWriter::SameAsMac(expected.stat.1))));
+                        return;
+                    }
                 }
                 let mut marked = false;
                 let result = destination.publish(staged, mtime, mac, recovery, || {
