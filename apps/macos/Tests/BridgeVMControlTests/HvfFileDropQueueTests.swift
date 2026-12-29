@@ -309,6 +309,26 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(queue.notice, .init(text: "Copied to the Linux desktop (1 file, 0 B).", failed: false))
     }
 
+    func testQueuedLinuxPartialCopyKeepsItsRetryAdviceAfterAnAgentFailure() throws {
+        let root = scratch(), session = session(root: root)
+        session.config.linuxGuest = true
+        let queue = session.fileDrops
+        queue.linux = true
+        let jobs = ["First", "Photos", "Last"].map { queue.begin(in: root, itemName: $0) }
+        for job in jobs { queue.staged(job.id, summary(files: 2, bytes: 10), sent: true) }
+        for event in BvAgentEvent.parse(lines: [
+            "BVQGA failed \(jobs[0].id): the agent stopped answering; the request may have run",
+            "BVAGENT CMD BVQGA \(jobs[1].id) exit=3", "| drop=3", "| ", "BVAGENT END BVQGA \(jobs[1].id)",
+            "BVAGENT CMD BVQGA \(jobs[2].id) exit=0", "| drop=0", "| ", "BVAGENT END BVQGA \(jobs[2].id)"
+        ]) { session.handle(event) }
+
+        let notice = try XCTUnwrap(queue.notice)
+        XCTAssertTrue(notice.failed)
+        XCTAssertTrue(notice.text.contains(HvfLinuxFileDrop.unconfirmed), notice.text)
+        XCTAssertTrue(notice.text.contains("Photos") && notice.text.contains("copy only the missing files"), notice.text)
+        XCTAssertTrue(notice.text.contains("Copied to the Linux desktop"), notice.text)
+    }
+
     func testQueuedLinuxCopiesKeepEachFallbackFolder() throws {
         let queue = HvfFileDropQueue(), root = scratch().appendingPathComponent("staging")
         queue.linux = true
