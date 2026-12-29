@@ -84,7 +84,18 @@ enum HvfFileDropStaging {
 
     private struct Plain {
         let source: String, target: String
-        let bytes: Int64
+        let measured: stat
+        var bytes: Int64 { measured.st_size }
+
+        func unchanged() -> Bool {
+            var now = stat()
+            return lstat(source, &now) == 0 && Identity(now) == Identity(measured)
+                && now.st_size == bytes && now.st_mode & S_IFMT == S_IFREG
+                && now.st_mtimespec.tv_sec == measured.st_mtimespec.tv_sec
+                && now.st_mtimespec.tv_nsec == measured.st_mtimespec.tv_nsec
+                && now.st_ctimespec.tv_sec == measured.st_ctimespec.tv_sec
+                && now.st_ctimespec.tv_nsec == measured.st_ctimespec.tv_nsec
+        }
     }
 
     /// An APFS clone, or false (another volume, or no clone support) without leaving a file.
@@ -135,21 +146,29 @@ enum HvfFileDropStaging {
         } else if access(source, R_OK) != 0 {
             walk.summary.couldNotRead(leaf)
         } else {
-            walk.plain.append(Plain(source: source, target: target, bytes: Int64(info.st_size)))
+            walk.plain.append(Plain(source: source, target: target, measured: info))
         }
     }
 
     /// Another volume (or a file system without clones): a plain data copy.
     private static func copyPlainly(_ file: Plain, _ summary: inout Summary) throws {
+        // Measuring the rest of a large drop can take long enough for this file
+        // to outgrow the space we checked. Don't send a copy made during a save.
+        let name = (file.source as NSString).lastPathComponent
+        guard file.unchanged() else { return summary.couldNotRead(name) }
         unlink(file.target)
         let flags = copyfile_flags_t(COPYFILE_DATA | COPYFILE_EXCL | COPYFILE_NOFOLLOW_SRC)
         guard copyfile(file.source, file.target, nil, flags) == 0 else {
             let code = errno
             unlink(file.target)
             if code == EACCES || code == EPERM || code == ENOENT {
-                return summary.couldNotRead((file.source as NSString).lastPathComponent)
+                return summary.couldNotRead(name)
             }
             throw POSIXError(.init(rawValue: code) ?? .EIO)
+        }
+        guard file.unchanged() else {
+            guard unlink(file.target) == 0 else { throw DurableFile.posixError() }
+            return summary.couldNotRead(name)
         }
         summary.copied += 1
         summary.files += 1

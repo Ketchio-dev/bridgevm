@@ -71,13 +71,56 @@ final class HvfFileDropStagingTests: XCTestCase {
     func testAPlainCopyStandsInWhenTheVolumeCannotClone() throws {
         let base = try scratch()
         defer { try? FileManager.default.removeItem(at: base) }
-        let file = base.appendingPathComponent("video.mov")
+        let volume = ProcessInfo.processInfo.environment["BRIDGEVM_TEST_SECOND_VOLUME"]
+            ?? ProcessInfo.processInfo.environment["BRIDGEVM_TEST_EXFAT_VOLUME"]
+        let source = volume.map { URL(fileURLWithPath: $0).appendingPathComponent(UUID().uuidString) } ?? base
+        if volume != nil { try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false) }
+        defer { if volume != nil { try? FileManager.default.removeItem(at: source) } }
+        let file = source.appendingPathComponent("video.mov")
         try Data("abc".utf8).write(to: file)
         let staging = base.appendingPathComponent("staging")
-        let summary = try HvfFileDropStaging.stage([file], into: staging, clone: { _, _ in false })
+        let summary = try HvfFileDropStaging.stage([file], into: staging, clone: {
+            volume != nil && HvfFileDropStaging.cloneFile($0, $1)
+        })
         XCTAssertEqual(summary.cloned, 0)
         XCTAssertEqual(summary.copied, 1)
         XCTAssertEqual(try Data(contentsOf: staging.appendingPathComponent("video.mov")), Data("abc".utf8))
+    }
+
+    func testAnEditWhileMeasuringADropDoesNotBypassTheFreeSpaceCheck() throws {
+        let base = try scratch()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let movie = base.appendingPathComponent("movie.mov"), note = base.appendingPathComponent("note.txt")
+        try Data("ok".utf8).write(to: note)
+        for linux in [false, true] {
+            let staging = base.appendingPathComponent("staging-\(linux)")
+            try Data("old".utf8).write(to: movie)
+            let free = HvfFileDropStaging.margin + (linux ? 10 : 5)
+            let summary = try HvfFileDropStaging.stage([movie, note], into: staging, linux: linux, free: free) { path, _ in
+                // The first file is waiting for a plain copy while the second is measured.
+                if path == note.path { XCTAssertEqual(truncate(movie.path, 65536), 0) }
+                return false
+            }
+            XCTAssertEqual(summary.firstUnreadable, "movie.mov")
+            XCTAssertEqual(summary.files, 1)
+            XCTAssertEqual(summary.bytes, 2)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: staging.appendingPathComponent("movie.mov").path))
+            XCTAssertEqual(try Data(contentsOf: staging.appendingPathComponent("note.txt")), Data("ok".utf8))
+        }
+    }
+
+    func testAReplacementWithTheSameSizeIsNotTheFileThatWasDropped() throws {
+        let base = try scratch()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let file = base.appendingPathComponent("draft.txt"), staging = base.appendingPathComponent("staging")
+        try Data("old".utf8).write(to: file)
+        let summary = try HvfFileDropStaging.stage([file], into: staging) { _, _ in
+            do { try Data("new".utf8).write(to: file, options: .atomic) } catch { XCTFail("\(error)") }
+            return false
+        }
+        XCTAssertEqual(summary.firstUnreadable, "draft.txt")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [])
+        XCTAssertEqual(try Data(contentsOf: file), Data("new".utf8))
     }
 
     /// A whole USB drive holds root-only .Trashes and .Spotlight-V100 folders; a project folder can hold a
