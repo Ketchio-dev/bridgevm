@@ -28,6 +28,20 @@ extension VMLibrary {
         return name
     }
 
+    /// Keep the suffix visible even when the original fills the character or byte limit.
+    static func copyName(for source: String, usedSlugs: Set<String>) -> String {
+        var prefix = String(source.prefix(maximumVMNameCharacters - " Copy".count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var number = 1
+        while true {
+            let suffix = number == 1 ? " Copy" : " Copy \(number)"
+            while !prefix.isEmpty && normalizedVMName(prefix + suffix) == nil { prefix.removeLast() }
+            let name = (prefix.isEmpty ? "VM" : prefix) + suffix
+            if !usedSlugs.contains(registrationSlug(for: name)) { return name }
+            number += 1
+        }
+    }
+
     static func windowsHVFImportError(targetDiskPath: String, varsPath: String) -> String? {
         let fm = FileManager.default
         let targetURL = URL(fileURLWithPath: targetDiskPath).resolvingSymlinksInPath().standardizedFileURL

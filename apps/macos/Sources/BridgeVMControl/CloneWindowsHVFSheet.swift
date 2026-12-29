@@ -12,7 +12,7 @@ struct CloneWindowsHVFSheet: View {
     init(library: LibraryModel, config: VMConfig) {
         self.library = library
         self.config = config
-        _name = State(initialValue: Self.suggestedName(for: config.name))
+        _name = State(initialValue: VMLibrary.copyName(for: config.name, usedSlugs: library.usedNameSlugs))
     }
 
     var sourceID: String? { library.disambiguatingID(for: config) }
@@ -97,15 +97,5 @@ struct CloneWindowsHVFSheet: View {
         guard !config.isLinux,
               HvfWindowsSnapshotStore.list(bundle: URL(fileURLWithPath: config.bundlePath)).contains(where: \.live) else { return nil }
         return "In the duplicate, snapshots taken while Windows was running won’t restore open apps."
-    }
-
-    private static func suggestedName(for source: String) -> String {
-        let suffix = " Copy"
-        var prefix = String(source.prefix(VMLibrary.maximumVMNameCharacters - suffix.count))
-        while !prefix.isEmpty {
-            if let name = VMLibrary.normalizedVMName(prefix + suffix) { return name }
-            prefix.removeLast()
-        }
-        return "Windows Copy"
     }
 }

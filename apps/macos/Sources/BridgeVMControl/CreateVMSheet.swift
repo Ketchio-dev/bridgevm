@@ -34,7 +34,7 @@ struct CreateVMSheet: View {
         }
         .frame(width: 540, height: captureHeight)
         .interactiveDismissDisabled(working)
-        .onChange(of: usedSlugs, initial: true) { draft.usedSlugs = usedSlugs }
+        .onChange(of: library.usedNameSlugs, initial: true) { _, slugs in draft.usedSlugs = slugs }
         .onChange(of: draft.storageDir) { clearInputError() }
         .task(id: [draft.kind.identifier, draft.installerToRead]) {
             guard let path = draft.installerToRead else { return }
@@ -181,12 +181,15 @@ struct VMStorageLocation: View {
     }
 }
 
-extension CreateVMSheet {
-    /// Includes entries the library can’t read: they keep their IDs too.
-    private var usedSlugs: Set<String> {
-        Set(library.vms.map(\.slug) + library.libraryIssues.map { VMConfig.slugify($0.entry.lastPathComponent) })
+extension LibraryModel {
+    /// A renamed VM keeps its ID. An unreadable entry also reserves its own name.
+    var usedNameSlugs: Set<String> {
+        Set(vms.flatMap { [$0.slug, VMLibrary.registrationSlug(for: $0.name)] }
+            + libraryIssues.map { VMConfig.slugify($0.entry.lastPathComponent) })
     }
+}
 
+extension CreateVMSheet {
     private var importWaits: Bool { draft.kind != .installWindows && library.firstRunImportBusy }
 
     /// Create was greyed out with no reason until drivers were chosen.

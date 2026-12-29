@@ -35,6 +35,32 @@ final class CloneWindowsHVFSheetTests: XCTestCase {
         }
     }
 
+    func testDuplicateAvoidsExistingDisplayNamesAndIDsKeptAfterRenaming() async throws {
+        let fixture = try VMCloneDestinationFixture()
+        let library = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)
+        var source = fixture.config(windows: true)
+        source.name = "업무"
+        var first = source
+        first.id = "renamed"
+        first.name = "업무 Copy".decomposedStringWithCanonicalMapping
+        var second = source
+        second.id = VMLibrary.registrationSlug(for: "업무 Copy 2")
+        second.name = "Archive"
+        library.vms = [source, first, second]
+        let name = try await suggestedName(for: source, in: library)
+        XCTAssertEqual(name, "업무 Copy 3")
+    }
+
+    private func suggestedName(for source: VMConfig, in library: LibraryModel) async throws -> String {
+        let host = NSHostingView(rootView: CloneWindowsHVFSheet(library: library, config: source))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 320),
+                              styleMask: [], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        return try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first?.stringValue)
+    }
+
     func testSuggestedNameCanBeUsedWhenTheSourceNameAlreadyFillsTheLimit() async throws {
         let fixture = try VMCloneDestinationFixture()
         let library = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)
@@ -43,16 +69,10 @@ final class CloneWindowsHVFSheetTests: XCTestCase {
             var source = fixture.config(windows: true)
             source.name = sourceName
             XCTAssertEqual(VMLibrary.normalizedVMName(source.name), sourceName)
-            let host = NSHostingView(rootView: CloneWindowsHVFSheet(library: library, config: source))
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 320),
-                                  styleMask: [], backing: .buffered, defer: true)
-            window.contentView = host
-            await FirstRunOptionalRecoveryFixture.settle(host)
-            let field = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first)
-            XCTAssertTrue(field.stringValue.hasSuffix(" Copy"))
-            XCTAssertTrue(field.stringValue.hasPrefix(String(sourceName.prefix(10))))
-            XCTAssertEqual(VMLibrary.normalizedVMName(field.stringValue), field.stringValue)
-            window.contentView = nil
+            let name = try await suggestedName(for: source, in: library)
+            XCTAssertTrue(name.hasSuffix(" Copy"))
+            XCTAssertTrue(name.hasPrefix(String(sourceName.prefix(10))))
+            XCTAssertEqual(VMLibrary.normalizedVMName(name), name)
         }
     }
 }
