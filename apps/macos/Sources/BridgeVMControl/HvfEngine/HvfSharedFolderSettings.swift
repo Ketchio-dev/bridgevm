@@ -65,7 +65,12 @@ struct HvfSharedFolderSettings: View {
                     .accessibilityLabel("Show shared Mac folder in Finder")
                     .accessibilityIdentifier("bridgevm.runtime.share.host.reveal")
                     .disabled(savedHostPath == nil)
-                if !linux { additionalFolders }
+                if !linux {
+                    additionalFolders
+                    if session.connectionState != .stopped {
+                        HvfRecentFolderCopies(session: session)
+                    }
+                }
             }
         }
         .onChange(of: focusedField) { old, _ in if old != nil { commitDraft() } }

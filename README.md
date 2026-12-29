@@ -114,6 +114,7 @@ In a current source build, **Settings › Sharing › Add Folder…** also lets
 you copy other Mac folders to Windows. Each goes into its own folder under
 `C:\BridgeVM Copies`. With the VM display active, use **Virtual Machine ›
 Shared Folder** (or **Shared Folders**) to open either side.
+Check **Settings › Sharing › Recent folder copies** for completed transfers.
 
 ## Send text to Windows
 

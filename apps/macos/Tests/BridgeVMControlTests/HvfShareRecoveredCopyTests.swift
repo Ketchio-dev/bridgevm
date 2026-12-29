@@ -4,6 +4,24 @@ import SwiftUI
 
 final class HvfShareRecoveredCopyTests: XCTestCase {
     @MainActor
+    func testRecentFolderCopiesShowCompleteNamesAndDirectionsForThisBoot() {
+        let destination = #"C:\BridgeVM Copies\Work (2)\문서.txt"#
+        let events = BvAgentEvent.parse(lines: [
+            "BVAGENT SHARE host->guest last boot bytes=23 t=10",
+            "PSCI SYSTEM_RESET: reboot 1/3",
+            "BVAGENT SHARE guest->host 문서.txt bytes=20 t=2",
+            "BVAGENT SHARE host->guest \(destination) bytes=40 t=4",
+            "BVAGENT SHARE host->guest hidden\u{202e} bytes=3 t=5",
+            "BVAGENT SHARE put-error locked ERR PUT denied",
+            "BVAGENT SHARE transfer-done host->guest \(destination) bytes=40 ms=5 mbps=0.3 t=6"
+        ])
+        XCTAssertEqual(HvfRecentFolderCopies.recent(in: events), [
+            .init(name: destination, toWindows: true, bytes: 40),
+            .init(name: "문서.txt", toWindows: false, bytes: 20)
+        ])
+    }
+
+    @MainActor
     func testOnlyTheRightFolderCanClearAFailedCopy() {
         let notice = HvfShareRootNotice()
         let name = "analysis t=late bytes=tbd.txt"

@@ -710,6 +710,11 @@ Two folders named `Projects`, for example, appear as `Projects` and
 Machine › Shared Folders**, then the folder name, to open it in Finder or
 File Explorer. The first folder’s commands are at the top of that menu.
 
+While Windows runs, expand **Recent folder copies** in **Settings › Sharing**.
+It shows up to five completed transfers in recent activity, newest first,
+with their direction and size. Copies to additional folders include the
+Windows destination. Older transfers drop off as the VM logs more activity.
+
 To stop copying one folder, click its minus button in **Settings › Sharing**.
 Turning off **Share a folder** clears all the folder selections for this VM.
 Both actions leave existing files in place. If **Discard changes at shutdown**
