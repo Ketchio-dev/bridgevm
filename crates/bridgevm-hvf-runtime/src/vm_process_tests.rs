@@ -185,7 +185,7 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             display_refresh_hz: None,
             clipboard_sync: true,
             share: Some(ShareSurface {
-                host_dir: "/host/share".into(),
+                host_dir: "/host/share::work".into(),
                 guest_dir: "C:\\BVShare".to_string(),
                 interval_ms: 2000,
                 max_kb: 65536,
@@ -224,10 +224,15 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
     assert_eq!(get("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB"), "512");
     // Clipboard, share, net, audio: the wrapper's exact contract.
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_CLIPSYNC"), "1");
+    // Colons are legal Mac filename characters. Never share the prefix /host/share instead.
     assert_eq!(
-        get("BRIDGEVM_VIRTIO_CONSOLE_SHARE"),
-        "/host/share::C:\\BVShare"
+        get("BRIDGEVM_VIRTIO_CONSOLE_SHARE_HOST"),
+        "/host/share::work"
     );
+    assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_SHARE_GUEST"), "C:\\BVShare");
+    assert!(!env
+        .iter()
+        .any(|(k, _)| *k == "BRIDGEVM_VIRTIO_CONSOLE_SHARE"));
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_SHARE_MS"), "2000");
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_SHARE_MAX_KB"), "65536");
     assert_eq!(get("BRIDGEVM_HDA_COREAUDIO"), "1");

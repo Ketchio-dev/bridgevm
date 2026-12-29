@@ -21,6 +21,10 @@ final class HvfShareStopNoticeTests: XCTestCase {
         notice.reset()
         notice.consume(.unknown(failed))
         XCTAssertEqual(notice.stopped, .failedDestinations)
+        notice.reset()
+        notice.consume(.unknown("BVAGENT SHARE bad spec"))
+        XCTAssertEqual(notice.stopped, .invalidPaths)
+        XCTAssertTrue(notice.displayed?.help.contains("Settings › Sharing") == true)
     }
 
     @MainActor

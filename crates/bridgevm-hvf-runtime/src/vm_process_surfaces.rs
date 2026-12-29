@@ -46,9 +46,14 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         // Linux mounts it itself (virtio_fs); no copies go through an agent.
         env.push(("BRIDGEVM_LINUX_SHARE", share.host_dir.display().to_string()));
     } else if let Some(share) = &surfaces.share {
+        // A Mac folder name can itself contain the old "::" separator.
         env.push((
-            "BRIDGEVM_VIRTIO_CONSOLE_SHARE",
-            format!("{}::{}", share.host_dir.display(), share.guest_dir),
+            "BRIDGEVM_VIRTIO_CONSOLE_SHARE_HOST",
+            share.host_dir.display().to_string(),
+        ));
+        env.push((
+            "BRIDGEVM_VIRTIO_CONSOLE_SHARE_GUEST",
+            share.guest_dir.clone(),
         ));
         env.push((
             "BRIDGEVM_VIRTIO_CONSOLE_SHARE_MS",

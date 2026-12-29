@@ -50,11 +50,14 @@ pub(super) fn is_share_req(req: &ServiceReq) -> bool {
 }
 
 pub(super) fn init_share_from_env() -> Option<ShareState> {
-    let spec = match std::env::var(SHARE_ENV) {
-        Ok(value) if !value.is_empty() => value,
-        _ => return None,
+    let pair = match (std::env::var(SHARE_HOST_ENV), std::env::var(SHARE_GUEST_ENV)) {
+        (Ok(host), Ok(guest)) if !host.is_empty() && !guest.is_empty() => Some((host, guest)),
+        (Err(std::env::VarError::NotPresent), Err(std::env::VarError::NotPresent)) => {
+            parse_share_spec(&std::env::var(SHARE_ENV).ok()?)
+        }
+        _ => None,
     };
-    let Some((host, guest)) = parse_share_spec(&spec) else {
+    let Some((host, guest)) = pair else {
         println!("BVAGENT SHARE bad spec");
         return None;
     };
@@ -78,8 +81,10 @@ pub(super) fn init_share_from_env() -> Option<ShareState> {
 }
 
 pub(super) fn parse_share_spec(spec: &str) -> Option<(String, String)> {
+    // Older launchers joined the paths. An ambiguous split could select a
+    // different writable Mac folder, so keep only unambiguous pairs.
     let (host, guest) = spec.split_once("::")?;
-    if host.is_empty() || guest.is_empty() {
+    if host.is_empty() || guest.is_empty() || guest.starts_with(':') || guest.contains("::") {
         return None;
     }
     Some((host.to_string(), guest.to_string()))

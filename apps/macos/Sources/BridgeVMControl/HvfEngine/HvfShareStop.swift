@@ -3,12 +3,13 @@ import Foundation
 /// The runtime stops sharing for the rest of a boot generation on these exact lines; a stop
 /// outranks a root deferral in the notice. Wording promises nothing beyond this run.
 enum HvfShareStop: Equatable {
-    case agentTooOld, failedDestinations
+    case agentTooOld, failedDestinations, invalidPaths
 
     init?(line: String) {
         switch line {
         case "BVAGENT SHARE agent-too-old (needs v3-share2); share disabled": self = .agentTooOld
         case "BVAGENT SHARE disabled failed-destination-limit": self = .failedDestinations
+        case "BVAGENT SHARE bad spec": self = .invalidPaths
         default: return nil
         }
     }
@@ -18,6 +19,9 @@ extension HvfShareRootNotice {
     var displayed: (text: String, help: String)? {
         if launchUnavailable { return (HvfEngineConfig.shareUnavailableMessage, "") }
         switch stopped {
+        case .invalidPaths:
+            return ("Folder sync is off because BridgeVM couldn’t identify both folders.",
+                    "Shut down the VM and check both paths in Settings › Sharing.")
         case .agentTooOld:
             return ("This version of Guest Tools can’t sync shared folders.",
                     "You can keep using Windows without the shared folder.")

@@ -687,6 +687,8 @@ pub(super) mod tests {
         assert_eq!(parse_share_spec("a:C:\\x"), None);
         assert_eq!(parse_share_spec("::C:\\x"), None);
         assert_eq!(parse_share_spec("a::"), None);
+        assert_eq!(parse_share_spec("/host/share::work::C:\\BVShare"), None);
+        assert_eq!(parse_share_spec("/host/share:::C:\\BVShare"), None);
     }
 
     #[test]
