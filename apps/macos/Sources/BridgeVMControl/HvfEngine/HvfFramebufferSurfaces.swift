@@ -1,4 +1,5 @@
 #if canImport(AppKit)
+import Accelerate
 import Darwin
 import IOSurface
 
@@ -35,7 +36,7 @@ struct HvfFramebufferSurfaces: HvfFramebufferFrameDestination {
         guard let index = writable() else { return false }
         let region = region(for: frame, holding: holds[index])
         holds[index] = nil
-        Self.copy(region, of: frame, into: surfaces[index])
+        guard Self.copy(region, of: frame, into: surfaces[index]) else { return false }
         (pending, copied) = ((index, frame.sequence, frame.damage), region)
         return true
     }
@@ -100,19 +101,18 @@ struct HvfFramebufferSurfaces: HvfFramebufferFrameDestination {
     /// Copies `region` of `frame` under the surface's lock, every pixel opaque: BVFB's fourth byte means
     /// nothing, and an IOSurface's BGRA format makes it alpha.
     private static func copy(_ region: HvfFramebufferDamage, of frame: HvfFramebufferFrame,
-                             into surface: IOSurfaceRef) {
-        guard !region.isEmpty else { return }
+                             into surface: IOSurfaceRef) -> Bool {
+        guard !region.isEmpty else { return true }
         IOSurfaceLock(surface, [], nil)
         defer { IOSurfaceUnlock(surface, [], nil) }
         let base = IOSurfaceGetBaseAddress(surface), rowBytes = IOSurfaceGetBytesPerRow(surface)
-        for row in region.y ..< region.y + region.height {
-            let source = frame.pixels.advanced(by: row * frame.stride + region.x * 4)
-                .assumingMemoryBound(to: UInt32.self)
-            let target = base.advanced(by: row * rowBytes + region.x * 4).assumingMemoryBound(to: UInt32.self)
-            for column in 0 ..< region.width {
-                target[column] = source[column] | 0xff00_0000
-            }
-        }
+        let width = vImagePixelCount(region.width), height = vImagePixelCount(region.height)
+        let start = region.x * 4
+        var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: frame.pixels + region.y * frame.stride + start),
+            height: height, width: width, rowBytes: frame.stride)
+        var target = vImage_Buffer(data: base + region.y * rowBytes + start, height: height, width: width, rowBytes: rowBytes)
+        // BVFB is BGRX. Mask 1 replaces the fourth byte in memory.
+        return vImageOverwriteChannelsWithScalar_ARGB8888(255, &source, &target, 1, vImage_Flags(kvImageDoNotTile)) == kvImageNoError
     }
 
     /// BGRA, BVFB's byte order.

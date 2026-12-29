@@ -140,10 +140,12 @@ final class HvfFramebufferDamageTests: XCTestCase {
 
     func testTheCopiedRegionsAndOpaquePixels() throws {
         try withDisplay { view, publish in
-            _ = try publishTrustedFrames(publish)
+            let sixth = try publishTrustedFrames(publish)
             XCTAssertEqual(view.frameSource.surfaces.copied, HvfFramebufferDamage(x: 1, y: 0, width: 2, height: 2))
+            _ = try publish(sixth.changing([7: 0x8033_2211], sequence: 8, damage: [3, 1, 1, 1]))
             let raw = try Fixture.pixels(view)
-            XCTAssertEqual(raw[3], 0xff, "the fourth byte is opaque alpha")
+            XCTAssertEqual(Array(raw.suffix(8)), [0xc6, 0, 0, 0xff, 0x11, 0x22, 0x33, 0xff],
+                           "keep all three colors and make both changed pixels opaque on the second row")
             let contents = try XCTUnwrap(view.layer?.contents) as CFTypeRef
             XCTAssertEqual(CFGetTypeID(contents), IOSurfaceGetTypeID())
         }
