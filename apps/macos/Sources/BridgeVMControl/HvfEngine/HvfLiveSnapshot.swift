@@ -44,21 +44,31 @@ enum HvfLiveSnapshot {
             executable: plan.executable, disk: staging.appendingPathComponent("disk.raw"),
             vars: staging.appendingPathComponent("vars.fd"), snapshot: plan.snapshot, vmID: plan.vmID, name: plan.name)
         var reserved: URL?, warning: String?
+        var written: [URL: Expected.Sidecar] = [:]
+        func move(_ source: URL, to file: URL) throws {
+            try files.moveItem(at: source, to: file)
+            written[file] = Expected.Sidecar(file)
+        }
         do {
             // The helper outlives a killed app and publishes the snapshot, so its memory must already be beside it.
             let created = try HvfWindowsSnapshotCommand.create(plan: copies, bundle: plan.bundle,
                                                                arguments: copies.arguments(for: .create)) { claimed in
                 reserved = claimed.snapshot
-                if hasTPM { try files.moveItem(at: tpm, to: tpmFile(claimed.snapshot)) }
-                try files.moveItem(at: staging.appendingPathComponent("suspend.state"), to: stateFile(claimed.snapshot))
+                if hasTPM { try move(tpm, to: tpmFile(claimed.snapshot)) }
+                try move(staging.appendingPathComponent("suspend.state"), to: stateFile(claimed.snapshot))
                 warning = HvfWindowsSnapshotCommand.nameCreated(claimed)
+                if warning == nil, claimed.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                    let label = HvfWindowsSnapshotStore.nameFile(claimed.snapshot)
+                    written[label] = Expected.Sidecar(label)
+                }
             }
             return Saved(id: created.snapshot.lastPathComponent, warning: warning)
         } catch {
             // The helper can fail after it published: that snapshot keeps its memory.
             if let reserved, !files.fileExists(atPath: reserved.path) {
-                for file in [stateFile(reserved), tpmFile(reserved), HvfWindowsSnapshotStore.nameFile(reserved)] {
-                    try? files.removeItem(at: file)
+                // A failed helper can leave a different file at a sidecar path.
+                for (file, original) in written where Expected.Sidecar(file) == original {
+                    if case .file = original { unlink(file.path) }
                 }
             }
             throw error

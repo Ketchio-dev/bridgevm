@@ -197,7 +197,11 @@ enum HvfWindowsSnapshotCommand {
                 // pair a new disk with memory or TPM state left behind in that gap.
                 let sidecars = [HvfLiveSnapshot.stateFile(target), HvfLiveSnapshot.tpmFile(target)]
                 do {
-                    if try !sidecars.contains(where: occupiedSidecar) { return claimed }
+                    // A leftover label would silently give an unnamed save the wrong title.
+                    // A directory at the label path cannot be read as a name; naming
+                    // still reports a warning without blocking the snapshot itself.
+                    if try !sidecars.contains(where: occupiedSidecar),
+                       !regularFile(HvfWindowsSnapshotStore.nameFile(target)) { return claimed }
                 } catch {
                     rmdir(target.path)
                     throw error

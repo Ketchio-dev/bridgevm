@@ -260,6 +260,41 @@ final class HvfLiveSnapshotTests: XCTestCase {
         }
     }
 
+    func testAnUnlabeledLiveSaveDoesNotInheritAnOrphanedName() throws {
+        let f = try PublishFixture()
+        defer { f.remove() }
+        try FileManager.default.createDirectory(at: f.store, withIntermediateDirectories: true)
+        let label = HvfWindowsSnapshotStore.nameFile(f.plan.snapshot)
+        try Data("Before accounting update".utf8).write(to: label)
+        try f.helper("\"$REAL\" \"$@\"")
+        var plan = f.plan
+        plan.name = nil
+        let saved = try HvfLiveSnapshot.publish(plan: plan, hasTPM: true)
+        let entry = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: f.bundle).first)
+        XCTAssertEqual(saved.id, entry.id)
+        XCTAssertNotEqual(entry.id, plan.snapshot.lastPathComponent)
+        XCTAssertNil(entry.name)
+        XCTAssertEqual(try String(contentsOf: label, encoding: .utf8), "Before accounting update")
+    }
+
+    func testFailedLiveSaveDoesNotRemoveAnExistingFolderAtTheLabelPath() throws {
+        let f = try PublishFixture()
+        defer { f.remove() }
+        let label = HvfWindowsSnapshotStore.nameFile(f.plan.snapshot)
+        let note = label.appendingPathComponent("keep.txt")
+        // The helper fails after the session files were saved. Only the original
+        // TPM copy is still ours; a folder and a different file took the other names.
+        try f.helper("""
+            rm "$4.name" && mkdir "$4.name" && printf keep > "$4.name/keep.txt"
+            printf replacement > "$4.new" && mv "$4.new" "$4.state"
+            exit 1
+            """)
+        XCTAssertThrowsError(try HvfLiveSnapshot.publish(plan: f.plan, hasTPM: true))
+        XCTAssertEqual(try Data(contentsOf: note), Data("keep".utf8))
+        XCTAssertEqual(try Data(contentsOf: HvfLiveSnapshot.stateFile(f.plan.snapshot)), Data("replacement".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: HvfLiveSnapshot.tpmFile(f.plan.snapshot).path))
+    }
+
     func testAFailedHelperLeavesNoMemoryUnlessItPublishedTheSnapshot() throws {
         let failed = try PublishFixture()
         defer { failed.remove() }
