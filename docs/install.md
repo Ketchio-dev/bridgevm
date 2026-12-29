@@ -531,7 +531,11 @@ BridgeVM can identify its folder. Otherwise, check the location you chose.
 Keep the files until you’ve verified the original VM and the folder contents.
 
 The duplicate gets its own disks and boot settings. By default it also gets copies
-of the snapshots. Turn off **Include snapshots** to leave the snapshot history
+of the snapshots. In a Windows duplicate, restoring a live snapshot restores the
+system disk and boot settings, but not open apps. The original keeps its saved
+session. If you moved the snapshots folder and left a symbolic link, put the
+folder itself back at `metadata/snapshots` inside the VM before duplicating it.
+Turn off **Include snapshots** to leave the snapshot history
 and its saved memory on the original VM. The copy still uses the current system
 disk, including changes since the last restore, and copies attached data disks.
 It doesn’t inherit the shared Mac folder, port forwards or automatic startup.

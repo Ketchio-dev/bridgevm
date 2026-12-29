@@ -43,6 +43,33 @@ final class HvfCloneSourcePathTests: XCTestCase {
         XCTAssertEqual(try f.fm.destinationOfSymbolicLink(atPath: disks.path), external.path)
         XCTAssertEqual(try Data(contentsOf: external.appendingPathComponent("hvf-target.raw")), f.bytes)
     }
+    func testDuplicateLeavesSavedSessionsInALinkedSnapshotFolderAlone() throws {
+        let f = try HvfCloneSourceFixture()
+        let history = f.root.appendingPathComponent("history")
+        try f.fm.createDirectory(at: history, withIntermediateDirectories: false)
+        let snapshot = history.appendingPathComponent("latest.snapshot")
+        let memory = HvfLiveSnapshot.stateFile(snapshot), tpm = HvfLiveSnapshot.tpmFile(snapshot)
+        try Data("open work".utf8).write(to: memory)
+        try Data("saved state".utf8).write(to: tpm)
+        let folder = HvfWindowsSnapshotStore.directory(bundle: f.bundle)
+        try f.fm.createSymbolicLink(at: folder, withDestinationURL: history)
+
+        XCTAssertNotNil(HvfWindowsCloneSource.refusal(for: f.config(), phase: .admission))
+        try f.checkCopy(f.config(), allowed: false)
+
+        // The folder can also change during the copy, after admission.
+        try f.fm.removeItem(at: folder)
+        var began = false
+        XCTAssertNil(VMLibrary.cloneWindowsHVF(name: "Copy", template: f.config(), libraryRoot: f.library,
+            beforeCopy: {
+                began = true
+                do { try f.fm.createSymbolicLink(at: folder, withDestinationURL: history) } catch { XCTFail("\(error)") }
+                return true
+            }, afterCopy: { XCTFail("The duplicate still points to the original history"); return false }))
+        XCTAssertTrue(began)
+        XCTAssertEqual(try Data(contentsOf: memory), Data("open work".utf8))
+        XCTAssertEqual(try Data(contentsOf: tpm), Data("saved state".utf8))
+    }
     func testBundleSymlinkRefusesBeforeReservation() throws {
         let f = try HvfCloneSourceFixture()
         var config = f.config()

@@ -19,7 +19,20 @@ enum HvfWindowsCloneSource {
                 return "This VM’s data disk \(name) isn’t an ordinary file in its folder. Put the file itself there, or remove the disk in Settings, then duplicate the VM."
             }
         }
-        return HvfWindowsCloneMedia.refusal(bundle: bundle, phase: phase)
+        if let refusal = HvfWindowsCloneMedia.refusal(bundle: bundle, phase: phase) { return refusal }
+        guard hasLocalHistory(bundle) else {
+            return "This VM’s snapshots folder isn’t an ordinary folder inside the VM. Restore the folder in metadata/snapshots before duplicating the VM."
+        }
+        return nil
+    }
+
+    // A recursive copy preserves links. Never strip saved sessions through a link
+    // back to the original VM. A VM without snapshots has nothing to strip.
+    static func hasLocalHistory(_ bundle: URL) -> Bool {
+        let directory = HvfWindowsSnapshotStore.directory(bundle: bundle)
+        var info = stat()
+        if lstat(directory.path, &info) != 0 { return errno == ENOENT }
+        return info.st_mode & S_IFMT == S_IFDIR
     }
 }
 

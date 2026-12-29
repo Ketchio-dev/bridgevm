@@ -101,6 +101,9 @@ extension VMLibrary {
                 if type == .typeRegular || type == .typeDirectory { try sync(item) }
             }
         }
+        // Check the actual copy too: the source may have changed since admission.
+        guard NativeRuntimeFileIdentity(directoryAt: bundle.appendingPathComponent("metadata").path) != nil,
+              HvfWindowsCloneSource.hasLocalHistory(bundle) else { return nil }
         do {
             if !template.isLinux { try HvfLiveSnapshot.dropMemory(bundle: bundle) }
             try syncCopy()
