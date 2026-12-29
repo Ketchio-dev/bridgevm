@@ -124,6 +124,20 @@ class FixtureTest(unittest.TestCase):
         self.assertIn("rejected", self.cli("key", "nokey", success=False))
         self.assertEqual(f.commands, [])
 
+    def test_linux_rejects_invalid_pointer_positions_before_writing_to_the_device(self):
+        f = self.fixture
+        (f.library / f.vm / "linux").touch()
+        for value in ("move:32768x0", "move:0x-1", "move:1x2,3x4", "drag:1x2", "scroll:0@1x2", "scroll:128@1x2"):
+            with self.subTest(value=value):
+                self.assertIn("Nothing was sent", self.cli("pointer", value, success=False))
+        ref = json.loads(self.cli("screenshot", f.library.parent / "linux.png"))["ref"]
+        self.assertIn("Nothing was sent", self.cli("pointer", "scroll:-129@1x0", "--on", ref, success=False))
+        self.assertEqual(f.live, [])
+        self.cli("pointer", "move:32767x0")
+        self.cli("pointer", "drag:0x0,32767x32767")
+        self.cli("pointer", "scroll:-128@1x0", "--on", ref)
+        self.assertEqual(f.live, ["POINTER move:32767x0", "POINTER drag:0x0:32767x32767", "POINTER scroll:-128@24576x16384"])
+
     def test_linux_pointer_waits_for_a_published_picture_after_the_display_resets(self):
         f = self.fixture
         (f.library / f.vm / "linux").touch()

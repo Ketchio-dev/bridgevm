@@ -232,6 +232,8 @@ for windows, controls and apps are for Windows only.
   reports success only when a picture at the requested size is available. If the
   size didn’t match, `--json` includes `lastPublishedSize` when available. Take a
   new screenshot before aiming the pointer.
+- Without `--on`, `pointer` takes coordinates from 0 to 32767 on each axis.
+  Linux scrolls by −128 to −1 ticks down or 1 to 127 ticks up.
 - `text` types keys: US keyboard characters only, with that layout selected in Linux.
 - Linux doesn't confirm input. If `guestAsleep: true`, wake it with `key ID shift`
   or a click. `wakeAttempted: true` means the input may have woken Linux or reached

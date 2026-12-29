@@ -893,21 +893,33 @@ def screenshot(guest, options):
     return report(options, 0, output=str(options.output), metadata=metadata, **({"changed": True} if waiting else {}))
 
 
-def aim(value, size, crop):
-    """An action on pixels of a screenshot, with its points as Guest Tools and the VMM take them: 0..32767 across the screen."""
+def aim(value, size=None, crop=None, *, linux=False):
+    """Convert image pixels to device coordinates, or check raw Linux coordinates when there's no ref."""
     match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick|drag|scroll):(-?[0-9]+@)?([0-9]+x[0-9]+(?:,[0-9]+x[0-9]+)?)",
                          value, re.ASCII)
     if not match or (match[1] == "drag") != ("," in match[3]) or (match[1] == "scroll") != bool(match[2]):
-        raise ControlError("With --on use move, click, doubleclick, rightclick or middleclick:XxY, drag:XxY,XxY or scroll:TICKS@XxY.")
-    left, top, width, height = crop or (0, 0, *size)
+        raise ControlError("Use move, click, doubleclick, rightclick or middleclick:XxY, drag:XxY,XxY or scroll:TICKS@XxY. Nothing was sent.")
+    wheel = match[2] or ""
+    if linux and wheel:
+        ticks = int(wheel[:-1])
+        if not -128 <= ticks <= 127 or ticks == 0:
+            raise ControlError("Use -128 to -1 or 1 to 127 scroll ticks. Nothing was sent.")
+        wheel = f"{ticks}@"
     points = []
     for point in match[3].split(","):
         x, y = map(int, point.split("x"))
+        if size is None:
+            # The VMM doesn't acknowledge moves. Don't report an impossible move as sent.
+            if max(x, y) > 32767:
+                raise ControlError("Linux pointer coordinates must be between 0 and 32767. Nothing was sent.")
+            points.append(f"{x}x{y}")
+            continue
+        left, top, width, height = crop or (0, 0, *size)
         if x >= width or y >= height:
             raise ControlError(f"Outside the image, which is {width}x{height}.")
         # Aim at the center of each pixel before Guest Tools expands 0..32767 to SendInput units.
         points.append(f"{(2 * (x + left) + 1) * 16384 // size[0]}x{(2 * (y + top) + 1) * 16384 // size[1]}")
-    return match[1], (match[2] or "") + ",".join(points)
+    return match[1], wheel + ",".join(points)
 
 
 def check_desktop(guest, output):
@@ -1102,16 +1114,13 @@ def check_pointer_frame(guest, size):
 
 
 def linux_pointer(guest, options):
-    value = options.value
     if options.on is not None:
         run, size, crop, *_ = read_ref(options.on)
-        value = ":".join(aim(value, size, crop))
+        action, place = aim(options.value, size, crop, linux=True)
         check_pointer_frame(guest, size)
         guest.resume(run)
-    match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick|drag|scroll):([0-9x@,-]+)", value, re.ASCII)
-    if not match:
-        raise ControlError("Use move, click, doubleclick, rightclick or middleclick with XxY, drag with XxY,XxY, or scroll:TICKS@XxY.")
-    action, place = match.groups()
+    else:
+        action, place = aim(options.value, linux=True)
     lines = {"doubleclick": ["POINTER double-click:" + place], "rightclick": ["POINTER right-click:" + place],
              "middleclick": ["POINTER middle-press:" + place, "POINTER release:" + place],
              "drag": ["POINTER drag:" + place.replace(",", ":")]}.get(action, [f"POINTER {action}:{place}"])
