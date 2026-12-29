@@ -20,7 +20,7 @@ verify_binary() {
 verify_app() {
   local app="$1"
   [[ -d "$app/Contents" ]] || { echo "invalid app bundle: $app" >&2; return 1; }
-  verify_binary "$app" "app" com.apple.security.device.audio-input || return 1
+  verify_binary "$app" "app" com.apple.security.device.audio-input com.apple.security.device.camera || return 1
   verify_binary "$app/Contents/Resources/target/release/hvf-runner" "hvf-runner" \
     com.apple.security.hypervisor || return 1
   verify_binary "$app/Contents/Resources/target/release/examples/hvf_gic_boot_probe" "hvf_gic_boot_probe" \

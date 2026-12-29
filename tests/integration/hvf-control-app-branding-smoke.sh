@@ -36,6 +36,7 @@ assert metadata['CFBundleIconFile'] == 'BridgeVM.icns'
 assert metadata['NSLocalNetworkUsageDescription'].strip()
 # Without it macOS ends the app when it asks for microphone access.
 assert metadata['NSMicrophoneUsageDescription'].strip()
+assert metadata['NSCameraUsageDescription'].strip()
 # Finder's Open With and the Dock icon offer BridgeVM for any file, never as its default app.
 assert [(d['CFBundleTypeRole'], d['LSHandlerRank'], d['LSItemContentTypes'])
         for d in metadata['CFBundleDocumentTypes']] == [('Viewer', 'Alternate', ['public.data', 'public.item'])]

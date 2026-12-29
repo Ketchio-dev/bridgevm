@@ -42,6 +42,7 @@ final class HvfEngineSession: ObservableObject {
     let clipboardImageNotice = HvfClipboardImageNotice()
     let portForwardNotice = HvfPortForwardNotice()
     let audioNotice = HvfAudioNotice()
+    let camera = HvfMacCamera()
     let agentSilenceNotice = HvfAgentSilenceNotice() // the guest agent is not there (HvfEngineSessionAgentSilence)
     @Published var events: [BvAgentEvent] = []
     @Published var driveDisconnected = false // the drive with this run's disk was unmounted (HvfDriveDisconnect)
@@ -115,7 +116,9 @@ final class HvfEngineSession: ObservableObject {
     var ownedController: HvfOwnedRunController?
     @Published var forceStopTarget: HvfForceStopTarget?
     @Published var stopWait: HvfGuestStopWait? // what Windows is doing while a Stop waits for it
-    @Published var restartRequest: HvfPendingRestart? // a Restart or Reset sent this boot (HvfGuestRestart)
+    @Published var restartRequest: HvfPendingRestart? { // a Restart or Reset sent this boot (HvfGuestRestart)
+        didSet { if restartRequest != nil { camera.disconnect() } }
+    }
     @Published var resetConfirmation: HvfResetConfirmation? // the Reset the user is asked to confirm
     @Published var restartNotice: String? // a Reset that no helper took
     @Published var guestBoot = 0 // bumps at every guest reset record and at every run start or end
@@ -123,7 +126,10 @@ final class HvfEngineSession: ObservableObject {
     @Published var pause = HvfPauseState.running { // what the probe last said about Pause (HvfGuestPause)
         didSet {
             if oldValue == .suspending && pause != .suspending { suspendMemoryPercent = nil }
-            if pause.holdsInput && !oldValue.holdsInput { displayPauseGeneration &+= 1 }
+            if pause.holdsInput && !oldValue.holdsInput {
+                displayPauseGeneration &+= 1
+                camera.disconnect()
+            }
             guestRunClock.hold(pause.holdsInput, host: hostNow())
             updateSleepPrevention()
         }

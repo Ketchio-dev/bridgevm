@@ -53,6 +53,8 @@
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Your virtual machine uses the local network to reach devices and services such as your router’s DNS server.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>When you connect your Mac camera to a VM, Windows apps can receive video until you disconnect, pause or restart the VM.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>A VM uses your Mac’s microphone while recording when Use microphone is on in this VM’s settings.</string>
     <key>NSPrincipalClass</key>

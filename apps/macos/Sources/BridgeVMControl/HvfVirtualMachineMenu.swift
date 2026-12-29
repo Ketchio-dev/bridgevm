@@ -70,6 +70,9 @@ struct HvfVirtualMachineMenuState: Equatable {
     var paused = false
     var canMute = false
     var muted = false
+    var hasCamera = false
+    var canConnectCamera = false
+    var cameraConnected = false
     var suspends = false
     var takesDisc = false
     var hasDisc = false
@@ -109,6 +112,9 @@ extension HvfVirtualMachineMenuState {
         paused = session.pause.showsResume
         canMute = session.canMuteSound
         muted = session.audioNotice.muted
+        hasCamera = session.config.cameraEnabled && !linux
+        canConnectCamera = session.cameraHelper != nil
+        cameraConnected = session.camera.active
         pauses = session.pauseToggleAvailable
         suspends = session.suspendAvailable
         takesDisc = session.discAvailable
@@ -158,6 +164,7 @@ enum HvfVirtualMachineMenuAction {
     case showSharedFolder, openWindowsShare
     case showCopy(VMConfig.WindowsCopyFolder), openCopy(VMConfig.WindowsCopyFolder)
     case mute(Bool)
+    case camera(Bool)
 }
 
 extension HvfDisplayWindowState {
@@ -197,6 +204,8 @@ extension HvfDisplayWindowState {
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
         case .mute(let muted):
             session.setSoundMuted(muted)
+        case .camera(let connect):
+            session.setCameraConnected(connect)
         case .pause:
             guard session.pauseToggleAvailable else { return }
             tell(session.togglePause().message)
@@ -367,7 +376,7 @@ struct HvfVirtualMachineMenuContent: View {
         Divider()
         if let display = target.display {
             HvfVirtualMachineSessionMenuItems(display: display, session: display.session,
-                audio: display.session.audioNotice, shares: display.session.shareRootNotice)
+                audio: display.session.audioNotice, camera: display.session.camera, shares: display.session.shareRootNotice)
         } else if let libraryVM {
             libraryVM
         } else {
@@ -380,12 +389,14 @@ private struct HvfVirtualMachineSessionMenuItems: View {
     let display: HvfDisplayWindowState
     @ObservedObject var session: HvfEngineSession
     @ObservedObject var audio: HvfAudioNotice
+    @ObservedObject var camera: HvfMacCamera
     @ObservedObject var shares: HvfShareRootNotice
 
     var body: some View {
         let boot = session.guestBoot
         HvfVirtualMachineMenuItems(state: HvfVirtualMachineMenuState(session: session), startApps: display.startApps) {
             if case .mute = $0, session.guestBoot != boot { return }
+            if case .camera = $0, session.guestBoot != boot { return }
             if case .startApp = $0, session.guestBoot != boot { return }
             if case .sendKey = $0, session.guestBoot != boot { return }
             if case .sendText = $0, session.guestBoot != boot { return }
@@ -464,6 +475,13 @@ struct HvfVirtualMachineMenuItems: View {
         Button(state.muted ? "Unmute Sound" : "Mute Sound") { perform(.mute(!state.muted)) }
             .disabled(!state.canMute)
             .accessibilityIdentifier("runtime.muteSound")
+        if state.hasCamera {
+            Button(state.cameraConnected ? "Disconnect Mac Camera" : "Connect Mac Camera") {
+                perform(.camera(!state.cameraConnected))
+            }
+            .disabled(!state.cameraConnected && !state.canConnectCamera)
+            .accessibilityIdentifier("runtime.camera")
+        }
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
         Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
         Button("Take Snapshot") { perform(.takeSnapshot) }.disabled(!state.takesSnapshot)

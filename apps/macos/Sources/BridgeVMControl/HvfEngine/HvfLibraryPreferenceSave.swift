@@ -106,6 +106,7 @@ extension VMConfig {
         copy.rollbackEnabled = other.rollbackEnabled
         copy.secondDisplayEnabled = other.secondDisplayEnabled
         copy.gamepadEnabled = other.gamepadEnabled
+        copy.cameraEnabled = other.cameraEnabled
         copy.microphoneEnabled = other.microphoneEnabled
         copy.guestResolution = other.guestResolution
         copy.retinaResolution = other.retinaResolution
@@ -144,6 +145,7 @@ extension HvfEngineConfig {
         if saved.rollbackEnabled != previous.rollbackEnabled { rebound.rollback = launch.rollback }
         if saved.secondDisplayEnabled != previous.secondDisplayEnabled { rebound.secondDisplay = launch.secondDisplay }
         if saved.gamepadEnabled != previous.gamepadEnabled { rebound.gamepadEnabled = launch.gamepadEnabled }
+        if saved.cameraEnabled != previous.cameraEnabled { rebound.cameraEnabled = launch.cameraEnabled }
         if saved.microphoneEnabled != previous.microphoneEnabled { rebound.microphoneEnabled = launch.microphoneEnabled }
         if saved.guestResolution != previous.guestResolution { rebound.guestResolution = launch.guestResolution }
         if saved.retinaResolution != previous.retinaResolution { rebound.retinaResolution = launch.retinaResolution }

@@ -13,6 +13,7 @@ HVF = 'com.apple.security.hypervisor'
 DEBUG = 'com.apple.security.get-task-allow'
 OTHER = 'com.apple.security.network.client'
 AUDIO = 'com.apple.security.device.audio-input'
+CAMERA = 'com.apple.security.device.camera'
 
 
 class EntitlementContracts(unittest.TestCase):
@@ -47,7 +48,7 @@ class EntitlementContracts(unittest.TestCase):
                 self.assertNotEqual(self.parse(raw), 0)
 
     def test_signed_packaged_entitlements(self):
-        """The runner needs the hypervisor; the probe also audio-input; the app audio-input."""
+        """The app alone needs the camera. The app and probe need audio input."""
         with tempfile.TemporaryDirectory(prefix='bridgevm-signing-contract-') as temporary:
             root = Path(temporary)
             app = root / 'BridgeVM.app'
@@ -58,17 +59,19 @@ class EntitlementContracts(unittest.TestCase):
             runner = app / 'Contents/Resources/target/release/hvf-runner'
             probe = app / 'Contents/Resources/target/release/examples/hvf_gic_boot_probe'
             granted = {HVF: True, AUDIO: True}
+            app_access = {AUDIO: True, CAMERA: True}
             for runner_values, probe_values, app_values, accepted in [
-                    ({HVF: True}, granted, {AUDIO: True}, True),
-                    ({HVF: True, DEBUG: False, OTHER: True}, {**granted, DEBUG: False}, {AUDIO: True}, True),
-                    ({HVF: True}, {HVF: True}, {AUDIO: True}, False),
-                    ({HVF: True}, granted, {OTHER: True}, False),
-                    ({OTHER: True}, granted, {AUDIO: True}, False),
-                    ({HVF: False, OTHER: True}, granted, {AUDIO: True}, False),
-                    ({HVF: True, DEBUG: True}, granted, {AUDIO: True}, False),
-                    ({HVF: True}, {**granted, DEBUG: True}, {AUDIO: True}, False),
-                    ({HVF: 1, OTHER: True}, granted, {AUDIO: True}, False),
-                    ({HVF: True}, {HVF: True, AUDIO: 1}, {AUDIO: True}, False)]:
+                    ({HVF: True}, granted, app_access, True),
+                    ({HVF: True, DEBUG: False, OTHER: True}, {**granted, DEBUG: False}, app_access, True),
+                    ({HVF: True}, {HVF: True}, app_access, False),
+                    ({HVF: True}, granted, {AUDIO: True}, False),
+                    ({HVF: True}, granted, {CAMERA: True}, False),
+                    ({OTHER: True}, granted, app_access, False),
+                    ({HVF: False, OTHER: True}, granted, app_access, False),
+                    ({HVF: True, DEBUG: True}, granted, app_access, False),
+                    ({HVF: True}, {**granted, DEBUG: True}, app_access, False),
+                    ({HVF: 1, OTHER: True}, granted, app_access, False),
+                    ({HVF: True}, {HVF: True, AUDIO: 1}, app_access, False)]:
                 with self.subTest(runner=runner_values, probe=probe_values, app=app_values):
                     # Nested code first: signing the bundle seals it.
                     for binary, values in [(runner, runner_values), (probe, probe_values), (app, app_values)]:

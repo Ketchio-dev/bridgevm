@@ -44,6 +44,7 @@ final class HvfWindowsBackend: VMBackend {
             rollback: config.rollbackEnabled ?? false,
             secondDisplay: config.secondDisplayEnabled ?? false,
             gamepadEnabled: config.gamepadEnabled ?? false,
+            cameraEnabled: config.cameraEnabled ?? false,
             microphoneEnabled: config.microphoneEnabled ?? false,
             portForwards: HvfPortForwards.saved(config.portForwards),
             dataDisks: HvfDataDisks.names(config.dataDisks).map { HvfDataDisks.url($0, bundlePath: config.bundlePath).path },

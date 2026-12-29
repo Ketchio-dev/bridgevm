@@ -92,6 +92,7 @@ struct HvfDashboardNotices: View {
             HvfNoticeRow(id: "port-forward.notice", symbol: "network.slash", text: $0.text)
         }
         HvfObserving(session.audioNotice) { HvfNoticeRow(id: "audio.notice", symbol: "speaker.slash", text: $0.text) }
+        HvfObserving(session.camera) { HvfNoticeRow(id: "camera.notice", symbol: "video", text: $0.status) }
         HvfNoticeRow(id: "microphone.notice", symbol: "mic.slash", text: session.microphoneNotice())
         HvfObserving(session.agentUpdateNotice) {
             HvfNoticeRow(id: "agent-update.notice", symbol: "arrow.triangle.2.circlepath", text: $0.text)
@@ -158,6 +159,7 @@ struct HvfDisplayNoticeStrips: View {
                     audio.changeFailure = nil
                 }
             }
+            HvfCameraNotice(camera: session.camera)
             HvfDisplayDriverNoticeView(session: session)
             HvfTextStrip(id: "bridgevm.display.graphics-3d", title: "3D graphics notice", text: session.graphics3DNotice) {
                 session.graphics3DNoticeDismissedRun = session.ownedController?.identity.token
@@ -210,6 +212,19 @@ struct HvfDiskNoticeStrips: View {
         }
         HvfObserving(session.lowSpaceNotice) { notice in
             HvfTextStrip(id: "bridgevm.storage.low-space", title: "low disk space notice", text: notice.text) { notice.dismiss() }
+        }
+    }
+}
+
+private struct HvfCameraNotice: View {
+    @ObservedObject var camera: HvfMacCamera
+
+    var body: some View {
+        let disconnect: @MainActor () -> Void = { camera.disconnect() }
+        HvfTextStrip(id: "bridgevm.display.camera", title: "camera notice",
+                     text: camera.dismissed ? nil : camera.status, warning: camera.problem != nil,
+                     action: camera.active ? ("Disconnect", disconnect) : nil) {
+            camera.dismissed = true
         }
     }
 }

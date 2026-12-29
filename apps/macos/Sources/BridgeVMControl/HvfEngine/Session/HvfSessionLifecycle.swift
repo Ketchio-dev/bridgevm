@@ -42,6 +42,7 @@ extension HvfEngineSession {
     func ownedRuntimeChanged(token: UUID) { // runs on every controller tick: assign only a changed state
         defer { updateSleepPrevention() }
         guard let controller = ownedController, controller.identity.token == token else { return }
+        if camera.active, camera.helper != cameraHelper { camera.disconnect() }
         lastOwnedExit = controller.runnerExit
         if controller.teardownConfirmed {
             markStopped()

@@ -53,6 +53,13 @@ extension HvfEngineSession {
         }
     }
 
+    func applyCameraToggle(_ enabled: Bool,
+        publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
+        applySwitch("USB camera", enabled, machine: true, \.cameraEnabled, saved: { $0.cameraEnabled ?? false }, publish: publish) {
+            $0.cameraEnabled = enabled ? true : nil
+        }
+    }
+
     func applyGamepadToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
         applySwitch("Gamepad", enabled, machine: true, \.gamepadEnabled, saved: { $0.gamepadEnabled ?? false }, publish: publish) {

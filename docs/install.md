@@ -762,6 +762,30 @@ To record from your
 Mac's default input, shut down the VM, enable **Use microphone** in **Settings ›
 Hardware** and allow access in macOS. The VM starts even if permission is denied.
 
+### Use your Mac camera
+
+Camera sharing is experimental and off by default. The Windows camera
+driver and the Mac video path have been tested with synthetic frames.
+Physical cameras and calling apps haven’t been tested yet.
+
+1. Shut down Windows. In **Settings › Hardware**, turn on **Add a USB camera
+   to Windows**.
+2. Start Windows and choose **Virtual Machine › Connect Mac Camera** in the
+   VM window. Allow camera access if macOS asks.
+3. In the Windows app, select the USB camera. It receives 640 × 480 video
+   from the default Mac camera. The microphone has a separate setting.
+
+While connected, any Windows app with access to the USB camera can ask
+for video. BridgeVM opens the Mac camera on demand and releases it when
+Windows stops reading. Switching windows leaves the camera connected.
+Choose **Virtual Machine › Disconnect Mac Camera** to stop sharing.
+Windows gets a black picture until you connect again. Pausing, suspending
+or restarting the VM also disconnects the camera.
+
+A live snapshot restores the USB devices it had when saved. If you changed
+the camera setting since then, shut down Windows and start it again to
+apply the new setting.
+
 ### Open Windows links on Mac
 
 With Guest Tools running, turn on **Open Windows links on Mac** in the VM’s

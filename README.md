@@ -61,6 +61,7 @@ They are not in v0.1.2 or release-verified.
 | [Screenshots](docs/install.md#save-a-screenshot) and [library previews](docs/install.md#library-previews) | Save a Windows or Linux display as a PNG, [pin VMs](docs/install.md#pin-a-vm) or opt in to a small picture of the main screen in the library. |
 | [Capture Mouse](docs/install.md#capture-mouse) (experimental) | For Windows games that turn with the mouse. Not yet tried in a game. |
 | [Gamepad](docs/install.md#use-a-gamepad) (experimental) | Opt in under **Settings › Hardware** to send one Mac controller to Windows as a generic USB gamepad. Games that require XInput may not recognize it. |
+| [Camera](docs/install.md#use-your-mac-camera) (experimental) | Add a USB camera to Windows, then connect your Mac camera for this session. Tested with synthetic video only. |
 | [Sound](docs/install.md#clipboard-printing-and-sound) | Adjust playback volume or mute just one running VM. |
 | [Open a Mac file in Windows](docs/install.md#open-a-mac-file-in-windows) | Choose **Open With › BridgeVM** in Finder to open a copy. You can start or resume Windows from the same dialog. |
 | [Suspend](docs/install.md#suspend) and [live snapshots](docs/install.md#snapshots) | Choose **Suspend and Quit** to keep open apps for your next session. **Virtual Machine › Take Snapshot** or [snapshot-live](docs/cli.md#snapshots) saves a restore point while the VM keeps running. Both compress saved memory and need 3D off. You can also [pause automatically](docs/install.md#pause-on-minimize) on minimize or after five minutes out of view. |
