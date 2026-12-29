@@ -95,6 +95,9 @@ fn drain(x: &mut XhciController, m: &mut TestRam, ep: u32) -> bool {
 fn hid_stop_publishes_state_and_pending_transfer_before_command_completion() {
     for ep in [3, 5] {
         let (mut x, mut m, ring, _, context) = setup(ep);
+        // The packets remaining in this TD don't count toward the
+        // interrupted buffer's residual byte count.
+        m.write_u32(ring + 8, 8 | (1 << 17));
         assert!(!x.mmio_write_with_mem(DOORBELL_BASE + 4, 4, u64::from(ep), &mut m));
         // Chain Event Data: cancellation must still name the interrupted
         // Normal TRB rather than the cookie of an unexecuted Event Data TRB.

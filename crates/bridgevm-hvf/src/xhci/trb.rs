@@ -69,7 +69,9 @@ pub(super) const fn trb_type(control: u32) -> u32 {
 }
 
 pub(super) const fn trb_transfer_length(status: u32) -> u32 {
-    status & 0x1f_ffff
+    // Normal and Data Stage TRBs count bytes in bits 16:0. Bits 21:17
+    // count packets remaining in the TD, outside this buffer.
+    status & 0x1_ffff
 }
 
 pub(super) const fn trb_interrupter_target(status: u32) -> usize {
