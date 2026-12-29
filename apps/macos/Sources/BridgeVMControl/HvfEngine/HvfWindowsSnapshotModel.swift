@@ -67,6 +67,13 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                             saveFirst: operation == .restore ? saveFirst : nil, run: run)
     }
 
+    func useResources(_ saved: HvfSavedHardware, session: HvfEngineSession) {
+        guard !busy, session.persistsLibraryPreferences else { return }
+        let result = session.applyResources(memMiB: saved.memoryMiB, cpus: saved.cpus)
+        failed = result.message != nil
+        status = result.message ?? "Set this VM to \(saved.description). Choose Restore to return to the snapshot."
+    }
+
     func rename(_ snapshot: URL, to name: String, bundle: URL, session: HvfEngineSession? = nil) {
         if session?.storageRegistrationChanged == true {
             status = HvfEngineSession.refreshStorage; failed = true

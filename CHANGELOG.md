@@ -43,6 +43,8 @@ administrator rights.
   to it after shutdown. To restore a
   specific snapshot, pass its ID from `snapshot-list` to `snapshot-restore`
   with `--snapshot`. Without it, the CLI restores the newest snapshot.
+  In Settings, you can match the VM’s CPU count and memory to a live
+  snapshot before restoring it.
 - **Back up and check your VMs.** In **Settings › Snapshots**, export a snapshot
   or the current system disk to a folder you can import later. Choose **New VM…**
   beside a snapshot to create a separate VM from it. A copy from a live

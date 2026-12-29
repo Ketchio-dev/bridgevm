@@ -463,9 +463,10 @@ without the saved session. Don’t repeat the restore unless you intend to repla
 the disk again.
 
 Before restoring, check the CPU count and memory shown with a live snapshot.
-If they differ, match those values in **Settings › Hardware** first. Older or
-damaged memory files may not show these details. Matching them doesn’t guarantee
-that all devices match or that the session can resume.
+If they differ, shut down the VM. In current source builds, click **Use**
+beside the saved values to apply them to the VM. This leaves its disk alone.
+You can also set the values in **Settings › Hardware**. Older or damaged
+memory files may lack these details. Other devices must also match to resume.
 
 If the CPU count or memory changed, note the saved values in the refusal message.
 Hardware settings are locked while suspended. First check **Settings → Snapshots**

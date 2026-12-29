@@ -68,6 +68,32 @@ final class HvfResourcePreferenceSaveTests: XCTestCase {
         XCTAssertEqual(lines(try Data(contentsOf: fixture.registration(saved))), lines(original))
     }
 
+    func testMatchingALiveSnapshotChangesOnlyCPUAndMemoryWhileShutDown() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.memMiB = 2048
+        saved.cpuCount = 2
+        saved.networkEnabled = false
+        fixture.save(saved)
+        let original = try Data(contentsOf: fixture.registration(saved))
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let resources = try XCTUnwrap(HvfSavedHardware(shape: "cpus=4 ram=4294967296"))
+        let state = HvfSuspend.stateURL(bundlePath: saved.bundlePath)
+        try FileManager.default.createDirectory(at: state.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("state".utf8).write(to: state)
+        session.snapshotModel.useResources(resources, session: session)
+        XCTAssertTrue(session.snapshotModel.failed)
+        XCTAssertEqual(try Data(contentsOf: fixture.registration(saved)), original)
+        try FileManager.default.removeItem(at: state)
+        session.snapshotModel.useResources(resources, session: session)
+        XCTAssertFalse(session.snapshotModel.failed)
+        XCTAssertFalse(resources.differs(from: session.config))
+        XCTAssertFalse(resources.differs(from: try dashboardLaunch(library, saved)))
+        XCTAssertEqual(lines(try Data(contentsOf: fixture.registration(saved))), lines(original))
+    }
+
     func testAStepperChangeIsSavedAndTheDashboardStartUsesIt() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

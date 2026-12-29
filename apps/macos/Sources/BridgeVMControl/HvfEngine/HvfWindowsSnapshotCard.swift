@@ -181,6 +181,16 @@ struct HvfWindowsSnapshotCard: View {
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(snapshots.identifier("date", entry))
+                    if let saved = entry.hardware, saved.differs(from: config), session.persistsLibraryPreferences {
+                        Button("Use \(saved.description)") {
+                            model.useResources(saved, session: session)
+                            announceResult(of: nil)
+                        }
+                        .help("Change only the VM’s CPU count and memory. Its current disk stays in place.")
+                        .accessibilityLabel("Use \(saved.description) from \(label)")
+                        .accessibilityIdentifier(snapshots.identifier("resources", entry))
+                        .disabled(!session.machineSettingsEditable)
+                    }
                     HStack {
                         Button("Verify") { announceResult(of: model.verify(entry, session: session, configuration: config)) }
                             .help("Check the saved disk and boot settings without restoring the snapshot.")

@@ -63,8 +63,11 @@ serial and network drivers.
   require 3D off and the Guest Tools drive detached. Neither is release-verified.
   Shut down before `snapshot-create`, restoring a snapshot or exporting the
   current disk. You can verify or export an existing snapshot by ID while the
-  VM runs or is suspended. An export includes the system disk and boot settings,
-  not the saved session.
+  VM runs or is suspended. Before restoring a live snapshot, match the
+  saved CPU count and memory in Settings. **New VM…** and **Export…**
+  copy the disk and boot settings without the saved session. For a clean
+  disk copy, shut the VM down before taking the snapshot. A live copy
+  can miss recent writes.
 - A moved legacy VM can need its original location to recover older snapshots.
   [Recovery steps](docs/cli.md#recover-a-moved-vm-with-older-snapshots).
 - [Linux support](docs/install.md#install-or-import-linux-experimental) is
