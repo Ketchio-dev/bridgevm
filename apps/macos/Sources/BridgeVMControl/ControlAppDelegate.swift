@@ -74,6 +74,7 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
     }
     private func openFiles(_ urls: [URL], frontToBack: [HvfEngineSession]) {
         HvfOpenFiles.open(urls, sessions: NativeRuntimeAppOwner.sessions, frontToBack: frontToBack,
+            library: NativeRuntimeAppOwner.retainedLibrary,
             present: { session in
                 // In App Windows the opened file gets a Mac window of its own.
                 guard session.appWindows == nil else { return }

@@ -679,6 +679,21 @@ on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the
 items to a window, BridgeVM tells you. Drag the copies from the Windows desktop
 instead of copying them again from Finder.
 
+### Open a Mac file in Windows
+
+In Finder, choose **Open With › BridgeVM** or drop files on BridgeVM’s
+Dock icon. With Guest Tools connected, BridgeVM copies the files to the
+Windows desktop and opens the copies in their default Windows apps.
+Changes to the copies stay in Windows. If Guest Tools needs an update
+to open files, the transfer waits for the update.
+
+If Windows is off, choose a VM and confirm **Start and Open**. This also
+resumes a suspended VM. If several Windows VMs are running, the frontmost
+Windows display gets the files. If none of their display windows is open,
+BridgeVM asks which VM to use.
+
+### Copy files from Windows
+
 To copy files the other way, drag them from a Windows window or the Windows
 desktop out of the VM window, hold them outside it for a moment until their
 icons appear, and drop them in Finder or on an app that accepts files from Mail

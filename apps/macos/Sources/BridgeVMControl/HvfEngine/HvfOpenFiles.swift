@@ -19,10 +19,18 @@ enum HvfOpenFiles {
     /// why nothing happens. Returns the staging work so tests can wait for it.
     @discardableResult
     static func open(_ urls: [URL], sessions: [HvfEngineSession], frontToBack: [HvfEngineSession],
-                     present: (HvfEngineSession) -> Void, tell: (String) -> Void) -> Task<Void, Never>? {
+                     library: LibraryModel? = nil,
+                     present: @escaping (HvfEngineSession) -> Void, tell: @escaping (String) -> Void) -> Task<Void, Never>? {
         let files = urls.filter(\.isFileURL)
         guard !files.isEmpty else { return nil }
         guard let session = target(sessions: sessions, frontToBack: frontToBack) else {
+            if let library {
+                // After the open event, so Open With can show the question over the library.
+                return Task {
+                    await chooseDestination(for: files, running: sessions.filter(\.runsWindows),
+                                            library: library, choose: ask, present: present, tell: tell)
+                }
+            }
             tell(sessions.contains(where: \.runsWindows) ? whichWindowsText : noWindowsText)
             return nil
         }

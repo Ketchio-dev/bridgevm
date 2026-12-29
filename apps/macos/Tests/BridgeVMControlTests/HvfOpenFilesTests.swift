@@ -193,6 +193,58 @@ final class HvfOpenFilesTests: XCTestCase {
         XCTAssertEqual(ctlLines(second).count, 1)
     }
 
+    func testFinderCanChooseAnOpenVMButNeverACopyTargetThatRestartedDuringTheQuestion() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { cleanUp(); f.clean() }
+        let library = f.library()
+        let first = session(running: true), second = session(running: true)
+        let files = [try file("메모.txt")]
+        await HvfOpenFiles.chooseDestination(for: files, running: [first, second], library: library,
+            choose: { item, names, start in
+                XCTAssertEqual(item, "“메모.txt”")
+                XCTAssertEqual(names.count, 2)
+                XCTAssertFalse(start)
+                return 1
+            }, present: { XCTAssertTrue($0 === second) }, tell: { XCTFail($0) })
+        XCTAssertTrue(ctlLines(first).isEmpty)
+        XCTAssertTrue(ctlLines(second).first?.hasSuffix(" open") == true)
+
+        var told: [String] = []
+        await HvfOpenFiles.chooseDestination(for: files, running: [first, second], library: library,
+            choose: { _, _, _ in first.guestBootChanged(); return 0 },
+            present: { _ in XCTFail() }, tell: { told.append($0) })
+        XCTAssertEqual(told.count, 1)
+        XCTAssertTrue(ctlLines(first).isEmpty)
+    }
+
+    func testFinderAsksBeforeStartingAnInstalledWindowsVMAndHonoursCancellation() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { cleanUp(); f.clean() }
+        let vm = f.config("work")
+        var linux = f.config("fedora"); linux.bootMode = "linux-hvf"
+        var pending = f.config("setup"); pending.installPending = true
+        for config in [vm, linux, pending] { f.save(config) }
+        let library = f.library()
+        let files = [try file("one"), try file("two")]
+        var asked = false
+        await HvfOpenFiles.chooseDestination(for: files, running: [], library: library,
+            choose: { item, names, start in
+                asked = true
+                XCTAssertEqual(item, "2 items")
+                XCTAssertEqual(names, ["work (work)"])
+                XCTAssertTrue(start)
+                return nil
+            }, present: { _ in XCTFail() }, tell: { XCTFail($0) })
+        XCTAssertTrue(asked)
+        XCTAssertTrue(f.runtimeConfigs.isEmpty)
+        var told: [String] = []
+        await HvfOpenFiles.chooseDestination(for: files, running: [], library: library,
+            choose: { _, _, _ in try? f.removeRegistration(vm); return 0 },
+            present: { _ in XCTFail() }, tell: { told.append($0) })
+        XCTAssertEqual(told.count, 1)
+        XCTAssertTrue(f.runtimeConfigs.isEmpty)
+    }
+
     func testAWindowDropStaysAPlainCopy() async throws {
         defer { cleanUp() }
         let running = session(running: true)

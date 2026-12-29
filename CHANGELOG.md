@@ -69,7 +69,8 @@ administrator rights.
   controller as a generic USB gamepad while the VM has focus. Experimental
   and off by default.
 - **Move files between desktops.** Drop a file on a Windows app or folder,
-  or drag it out to Finder. Choose **Mac to Windows only** under **Settings ›
+  or drag it out to Finder. Finder’s **Open With › BridgeVM** can start
+  or resume Windows to open a copy. Choose **Mac to Windows only** under **Settings ›
   Sharing** to copy new and changed Mac files without syncing Windows changes
   back. **Open Windows files on Mac** opens two-way shared files in place
   and other files as copies in Downloads.
