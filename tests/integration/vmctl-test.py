@@ -807,7 +807,7 @@ class FileTests(Run):
             self.assertIn("without a folder", self.result("put-file", self.source, "--name", bad, status=1)["error"])
         self.assertEqual(len(self.sent), sent)
 
-    def get(self, state):
+    def get(self, state, name="결과 1.txt"):
         """The relay: file_out.rs makes the folder, its items list and the file."""
         def answer(command):
             verb, request, folder, *path = command.split()
@@ -815,16 +815,24 @@ class FileTests(Run):
                 return
             folder = Path(base64.b64decode(folder).decode())
             self.staged.append(folder)
-            self.assertEqual(base64.b64decode(path[0]).decode(), r"C:\out\결과 1.txt")
+            self.assertEqual(base64.b64decode(path[0]).decode(), "C:\\out\\" + name)
             (folder / "0").mkdir(parents=True)
-            staged = folder / "0/결과 1.txt"
+            staged = folder / "0" / name
             staged.write_bytes(b"result")
             self.download_inode = staged.stat().st_ino
             if sys.platform == "darwin":
                 vmctl.subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", "0081;0;BridgeVM;", staged], check=True)
-            (folder / "items").write_text("f 0/결과 1.txt\n")
+            (folder / "items").write_text(f"f 0/{name}\n")
             self.write(f"BVAGENT DRAGOUT offered {request} items=1 files=1 bytes=6\n" + state.format(request))
         return answer
+
+    def test_get_preserves_unicode_separators_in_windows_file_names(self):
+        name = "결과\u2028Sales\u2029Report.txt"
+        self.answer = self.get("BVAGENT DRAGOUT done {} files=1 bytes=6 t=3\n", name)
+        output = self.root / "report.txt"
+        self.assertEqual(self.result("get-file", "C:\\out\\" + name, output)["file"]["bytes"], 6)
+        self.assertEqual(output.read_bytes(), b"result")
+        self.assert_quarantined(output)
 
     def test_get_saves_a_new_quarantined_file_and_cancels_what_it_gives_up_on(self):
         get = "get-file", r"C:\out\결과 1.txt", self.root / "result.txt"

@@ -797,7 +797,8 @@ def windows_get(guest, options, folder):
             "This Mac doesn't have enough free space for the file." if reason.startswith("low-space") else
             "The file changed while it was being copied. Wait until Windows has finished writing it, then try again."
             if reason.startswith("changed") else "The file could not be copied. Check Windows, then try again.")
-    return folder / (folder / "items").read_text().splitlines()[0][2:]
+    # file_out.rs separates items with LF. Unicode line separators belong to the name.
+    return folder / (folder / "items").read_text(encoding="utf-8").partition("\n")[0][2:]
 
 
 def publish_download(staged, output):
