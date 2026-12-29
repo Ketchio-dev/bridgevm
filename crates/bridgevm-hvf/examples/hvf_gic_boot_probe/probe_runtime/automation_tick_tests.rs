@@ -79,6 +79,29 @@ fn a_pass_asks_for_the_next_wake() {
     assert_eq!(due, None, "an idle guest is left alone");
 }
 
+#[test]
+fn streaming_windows_frames_keep_a_wake_with_no_input() {
+    if in_child("streaming_windows_frames_keep_a_wake_with_no_input").is_some() {
+        return;
+    }
+    let mut config = ProbeConfig::from_env();
+    config.platform_cfg.devices.virtio_gpu_present = true;
+    let dir = std::env::temp_dir().join(format!("bvm-frame-wake-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let (due, _) = with_config(config, |_| {}, |boot, probe| {
+        let mut fb = bridgevm_hvf::display_fb::DisplayFramebuffer::at_path(dir.join("fb"));
+        let format = bridgevm_hvf::ramfb::DRM_FORMAT_XRGB8888;
+        fb.publish(1, 1, 4, format, &[0; 4]).unwrap();
+        // SAFETY: as in `wake_after_pass`. No keyboard or pointer work.
+        unsafe { boot.after_exit(probe, Wake::Host) }.unwrap();
+        assert_eq!(probe.services.input_control_wake.asked_wake(), None, "a still frame");
+        fb.publish(1, 1, 4, format, &[255; 4]).unwrap();
+        unsafe { boot.after_exit(probe, Wake::Host) }.unwrap();
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(due.expect("no wake for the next frame") <= Instant::now() + Duration::from_millis(17));
+}
+
 /// Queue input, run the pass that follows a wake, and return the wake it asks
 /// for. Reports are an hour apart, so the test's own speed does not matter.
 fn wake_after_pass(queue: impl FnOnce(&mut VirtPlatform)) -> (Option<Instant>, VirtPlatform) {
@@ -91,7 +114,14 @@ fn with_boot(
     queue: impl FnOnce(&mut VirtPlatform),
     act: impl FnOnce(&mut BootGeneration, &mut Probe<'_>),
 ) -> (Option<Instant>, VirtPlatform) {
-    let mut config = ProbeConfig::from_env();
+    with_config(ProbeConfig::from_env(), queue, act)
+}
+
+fn with_config(
+    mut config: ProbeConfig,
+    queue: impl FnOnce(&mut VirtPlatform),
+    act: impl FnOnce(&mut BootGeneration, &mut Probe<'_>),
+) -> (Option<Instant>, VirtPlatform) {
     let lease = Mutex::new(runtime::acquire(&mut config.media).unwrap());
     let mut backing = vec![0u8; xhci::RAM_LEN];
     let (ram, len) = (backing.as_mut_ptr(), backing.len());

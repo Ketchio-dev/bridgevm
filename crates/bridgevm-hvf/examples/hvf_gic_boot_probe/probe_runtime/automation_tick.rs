@@ -117,10 +117,19 @@ impl BootGeneration {
             &*probe.guest_ram,
             ramfb_dump::print_checkpoint,
         );
-        probe
-            .services
-            .input_control_wake
-            .schedule_followup(followup, std::time::Instant::now());
+        let wake = &mut probe.services.input_control_wake;
+        let now = Instant::now();
+        wake.schedule_followup(followup, now);
+        // Even at latency tier 0 a throttled VMM saw 125 ms gaps in
+        // Windows' 2D stream. Give vCPU0 a wake just past the desktop's
+        // 15.625 ms timer. The shared timer keeps earlier input deadlines.
+        if probe.config.platform_cfg.devices.virtio_gpu_present
+            && !probe.config.virtio_gpu_3d
+            && !probe.config.qemu_guest_agent
+            && bridgevm_hvf::display_fb::activity::streaming()
+        {
+            wake.wake_by(now + Duration::from_secs(1) / 60);
+        }
         stop.map(Into::into)
     }
 }
