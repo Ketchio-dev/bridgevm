@@ -13,11 +13,9 @@ enum HvfLiveSnapshot {
     static func tpmFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("tpm") }
 
     /// Presence only. The VMM checks the saved state itself when resuming.
-    enum MemoryFile { case absent, present, unavailable }
-    static func memoryFile(_ file: URL) -> MemoryFile {
-        var info = stat()
-        guard lstat(file.path, &info) == 0 else { return errno == ENOENT ? .absent : .unavailable }
-        return info.st_mode & S_IFMT == S_IFREG && info.st_size > 0 ? .present : .unavailable
+    static func hasMemory(_ file: URL) -> Bool {
+        if case .file = Expected.Sidecar(file) { return true }
+        return false
     }
     /// Where the VMM looks for the TPM state of the Windows it continues (tpm_libtpms.rs).
     static func savedTPM(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/vtpm/tpm2-00.volatilestate") }
@@ -67,13 +65,26 @@ enum HvfLiveSnapshot {
         }
     }
 
-    /// Whether a snapshot has memory and a TPM state beside it: a delete from the CLI can remove them during a restore.
-    struct Expected {
-        var memory = false, tpm = false
-        init() {}
+    /// A delete or replacement during the disk restore must not pair a different
+    /// saved session with the restored disk. Check again after copying the memory.
+    struct Expected: Equatable {
+        enum Sidecar: Equatable {
+            case absent, unavailable
+            case file(device: dev_t, inode: ino_t, size: off_t, modified: Int, modifiedNS: Int, changed: Int, changedNS: Int)
+
+            init(_ url: URL) {
+                var info = stat()
+                guard lstat(url.path, &info) == 0 else { self = errno == ENOENT ? .absent : .unavailable; return }
+                guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { self = .unavailable; return }
+                self = .file(device: info.st_dev, inode: info.st_ino, size: info.st_size,
+                             modified: info.st_mtimespec.tv_sec, modifiedNS: info.st_mtimespec.tv_nsec,
+                             changed: info.st_ctimespec.tv_sec, changedNS: info.st_ctimespec.tv_nsec)
+            }
+        }
+        let memory: Sidecar, tpm: Sidecar
         init(_ snapshot: URL) {
-            memory = memoryFile(stateFile(snapshot)) != .absent
-            tpm = memory && FileManager.default.fileExists(atPath: tpmFile(snapshot).path)
+            memory = Sidecar(stateFile(snapshot))
+            tpm = memory == .absent ? .absent : Sidecar(tpmFile(snapshot))
         }
     }
 
@@ -96,13 +107,12 @@ enum HvfLiveSnapshot {
 
     /// Once the disk has been restored, publish its saved memory last and whole.
     static func restoreMemory(snapshot: URL, bundle: URL, rollback: Bool, hasDataDisks: Bool,
-                              expected: Expected = Expected()) -> String? {
+                              expected: Expected? = nil) -> String? {
         let files = FileManager.default, state = stateFile(snapshot)
-        switch memoryFile(state) {
-        case .absent: return expected.memory ? memoryLost : nil
-        case .unavailable: return memoryLost
-        case .present: break
-        }
+        let current = Expected(snapshot)
+        guard expected == nil || expected == current else { return memoryLost }
+        if current.memory == .absent { return nil }
+        guard current.memory != .unavailable, current.tpm != .unavailable else { return memoryLost }
         let destination = HvfSuspend.stateURL(bundlePath: bundle.path)
         // A killed rollback session's copies are not the disk this memory belongs to.
         if rollback, !HvfRollback.discardCopies(bundlePath: bundle.path) {
@@ -111,14 +121,14 @@ enum HvfLiveSnapshot {
         // The name the VMM clears away at a start (saved_vm.rs staged_path).
         let staged = destination.deletingPathExtension().appendingPathExtension("saving")
         do {
-            if expected.tpm || files.fileExists(atPath: tpmFile(snapshot).path) {
+            if current.tpm != .absent {
                 let tpm = savedTPM(bundle: bundle)
                 try? files.removeItem(at: tpm)
                 try files.copyItem(at: tpmFile(snapshot), to: tpm)
             }
             try? files.removeItem(at: staged)
             try files.copyItem(at: state, to: staged)
-            guard memoryFile(staged) == .present else { throw CocoaError(.fileReadCorruptFile) }
+            guard hasMemory(staged), Expected(snapshot) == current else { throw CocoaError(.fileReadCorruptFile) }
             try files.moveItem(at: staged, to: destination)
             return hasDataDisks ? "The disk was restored. " + dataDiskWarning : nil
         } catch {

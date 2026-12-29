@@ -412,7 +412,11 @@ back up data disks or TPM state. If the save fails, the restore won’t start.
 **Restore** alone skips this extra copy.
 
 Use the BridgeVM version that made the live snapshot. The v0.1.2 download can
-restore a disk and boot settings, but not a saved session. After restoring, choose **Resume**.
+restore a disk and boot settings, but not a saved session. In current source builds,
+choose **Resume** after a live restore. If BridgeVM says it restored the disk but
+not the open apps, the disk has already changed. **Start** boots from that disk
+without the saved session. Don’t repeat the restore unless you intend to replace
+the disk again.
 
 Before restoring, check the CPU count and memory shown with a live snapshot.
 If they differ, match those values in **Settings › Hardware** first. Older or

@@ -49,7 +49,7 @@ enum HvfWindowsSnapshotStore {
             let name = (HvfWindowsSnapshotCommand.regularFile(sidecar)
                 ? try? String(contentsOf: sidecar, encoding: .utf8) : nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let state = HvfLiveSnapshot.stateFile(url)
-            let live = HvfLiveSnapshot.memoryFile(state) == .present
+            let live = HvfLiveSnapshot.hasMemory(state)
             return Entry(url: url, date: date, name: name?.isEmpty == false ? name : nil,
                          live: live, hardware: live ? HvfSavedHardware.read(state) : nil)
         }.sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }

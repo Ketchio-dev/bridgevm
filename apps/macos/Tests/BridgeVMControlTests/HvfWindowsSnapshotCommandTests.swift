@@ -93,10 +93,13 @@ final class HvfWindowsSnapshotCommandTests: XCTestCase {
         XCTAssertEqual(refusal(.restore), libraryOnly)
     }
 
-    /// The CLI can delete a snapshot while a restore of it runs. The disk was already copied, so the restore
-    /// succeeded and said nothing about the open apps it lost.
-    func testARestoreWhoseMemoryDisappearsMeanwhileSaysSo() throws {
-        for (removed, expected) in [("", nil), ("rm \"$2.state\"", HvfLiveSnapshot.memoryLost), ("rm \"$2.tpm\"", HvfLiveSnapshot.memoryLost)] {
+    /// The CLI can delete a snapshot while the disk helper runs. A later copy of the
+    /// same name must never supply the saved session for the already-restored disk.
+    func testARestoreWhoseMemoryDisappearsOrChangesMeanwhileSaysSo() throws {
+        let lost = HvfLiveSnapshot.memoryLost
+        for (change, expected) in [("", nil), ("rm \"$2.state\"", lost), ("rm \"$2.tpm\"", lost),
+                                   ("printf other! > new && mv new \"$2.state\"", lost),
+                                   ("printf late > new && mv new \"$2.tpm\"", lost)] {
             let fixture = try makeFixture()
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             let snapshot = HvfWindowsSnapshotStore.directory(bundle: fixture.bundle).appendingPathComponent("latest.snapshot")
@@ -108,9 +111,9 @@ final class HvfWindowsSnapshotCommandTests: XCTestCase {
             try Data("pcrs".utf8).write(to: HvfLiveSnapshot.tpmFile(snapshot))
             let plan = try HvfWindowsSnapshotCommand.plan(config: fixture.config, repoRoot: fixture.repo,
                                                           operation: .restore, target: snapshot)
-            try Data("#!/bin/sh\n\(removed)\n".utf8).write(to: plan.executable)
-            XCTAssertEqual(try HvfWindowsSnapshotCommand.restore(plan: plan, arguments: plan.arguments(for: .restore)), expected, removed)
-            XCTAssertEqual(HvfSuspend.isSuspended(bundlePath: fixture.bundle.path), expected == nil, removed)
+            try Data("#!/bin/sh\ncd \"$(dirname \"$2\")\" || exit 1\n\(change)\n".utf8).write(to: plan.executable)
+            XCTAssertEqual(try HvfWindowsSnapshotCommand.restore(plan: plan, arguments: plan.arguments(for: .restore)), expected, change)
+            XCTAssertEqual(HvfSuspend.isSuspended(bundlePath: fixture.bundle.path), expected == nil, change)
         }
     }
 
