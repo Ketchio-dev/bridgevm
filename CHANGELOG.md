@@ -36,8 +36,10 @@ administrator rights.
   Off by default. Not available with 3D graphics.
 - **Keep your place.** **Suspend** saves open apps to disk and frees the VM's
   memory. When all running VMs can suspend, choose **Suspend and Quit** to
-  save them together. **Resume** brings them back. You can name and rename snapshots,
-  take one while the VM runs and return to it after shutdown. To restore a
+  save them together. **Resume** brings them back. BridgeVM compresses memory
+  for Suspend and live snapshots. Older builds can’t read the new format.
+  You can name and rename snapshots, take one while the VM runs and return
+  to it after shutdown. To restore a
   specific snapshot, pass its ID from `snapshot-list` to `snapshot-restore`
   with `--snapshot`. Without it, the CLI restores the newest snapshot.
 - **Back up and check your VMs.** In **Settings › Snapshots**, export a snapshot

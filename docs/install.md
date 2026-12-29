@@ -483,8 +483,12 @@ to the front.
 
 **Pause** keeps the VM in Mac memory. **Suspend** in the VM's library menu or
 **Virtual Machine** menu saves the session to disk and frees that memory. Choose
-**Resume** to continue. Allow as much free space as the VM has memory. Keep any
-attached images in place. Suspend needs 3D off and the Guest Tools drive detached.
+**Resume** to continue. Keep attached images in place. Suspend needs 3D off and
+the Guest Tools drive detached.
+
+BridgeVM compresses the memory saved by Suspend and live snapshots. How much
+space you save depends on what’s in memory. Keep at least the VM’s memory size
+free on the drive, plus room for any disk copies a snapshot needs.
 
 To keep your place when you quit BridgeVM, press **Command-Q** and choose
 **Suspend and Quit**. This is available when every running VM can suspend and
@@ -803,6 +807,9 @@ setting is on.
 ## Updating, rolling back, uninstalling
 
 Before switching builds, resume suspended VMs with the app that saved them.
+This build can read earlier uncompressed saves if the VM settings still match.
+Older builds can’t resume a compressed session or restore a live snapshot made
+with this build.
 If **Discard changes at shutdown** is on, copy important files outside the VM
 first. Then shut down the VMs, quit BridgeVM and back up the VMs you want to
 keep. `--keep-backup` saves the old app, not your VMs.

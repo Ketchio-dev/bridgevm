@@ -16,7 +16,7 @@ struct HvfSavedHardware: Equatable, Sendable {
         memoryMiB = bytes >> 20
     }
 
-    /// checkpoint/saved_vm.rs: header, RAM at 16 KiB, then the length-prefixed machine shape.
+    /// The length-prefixed machine shape follows RAM. Packed saves put its offset in the header.
     /// Read just the header and the start of the shape. Never load guest RAM or device state.
     static func read(_ url: URL) -> Self? {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
@@ -31,12 +31,16 @@ struct HvfSavedHardware: Equatable, Sendable {
         func word(_ data: Data, _ at: Int = 0) -> Int64 {
             data.withUnsafeBytes { Int64(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: Int64.self)) }
         }
-        guard let header = read(24, at: 0), header.starts(with: "BVMSUSP1".utf8) else { return nil }
+        guard let header = read(32, at: 0) else { return nil }
         let ram = word(header, 8), state = word(header, 16)
-        guard ((1 << 30)...(64 << 30)).contains(ram), (9...(1 << 30)).contains(state),
-              info.st_size == 16_384 + ram + state,
-              let size = read(8, at: 16_384 + ram), (1...(state - 8)).contains(word(size)),
-              let prefix = read(Int(min(word(size), 64)), at: 16_392 + ram),
+        guard ((1 << 30)...(64 << 30)).contains(ram), (9...(1 << 30)).contains(state) else { return nil }
+        let offset: Int64
+        if header.starts(with: "BVMSUSP1".utf8) { offset = 16_384 + ram }
+        else if header.starts(with: "BVMSUSP2".utf8) { offset = word(header, 24) }
+        else { return nil }
+        guard (16_384...(16_384 + ram)).contains(offset), info.st_size == offset + state,
+              let size = read(8, at: offset), (1...(state - 8)).contains(word(size)),
+              let prefix = read(Int(min(word(size), 64)), at: offset + 8),
               let shape = String(data: prefix, encoding: .utf8), let saved = Self(shape: shape[...]),
               Int64(saved.memoryMiB) << 20 == ram else { return nil }
         return saved

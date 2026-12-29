@@ -72,7 +72,7 @@ fn a_saved_vm_reads_back_the_same_and_its_zero_pages_take_no_space() {
     let meta = fs::metadata(&path).unwrap();
     assert_eq!(meta.mode() & 0o777, 0o600);
     assert!(
-        meta.blocks() * 512 < meta.len() / 2,
+        meta.blocks() * 512 < ram.len() as u64 / 2,
         "zero pages were written"
     );
 
@@ -110,6 +110,68 @@ fn a_saved_vm_reads_back_the_same_and_its_zero_pages_take_no_space() {
     discard(&path).unwrap();
     assert!(!path.exists());
     discard(&path).unwrap();
+}
+
+#[test]
+fn a_sparse_session_saved_before_memory_compression_still_resumes() {
+    use std::os::unix::fs::FileExt;
+    let dir = Dir::new("legacy");
+    let path = dir.0.join("suspend.state");
+    let ram = ram();
+    let state = saved().encode();
+    let file = fs::File::create_new(&path).unwrap();
+    file.write_all_at(b"BVMSUSP1", 0).unwrap();
+    file.write_all_at(&(ram.len() as u64).to_le_bytes(), 8)
+        .unwrap();
+    file.write_all_at(&(state.len() as u64).to_le_bytes(), 16)
+        .unwrap();
+    for i in [0, 517 * PAGE + 5, ram.len() - 1] {
+        file.write_all_at(&ram[i..=i], 16384 + i as u64).unwrap();
+    }
+    file.write_all_at(&state, 16384 + ram.len() as u64).unwrap();
+    let saved = SavedVmFile::open(&path).unwrap();
+    let mut read = vec![0; ram.len()];
+    saved.read_ram(&mut read).unwrap();
+    assert!(read == ram);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn packed_memory_round_trips_mixed_blocks_and_rejects_a_damaged_index() {
+    use std::io::Read;
+    use std::os::unix::fs::FileExt;
+    let dir = Dir::new("packed");
+    let path = dir.0.join("suspend.state");
+    let mib = 1 << 20;
+    let mut ram = vec![0; 5 * mib + 137];
+    ram[mib..2 * mib].fill(73);
+    fs::File::open("/dev/urandom")
+        .unwrap()
+        .read_exact(&mut ram[2 * mib..3 * mib])
+        .unwrap();
+    ram[3 * mib..].fill(88);
+    saved().save(&path, &ram).unwrap();
+    let len = path.metadata().unwrap().len();
+    assert!(len < 2 * mib as u64);
+    let mut read = vec![0; ram.len()];
+    SavedVmFile::open(&path)
+        .unwrap()
+        .read_ram(&mut read)
+        .unwrap();
+    assert!(read == ram);
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    // Point a full block at another block. Every offset is in range and the
+    // sizes still sum to the saved length, but part of RAM would be replayed twice.
+    let mut offset = [0; 8];
+    let source = fs::File::open(&path).unwrap();
+    source.read_exact_at(&mut offset, len - 3 * 12).unwrap();
+    let mut previous = [0; 8];
+    source.read_exact_at(&mut previous, len - 2 * 12).unwrap();
+    file.write_all_at(&offset, len - 2 * 12).unwrap();
+    assert!(SavedVmFile::open(&path).is_err());
+    file.write_all_at(&previous, len - 2 * 12).unwrap();
+    file.write_all_at(&138u32.to_le_bytes(), len - 4).unwrap(); // last block has 137 bytes
+    assert!(SavedVmFile::open(&path).is_err());
 }
 
 #[test]

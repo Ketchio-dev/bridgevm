@@ -1,7 +1,7 @@
 //! A suspended VM's file: guest RAM, vCPU, GIC and device state.
 //!
-//! The RAM image sits at a page-aligned offset with holes where the guest's
-//! pages are zero; the encoded state follows it, and the header is written
+//! The RAM image starts at a page-aligned offset. Mac saves pack the nonzero
+//! blocks; older files use sparse RAM. The state follows, and the header is written
 //! last. The file appears under its name only once all of it is durable, so
 //! a kill or a power loss while saving leaves no file, or the previous one.
 //!
@@ -18,9 +18,12 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
+mod packed;
+
 const MAGIC: [u8; 8] = *b"BVMSUSP1";
 const RAM_OFFSET: u64 = 16 * 1024;
-/// RAM is scanned for zeros, and written, in pieces of this size.
+/// The first version's sparse RAM image.
 const CHUNK: usize = 64 * 1024;
 const THREADS: usize = 4;
 /// Registers, the GIC and the devices with their frame pixels: far below this.
@@ -75,7 +78,7 @@ pub struct SavedVm {
 }
 
 impl SavedVm {
-    fn encode(&self) -> Vec<u8> {
+    pub(super) fn encode(&self) -> Vec<u8> {
         let mut out = StateWriter::new();
         out.write_blob(self.shape.as_bytes());
         out.write_u32(self.disks.len() as u32);
@@ -182,22 +185,34 @@ impl SavedVm {
             .create_new(true)
             .mode(0o600)
             .open(staged)?;
-        let state = self.encode();
-        let state_offset = RAM_OFFSET + ram.len() as u64;
-        file.set_len(state_offset + state.len() as u64)?;
-        in_parallel(ram.len(), |range| {
-            for start in range.step_by(CHUNK) {
-                let chunk = &ram[start..(start + CHUNK).min(ram.len())];
-                if !is_zero(chunk) {
-                    file.write_all_at(chunk, RAM_OFFSET + start as u64)?;
+        #[cfg(target_os = "macos")]
+        let (magic, state_offset, state) = {
+            let mut state = self.encode();
+            let offset = packed::write(&file, ram, &mut state)?;
+            (packed::MAGIC, offset, state)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (magic, state_offset, state) = {
+            let state = self.encode();
+            let offset = RAM_OFFSET + ram.len() as u64;
+            file.set_len(offset + state.len() as u64)?;
+            let piece = ram.len().div_ceil(THREADS).max(1).next_multiple_of(CHUNK);
+            in_parallel(ram.chunks(piece), |worker, part| {
+                for (i, chunk) in part.chunks(CHUNK).enumerate() {
+                    if !is_zero(chunk) {
+                        file.write_all_at(chunk, RAM_OFFSET + (worker * piece + i * CHUNK) as u64)?;
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            })?;
+            (MAGIC, offset, state)
+        };
         file.write_all_at(&state, state_offset)?;
-        let mut header = Vec::from(MAGIC);
+        let mut header = Vec::from(magic);
         header.extend((ram.len() as u64).to_le_bytes());
         header.extend((state.len() as u64).to_le_bytes());
+        #[cfg(target_os = "macos")]
+        header.extend(state_offset.to_le_bytes());
         file.write_all_at(&header, 0)?;
         file.sync_all()
     }
@@ -209,50 +224,64 @@ pub struct SavedVmFile {
     pub state: SavedVm,
     file: File,
     ram_len: u64,
+    #[cfg(target_os = "macos")]
+    packed: Option<packed::Index>,
 }
 
 impl SavedVmFile {
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
-        let mut header = [0u8; 24];
+        let mut header = [0u8; 32];
         file.read_exact_at(&mut header, 0)?;
         let word = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap());
         let (ram_len, state_len) = (word(8), word(16));
-        let state_offset = RAM_OFFSET.checked_add(ram_len);
-        if header[..8] != MAGIC
-            || state_len > MAX_STATE
-            || state_offset.and_then(|at| at.checked_add(state_len)) != Some(file.metadata()?.len())
+        let invalid_file = || invalid("not a suspended VM this version of BridgeVM can read");
+        let raw_end = RAM_OFFSET.checked_add(ram_len).ok_or_else(invalid_file)?;
+        let state_offset = match &header[..8] {
+            #[cfg(target_os = "macos")]
+            magic if magic == packed::MAGIC => word(24),
+            magic if magic == MAGIC => raw_end,
+            _ => return Err(invalid_file()),
+        };
+        if state_len > MAX_STATE
+            || !(RAM_OFFSET..=raw_end).contains(&state_offset)
+            || state_offset.checked_add(state_len) != Some(file.metadata()?.len())
         {
-            return Err(invalid(
-                "not a suspended VM this version of BridgeVM can read",
-            ));
+            return Err(invalid_file());
         }
         let mut state = vec![0u8; state_len as usize];
-        file.read_exact_at(&mut state, RAM_OFFSET + ram_len)?;
+        file.read_exact_at(&mut state, state_offset)?;
+        #[cfg(target_os = "macos")]
+        let packed = (header[..8] == packed::MAGIC)
+            .then(|| packed::Index::take(&mut state, ram_len, state_offset))
+            .transpose()?;
         Ok(Self {
             state: SavedVm::decode(&state)?,
             file,
             ram_len,
+            #[cfg(target_os = "macos")]
+            packed,
         })
     }
 
-    /// Fill `ram`, which the caller has zeroed: pages that were zero are
-    /// holes in the file and stay untouched.
+    /// Fill the caller's zeroed RAM. Empty blocks and sparse holes stay untouched.
     pub fn read_ram(&self, ram: &mut [u8]) -> io::Result<()> {
         if ram.len() as u64 != self.ram_len {
             return Err(invalid("the VM's memory size changed"));
         }
-        let base = ram.as_mut_ptr() as usize;
-        let len = ram.len();
-        in_parallel(len, |range| {
-            let mut at = range.start;
-            while let Some((start, end)) = self.next_data(at, range.end)? {
-                // SAFETY: start..end lies in this thread's own range of `ram`,
-                // which is borrowed mutably for the whole call.
-                let part = unsafe {
-                    std::slice::from_raw_parts_mut((base + start) as *mut u8, end - start)
-                };
-                self.file.read_exact_at(part, RAM_OFFSET + start as u64)?;
+        #[cfg(target_os = "macos")]
+        if let Some(index) = &self.packed {
+            return index.read(&self.file, ram);
+        }
+        let piece = ram.len().div_ceil(THREADS).max(1).next_multiple_of(CHUNK);
+        in_parallel(ram.chunks_mut(piece), |worker, part| {
+            let base = worker * piece;
+            let mut at = base;
+            while let Some((start, end)) = self.next_data(at, base + part.len())? {
+                self.file.read_exact_at(
+                    &mut part[start - base..end - base],
+                    RAM_OFFSET + start as u64,
+                )?;
                 at = end;
             }
             Ok(())
@@ -326,17 +355,16 @@ fn is_zero(chunk: &[u8]) -> bool {
             .all(|words| words.iter().fold(0, |all, word| all | word) == 0)
 }
 
-/// Run `work` over `0..len` in CHUNK-aligned pieces on a few threads.
-fn in_parallel(
-    len: usize,
-    work: impl Fn(std::ops::Range<usize>) -> io::Result<()> + Sync,
+/// Join all workers, even if a write to a full disk fails.
+fn in_parallel<T: Send>(
+    pieces: impl Iterator<Item = T>,
+    work: impl Fn(usize, T) -> io::Result<()> + Sync,
 ) -> io::Result<()> {
-    let piece = len.div_ceil(THREADS).next_multiple_of(CHUNK);
     let work = &work;
     std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..len)
-            .step_by(piece.max(1))
-            .map(|start| scope.spawn(move || work(start..(start + piece).min(len))))
+        let threads: Vec<_> = pieces
+            .enumerate()
+            .map(|(i, piece)| scope.spawn(move || work(i, piece)))
             .collect();
         let mut result = Ok(());
         for thread in threads {

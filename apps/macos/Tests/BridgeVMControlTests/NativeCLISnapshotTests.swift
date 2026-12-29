@@ -205,6 +205,18 @@ final class NativeCLISnapshotTests: XCTestCase {
         let damaged = NativeCLISnapshotList(rootURL: f.library, id: f.id)
         XCTAssertEqual(damaged.snapshots.first?.live, true)
         XCTAssertNil(damaged.snapshots.first?.savedCPUCount)
+
+        // Packed RAM ends before its original length. Its offset comes from the header.
+        let offset: UInt64 = 65_536
+        try file.truncate(atOffset: 0)
+        try file.seek(toOffset: 0)
+        try file.write(contentsOf: Data("BVMSUSP2".utf8) + le(ram) + le(UInt64(shape.count + 8)) + le(offset))
+        try file.seek(toOffset: offset)
+        try file.write(contentsOf: le(UInt64(shape.count)) + shape)
+        XCTAssertEqual(HvfSavedHardware.read(state)?.memoryMiB, 2048)
+        try file.seek(toOffset: 24)
+        try file.write(contentsOf: le(UInt64(Int64.max)))
+        XCTAssertNil(HvfSavedHardware.read(state))
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.log.path))
     }
 
