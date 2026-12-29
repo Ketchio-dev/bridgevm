@@ -796,6 +796,7 @@ class FileTests(Run):
         self.assertEqual(list(self.received), ["b.txt"])
         for state, message in (("BVAGENT DROP failed {} guest-error bad-name files=0/1\n", "file name"),
                                ("BVAGENT DROP failed {} agent-too-old files=0/1\n", "Update Guest Tools"),
+                               ("BVAGENT DROP failed {} staging-unreadable\n", "Mac"),
                                ("BVAGENT DROP failed {} stalled files=0/1 bytes=13/13 t=2\n", "may still arrive"),
                                ("BVAGENT DROP failed {} agent-restarted files=0/1 bytes=13/13 t=2\n", "may still arrive"),
                                ("", "may still arrive")):
@@ -806,6 +807,17 @@ class FileTests(Run):
         for bad in ("a/b", "a\\b", ".."):
             self.assertIn("without a folder", self.result("put-file", self.source, "--name", bad, status=1)["error"])
         self.assertEqual(len(self.sent), sent)
+
+    def test_relay_does_not_need_access_to_the_callers_temp_folder(self):
+        # The app may have no access to the terminal's external drive.
+        with patch.object(tempfile, "tempdir", str(self.root)):
+            self.answer = self.put("BVAGENT DROP done {} files=1 bytes=13\n")
+            self.result("put-file", self.source)
+            self.answer = self.get("BVAGENT DRAGOUT done {} files=1 bytes=6\n")
+            self.result("get-file", r"C:\out\결과 1.txt", self.root / "received")
+        for folder in self.staged:
+            self.assertFalse(folder.is_relative_to(self.root.resolve()))
+            self.assertFalse(folder.exists())
 
     def get(self, state, name="결과 1.txt"):
         """The relay: file_out.rs makes the folder, its items list and the file."""
@@ -835,7 +847,9 @@ class FileTests(Run):
         self.assert_quarantined(output)
 
     def test_get_saves_a_new_quarantined_file_and_cancels_what_it_gives_up_on(self):
-        get = "get-file", r"C:\out\결과 1.txt", self.root / "result.txt"
+        local = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(local.cleanup)
+        get = "get-file", r"C:\out\결과 1.txt", Path(local.name) / "result.txt"
         for state, message in (("BVAGENT DRAGOUT none {}\n", "full path"), ("BVAGENT DRAGOUT failed {} changed\n", "finished writing"),
                                ("", "Timed out")):
             self.answer = self.get(state)

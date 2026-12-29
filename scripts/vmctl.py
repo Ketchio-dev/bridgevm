@@ -757,8 +757,9 @@ def put_file(guest, options):
         raise ControlError("Choose an existing file on this Mac. Put a folder in a ZIP first.")
     if guest.linux:
         return linux_put(guest, options, name)
-    # Removing the staged copy on any exit also stops a copy that is still waiting for its turn.
-    with tempfile.TemporaryDirectory(prefix="bridgevm-put-") as temp:
+    # The app also opens this private folder. The caller's TMPDIR can be on a
+    # removable drive the app can't read. Exiting also cancels a queued copy.
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="bridgevm-put-") as temp:
         folder = os.path.realpath(temp)
         shutil.copyfile(options.file, Path(folder) / name)
         request = str(uuid.uuid4())
@@ -767,6 +768,8 @@ def put_file(guest, options):
         reason = " ".join(words)
         return report(options, 1, error=(
             UNCERTAIN["put-file"] if reason.startswith(("stalled", "agent-restarted")) else
+            "The Mac couldn’t read the staged file. Check its permissions and try again."
+            if reason.startswith(("staging-unreadable", "read-error")) else
             "Update Guest Tools to copy files." if reason.startswith("agent-too-old") else
             "Windows can't use this file name. Choose another name." if reason.startswith("guest-error bad-name") else
             "Windows did not save the file. Check its free space and that the desktop is signed in, then try again."))
@@ -866,7 +869,7 @@ def save_download(staged, output):
 def get_file(guest, options):
     if os.path.lexists(options.output):
         raise FileExistsError(f"{options.output} already exists. Choose a new path.")
-    with tempfile.TemporaryDirectory(prefix="bridgevm-get-") as temp:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="bridgevm-get-") as temp:
         folder = Path(os.path.realpath(temp)) / "file"
         staged = (linux_get if guest.linux else windows_get)(guest, options, folder)
         info = staged.lstat()

@@ -221,6 +221,8 @@ In Linux, Windows line endings (CRLF) work only from standard input, not with `-
 In Windows, `put-file` copies one file to the desktop without replacing existing files.
 If a successful copy doesn’t report its final name, look for a renamed copy there rather than sending it again.
 `get-file` needs the full path in the VM and a new name on the Mac.
+Windows transfers use a private temporary folder on the Mac’s startup disk.
+Leave enough space there for a copy of the file.
 
 **Don't send passwords or keys.** Scripts, output, window titles and control values can
 appear in the VM's log on the Mac. Even if a command omits the typed text, reading
