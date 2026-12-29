@@ -263,11 +263,16 @@ final class HvfFileDropQueue: ObservableObject {
     }
 
     nonisolated static func sweep(beside root: URL) {
-        let parent = root.deletingLastPathComponent(), prefix = root.lastPathComponent + "."
+        let parent = root.deletingLastPathComponent(), prefix = root.lastPathComponent + ".", suffix = ".discarded"
         Task.detached(priority: .utility) {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
-            where name.hasPrefix(prefix) && name.hasSuffix(".discarded") {
-                try? FileManager.default.removeItem(at: parent.appendingPathComponent(name))
+            where name.hasPrefix(prefix) && name.hasSuffix(suffix) {
+                // Only discard()'s UUID-named staging directories, not similarly named files or folders.
+                let id = String(name.dropFirst(prefix.count).dropLast(suffix.count))
+                let folder = parent.appendingPathComponent(name)
+                guard UUID(uuidString: id)?.uuidString == id,
+                      NativeRuntimeFileIdentity(directoryAt: folder.path) != nil else { continue }
+                try? FileManager.default.removeItem(at: folder)
             }
         }
     }

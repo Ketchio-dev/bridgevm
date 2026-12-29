@@ -122,8 +122,14 @@ final class HvfFileDropQueueTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: base) }
         let fm = FileManager.default
         let root = base.appendingPathComponent("drops")
-        let leftover = base.appendingPathComponent("drops.0000.discarded/photos")
+        let leftover = base.appendingPathComponent("drops.\(UUID().uuidString).discarded/photos")
         try fm.createDirectory(at: leftover, withIntermediateDirectories: true)
+        let unrelated = base.appendingPathComponent("drops.previous.discarded")
+        try fm.createDirectory(at: unrelated, withIntermediateDirectories: false)
+        let note = unrelated.appendingPathComponent("keep.txt")
+        try Data("keep".utf8).write(to: note)
+        let document = base.appendingPathComponent("drops.\(UUID().uuidString).discarded")
+        try Data("not a staging folder".utf8).write(to: document)
         try Data("old".utf8).write(to: leftover.appendingPathComponent("a.jpg"))
         try fm.createDirectory(at: root.appendingPathComponent("from-a-crash"), withIntermediateDirectories: true)
         let queue = HvfFileDropQueue()
@@ -135,10 +141,13 @@ final class HvfFileDropQueueTests: XCTestCase {
         queue.consume(.unknown("BVAGENT DROP done \(job.id) files=1 bytes=0"))
         XCTAssertFalse(fm.fileExists(atPath: job.staging.path))
         let deadline = Date().addingTimeInterval(5)
-        while (try fm.contentsOfDirectory(atPath: base.path)) != ["drops"], Date() < deadline {
+        let keep: Set = ["drops", unrelated.lastPathComponent, document.lastPathComponent]
+        while !Set(try fm.contentsOfDirectory(atPath: base.path)).isSubset(of: keep), Date() < deadline {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: base.path), ["drops"])
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: base.path)), keep)
+        XCTAssertEqual(try Data(contentsOf: note), Data("keep".utf8))
+        XCTAssertEqual(try Data(contentsOf: document), Data("not a staging folder".utf8))
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), [])
     }
 
