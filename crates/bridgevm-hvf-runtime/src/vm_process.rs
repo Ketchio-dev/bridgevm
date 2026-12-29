@@ -98,6 +98,8 @@ pub struct DeviceSurfaces {
     pub hda_microphone: bool,
     /// A third HID interface on the USB input device.
     pub gamepad: bool,
+    /// The virtual camera starts black. Only the Mac app can send video.
+    pub camera_app_pid: Option<i32>,
     /// Installs the app's copy of the guest agent over an older one.
     pub agent_update: Option<AgentUpdateSurface>,
     /// App-owned tools image, never opened writable by the helper.

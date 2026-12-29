@@ -19,9 +19,11 @@ impl BootGeneration {
         automation.gate.note_checked();
         // The input file is read without the platform lock.
         let input_prepared = live_input.prepare_tick(Instant::now(), input_wake);
+        let needs_video;
         let panicked = {
             let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
             let locked_platform = &mut *platform_guard;
+            needs_video = automation.camera.is_some() && locked_platform.camera_needs_frame();
             if input_prepared {
                 live_input.apply_pending(
                     locked_platform,
@@ -53,8 +55,17 @@ impl BootGeneration {
         if panicked {
             return Some("serial reached Linux kernel panic".into());
         }
+        // Poll the local socket outside the lock, only on a guest USB read.
+        let camera = automation.camera.as_mut().filter(|_| needs_video);
+        let video = camera.and_then(|camera| camera.frame(Instant::now()));
         let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
         let locked_platform = &mut *platform_guard;
+        if let Some(pixels) = video {
+            locked_platform.camera_frame(probe.guest_ram, pixels);
+        }
+        if let Some(camera) = automation.camera.as_ref().filter(|_| needs_video) {
+            probe.services.input_control_wake.wake_by(camera.next());
+        }
         let mut captures = Vec::new();
         if let Some(script) = &mut automation.scripted_input {
             let now = std::time::Instant::now();

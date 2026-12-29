@@ -16,6 +16,9 @@ pub(crate) unsafe fn prepare_platform(
     if config.gamepad {
         platform.enable_xhci_gamepad();
     }
+    if config.camera_app_pid.is_some() {
+        platform.enable_xhci_camera();
+    }
     if config.qemu_guest_agent {
         platform.set_linux_guest();
         platform.add_wake_button(config.smp_cpus);

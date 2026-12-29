@@ -119,7 +119,11 @@ impl BootAutomation {
                 .gpu_vblank_wake
                 .ensure_started(vcpu, Arc::clone(state));
         }
+        // Live snapshots restore their own USB layout. If the user has
+        // since disabled the camera, answer old reads with black only.
+        let camera = lock_platform(probe.platform, HoldSite::Automation).xhci_camera_enabled();
         Self {
+            camera: camera.then(|| super::camera_feed::CameraFeed::new(probe.config.camera_app_pid)),
             scripted_input,
             pointer_deadline_wake,
             gate,

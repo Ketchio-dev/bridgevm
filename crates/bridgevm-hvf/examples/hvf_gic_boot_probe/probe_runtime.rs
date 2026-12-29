@@ -8,6 +8,8 @@
 //! starts one `BootGeneration` (`generation_start`), runs it on this thread
 //! (`cpu0`) and joins the secondaries before deciding whether to reboot.
 
+#[path = "probe_runtime/camera_feed.rs"]
+mod camera_feed;
 #[path = "probe_runtime/cpu0.rs"]
 mod cpu0;
 #[path = "probe_runtime/generation_start.rs"]
@@ -346,6 +348,8 @@ struct BootGeneration {
 /// This boot's automation: scripted input, framebuffer samples and exports,
 /// and the agent console's service thread.
 struct BootAutomation {
+    /// Drop the Mac connection on every reboot, even in the same process.
+    camera: Option<camera_feed::CameraFeed>,
     scripted_input: Option<ScriptedInput>,
     pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
     gate: AutomationGate,

@@ -75,6 +75,7 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             hda_audio: args.typed.helper_hda,
             hda_microphone: args.typed.helper_hda_microphone,
             gamepad: args.typed.helper_gamepad,
+            camera_app_pid: args.typed.helper_camera_app,
             // clap requires the marker and the session with the folder.
             agent_update: match &args.typed {
                 crate::launch_spec::LaunchSpecArgs {
@@ -128,6 +129,7 @@ mod tests {
         assert!(!off.virtio_gpu_2d && !off.second_display && off.guest_tools.is_none());
         assert!(!surfaces(&["--helper-hda"]).hda_microphone);
         assert!(!off.gamepad);
+        assert_eq!(off.camera_app_pid, None);
 
         let mut flags = vec!["--virtio-net", "--net-forward", "8080:80"];
         flags.extend(["--net-forward", "2222:22", "--virtio-gpu"]);
@@ -140,6 +142,8 @@ mod tests {
             "--helper-hda",
             "--helper-hda-microphone",
             "--helper-gamepad",
+            "--helper-camera-app",
+            "231",
         ]);
         flags.extend(["--helper-guest-tools", "/tools.raw"]);
         let on = surfaces(&flags);
@@ -147,6 +151,7 @@ mod tests {
         assert_eq!(on.display_refresh_hz, Some(60));
         assert!(on.hda_audio && on.hda_microphone);
         assert!(on.gamepad);
+        assert_eq!(on.camera_app_pid, Some(231));
         assert!(on.virtio_gpu_2d && on.virtio_gpu_3d.is_none() && on.second_display);
         assert_eq!(on.guest_tools.as_deref(), Some(Path::new("/tools.raw")));
         assert!(parse(&["--virtio-net", "--net-forward", "80"]).is_err());

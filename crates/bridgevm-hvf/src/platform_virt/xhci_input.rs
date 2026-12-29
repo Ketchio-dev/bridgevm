@@ -37,9 +37,14 @@ impl VirtPlatform {
         }
     }
 
+    pub fn xhci_camera_enabled(&self) -> bool {
+        self.xhci.camera_enabled()
+    }
+
     pub fn camera_needs_frame(&self) -> bool {
         self.xhci.camera_needs_frame()
     }
+
     pub fn camera_frame(&mut self, mem: &mut dyn GuestMemoryMut, yuy2: &[u8]) {
         if self.xhci.camera_frame(mem, yuy2) {
             self.queue_xhci_completion_msix();

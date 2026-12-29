@@ -38,6 +38,9 @@ pub(crate) struct LaunchSpecArgs {
     /// Expose a generic USB gamepad next to the keyboard and pointer.
     #[arg(long, requires = "helper")]
     pub(crate) helper_gamepad: bool,
+    /// Offer a virtual USB camera. Only this app process can supply frames.
+    #[arg(long, value_name = "PID", requires = "helper")]
+    pub(crate) helper_camera_app: Option<i32>,
     /// The app's copy of the guest agent: an older agent in the guest gets
     /// these files (agent_console/agent_update.rs).
     #[arg(long, value_name = "DIR", requires_all = ["helper", "helper_agent_update_marker", "helper_agent_update_session"])]

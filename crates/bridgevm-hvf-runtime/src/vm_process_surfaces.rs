@@ -124,6 +124,9 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     if surfaces.gamepad {
         env.push(("BRIDGEVM_USB_GAMEPAD", "1".to_string()));
     }
+    if let Some(pid) = surfaces.camera_app_pid {
+        env.push(("BRIDGEVM_USB_CAMERA_APP_PID", pid.to_string()));
+    }
     if surfaces.hda_audio {
         env.push(("BRIDGEVM_HDA", "1".to_string()));
         env.push(("BRIDGEVM_HDA_COREAUDIO", "1".to_string()));
