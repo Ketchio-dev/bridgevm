@@ -159,7 +159,7 @@ extension HvfEngineSession {
         switch words[1] {
         case "paused" where diskFullPath != nil: // also the answer to a RESUME while the drive is still full
             let drive = diskFullPath.flatMap(HvfVMDrive.name(mountPoint:))
-            diskFullPath = nil
+            // Until a successful Resume the VM still has disk writes waiting for space.
             pause = .paused
             pauseNotice = drive.map(Self.fullDriveNotice) ?? Self.diskFullNotice
             lowSpaceNotice.pausedForFullDrive(drive)
@@ -167,6 +167,7 @@ extension HvfEngineSession {
             if case .resuming = pause { return } // a RESUME already went after it
             pause = .paused
         case "resumed":
+            diskFullPath = nil
             pause = .running
             pauseNotice = nil // a disk-full notice is over once Windows runs (also when another app resumed it)
         case "refused:":

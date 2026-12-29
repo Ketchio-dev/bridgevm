@@ -101,14 +101,23 @@ extension HvfEngineSession {
 
     private var libraryBundlePath: String? { config.libraryContext?.config.bundlePath }
 
-    var suspendAvailable: Bool {
-        libraryBundlePath != nil && !config.virtioGpu3d && pauseAvailable && !preparingSnapshot
-            && (pause == .running || pause == .paused)
+    var suspendAvailable: Bool { suspendRefusal == nil }
+
+    private var suspendRefusal: String? {
+        if config.virtioGpu3d { return guestText(HvfSuspend.failedNotice("3D graphics")) }
+        if guestToolsDriveAttached { return HvfSuspend.failedNotice("Guest Tools drive", discardChanges: config.rollback) }
+        if let diskFullPath {
+            let drive = HvfVMDrive.name(mountPoint: diskFullPath)
+            return guestText(drive.map(Self.fullDriveNotice) ?? Self.diskFullNotice)
+        }
+        guard libraryBundlePath != nil, pauseAvailable, !preparingSnapshot, pause == .running || pause == .paused else {
+            return "Only a running VM can be suspended."
+        }
+        return nil
     }
 
     func requestSuspend(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
-        if config.virtioGpu3d { return .refused(guestText(HvfSuspend.failedNotice("3D graphics"))) }
-        guard suspendAvailable else { return .refused("Only a running VM can be suspended.") }
+        if let suspendRefusal { return .refused(suspendRefusal) }
         guard sendHoldingInput(HvfSuspend.command, admit: admit) else {
             return .refused("Couldn’t send the suspend request to the VM.")
         }

@@ -69,6 +69,31 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertFalse(session.suspendAvailable, "a snapshot of the running VM is being made")
     }
 
+    func testSuspendDoesNotInterruptAFullDrivePauseOrAnAttachedToolsDrive() throws {
+        let (fixture, _, _, session, state) = try suspendedVM(); defer { fixture.clean() }
+        try FileManager.default.removeItem(at: state)
+        let evidence = URL(fileURLWithPath: session.config.evidenceDir)
+        try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+        let input = evidence.appendingPathComponent("input.ctl")
+        try Data().write(to: input)
+        session.connectionState = .connected(host: "Windows")
+        session.beginOwnedInputBoot()
+
+        session.storageReported("BVSTORAGE full errno=28 free=0 path=/Volumes/Work")
+        session.pauseReported("BVPAUSE paused")
+        XCTAssertFalse(session.suspendAvailable)
+        XCTAssertTrue(try XCTUnwrap(session.requestSuspend().message).contains("Work"))
+        XCTAssertEqual(session.pause, .paused)
+        session.pauseReported("BVPAUSE resumed")
+        XCTAssertTrue(session.suspendAvailable)
+
+        session.guestToolsDriveAttached = true
+        XCTAssertFalse(session.suspendAvailable)
+        XCTAssertTrue(try XCTUnwrap(session.requestSuspend().message).contains("Guest Tools"))
+        XCTAssertEqual(try Data(contentsOf: input), Data())
+        XCTAssertEqual(session.pause, .running)
+    }
+
     func testSuspendedVMOffersResumeInsteadOfAColdStartOrSnapshot() throws {
         let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
         library.selectedID = saved.slug
