@@ -159,6 +159,29 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(queue.notice, expected)
     }
 
+    func testEmptyFolderDropReportsTheFoldersInsteadOfZeroFiles() throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("Project")
+        try FileManager.default.createDirectory(at: source.appendingPathComponent("Empty"), withIntermediateDirectories: true)
+        for linux in [false, true] {
+            let queue = HvfFileDropQueue()
+            queue.linux = linux
+            let job = queue.begin(in: root.appendingPathComponent("drops"))
+            let staged = try HvfFileDropStaging.stage([source], into: job.staging, linux: linux)
+            XCTAssertEqual(staged.files, 0)
+            XCTAssertEqual(staged.folders, 2)
+            queue.staged(job.id, staged, sent: true)
+            queue.consume(.unknown(linux ? "BVQGA progress \(job.id)-files bytes=512"
+                                         : "BVAGENT DROP start \(job.id) files=0 bytes=0 t=10"))
+            let guest = linux ? "Linux" : "Windows"
+            XCTAssertEqual(queue.notice?.text, "Copying to \(guest) · 2 folders…")
+            queue.consume(linux ? .commandOutput(label: "BVQGA \(job.id)", body: "drop=0")
+                                : .unknown("BVAGENT DROP done \(job.id) files=0 bytes=0 t=20"))
+            XCTAssertEqual(queue.notice, .init(text: "Copied to the \(guest) desktop (2 folders).", failed: false))
+        }
+    }
+
     func testEmptyFileShowsZeroBytesDuringCopyAndAtCompletion() {
         let queue = HvfFileDropQueue()
         let job = queue.begin(in: scratch())

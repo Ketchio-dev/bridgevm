@@ -44,6 +44,8 @@ final class HvfFileDropQueue: ObservableObject {
         var started = false
         var files = (done: 0, total: 0)
         var bytes = (done: Int64(0), total: Int64(0))
+        // Both protocols count regular files, not the folders they also transfer.
+        var foldersOnly: Bool { staged.folders > 0 && staged.files == 0 }
     }
 
     private var earlierIssue: (message: String, count: Int, linuxPaths: [String])?
@@ -133,7 +135,7 @@ final class HvfFileDropQueue: ObservableObject {
         if linux, let ended = HvfLinuxFileDrop.ended(event),
            let index = jobs.firstIndex(where: { $0.id == ended.id && $0.sent }) {
             let job = jobs[index]
-            let done = HvfLinuxFileDrop.result(job.id, exit: ended.exit, amount: amount(job.files.total, job.bytes.total))
+            let done = HvfLinuxFileDrop.result(job.id, exit: ended.exit, amount: amount(job))
             return finish(index, Notice(text: done.text + left(job.staged), failed: done.failed || job.staged.unreadable > 0,
                                         linuxPaths: done.linuxPaths))
         }
@@ -180,7 +182,7 @@ final class HvfFileDropQueue: ObservableObject {
             show()
         case "done":
             let job = jobs[index]
-            let amount = amount(job.files.done, job.bytes.done)
+            let amount = amount(job)
             let copied = "Copied to the Windows desktop (\(amount))."
             // DROPAT runs after the copy. A placement error must not suggest copying the files again.
             var done: Notice
@@ -218,8 +220,11 @@ final class HvfFileDropQueue: ObservableObject {
         }
     }
 
-    private func amount(_ files: Int, _ bytes: Int64) -> String {
-        "\(Self.quantity(files, "file")), \(Self.size(bytes))"
+    private func amount(_ job: Job) -> String {
+        if job.foldersOnly { return Self.quantity(job.staged.folders, "folder") }
+        let files = linux ? job.files.total : job.files.done
+        let bytes = linux ? job.bytes.total : job.bytes.done
+        return "\(Self.quantity(files, "file")), \(Self.size(bytes))"
     }
 
     private func left(_ job: HvfFileDropStaging.Summary) -> String {
@@ -357,10 +362,12 @@ final class HvfFileDropQueue: ObservableObject {
             text = "The copy starts when Windows is ready…"
         } else if !job.sent {
             text = "Preparing to copy…"
+        } else if job.foldersOnly {
+            text = "Copying to \(linux ? "Linux" : "Windows") · \(amount(job))…"
         } else if linux, job.started {
             text = "Copying to Linux · \(Self.quantity(job.files.total, "file")) · \(Self.size(job.bytes.done)) / \(Self.size(job.bytes.total))"
         } else if linux {
-            text = "Copying to Linux · \(amount(job.files.total, job.bytes.total))…"
+            text = "Copying to Linux · \(amount(job))…"
         } else if !job.started {
             text = "Starting the copy to Windows…"
         } else {
