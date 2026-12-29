@@ -35,7 +35,8 @@ struct ContentView: View {
             .merge(with: NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification))) {
             presentation.sheetChanged($0, on: ControlLibraryWindow.window)
         }
-        .onChange(of: requests.createRequested, initial: true) { requests.take(into: &presentation) }
+        .onChange(of: requests.requestedDraft != nil, initial: true) { requests.take(into: &presentation) }
+        .onChange(of: presentation.sheetOpen) { if !presentation.sheetOpen { requests.take(into: &presentation) } }
         // A small window shows the dashboard, where Settings opens, even when this VM was already selected.
         .onChange(of: presentation.settingsRequest) { _, slug in if slug != nil { showingCompactList = false } }
         .sheet(item: $presentation.sheet, onDismiss: {

@@ -15,6 +15,16 @@ struct NewVMImportFields: View {
     }
 
     var body: some View {
+        if let snapshot = draft.selectedSnapshot {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("From snapshot “\(snapshot.label)”").fontWeight(.medium)
+                Text("BridgeVM checks and copies the system disk and boot settings. The copy leaves out saved memory, data disks and TPM state.")
+                if snapshot.live { Text(HvfLiveSnapshot.diskCopyNotice) }
+                if !draft.network { Text("The copy starts offline. You can enable networking in Advanced settings.") }
+            }
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("bridgevm.create.snapshot")
+        }
         if draft.kind == .linux {
             LibraryFileField(title: "Linux installer ISO or disk",
                 detail: "Choose an ARM64 (aarch64) Linux installer ISO or a UEFI boot disk (RAW, QCOW2, VDI, VHD or single-file growable VMDK). For an installed disk, you need an account on it. Choose a BridgeVM export folder to verify and import its disk and boot settings together.",

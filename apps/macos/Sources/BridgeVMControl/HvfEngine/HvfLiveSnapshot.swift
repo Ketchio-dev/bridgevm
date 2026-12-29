@@ -1,4 +1,5 @@
 import Foundation
+import BridgeVMRuntimeIO
 
 /// A snapshot taken while Windows runs. input.ctl `SAVE <folder>` stops the VM for the seconds it takes to write
 /// its memory and devices to the folder (`suspend.state`), the TPM's part of that (`tpm`) and clones of the disk and
@@ -6,6 +7,7 @@ import Foundation
 /// The memory, and the TPM's part of it, sit beside the snapshot as its name does. Restoring puts them where a
 /// suspend does, so the next start continues Windows from that moment.
 enum HvfLiveSnapshot {
+    static let diskCopyNotice = "This VM was running. A disk copy can miss recent writes. For a clean copy, shut down the VM and take a new snapshot."
     static let memoryLost = "The disk was restored, but not what Windows had open. The next start is like one after a power loss."
 
     static func stagingURL(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/live-snapshot", isDirectory: true) }
@@ -213,6 +215,12 @@ extension HvfEngineSession {
             unreservedSnapshotOperations -= 1
             library?.finishVMPreparation(succeeded: succeeded)
         }
+        let boot = guestBoot
+        await flushGuestWrites()
+        try checkSnapshotRegistration(configuration)
+        guard guestBoot == boot, config == configuration, pauseAvailable, pause == .running, restartRequest == nil else {
+            throw Command.failure("The VM changed before the snapshot started. Check the VM and try again.", .live)
+        }
         let staging = HvfLiveSnapshot.stagingURL(bundle: plan.bundle)
         try? FileManager.default.removeItem(at: staging)
         let reply = await saveRunningVM(to: staging)
@@ -228,6 +236,38 @@ extension HvfEngineSession {
         }.value
         succeeded = true
         return notice
+    }
+
+    /// Restoring brings back the guest's file cache. Export and New VM start from disk alone.
+    /// Ask for pending writes before SAVE, without requiring guest tools to take a snapshot.
+    private func flushGuestWrites() async {
+        let boot = guestBoot, log = config.runLogURL, id = UUID().uuidString
+        let offset = TailOffsetReader.size(of: log) ?? 0
+        let command: String
+        if isLinuxGuest {
+            guard linuxAgentReady else { return }
+            command = "BVQGA \(id)"
+            let request = "BVQGA exec \(id) 10 " + Data("sync".utf8).base64EncodedString()
+            guard (try? HvfControlFileAppend.appendLine(request, to: config.ctlFilePath)) != nil else { return }
+        } else {
+            guard HvfDisplayDriverInstall.agentReady(self) else { return }
+            command = HvfDisplayDriverInstall.encodedPowerShell("""
+                $ProgressPreference = 'SilentlyContinue'
+                Write-VolumeCache -DriveLetter $env:SystemDrive[0] -ErrorAction Stop
+                # \(id)
+                """)
+            guard sendCtl(command) else { return }
+        }
+        let reader = HvfCommandReplyReader(command: command, offset: offset)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !Task.isCancelled, guestBoot == boot, pause == .running, vmmControlAvailable, ContinuousClock.now < deadline {
+            if let reply = reader.readReply(from: log) {
+                if reply.code != 0 { append(.unknown("live snapshot: guest disk flush failed")) }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        append(.unknown("live snapshot: guest disk flush not confirmed"))
     }
 
     /// The probe's `BVSAVE` line, or a failure of the same form when the VM stops first.

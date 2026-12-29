@@ -9,6 +9,7 @@ struct HvfVMSettingsSheet: View {
     var captureHeight: CGFloat = min(720, (NSScreen.main?.visibleFrame.height ?? 720) - 60)
     @StateObject private var draft: HvfVMSettingsDraft
     @State private var query = ""
+    @State private var copySnapshot: HvfWindowsSnapshotStore.Entry?
     @FocusState private var searching: Bool
 
     private let initialSection: Destination?
@@ -46,7 +47,7 @@ struct HvfVMSettingsSheet: View {
             case .keyboard: "Command key Windows Mac shortcuts"
             case .disk: "installer ISO new virtual disk size expand remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown data disks add import attach export backup raw"
                 + (linux ? "" : " reclaim space unused trim compact")
-            case .snapshots: "create snapshot name rename verify check export backup restore revert delete"
+            case .snapshots: "create snapshot name rename verify check export backup restore revert delete new vm copy"
             case .allVMs: "keep Mac awake while a VM is running or installing Windows sleep when the VM window closes suspend pause minimized minimize restore resume after 5 minutes out of view hidden covered shut down \(ControlDisplayCloseChoice.background.title)"
             }
         }
@@ -95,6 +96,14 @@ struct HvfVMSettingsSheet: View {
             .background(HvfSettingsDismissGuard(draft: draft, shouldDismiss: { validate(proxy) },
                                                 jumpToProblem: { jumpToProblem(proxy) }))
             .focusedSceneValue(\.hvfVMSettings, { finish(proxy) })
+            .onChange(of: copySnapshot) {
+                guard let entry = copySnapshot else { return }
+                copySnapshot = nil
+                guard validate(proxy) else { return }
+                let copy = NewVMDraft.fromSnapshot(entry, of: session.config)
+                close()
+                ControlLibraryCommands.newVM(copy)
+            }
         }
         .frame(width: 680, height: captureHeight)
         // Without a container element the sheet's identifier replaces the Done button's own.
@@ -234,7 +243,7 @@ struct HvfVMSettingsSheet: View {
             }
             .id(Destination.keyboard)
             Section("Snapshots") {
-                HvfWindowsSnapshotCard(config: session.config, session: session)
+                HvfWindowsSnapshotCard(config: session.config, session: session) { copySnapshot = $0 }
             }
             .id(Destination.snapshots)
             HvfAllVMsSettings()
@@ -295,7 +304,11 @@ struct HvfVMSettingsSheet: View {
     }
 
     private func finish(_ proxy: ScrollViewProxy) {
-        if validate(proxy) { if let closeSheet { closeSheet() } else { dismiss() } }
+        if validate(proxy) { close() }
+    }
+
+    private func close() {
+        if let closeSheet { closeSheet() } else { dismiss() }
     }
 
     static let runningNotice = "Shut down Windows to change settings that are currently unavailable."

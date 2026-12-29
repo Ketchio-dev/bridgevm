@@ -17,9 +17,13 @@ struct HvfWindowsSnapshotCard: View {
     @State private var renaming: HvfWindowsSnapshotStore.Entry?
     @State private var newName = ""
 
-    init(config: HvfEngineConfig, session: HvfEngineSession) {
+    private let newVM: ((HvfWindowsSnapshotStore.Entry) -> Void)?
+
+    init(config: HvfEngineConfig, session: HvfEngineSession,
+         newVM: ((HvfWindowsSnapshotStore.Entry) -> Void)? = nil) {
         self.config = config
         self.session = session
+        self.newVM = newVM
         model = session.snapshotModel
     }
 
@@ -186,6 +190,12 @@ struct HvfWindowsSnapshotCard: View {
                             .help(HvfSavedSnapshotExport.scope)
                             .accessibilityLabel("Export \(label)")
                             .accessibilityIdentifier(snapshots.identifier("export", entry))
+                        if let newVM {
+                            Button("New VM…") { newVM(entry) }
+                                .help("Create a separate VM from this disk and its boot settings. The original VM stays as it is.")
+                                .accessibilityLabel("New VM from \(label)")
+                                .accessibilityIdentifier(snapshots.identifier("new-vm", entry))
+                        }
                         Button("Rename…") { newName = entry.name ?? ""; renaming = entry }
                             .accessibilityLabel("Rename \(label)")
                             .accessibilityIdentifier(snapshots.identifier("rename", entry))
@@ -277,6 +287,7 @@ struct HvfWindowsSnapshotCard: View {
         let panel = NSOpenPanel()
         panel.prompt = "Export"
         panel.message = "Choose where to create a new folder for “\(label)”. \(HvfSavedSnapshotExport.scope)"
+        if entry.live { panel.message += " " + HvfLiveSnapshot.diskCopyNotice }
         FileSelection.present(panel, directories: true) { [session, config] folder in
             announceResult(of: session.snapshotModel.export(entry, to: folder, session: session, configuration: config))
         }

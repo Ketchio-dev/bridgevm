@@ -103,7 +103,23 @@ final class HvfLiveSnapshotTests: XCTestCase {
         let dated = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
         XCTAssertTrue(dated.live)
         XCTAssertNil(dated.name, "menu snapshots use the date")
+        // A disk-only copy boots without the guest's dirty cache. Ask the connected
+        // guest to write it out before SAVE, even for a snapshot made from Settings.
+        let control = URL(fileURLWithPath: config.ctlFilePath)
+        try Data().write(to: control)
+        let previous = try Data(contentsOf: input)
+        session.connectionState = .connected(host: "guest")
+        session.serviceStarted = true
         let work = model.create { try await session.runSnapshot($0, configuration: config, name: "Open work") }
+        for _ in 0..<200 where session.liveSaveReply == nil {
+            if try !Data(contentsOf: control).isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(try Data(contentsOf: input), previous, "SAVE must wait for the guest")
+        let command = try String(contentsOf: control, encoding: .utf8).trimmingCharacters(in: .newlines)
+        let script = command.split(separator: " ").last.flatMap { Data(base64Encoded: String($0)) }
+        XCTAssertTrue(script.flatMap { String(data: $0, encoding: .utf16LittleEndian) }?.contains("Write-VolumeCache") == true)
+        try Data("BVAGENT CMD \(command) exit=0\nBVAGENT END \(command)\n".utf8).write(to: config.runLogURL)
         try await finishSave()
         await work?.value
         XCTAssertEqual(model.status, "Snapshot created", session.events.last?.displayText ?? "")

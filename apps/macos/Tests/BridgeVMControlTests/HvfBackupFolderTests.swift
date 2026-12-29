@@ -4,6 +4,53 @@ import XCTest
 
 @MainActor
 final class HvfBackupFolderTests: XCTestCase {
+    func testNewVMWaitsForSettingsThenImportsTheSnapshotWithoutSharingTheSource() throws {
+        let assets = try LibraryMoveSelectionAssets()
+        let source = try assets.configuration("original", kind: "hvf-engine")
+        let machine = try XCTUnwrap(HvfEngineConfig.libraryVM(source, rootURL: assets.libraryRoot))
+        let folder = URL(fileURLWithPath: source.bundlePath)
+        let saved = HvfWindowsSnapshotStore.directory(bundle: folder).appendingPathComponent("20261206-095806.snapshot")
+        try FileManager.default.createDirectory(at: saved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let vars = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.uefiVarsPath))
+        try vars.truncate(atOffset: VMLibrary.windowsHVFVarsBytes)
+        try vars.close()
+        try HvfMediaImportHelper.invoke(assets.helper, arguments: [
+            "export", machine.targetDiskPath, machine.uefiVarsPath, saved.path, "original"
+        ])
+        try HvfWindowsSnapshotStore.rename(saved, to: "수정 전", bundle: folder)
+        let entry = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: folder).first)
+        let requests = LibraryWindowRequests()
+        var presentation = LibraryWindowPresentation()
+        let window = NSWindow()
+        presentation.sheetChanged(Notification(name: NSWindow.willBeginSheetNotification, object: window), on: window)
+        requests.requestedDraft = .fromSnapshot(entry, of: machine)
+        requests.take(into: &presentation)
+        XCTAssertNil(presentation.sheet)
+        presentation.sheetChanged(Notification(name: NSWindow.didEndSheetNotification, object: window), on: window)
+        requests.take(into: &presentation)
+        XCTAssertNil(requests.requestedDraft)
+        XCTAssertEqual(presentation.sheet, .create)
+        var draft = presentation.newVMDraft
+        XCTAssertEqual(draft.selectedSnapshot?.name, "수정 전")
+        XCTAssertEqual(draft.name, source.name + " Copy")
+        draft.usedSlugs = [VMLibrary.registrationSlug(for: draft.name)]
+        XCTAssertEqual(draft.name, source.name + " Copy 2")
+        draft.name = "copy"
+        let inputs = try XCTUnwrap(draft.importInputs)
+        XCTAssertFalse(inputs.shareFolder || inputs.shareClipboard || inputs.networkEnabled)
+        XCTAssertNil(inputs.vtpmStateDir)
+        try Data("later".utf8).write(to: URL(fileURLWithPath: machine.targetDiskPath))
+        guard case let .committed(copy) = FirstRunImportWorker.run(inputs, libraryRoot: assets.libraryRoot, snapshotHelper: assets.helper)
+        else { return XCTFail("The snapshot should import directly.") }
+        let disk = URL(fileURLWithPath: try XCTUnwrap(copy.diskPath))
+        XCTAssertEqual(try Data(contentsOf: disk), assets.diskBytes)
+        try Data("changed".utf8).write(to: disk)
+        try HvfMediaImportHelper.invoke(assets.helper, arguments: ["verify", saved.path])
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: machine.targetDiskPath)), Data("later".utf8))
+        draft.typedWindowsDisk = machine.targetDiskPath
+        XCTAssertNil(draft.selectedSnapshot)
+    }
+
     func testDropAndChooserUseBothFilesAndCheckTheCopyBeforeAddingIt() throws {
         let f = try FirstRunImportTransactionFixture(); defer { f.remove() }
         let backup = f.root.appendingPathComponent("작업 복사본.snapshot", isDirectory: true)

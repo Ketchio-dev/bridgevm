@@ -17,7 +17,7 @@ final class ControlLibraryCommandsTests: XCTestCase {
         ControlLibraryWindow.window = window
         defer {
             ControlLibraryWindow.window = previous
-            LibraryWindowRequests.shared.createRequested = false
+            LibraryWindowRequests.shared.requestedDraft = nil
             window.attachedSheet.map { window.endSheet($0) }
             window.close()
             window.contentView = nil
@@ -32,7 +32,7 @@ final class ControlLibraryCommandsTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
         XCTAssertNotNil(window.attachedSheet, "the library window opens its Create sheet")
-        XCTAssertFalse(LibraryWindowRequests.shared.createRequested, "the request is used once")
+        XCTAssertNil(LibraryWindowRequests.shared.requestedDraft, "the request is used once")
     }
 
     func testNewVMKeepsAnOpenCreateOrDuplicateSheet() throws {
@@ -42,19 +42,19 @@ final class ControlLibraryCommandsTests: XCTestCase {
         let iso = URL(fileURLWithPath: "/Volumes/Media/Win11.iso")
         var presentation = LibraryWindowPresentation()
         presentation.newVM(file: iso)
-        requests.createRequested = true
+        requests.requestedDraft = NewVMDraft()
         requests.take(into: &presentation)
         XCTAssertEqual(presentation.newVMDraft.isoPath, iso.path)
-        XCTAssertFalse(requests.createRequested)
+        XCTAssertNil(requests.requestedDraft)
 
         presentation = LibraryWindowPresentation(sheet: .palette)
-        requests.createRequested = true
+        requests.requestedDraft = NewVMDraft()
         requests.take(into: &presentation)
         XCTAssertEqual(presentation.sheet, .create)
 
         presentation = LibraryWindowPresentation()
         presentation.cloneSource = f.library.vms.first
-        requests.createRequested = true
+        requests.requestedDraft = NewVMDraft()
         requests.take(into: &presentation)
         XCTAssertNil(presentation.sheet)
     }

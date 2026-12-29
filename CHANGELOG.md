@@ -44,7 +44,10 @@ administrator rights.
   specific snapshot, pass its ID from `snapshot-list` to `snapshot-restore`
   with `--snapshot`. Without it, the CLI restores the newest snapshot.
 - **Back up and check your VMs.** In **Settings › Snapshots**, export a snapshot
-  or the current system disk to a folder you can import later. Check a snapshot
+  or the current system disk to a folder you can import later. Choose **New VM…**
+  beside a snapshot to create a separate VM from it. A copy from a live
+  snapshot may miss recent writes. For a clean copy, shut the VM down
+  before taking the snapshot. Check a snapshot
   before restoring it, or save the current disk first. Data disks can be exported
   and imported separately. Memory, the TPM and shared files aren't included.
 - **Organize the library.** Pin VMs, search by name or guest system, and see how

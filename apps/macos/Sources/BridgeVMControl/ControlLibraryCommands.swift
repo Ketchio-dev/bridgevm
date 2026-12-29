@@ -16,8 +16,10 @@ struct ControlLibraryCommands: Commands {
         }
     }
 
-    @MainActor static func newVM() {
-        LibraryWindowRequests.shared.createRequested = true
+    @MainActor static func newVM() { newVM(NewVMDraft()) }
+
+    @MainActor static func newVM(_ draft: NewVMDraft) {
+        LibraryWindowRequests.shared.requestedDraft = draft
         ControlLibraryWindow.show()
     }
 }

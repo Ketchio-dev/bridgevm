@@ -58,14 +58,21 @@ struct LibraryWindowPresentation {
 @MainActor
 final class LibraryWindowRequests: ObservableObject {
     static let shared = LibraryWindowRequests()
-    @Published var createRequested = false
+    @Published var requestedDraft: NewVMDraft?
 
     /// Opens Create unless a Create or Duplicate sheet is already open, so a filled-in form stays.
     func take(into presentation: inout LibraryWindowPresentation) {
-        guard createRequested else { return }
-        createRequested = false
-        guard presentation.sheet != .create, presentation.cloneSource == nil else { return }
-        presentation.newVM()
+        guard let draft = requestedDraft else { return }
+        if presentation.sheet == .create || presentation.cloneSource != nil {
+            requestedDraft = nil
+            return
+        }
+        // A snapshot can be selected in the library's own Settings sheet.
+        // SwiftUI can present Create only after that sheet has gone away.
+        guard !presentation.sheetOpen || presentation.sheet == .palette else { return }
+        requestedDraft = nil
+        presentation.newVMDraft = draft
+        presentation.sheet = .create
     }
 }
 

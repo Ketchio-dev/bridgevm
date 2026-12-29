@@ -15,6 +15,9 @@ struct NewVMDraft {
     var name: String {
         get {
             if let enteredName { return enteredName }
+            if selectedSnapshot != nil, let source = snapshot?.sourceName {
+                return VMLibrary.copyName(for: source, usedSlugs: usedSlugs)
+            }
             let base = kind == .linux ? "Linux" : "Windows 11"
             var name = base, number = 2
             while usedSlugs.contains(VMLibrary.registrationSlug(for: name)) {
@@ -189,6 +192,27 @@ struct NewVMDraft {
         var draft = Self()
         draft.kind = kind
         if let file { if kind == .installWindows { draft.isoPath = file.path } else { draft.diskPath = file.path } }
+        return draft
+    }
+
+    private(set) var snapshot: (entry: HvfWindowsSnapshotStore.Entry, sourceName: String?, kind: Kind)?
+    var selectedSnapshot: HvfWindowsSnapshotStore.Entry? {
+        guard let snapshot, kind == snapshot.kind, diskPath.utf8.elementsEqual(snapshot.entry.url.path.utf8) else { return nil }
+        return snapshot.entry
+    }
+
+    /// An independent import of the saved disk and boot settings, using the
+    /// same verified copy as an exported backup. Never copy active shares.
+    static func fromSnapshot(_ entry: HvfWindowsSnapshotStore.Entry, of vm: HvfEngineConfig) -> Self {
+        var draft = new(vm.linuxGuest ? .linux : .importDisk, file: entry.url)
+        draft.snapshot = (entry, vm.libraryContext?.config.name, draft.kind)
+        let cpus = entry.hardware?.cpus ?? vm.smpCpus
+        let memory = entry.hardware?.memoryMiB ?? vm.ramMiB
+        if (1...maximumCPUs).contains(cpus) { draft.cpuCount = cpus }
+        if CreateVMMemoryOptions.current.choicesMiB.contains(memory) { draft.memMiB = memory }
+        draft.network = false
+        draft.shareClipboard = false
+        draft.shareFolder = false
         return draft
     }
 

@@ -428,6 +428,23 @@ the result. You can rename the snapshot later in **Settings › Snapshots**.
 Live snapshots need APFS, 3D off, no data disks and no Guest Tools drive attached. Allow
 up to the VM's memory size in extra space. The saved memory can contain private data.
 
+To open a past version without changing the original VM, choose **New VM…**
+beside the snapshot in a current source build. Review the name and options,
+then choose **Create**. BridgeVM checks and copies the system disk and boot
+settings. The copy can run independently, even after you delete the snapshot.
+
+The new VM boots from disk. It starts with networking, clipboard sharing
+and folder sharing off by default. You can turn on networking under
+**Advanced settings**. Open apps, data disks and the original TPM aren’t
+part of the snapshot copy. If Windows uses BitLocker, have the recovery
+key ready.
+
+Before a live snapshot, BridgeVM asks a connected guest to write cached
+data to disk. The snapshot can still finish without a reply. A disk copy
+or export from a running VM can miss recent writes and may trigger disk
+checks at startup. For a clean copy, shut down the VM before taking the
+snapshot. To recover open apps, use **Restore…** on the original VM.
+
 Shut down the VM to **Restore…**. This returns the system disk to its size and
 contents at the snapshot, undoing any later expansion. It doesn’t restore shared
 files or data disks. **Before** restoring a live snapshot, check that the hardware
