@@ -83,7 +83,11 @@ struct CreateVMSheet: View {
                 Toggle("Share a folder", isOn: $draft.shareFolder)
                     .accessibilityIdentifier("bridgevm.create.share-folder")
                 if draft.shareFolder {
-                    Text("Windows can change or delete files in the VM’s folder under ~/BridgeVM Shared Folders, including files already there.")
+                    HvfSharedFolderDirection(toWindowsOnly: $draft.shareToWindowsOnly)
+                        .accessibilityIdentifier("bridgevm.create.share-direction")
+                    Text(draft.shareToWindowsOnly
+                        ? "Files in the VM’s folder under ~/BridgeVM Shared Folders are copied into Windows. Windows edits stay in Windows."
+                        : "Windows can change or delete files in the VM’s folder under ~/BridgeVM Shared Folders, including files already there.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -248,6 +252,7 @@ extension CreateVMSheet {
                     storageDir: draft.storageDir, width: 1440, height: 900,
                     memMiB: draft.memMiB, cpuCount: draft.cpuCount, networkEnabled: draft.network,
                     shareClipboard: draft.shareClipboard, shareFolder: draft.shareFolder,
+                    shareToWindowsOnly: draft.shareToWindowsOnly,
                     libraryRoot: libraryRoot, job: job)
             } catch is CancellationError {
                 outcome = .refused("")

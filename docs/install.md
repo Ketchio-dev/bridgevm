@@ -643,7 +643,7 @@ created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
 down Windows and change it in the VM's **Settings** under **Sharing**.
 
-Use **Direction** to choose how files move.
+Use **Direction** in **New VM** or **Settings › Sharing** to choose how files move.
 
 - **Both ways** is the default. Windows can replace or delete Mac files. Changing
   the Mac folder or switching back to this mode copies existing Windows files

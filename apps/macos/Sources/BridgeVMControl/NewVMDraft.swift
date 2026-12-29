@@ -183,6 +183,7 @@ struct NewVMDraft {
     var network = true
     var shareClipboard = true
     var shareFolder = true
+    var shareToWindowsOnly = false
 
     static func new(_ kind: Kind, file: URL?) -> Self {
         var draft = Self()
@@ -236,7 +237,8 @@ struct NewVMDraft {
             vtpmStateDir: tpm, vtpmRecoveryPackagePath: tpm == nil ? nil : vtpmPackagePath,
             vtpmRecoveryCodePath: tpm == nil ? nil : vtpmCodePath, memMiB: memMiB, cpuCount: cpuCount,
             linux: !windows, expectsInstaller: !windows && isInstallerISO, diskGiB: diskGiB, storageDir: storageDir, networkEnabled: network,
-            shareClipboard: shareClipboard, shareFolder: windows && shareFolder)
+            shareClipboard: shareClipboard, shareFolder: windows && shareFolder,
+            shareToWindowsOnly: windows && shareFolder && shareToWindowsOnly)
     }
 }
 

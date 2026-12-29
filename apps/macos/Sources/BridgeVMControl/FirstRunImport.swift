@@ -22,6 +22,7 @@ enum FirstRunImport {
         var networkEnabled = true
         var shareClipboard = true
         var shareFolder = true
+        var shareToWindowsOnly = false
     }
 
     enum ValidationError: LocalizedError, Equatable, CustomStringConvertible {
@@ -99,7 +100,7 @@ enum FirstRunImport {
     ) throws -> VMConfig {
         let prepared = try prepare(inputs, slug: slug, libraryRoot: libraryRoot,
             fileManager: fileManager, snapshotHelper: snapshotHelper)
-        VMLibrary.windowsShareRegistrationLock.withLock { prepared.assignNewShare(in: libraryRoot, enabled: inputs.shareFolder) }
+        VMLibrary.windowsShareRegistrationLock.withLock { prepared.assignNewShare(in: libraryRoot, inputs: inputs) }
         prepared.preserve()
         return prepared.config
     }
@@ -119,9 +120,10 @@ final class FirstRunImportPreparation {
         self.importedVTPMKey = importedVTPMKey
     }
 
-    func assignNewShare(in libraryRoot: URL, enabled: Bool) {
-        guard enabled, !config.isLinux else { return }
-        config.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs)
+    func assignNewShare(in libraryRoot: URL, inputs: FirstRunImport.Inputs) {
+        guard inputs.shareFolder, !config.isLinux else { return }
+        config.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs,
+                                     toWindowsOnly: inputs.shareToWindowsOnly)
     }
 
     func preserve() { preserved = true; importedVTPMKey?.preserve() }
@@ -221,7 +223,7 @@ enum FirstRunImportWorker {
                 converting: { progress(.converting($0, percent: $1)) })
             progress(.saving)
             return VMLibrary.windowsShareRegistrationLock.withLock {
-                prepared.assignNewShare(in: libraryRoot, enabled: inputs.shareFolder)
+                prepared.assignNewShare(in: libraryRoot, inputs: inputs)
                 return finishPublication(publish(prepared.config, libraryRoot), prepared: prepared)
             }
         } catch let error as FirstRunImport.ValidationError {

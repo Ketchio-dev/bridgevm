@@ -118,6 +118,10 @@ final class NativeCLIImportDiskTests: XCTestCase {
         XCTAssertEqual(inputs.memMiB, 4096)
         XCTAssertEqual(inputs.cpuCount, 2)
         XCTAssertTrue(inputs.networkEnabled && inputs.shareClipboard && inputs.shareFolder)
+        XCTAssertFalse(inputs.shareToWindowsOnly)
+        guard case let .importDisk(oneWay) = try parse(["--share-to-windows"]).command else { return XCTFail("wrong command") }
+        XCTAssertTrue(oneWay.shareFolder && oneWay.shareToWindowsOnly)
+        XCTAssertThrowsError(try parse(["--share-to-windows", "--no-shared-folder"]))
         XCTAssertThrowsError(try parse(["--memory-mib", "8192"]))
     }
 

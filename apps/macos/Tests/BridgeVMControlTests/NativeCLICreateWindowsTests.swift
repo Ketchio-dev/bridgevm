@@ -79,7 +79,7 @@ final class NativeCLICreateWindowsTests: XCTestCase {
     func testSharingCanBeDisabledIndependentlyBeforeInstallation() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        for flag in ["--no-clipboard", "--no-shared-folder"] {
+        for flag in ["--no-clipboard", "--no-shared-folder", "--share-to-windows"] {
             let parsed = try NativeCLICreateWindowsParser.parse(
                 arguments: ["create-windows", "Dev", "--iso", fixture.iso.path, flag],
                 defaultLibrary: fixture.library, hostCPU: 8)
@@ -88,6 +88,7 @@ final class NativeCLICreateWindowsTests: XCTestCase {
             let saved = try NativeLibraryReader.readConfig(rootURL: fixture.library, id: result.id)
             XCTAssertEqual(saved.sharesClipboard, flag != "--no-clipboard")
             XCTAssertEqual(saved.sharedFolder != nil, flag != "--no-shared-folder")
+            XCTAssertEqual(saved.sharedFolder?.toWindowsOnly == true, flag == "--share-to-windows")
             XCTAssertTrue(result.networkEnabled)
         }
     }

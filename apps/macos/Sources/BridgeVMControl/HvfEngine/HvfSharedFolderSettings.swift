@@ -1,5 +1,17 @@
 import SwiftUI
 
+struct HvfSharedFolderDirection: View {
+    @Binding var toWindowsOnly: Bool
+
+    var body: some View {
+        Picker("Direction", selection: $toWindowsOnly) {
+            Text("Both ways").tag(false)
+            Text("Mac to Windows only").tag(true)
+        }
+        .accessibilityLabel("Shared folder direction")
+    }
+}
+
 /// Shared-folder controls of the runtime view. For a library VM, turning sharing off, choosing a
 /// folder, Return in either field, and runtime-view Start save the visible pair in vm.json.
 struct HvfSharedFolderSettings: View {
@@ -66,14 +78,10 @@ struct HvfSharedFolderSettings: View {
                     .accessibilityIdentifier("bridgevm.runtime.share.enabled")
                     .help(session.persistsLibraryPreferences ? "The folder you choose while the VM is stopped is saved for future starts." : "")
                 if enabled && !linux {
-                    Picker("Direction", selection: Binding(get: { toWindowsOnly }, set: { value in
+                    HvfSharedFolderDirection(toWindowsOnly: Binding(get: { toWindowsOnly }, set: { value in
                         toWindowsOnly = value
                         if draft != nil { commitDraft() }
-                    })) {
-                        Text("Both ways").tag(false)
-                        Text("Mac to Windows only").tag(true)
-                    }
-                    .accessibilityLabel("Shared folder direction")
+                    }))
                     .accessibilityIdentifier("bridgevm.runtime.share.direction")
                 }
                 Text(caption)

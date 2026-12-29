@@ -39,6 +39,7 @@ extension VMLibrary {
                                         memMiB: Int = 6144, cpuCount: Int = 4,
                                         networkEnabled: Bool = true,
                                         shareClipboard: Bool = true, shareFolder: Bool = true,
+                                        shareToWindowsOnly: Bool = false,
                                         libraryRoot: URL = root,
                                         repoRoot: URL = HvfEngineSession.defaultRepoRoot(),
                                         persist: Bool = true,
@@ -102,7 +103,10 @@ extension VMLibrary {
         cfg.setSharesClipboard(shareClipboard)
         VMLibrary.windowsShareRegistrationLock.lock()
         defer { VMLibrary.windowsShareRegistrationLock.unlock() }
-        if shareFolder { cfg.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs) }
+        if shareFolder {
+            cfg.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs,
+                                      toWindowsOnly: shareToWindowsOnly)
+        }
         guard NativeRuntimeFileIdentity(directoryAt: destinationRoot.path) == reservedID else {
             return .refused(CreateFailure.folder(storageBase))
         }

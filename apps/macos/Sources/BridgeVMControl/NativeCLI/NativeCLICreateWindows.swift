@@ -66,7 +66,7 @@ enum NativeCLICreateWindows {
             diskGiB: request.diskGiB, drivers: drivers, storageDir: request.storageDir, width: request.resolution.width, height: request.resolution.height,
             guestResolution: request.resolution.text, memMiB: request.memoryMiB, cpuCount: request.cpuCount,
             networkEnabled: request.networkEnabled, shareClipboard: request.shareClipboard,
-            shareFolder: request.shareFolder, libraryRoot: libraryRoot))
+            shareFolder: request.shareFolder, shareToWindowsOnly: request.shareToWindowsOnly, libraryRoot: libraryRoot))
         return NativeCLICreateWindowsOutput(id: saved.slug.precomposedStringWithCanonicalMapping, displayName: saved.displayName,
             backendKind: saved.backendKind, bootMode: saved.bootMode ?? "", installPending: true,
             cpuCount: request.cpuCount, memoryMiB: request.memoryMiB, diskGiB: request.diskGiB,
@@ -123,6 +123,7 @@ struct NativeCLICreateWindowsOptions: Equatable {
     var editionIndex: Int?
     var shareClipboard = true
     var shareFolder = true
+    var shareToWindowsOnly = false
     var storageDir: URL?
 
     static let diskChoices = [64, 96, 128, 256, 512]
@@ -189,6 +190,8 @@ enum NativeCLICreateWindowsParser {
                 library = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
             case "--json": try once(argument, seen: &seen); json = true
             case "--no-network", "--no-clipboard", "--no-shared-folder": try once(argument, seen: &seen)
+            case "--share-to-windows" where command == "create-windows" || command == "import-windows":
+                try once(argument, seen: &seen)
             case "--fetch-drivers" where command == "create-windows": break // scripts for 0.1 pass it; every VM gets the drivers now
             default:
                 guard !argument.hasPrefix("-"), name == nil else {
@@ -210,6 +213,10 @@ enum NativeCLICreateWindowsParser {
             guard edition == nil else { throw NativeCLIError.invalid("Use either --edition or --edition-index, not both.") }
         }
         let installingLinux = command == "create-linux"
+        let toWindowsOnly = seen.contains("--share-to-windows")
+        if toWindowsOnly && seen.contains("--no-shared-folder") {
+            throw NativeCLIError.invalid("Choose either --share-to-windows or --no-shared-folder.")
+        }
         let sizes = installingLinux ? NewVMDraft.linuxDiskSizes : NativeCLICreateWindowsOptions.diskChoices
         guard sizes.contains(disk) else {
             let choices = sizes.map(String.init).joined(separator: ", ")
@@ -233,13 +240,13 @@ enum NativeCLICreateWindowsParser {
             let inputs = FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: varsPath ?? "",
                 vtpmStateDir: nil, memMiB: memory, cpuCount: cpus, linux: linux, expectsInstaller: installingLinux, diskGiB: disk, storageDir: storageDir,
                 networkEnabled: !seen.contains("--no-network"), shareClipboard: !seen.contains("--no-clipboard"),
-                shareFolder: !linux && !seen.contains("--no-shared-folder"))
+                shareFolder: !linux && !seen.contains("--no-shared-folder"), shareToWindowsOnly: toWindowsOnly)
             return .init(command: .importDisk(inputs), libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
         }
         let request = NativeCLICreateWindowsOptions(name: name, isoPath: try isoPath(iso), diskGiB: disk,
             memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: !seen.contains("--no-network"),
             edition: edition, editionIndex: editionIndex, shareClipboard: !seen.contains("--no-clipboard"), shareFolder: !seen.contains("--no-shared-folder"),
-            storageDir: storageDir)
+            shareToWindowsOnly: toWindowsOnly, storageDir: storageDir)
         return .init(command: .createWindows(request), libraryRoot: library ?? defaultLibrary,
                      json: json, showHelp: false)
     }

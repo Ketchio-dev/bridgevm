@@ -49,7 +49,9 @@ def native(root, args):
                     secondDisplayEnabled=True, libraryScreenPreviewEnabled=False, libraryScreenPreview="private",
                     dataDiskCount=2, portForwardCount=1, portForwards="8080:80", dataDisks=["private"],
                     installerISOConfigured=False, isoPath="/private/installer.iso",
-                    sharedFolderConfigured=True, sharedFolderHostPath="/private/share", sharedFolderGuestPath=r"C:\private",
+                    sharedFolderConfigured=True, sharedFolderDirection="mac-to-windows",
+                    windowsCopyFolder=dict(hostPath="/private/share", guestPath=r"C:\private"),
+                    sharedFolderHostPath="/private/share", sharedFolderGuestPath=r"C:\private",
                     configPath=str(folder / vm / "vm.json"))  # Unknown host fields must not leak through MCP.
     if command == "readiness":
         return dict(schema="bridgevm.app-readiness.v1", id=vm, libraryPath=str(folder), backendKind="hvf-engine",

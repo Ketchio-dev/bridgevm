@@ -87,13 +87,14 @@ extension NativeCLI {
           --resolution 1280x800|1440x900|1920x1080|2560x1440     Default 1440x900.
           --no-network         Turn off the VM’s network. The Mac still downloads drivers.
           --no-clipboard       Turn off clipboard sharing with the Mac.
-          --no-shared-folder   Don’t share a writable Mac folder with Windows.
+          --no-shared-folder   Turn off folder sharing.
+          --share-to-windows   Copy Mac files into Windows without syncing Windows changes back.
       import-windows NAME --disk ABSOLUTE_PATH [--vars ABSOLUTE_PATH]
                            Copy an installed Windows disk and optional matching UEFI variables.
                            For a BridgeVM export, pass the folder as --disk and omit --vars.
                            Does not start the VM or transfer TPM state. Have your BitLocker key ready.
                            Accepts --cpus, --memory-mib, --no-network, --no-clipboard and
-                           --no-shared-folder. Use memory sizes offered by New VM on this Mac.
+                           --no-shared-folder or --share-to-windows. Use memory sizes offered by New VM on this Mac.
                            Shut down the source VM before importing.
       install ID           Start installing, in BridgeVM, which must be open.
       install-status ID    Follow the installation.

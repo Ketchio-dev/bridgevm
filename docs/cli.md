@@ -274,6 +274,9 @@ bridgevm app install-status dev-vm
 By default Windows shares the Mac clipboard and can change or delete files in
 [its shared Mac folder](install.md#shared-folder-and-dropped-files). Add `--no-clipboard`
 or `--no-shared-folder` to `create-windows` to turn off either, or use both.
+For one-way sharing, use `--share-to-windows` with `create-windows` or
+`import-windows`. Mac files are copied into Windows. Windows changes stay in
+the VM and deletions don’t carry over in either direction.
 `--no-network` turns off only the VM’s network, not sharing or the Mac’s driver download.
 
 Choose an edition listed on your ISO that matches your license. If two images have
@@ -376,6 +379,8 @@ port forwards (`dataDiskCount`, `portForwardCount`), the saved rules
 (`portForwards`, when there are any) and, for Linux, whether an
 installer ISO is configured (`installerISOConfigured`). It doesn’t open the
 media or check which ports are listening. Turning networking off keeps the rules.
+For a configured shared folder, `sharedFolderDirection` reports `both-ways`,
+`mac-to-windows` or `mac-to-linux` without revealing either path.
 
 To replace **all** TCP port forwards on a stopped VM, close its Settings, keep
 BridgeVM open and run `vmctl set dev-vm port-forwards=8080:80,2222:22`. Each

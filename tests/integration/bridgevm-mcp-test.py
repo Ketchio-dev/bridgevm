@@ -61,7 +61,7 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ready, dict(ok=True, launchReady=True, suspendStatePresent=False, launchBlockers=[]))
             saved = await self.call(client, "status", vm=self.vm, about="settings")
             self.assertEqual(saved, dict(ok=True, displayWidth=1280, displayHeight=800, networkEnabled=False,
-                                         hardwareCursor=True, sharedFolderConfigured=True,
+                                         hardwareCursor=True, sharedFolderConfigured=True, sharedFolderDirection="mac-to-windows",
                                          dataDiskCount=2, portForwardCount=1, installerISOConfigured=False,
                                          secondDisplayEnabled=True, libraryScreenPreviewEnabled=False))
             snapshots = await self.call(client, "status", vm=self.vm, about="snapshots")

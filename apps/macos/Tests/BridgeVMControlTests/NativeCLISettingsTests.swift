@@ -104,14 +104,17 @@ final class NativeCLISettingsTests: XCTestCase {
         // The host path alone above is incomplete. A saved pair counts even before the folder exists.
         saved.sharedFolderHostPath = entry.appendingPathComponent("private-missing-share").path
         saved.sharedFolderGuestPath = "C:\\private-guest"
-        _ = try read(sharedFolderConfigured: true)
+        XCTAssertEqual(try read(sharedFolderConfigured: true)["sharedFolderDirection"] as? String, "both-ways")
         saved.createSharedFolderOnStart = true
         _ = try read(sharedFolderConfigured: true)
         saved.sharedFolderHostPath = nil
         _ = try read() // guest path alone
         saved.sharedFolderGuestPath = nil
         saved.createSharedFolderOnStart = nil
-        _ = try read() // neither path
+        XCTAssertNil(try read()["sharedFolderDirection"])
+        saved.windowsCopyFolder = .init(hostPath: "/private/source", guestPath: "C:\\private-guest")
+        XCTAssertEqual(try read(sharedFolderConfigured: true)["sharedFolderDirection"] as? String, "mac-to-windows")
+        saved.windowsCopyFolder = nil
         saved.backendKind = "private"
         saved.guestResolution = "/private/path"
         saved.commandKeyMode = "private"

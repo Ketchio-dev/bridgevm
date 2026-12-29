@@ -20,7 +20,7 @@ administrator rights.
   `windows-editions`. Use `--edition-index` to select one by number when names repeat.
 - **Choose what to share before the first boot.** Turn off clipboard sharing
   for Windows or Linux, or the writable Mac folder for Windows. The Windows
-  CLI setup accepts `--no-clipboard` and `--no-shared-folder`.
+  CLI setup accepts `--no-clipboard`, `--no-shared-folder` and `--share-to-windows`.
 - **Bring an existing VM.** Import now accepts Parallels, VDI, VHD and
   single-file growable VMDK disks, and folders exported by BridgeVM. The [CLI](docs/cli.md#import-an-installed-windows-disk)
   can also copy an installed Windows disk with `import-windows`. For Windows

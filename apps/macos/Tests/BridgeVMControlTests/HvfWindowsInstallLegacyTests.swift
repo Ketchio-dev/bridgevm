@@ -10,15 +10,17 @@ import XCTest
             var vm = fixture.config("original")
             vm.setSharesClipboard(!reuseISO)
             vm.networkEnabled = false
-            if reuseISO { vm.enableNewWindowsShare(otherRegistrations: [], home: fixture.root) }
+            if reuseISO { vm.enableNewWindowsShare(otherRegistrations: [], home: fixture.root, toWindowsOnly: true) }
             let iso = reuseISO ? fixture.root.appendingPathComponent("setup.iso") : nil
             window.replaceWindowsSetup(vm, installer: iso.map { .init(isoPath: $0.path, diskGiB: 64) })
             XCTAssertEqual(window.sheet, .create)
             XCTAssertEqual(window.newVMDraft.isoPath, iso?.path ?? "")
             XCTAssertEqual(window.newVMDraft.shareClipboard, !reuseISO)
             XCTAssertEqual(window.newVMDraft.shareFolder, reuseISO)
+            XCTAssertEqual(window.newVMDraft.shareToWindowsOnly, reuseISO)
             XCTAssertFalse(window.newVMDraft.network)
             window.newVM()
+            XCTAssertFalse(window.newVMDraft.shareToWindowsOnly)
             XCTAssertTrue(window.newVMDraft.shareClipboard && window.newVMDraft.shareFolder && window.newVMDraft.network)
         }
     }

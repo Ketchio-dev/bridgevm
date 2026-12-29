@@ -15,6 +15,7 @@ struct NativeCLISettings: Encodable {
     let microphoneEnabled, networkEnabled, clipboardSyncEnabled: Bool?
     /// A saved pair only; neither folder is checked for availability.
     let sharedFolderConfigured: Bool
+    let sharedFolderDirection: String?
     let dataDiskCount, portForwardCount: Int?
     /// In the form `set port-forwards=` takes, which replaces the whole list.
     let portForwards: String?
@@ -50,6 +51,9 @@ struct NativeCLISettings: Encodable {
         networkEnabled = saved.networkEnabled
         clipboardSyncEnabled = saved.clipboardSyncEnabled
         sharedFolderConfigured = saved.sharedFolder != nil
+        sharedFolderDirection = saved.sharedFolder.map {
+            saved.isLinux ? "mac-to-linux" : ($0.toWindowsOnly ? "mac-to-windows" : "both-ways")
+        }
         let hvf = saved.engineKind == .hvfEngine
         dataDiskCount = hvf ? HvfDataDisks.names(saved.dataDisks).count : nil
         let forwards = hvf ? HvfPortForwards.saved(saved.portForwards) : []
@@ -77,7 +81,7 @@ struct NativeCLISettings: Encodable {
         (backendKind == BackendKind.hvfEngine.rawValue
             ? "  Startup resolution: \(guestResolution ?? "firmware setting")\n"
             : "  Display: \(displayWidth)x\(displayHeight)\n") +
-        devices + "  Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")\n" +
+        devices + "  Shared folder configured: \(sharedFolderDirection.map { "yes (\($0))" } ?? "no")\n" +
         (rollbackEnabled == true ? "  Discard changes at shutdown: on. Copy important files outside the VM before shutdown.\n" : "") +
         "Use --json for all reported settings.\n"
     }

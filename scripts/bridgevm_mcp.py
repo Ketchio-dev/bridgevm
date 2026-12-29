@@ -303,7 +303,7 @@ def summary(command, report, allowed):
                       "dataDiskCount portForwardCount installerISOConfigured "
                       "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
                       "retinaResolution secondDisplayEnabled libraryScreenPreviewEnabled microphoneEnabled "
-                      "clipboardSyncEnabled sharedFolderConfigured durableDiskWritesEnabled rollbackEnabled "
+                      "clipboardSyncEnabled sharedFolderConfigured sharedFolderDirection durableDiskWritesEnabled rollbackEnabled "
                       "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")
     if command == "snapshot-list":
         if report.get("complete") is False:

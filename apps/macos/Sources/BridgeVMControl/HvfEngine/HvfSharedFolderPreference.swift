@@ -16,7 +16,7 @@ extension VMLibrary {
 extension VMConfig {
     /// New registrations only: allocating a name does not touch the user's home directory.
     mutating func enableNewWindowsShare(otherRegistrations: [VMConfig],
-        home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        home: URL = FileManager.default.homeDirectoryForCurrentUser, toWindowsOnly: Bool = false) {
         let cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         let safeName = cleaned == "." || cleaned == ".." ? slug : cleaned
         let parent = Self.sharedFoldersParent(home: home)
@@ -28,9 +28,8 @@ extension VMConfig {
             suffix += 1
         }
         // Registrations, not disk contents, own names: deleting a VM frees its folder for reuse.
-        windowsCopyFolder = nil
-        sharedFolderHostPath = parent.appendingPathComponent(component, isDirectory: true).path
-        sharedFolderGuestPath = "C:\\bridgevm-share"
+        setSharedFolder(.init(hostPath: parent.appendingPathComponent(component, isDirectory: true).path,
+                              guestPath: "C:\\bridgevm-share", toWindowsOnly: toWindowsOnly))
         createSharedFolderOnStart = true
     }
 
