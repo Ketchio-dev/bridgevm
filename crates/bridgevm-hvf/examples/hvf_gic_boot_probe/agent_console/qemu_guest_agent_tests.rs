@@ -267,7 +267,14 @@ impl Files {
                     "guest-file-read" => {
                         let end = file.len().min(*at + arguments["count"].as_u64().unwrap() as usize);
                         let data = &file[std::mem::replace(at, end)..end];
-                        json!({"count": data.len(), "buf-b64": base64_encode(data), "eof": end == file.len()})
+                        // A full read need not discover EOF until the next call. GuestFileRead
+                        // can omit the optional buf-b64 when no bytes were read.
+                        if data.is_empty() {
+                            json!({"count": 0, "eof": true})
+                        } else {
+                            json!({"count": data.len(), "buf-b64": base64_encode(data),
+                                "eof": data.len() < arguments["count"].as_u64().unwrap() as usize})
+                        }
                     }
                     call => panic!("{call}"),
                 }
@@ -346,6 +353,27 @@ fn a_file_goes_to_linux_and_back_and_replaces_nothing() {
     linux.answer(&close);
     assert!(linux.open.is_empty() && !folder.join("late").exists());
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_short_guest_read_is_not_published_as_a_complete_mac_file() {
+    let mut rig = Rig::new("short-read", false);
+    rig.connect();
+    let mut linux = Files::default();
+    linux.files.insert("/doc".into(), b"saved".to_vec());
+    let destination = rig.ctl.with_extension("result");
+    let _ = std::fs::remove_file(&destination);
+    rig.ask("get", "short", &["/doc", destination.to_str().unwrap()]);
+    let mut call = rig.step(TICK, b"").unwrap();
+    while call["execute"] != "guest-file-read" {
+        call = rig.step(TICK, &linux.answer(&call)).unwrap();
+    }
+    let close = rig.step(TICK, b"{\"return\":{\"count\":5,\"buf-b64\":\"cw==\",\"eof\":true}}\n").unwrap();
+    assert_eq!(close["execute"], "guest-file-close");
+    assert!(rig.step(TICK, &linux.answer(&close)).is_none());
+    let published = destination.exists();
+    let _ = std::fs::remove_file(destination);
+    assert!(!published, "one decoded byte was accepted as five");
 }
 
 /// Ubuntu Desktop's answer, as it came. The clock was right after it.

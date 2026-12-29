@@ -131,9 +131,17 @@ impl GuestCopy {
                 }
             }
             Step::Data => {
-                let data = value["buf-b64"].as_str().and_then(|data| base64_decode(data).ok());
-                let data = data.filter(|data| data.len() <= CHUNK_BYTES).ok_or("the agent sent no file data")?;
                 let end = value["eof"] == true;
+                // GuestFileRead omits buf-b64 on some empty EOF replies, including
+                // the read after an exact multiple of the requested chunk size.
+                let data = match value.get("buf-b64") {
+                    None if end && value["count"] == 0 => Vec::new(),
+                    Some(Value::String(text)) => base64_decode(text).map_err(|_| "the agent sent invalid file data")?,
+                    _ => return Err("the agent sent no file data".into()),
+                };
+                if data.len() > CHUNK_BYTES || value["count"].as_u64() != Some(data.len() as u64) {
+                    return Err("the Linux file data did not match the reported byte count".into());
+                }
                 if data.is_empty() && !end {
                     return Err("Linux has nothing to read there; it may not be a regular file".into());
                 }
