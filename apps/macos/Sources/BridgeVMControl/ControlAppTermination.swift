@@ -11,6 +11,9 @@ protocol ControlAppTerminationSession: AnyObject {
     var requiresTerminationWait: Bool { get }
     /// Its state is being saved, after which the run ends by itself: quitting waits and asks it nothing.
     var isSuspending: Bool { get }
+    var isSuspended: Bool { get }
+    var canSuspendForQuit: Bool { get }
+    func requestTerminationSuspend() -> Bool
     /// The VM the deadline alert names while it is still shutting down; nil keeps the plain sentence.
     var terminationName: String? { get }
     /// The user's Stop; repeating it joins the stop already admitted.
@@ -26,11 +29,13 @@ extension ControlAppTerminationSession {
     var discardsChangesAtShutdown: Bool { false }
     var requiresTerminationWait: Bool { false }
     var isSuspending: Bool { false }
+    var isSuspended: Bool { false }
+    var canSuspendForQuit: Bool { false }
+    func requestTerminationSuspend() -> Bool { false }
     var terminationName: String? { nil }
 }
 
-/// Quitting (Cmd+Q, the Dock, the last window, or a Mac logout, restart or shutdown) stops each
-/// running Windows like the Shut Down button first and exits only after every run's teardown is confirmed,
+/// Quitting saves or shuts down each running VM and exits only after every run's teardown is confirmed,
 /// so the library owner lock is released after the stops (`applicationWillTerminate`).
 /// A VM being suspended is only waited for; if it runs on instead, the quit is cancelled.
 /// A file from Windows still being saved on the Mac is waited for too.
@@ -42,19 +47,26 @@ final class ControlAppTermination {
         case logoutRestartOrShutdown
     }
 
-    enum Plan: Equatable, Sendable { case terminateNow, confirmThenStop, stopWithoutConfirmation }
-
     enum DeadlineChoice: Equatable, Sendable { case forceStop, keepWaiting, cancelQuit, quitAnyway }
+    enum QuitChoice { case shutDown, suspend, cancel }
 
     struct QuitPrompt {
         let running: Int
         var installs = 0
         var discardsChanges = false
+        var canSuspend = false
+
+        func choice(for response: NSApplication.ModalResponse) -> QuitChoice {
+            switch response {
+            case .alertFirstButtonReturn: return canSuspend ? .suspend : .shutDown
+            case .alertSecondButtonReturn where canSuspend: return .shutDown
+            default: return .cancel
+            }
+        }
     }
 
     struct Presenter {
-        /// The one question before any stop: true quits after Windows shuts down.
-        var confirmQuit: @MainActor (QuitPrompt) -> Bool
+        var confirmQuit: @MainActor (QuitPrompt) -> QuitChoice
         /// Asked each time Windows has not turned off by the deadline, naming the VMs still running.
         /// `afterForce` offers quitting anyway.
         var decideAtDeadline: @MainActor (_ afterForce: Bool, _ running: [ControlAppTerminationSession],
@@ -70,11 +82,6 @@ final class ControlAppTermination {
     /// answering) cancels the quit and is left alone; a large VM on a slow drive takes several minutes.
     static let suspendLimit: TimeInterval = 15 * 60
 
-    static func plan(blockingSessions: Int, reason: QuitReason) -> Plan {
-        guard blockingSessions > 0 else { return .terminateNow }
-        return reason == .user ? .confirmThenStop : .stopWithoutConfirmation
-    }
-
     private let sessions: @MainActor () -> [ControlAppTerminationSession]
     private let presenter: Presenter
     private let reply: @MainActor (Bool) -> Void
@@ -82,15 +89,14 @@ final class ControlAppTermination {
     private let preparationLibrary: @MainActor () -> LibraryModel?
     private let retryQuit: @MainActor () -> Void
     private let savingFiles: @MainActor () -> Bool
-    private var pending = false
+    /// Only runs the user agreed to stop may receive a shutdown. A requested save must leave a session to resume.
+    private var pending: (stop: [ControlAppTerminationSession], save: [ControlAppTerminationSession])?
     private var forced = false
     private var deciding = false
     private var deadlineAt: TimeInterval = 0
     private var suspendLimitAt: TimeInterval = 0
     /// Set once only files being saved are left to wait for.
     private var savingLimitAt: TimeInterval?
-    /// Suspending when the quit began, so the user was never asked to shut them down.
-    private var suspendingAtQuit: [ControlAppTerminationSession] = []
     /// Quit Anyway was chosen while another VM was still being saved.
     private var quitsAfterSuspend = false
     private var timer: Timer?
@@ -107,28 +113,41 @@ final class ControlAppTermination {
     }
 
     func shouldTerminate(reason: QuitReason) -> NSApplication.TerminateReply {
-        guard !pending else { return .terminateCancel } // the pending quit answers for itself
+        guard pending == nil else { return .terminateCancel } // the pending quit answers for itself
         if let library = preparationLibrary(), library.vmPreparationInProgress {
             if reason == .user { finishPreparationBeforeQuit(library) } else { explainSystemQuitRefused(library) }
             return .terminateCancel
         }
-        let blocked = blocking(), suspending = blocked.filter(\.isSuspending)
-        let running = blocked.filter { !$0.isSuspending }
-        switch Self.plan(blockingSessions: running.count, reason: reason) {
-        case .terminateNow: if suspending.isEmpty, !savingFiles() { return .terminateNow }
-        case .confirmThenStop:
+        let blocked = blocking()
+        if blocked.isEmpty, !savingFiles() { return .terminateNow }
+        var running = blocked.filter { !$0.isSuspending }
+        var choice = QuitChoice.shutDown
+        if reason == .user, !running.isEmpty {
             let installs = running.filter(\.isInstallation).count
             let prompt = QuitPrompt(running: running.count - installs, installs: installs,
-                                    discardsChanges: running.contains(where: \.discardsChangesAtShutdown))
-            guard presenter.confirmQuit(prompt) else { return .terminateCancel }
-        case .stopWithoutConfirmation: break
+                                    discardsChanges: running.contains(where: \.discardsChangesAtShutdown),
+                                    canSuspend: installs == 0 && running.allSatisfy(\.canSuspendForQuit))
+            choice = presenter.confirmQuit(prompt)
+            // The question can outlive a run, or a new one could have started without a warning.
+            guard choice != .cancel, let current = activeRuns(among: running) else { return .terminateCancel }
+            running = current
+            if choice == .suspend {
+                guard prompt.canSuspend, running.allSatisfy(\.canSuspendForQuit) else { return .terminateCancel }
+                for session in running {
+                    guard session.requestTerminationSuspend() else {
+                        presenter.revealLibrary()
+                        return .terminateCancel
+                    }
+                }
+            }
         }
-        pending = true; forced = false; quitsAfterSuspend = false; savingLimitAt = nil
-        suspendingAtQuit = suspending
+        let stops = choice == .shutDown ? running : []
+        pending = (stops, choice == .suspend ? running : [])
+        forced = false; quitsAfterSuspend = false; savingLimitAt = nil
         deadlineAt = now() + Self.deadline
         suspendLimitAt = now() + Self.suspendLimit
-        stopping().forEach { $0.requestTerminationStop() }
-        presenter.showShuttingDown(running.filter { !$0.isInstallation })
+        stops.forEach { $0.requestTerminationStop() }
+        if !stops.isEmpty { presenter.showShuttingDown(stops.filter { !$0.isInstallation }) }
         startPolling()
         return .terminateLater
     }
@@ -171,9 +190,13 @@ final class ControlAppTermination {
     /// One wait step: re-requests stops a pending start could not take yet, answers AppKit once
     /// every run is down, and asks the user at the deadline.
     func poll() {
-        guard pending, !deciding else { return }
-        guard !suspendFailed else { finish(false); return }
-        let running = stopping()
+        guard let pending, !deciding else { return }
+        guard let running = activeRuns(among: pending.stop),
+              pending.save.allSatisfy({ $0.blocksAppTermination || $0.isSuspended }) else {
+            finish(false)
+            presenter.revealLibrary()
+            return
+        }
         if blocking().contains(where: \.isSuspending) {
             guard now() < suspendLimitAt else { finish(false); return }
             guard !running.isEmpty, !quitsAfterSuspend else { return }
@@ -186,14 +209,14 @@ final class ControlAppTermination {
         let choice = presenter.decideAtDeadline(forced, running) { [weak self] in
             guard let self else { return false }
             self.blocking().forEach { $0.pollTerminationWait() }
-            return !self.stopping().isEmpty && !self.suspendFailed
+            return self.activeRuns(among: pending.stop)?.isEmpty == false
         }
         deciding = false
-        guard pending else { return }
+        guard self.pending != nil else { return }
         switch choice {
         case .forceStop:
             forced = true
-            stopping().forEach { $0.requestTerminationForceStop() }
+            activeRuns(among: pending.stop)?.forEach { $0.requestTerminationForceStop() }
         case .keepWaiting: break
         case .cancelQuit: finish(false); return
         case .quitAnyway: quitsAfterSuspend = true; poll(); return // exiting now would cut another VM's save short
@@ -214,15 +237,15 @@ final class ControlAppTermination {
 
     private func blocking() -> [ControlAppTerminationSession] { sessions().filter(\.blocksAppTermination) }
 
-    /// The runs this quit may stop: not one being saved, nor one whose save failed without the user's consent to stop it.
-    private func stopping() -> [ControlAppTerminationSession] {
-        blocking().filter { session in !session.isSuspending && !suspendingAtQuit.contains { $0 === session } }
+    /// A failed save or a new run can leave a VM running that the user never agreed to shut down.
+    private func activeRuns(among approved: [ControlAppTerminationSession]) -> [ControlAppTerminationSession]? {
+        let active = blocking().filter { !$0.isSuspending }
+        guard active.allSatisfy({ run in approved.contains { $0 === run } }) else { return nil }
+        return active
     }
 
-    private var suspendFailed: Bool { suspendingAtQuit.contains { $0.blocksAppTermination && !$0.isSuspending } }
-
     private func finish(_ quit: Bool) {
-        pending = false; suspendingAtQuit = []
+        pending = nil
         timer?.invalidate(); timer = nil
         reply(quit)
     }
@@ -277,7 +300,7 @@ extension LibraryModel {
 
 extension ControlAppTermination.Presenter {
     static let alerts = Self(
-        confirmQuit: { quitAlert($0).runModal() == .alertFirstButtonReturn },
+        confirmQuit: { $0.choice(for: quitAlert($0).runModal()) },
         decideAtDeadline: { afterForce, running, stillRunning in
             let alert = shutdownDelayAlert(afterForce: afterForce, running: running)
             // Every run may still stop while the question is open: then the quit goes on by itself.
@@ -307,9 +330,9 @@ extension ControlAppTermination.Presenter {
             }
         })
 
-    private static let discardWarning = "VMs with “Discard changes at shutdown” enabled will lose all changes to their system disks, including saved files."
+    private static let discardWarning = "Shutting down a VM with “Discard changes at shutdown” enabled erases changes to its system disk, including saved files. Copy files you need outside the VM first."
 
-    /// The question before any stop.
+    /// The question before any stop or save.
     static func quitAlert(_ prompt: ControlAppTermination.QuitPrompt) -> NSAlert {
         let running = prompt.running, installs = prompt.installs
         let alert = NSAlert()
@@ -319,15 +342,17 @@ extension ControlAppTermination.Presenter {
             if running > 0 {
                 alert.informativeText += running == 1 ? " The running VM will also shut down." : " The \(running) running VMs will also shut down."
             }
+        } else if prompt.canSuspend {
+            alert.messageText = running == 1 ? "Quit BridgeVM with a VM running?" : "Quit BridgeVM with \(running) VMs running?"
+            alert.informativeText = "Suspend saves open apps to disk so you can resume from the library. Shut Down closes the apps and may ask you to save your work."
+            alert.addButton(withTitle: "Suspend and Quit")
         } else {
             alert.messageText = "Shut down \(running == 1 ? "the running VM" : "the \(running) running VMs") and quit BridgeVM?"
             alert.informativeText = "BridgeVM quits when shutdown is complete."
             if !prompt.discardsChanges { alert.informativeText += " Apps in the VM may ask you to save your work first." }
         }
-        if prompt.discardsChanges {
-            alert.informativeText += "\n\n\(discardWarning) Copy files you need outside those VMs before quitting."
-        }
-        alert.addButton(withTitle: installs > 0 ? "Quit BridgeVM" : "Shut Down and Quit")
+        if prompt.discardsChanges { alert.informativeText += "\n\n" + discardWarning }
+        alert.addButton(withTitle: installs > 0 ? "Quit BridgeVM" : "Shut Down and Quit").hasDestructiveAction = prompt.discardsChanges
         alert.addButton(withTitle: installs > 0 ? "Keep Using BridgeVM" : "Cancel").keyEquivalent = "\u{1b}"
         return alert
     }

@@ -13,7 +13,7 @@ final class InstallAppTerminationRegressionTests: XCTestCase {
             session.commitStarted = committing
             var questions = 0, deadlines = 0, replies: [Bool] = [], clock: TimeInterval = 100
             let termination = ControlAppTermination(sessions: { library.appTerminationSessions() },
-                presenter: .init(confirmQuit: { _ in questions += 1; return true },
+                presenter: .init(confirmQuit: { _ in questions += 1; return .shutDown },
                     decideAtDeadline: { _, _, _ in deadlines += 1; return .quitAnyway }),
                 reply: { replies.append($0) }, now: { clock })
             XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateLater)
@@ -49,7 +49,7 @@ final class InstallAppTerminationRegressionTests: XCTestCase {
                 XCTAssertFalse(alert.buttons[0].title.contains("Cancel"))
                 XCTAssertTrue(alert.informativeText.contains("already being saved"))
                 XCTAssertTrue(alert.informativeText.contains("start over"))
-                return true
+                return .shutDown
             }, decideAtDeadline: { _, _, _ in .keepWaiting }), reply: { _ in })
         XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateLater)
         XCTAssertFalse(sessions[0].cancelled)
@@ -68,7 +68,7 @@ final class InstallAppTerminationRegressionTests: XCTestCase {
         await (try XCTUnwrap(session.start())).value
         var replies: [Bool] = []
         let termination = ControlAppTermination(sessions: { library.appTerminationSessions() },
-            presenter: .init(confirmQuit: { _ in XCTFail("System quit must not ask"); return false },
+            presenter: .init(confirmQuit: { _ in XCTFail("System quit must not ask"); return .cancel },
                 decideAtDeadline: { _, _, _ in .keepWaiting }), reply: { replies.append($0) })
         XCTAssertEqual(termination.shouldTerminate(reason: .logoutRestartOrShutdown), .terminateLater)
         XCTAssertTrue(session.cancelled)

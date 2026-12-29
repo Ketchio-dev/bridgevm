@@ -35,7 +35,8 @@ administrator rights.
   in the VM’s General settings to keep a small picture of its main display.
   Off by default. Not available with 3D graphics.
 - **Keep your place.** **Suspend** saves open apps to disk and frees the VM's
-  memory. **Resume** brings them back. You can name and rename snapshots,
+  memory. When all running VMs can suspend, choose **Suspend and Quit** to
+  save them together. **Resume** brings them back. You can name and rename snapshots,
   take one while the VM runs and return to it after shutdown. To restore a
   specific snapshot, pass its ID from `snapshot-list` to `snapshot-restore`
   with `--snapshot`. Without it, the CLI restores the newest snapshot.

@@ -75,6 +75,16 @@ extension HvfEngineSession: ControlAppTerminationSession {
     var terminationName: String? { displayTitle }
     var discardsChangesAtShutdown: Bool { config.libraryContext != nil && config.rollback }
 
+    var canSuspendForQuit: Bool {
+        terminationStopAvailable && suspendAvailable && restartRequest == nil
+    }
+
+    func requestTerminationSuspend() -> Bool {
+        guard let message = requestSuspend().message else { return true }
+        pauseNotice = message
+        return false
+    }
+
     /// This app's own run, with no stop under way yet: the Shut Down below, and the Virtual Machine menu's, can begin.
     var terminationStopAvailable: Bool {
         guard let controller = ownedController, controller.operation == nil,

@@ -143,7 +143,7 @@ final class HvfCopyFromWindowsTests: XCTestCase {
 
         var replies: [Bool] = []
         let termination = ControlAppTermination(sessions: { [session] }, presenter: .init(
-            confirmQuit: { _ in XCTFail("asked"); return false },
+            confirmQuit: { _ in XCTFail("asked"); return .cancel },
             decideAtDeadline: { _, _, _ in XCTFail("asked"); return .keepWaiting }), reply: { replies.append($0) })
         XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateLater)
         termination.poll()

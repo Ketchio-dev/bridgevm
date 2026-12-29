@@ -10,7 +10,7 @@ final class LibraryFileOperationQuitTests: XCTestCase {
         try f.admit()
         var confirmations = 0, retries = 0
         let termination = ControlAppTermination(sessions: { f.library.appTerminationSessions() },
-            presenter: .init(confirmQuit: { _ in XCTFail("No VM is running"); return false },
+            presenter: .init(confirmQuit: { _ in XCTFail("No VM is running"); return .cancel },
                 decideAtDeadline: { _, _, _ in .cancelQuit },
                 confirmAfterPreparation: { confirmations += 1; return true }),
             reply: { _ in XCTFail("Unexpected modal quit") }, preparationLibrary: { f.library },
@@ -37,7 +37,7 @@ final class LibraryFileOperationQuitTests: XCTestCase {
         try f.admit()
         var reveals = 0
         let termination = ControlAppTermination(sessions: { f.library.appTerminationSessions() },
-            presenter: .init(confirmQuit: { _ in XCTFail("A system quit asks nothing"); return false },
+            presenter: .init(confirmQuit: { _ in XCTFail("A system quit asks nothing"); return .cancel },
                 decideAtDeadline: { _, _, _ in .cancelQuit },
                 confirmAfterPreparation: { XCTFail("A system quit asks nothing"); return false },
                 revealLibrary: { reveals += 1 }),

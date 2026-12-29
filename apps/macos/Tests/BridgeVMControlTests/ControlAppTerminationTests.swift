@@ -3,24 +3,26 @@ import Foundation
 import XCTest
 @testable import BridgeVMControl
 
-/// Quitting stops each running Windows first and answers AppKit only after every teardown.
+/// Quit waits for each agreed shutdown or save before answering AppKit.
 @MainActor
 final class ControlAppTerminationTests: XCTestCase {
     @MainActor final class FakeSession: ControlAppTerminationSession {
         var blocksAppTermination: Bool
         var terminationName: String?
         var stops = 0, forces = 0
+        var canSuspendForQuit = true, isSuspended = false
         var isInstallation = false, isSuspending = false
         var discardsChangesAtShutdown = false
         init(running: Bool, name: String? = nil) { blocksAppTermination = running; terminationName = name }
         func requestTerminationStop() { stops += 1 }
+        func requestTerminationSuspend() -> Bool { isSuspending = true; return true }
         func requestTerminationForceStop() { forces += 1 }
         func pollTerminationWait() {}
     }
 
     @MainActor final class Harness {
         var sessions: [FakeSession] = []
-        var confirmations: [Int] = [], confirmAnswer = true
+        var confirmations: [Int] = [], confirmAnswer = ControlAppTermination.QuitChoice.shutDown
         var deadlines: [Bool] = [], deadlineAnswers: [ControlAppTermination.DeadlineChoice] = []
         var deadlineAlerts: [NSAlert] = []
         var replies: [Bool] = []
@@ -71,7 +73,7 @@ final class ControlAppTerminationTests: XCTestCase {
 
         let cancelled = Harness()
         cancelled.sessions = [FakeSession(running: true)]
-        cancelled.confirmAnswer = false
+        cancelled.confirmAnswer = .cancel
         XCTAssertEqual(cancelled.termination.shouldTerminate(reason: .user), .terminateCancel)
         XCTAssertEqual(cancelled.shown, [])
     }
@@ -98,7 +100,7 @@ final class ControlAppTerminationTests: XCTestCase {
         let h = Harness()
         let running = FakeSession(running: true)
         h.sessions = [running]
-        h.confirmAnswer = false
+        h.confirmAnswer = .cancel
         XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateCancel)
         XCTAssertEqual(running.stops, 0)
     }
@@ -144,6 +146,19 @@ final class ControlAppTerminationTests: XCTestCase {
         }
     }
 
+    func testQuitButtonsKeepCancelAndShutdownDistinctWithAndWithoutSuspend() {
+        for canSuspend in [false, true] {
+            let prompt = ControlAppTermination.QuitPrompt(running: 1, discardsChanges: true, canSuspend: canSuspend)
+            let buttons = ControlAppTermination.Presenter.quitAlert(prompt).buttons
+            XCTAssertEqual(buttons.last?.keyEquivalent, "\u{1b}")
+            XCTAssertTrue(buttons[canSuspend ? 1 : 0].hasDestructiveAction)
+            XCTAssertEqual(prompt.choice(for: .alertFirstButtonReturn), canSuspend ? .suspend : .shutDown)
+            XCTAssertEqual(prompt.choice(for: .alertSecondButtonReturn), canSuspend ? .shutDown : .cancel)
+            XCTAssertEqual(prompt.choice(for: .alertThirdButtonReturn), .cancel)
+            XCTAssertEqual(prompt.choice(for: .abort), .cancel)
+        }
+    }
+
     func testUserQuitWarnsOnlyForRunningVMsThatDiscardChanges() {
         let ordinary = FakeSession(running: true), rollback = FakeSession(running: true)
         rollback.discardsChangesAtShutdown = true
@@ -153,7 +168,7 @@ final class ControlAppTerminationTests: XCTestCase {
         var questions: [String] = []
         let termination = ControlAppTermination(sessions: { sessions }, presenter: .init(confirmQuit: { prompt in
             questions.append(ControlAppTermination.Presenter.quitAlert(prompt).informativeText)
-            return false
+            return .cancel
         }, decideAtDeadline: { _, _, _ in .keepWaiting }), reply: { _ in XCTFail() })
         XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
         sessions.append(install)
@@ -212,6 +227,106 @@ final class ControlAppTerminationTests: XCTestCase {
         XCTAssertEqual(h.replies, [false])
         XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
         XCTAssertEqual(h.confirmations, [1, 1])
+    }
+
+    func testQuitOffersToKeepOpenAppsOnAnOwnedVMThatCanSuspend() throws {
+        let f = try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true); defer { f.clean() }
+        let store = try HvfRuntimeSessionStoreFixture(); defer { store.clean() }
+        let session = f.base.session()
+        session.config.libraryContext = .init(config: store.config(), rootURL: store.root)
+        f.bind(session)
+        f.controller.receive(.ready)
+        session.beginOwnedInputBoot()
+        XCTAssertTrue(session.suspendAvailable)
+        var buttons: [String] = [], replies: [Bool] = []
+        let termination = ControlAppTermination(sessions: { [session] }, presenter: .init(
+            confirmQuit: { prompt in
+                buttons = ControlAppTermination.Presenter.quitAlert(prompt).buttons.map(\.title)
+                return prompt.canSuspend ? .suspend : .cancel
+            }, decideAtDeadline: { _, _, _ in XCTFail("offered Force Stop"); return .keepWaiting }),
+            reply: { replies.append($0) })
+        session.guestToolsDriveAttached = true
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertFalse(buttons.contains("Suspend and Quit"))
+        session.guestToolsDriveAttached = false
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateLater)
+        XCTAssertEqual(buttons, ["Suspend and Quit", "Shut Down and Quit", "Cancel"])
+        let input = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "SUSPEND\n")
+        session.suspendReported("BVSUSPEND failed: No space left on device")
+        termination.poll()
+        XCTAssertEqual(replies, [false])
+        XCTAssertEqual(session.pause, .running)
+        XCTAssertTrue(try XCTUnwrap(session.pauseNotice).contains("full"))
+        XCTAssertNil(f.controller.operation)
+    }
+
+    func testSuspendAndQuitWaitsForEveryVMAndNeverShutsDownALateArrival() {
+        for newRun in [false, true] {
+            let h = Harness(), first = FakeSession(running: true), second = FakeSession(running: true)
+            h.sessions = [first, second]
+            h.confirmAnswer = .suspend
+            XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
+            XCTAssertTrue(first.isSuspending && second.isSuspending)
+            XCTAssertEqual(h.shown, [])
+            first.blocksAppTermination = false; first.isSuspended = true
+            h.clock += 2 * ControlAppTermination.deadline
+            h.termination.poll()
+            XCTAssertEqual(h.replies, [])
+            if newRun { h.sessions.append(FakeSession(running: true)) }
+            second.blocksAppTermination = false; second.isSuspended = true
+            h.termination.poll()
+            XCTAssertEqual(h.replies, [!newRun])
+            XCTAssertTrue(h.sessions.allSatisfy { $0.stops == 0 && $0.forces == 0 })
+        }
+    }
+
+    func testAnExitWithoutSavedMemoryCannotCompleteSuspendAndQuit() {
+        let h = Harness(), vm = FakeSession(running: true)
+        h.sessions = [vm]
+        h.confirmAnswer = .suspend
+        XCTAssertEqual(h.termination.shouldTerminate(reason: .user), .terminateLater)
+        vm.blocksAppTermination = false
+        h.termination.poll()
+        XCTAssertEqual(h.replies, [false])
+        XCTAssertEqual(vm.stops, 0)
+    }
+
+    func testQuitDoesNotShutDownAVMThatStartedAfterTheQuestion() {
+        let work = FakeSession(running: true), temporary = FakeSession(running: true)
+        temporary.discardsChangesAtShutdown = true
+        for startDuringDialog in [true, false] {
+            var sessions = [work], replies: [Bool] = []
+            let quit = ControlAppTermination(sessions: { sessions }, presenter: .init(
+                confirmQuit: { prompt in
+                    XCTAssertFalse(prompt.discardsChanges)
+                    if startDuringDialog { sessions.append(temporary) }
+                    return .shutDown
+                }, decideAtDeadline: { _, _, _ in XCTFail(); return .cancelQuit }), reply: { replies.append($0) })
+            if startDuringDialog {
+                XCTAssertEqual(quit.shouldTerminate(reason: .user), .terminateCancel)
+                XCTAssertEqual(work.stops, 0)
+            } else {
+                XCTAssertEqual(quit.shouldTerminate(reason: .user), .terminateLater)
+                sessions.append(temporary)
+                quit.poll()
+                XCTAssertEqual(replies, [false])
+            }
+            XCTAssertEqual(temporary.stops, 0)
+        }
+    }
+
+    func testSuspendAndQuitRechecksAllVMsBeforeSavingAny() {
+        let work = FakeSession(running: true), games = FakeSession(running: true)
+        let quit = ControlAppTermination(sessions: { [work, games] }, presenter: .init(
+            confirmQuit: { prompt in
+                XCTAssertTrue(prompt.canSuspend)
+                games.canSuspendForQuit = false
+                return .suspend
+            }, decideAtDeadline: { _, _, _ in XCTFail(); return .cancelQuit }), reply: { _ in XCTFail() })
+        XCTAssertEqual(quit.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertFalse(work.isSuspending || games.isSuspending)
+        XCTAssertEqual(work.stops + games.stops, 0)
     }
 
     func testQuitWaitsForASuspendWithoutAskingOrStoppingIt() {
@@ -341,7 +456,7 @@ final class ControlAppTerminationTests: XCTestCase {
             session.ownedStartNow = { now }
             session.pause = .suspending; session.suspendSentAt = now // as requestSuspend leaves them
             let termination = ControlAppTermination(sessions: { [session] }, presenter: .init(
-                confirmQuit: { _ in XCTFail("asked to shut down"); return true },
+                confirmQuit: { _ in XCTFail("asked to shut down"); return .shutDown },
                 decideAtDeadline: { _, _, _ in XCTFail("offered Force Stop"); return .keepWaiting }),
                 reply: { replies.append($0) }, now: { now })
             XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateLater)

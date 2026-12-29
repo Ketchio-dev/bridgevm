@@ -483,6 +483,14 @@ to the front.
 **Virtual Machine** menu saves the session to disk and frees that memory. Choose
 **Resume** to continue. Allow as much free space as the VM has memory. Keep any
 attached images in place. Suspend needs 3D off and the Guest Tools drive detached.
+
+To keep your place when you quit BridgeVM, press **Command-Q** and choose
+**Suspend and Quit**. This is available when every running VM can suspend and
+no Windows installation is in progress. BridgeVM waits for the saves to finish.
+If a save fails, the app stays open. VMs already saved remain suspended.
+Choose **Resume** in the library to continue each session. Logging out of your
+Mac or shutting it down still requests a guest shutdown.
+
 If **BVTOOLS** is attached, use **Pause** to keep the session open instead. With
 **Discard changes at shutdown** on, copy important files outside the VM before
 shutting down, then turn that setting off and start Windows. Install Guest Tools
