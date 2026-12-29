@@ -15,6 +15,7 @@
 use super::*;
 use std::collections::HashMap;
 use std::io::Read as _;
+use std::sync::mpsc;
 
 /// Raw payload per DROPCHUNK line; base64 makes the line a third longer.
 pub(super) const DROP_CHUNK_BYTES: usize = 1024 * 1024;
@@ -81,7 +82,7 @@ struct ActiveDrop {
     /// Host folder -> the guest folder it became (the guest renames on a name collision).
     folders: HashMap<String, String>,
     file: Option<DropFile>,
-    caps: bool,
+    scan: Option<DropScan>,
     started: Instant,
     last_progress: Option<Instant>,
     /// Chunk round trips (send to reply) for the done line's per-chunk timing.
@@ -166,6 +167,24 @@ fn drop_point(text: &str) -> Option<(u32, u32)> {
     Some((coord(x)?, coord(y)?))
 }
 
+type DropScan = mpsc::Receiver<std::io::Result<Vec<DropEntry>>>;
+
+/// Opening even the first directory can block on a Mac volume. Keep the guest's
+/// control channel (including shutdown) free. The reader owns only a path and
+/// its result. Stopping the VM or abandoning a copy never has to join it.
+fn scan_staged(root: PathBuf) -> std::io::Result<DropScan> {
+    let (tx, rx) = mpsc::channel();
+    let service = std::thread::current();
+    std::thread::Builder::new().name("bv-drop-scan".into()).spawn(move || {
+        let mut entries = Vec::new();
+        let result = walk_staged(&root, "", &mut entries).map(|()| entries);
+        if tx.send(result).is_ok() {
+            service.unpark();
+        }
+    })?;
+    Ok(rx)
+}
+
 /// Folders before their contents, names sorted. Only regular files and folders count: a symlink,
 /// a device or a name Windows would split at a backslash is skipped.
 fn walk_staged(root: &Path, rel: &str, out: &mut Vec<DropEntry>) -> std::io::Result<()> {
@@ -215,9 +234,6 @@ fn guest_rel(folders: &HashMap<String, String>, host_rel: &str) -> String {
 
 impl ActiveDrop {
     fn next_req(&mut self) -> Result<Option<DropReq>, &'static str> {
-        if !self.caps {
-            return Ok(Some(DropReq::Caps));
-        }
         if let Some(file) = self.file.as_mut() {
             if file.read < file.size {
                 let len = (file.size - file.read).min(DROP_CHUNK_BYTES as u64) as usize;
@@ -390,15 +406,29 @@ impl AgentConsoleHarness {
             return;
         }
         // A guest tools update restarts the agent: the next drop waits for it.
-        if self.drops.active.is_none() {
-            let Some(job) = self.drops.waiting.front() else { return };
-            if self.agent_update_holds_drop(job.open) || !self.start_next_drop(now) {
-                return;
-            }
-        }
         let Some(active) = self.drops.active.as_mut() else {
+            let Some(job) = self.drops.waiting.front() else { return };
+            if !self.agent_update_holds_drop(job.open) {
+                self.start_next_drop(now);
+            }
             return;
         };
+        if let Some(scan) = &active.scan {
+            active.entries = match scan.try_recv() {
+                Ok(Ok(entries)) => entries,
+                // Allow the same three overdue beats as a drop on the wire.
+                Err(mpsc::TryRecvError::Empty)
+                    if now.duration_since(active.started) < SERVICE_OVERDUE_INTERVAL * 3 => return,
+                _ => return self.fail_drop("staging-unreadable", now),
+            };
+            active.scan = None;
+            active.files = active.entries.iter().filter(|e| e.size.is_some()).count() as u64;
+            active.bytes = active.entries.iter().filter_map(|e| e.size).sum();
+            println!(
+                "BVAGENT DROP start {} files={} bytes={} t={}",
+                active.id, active.files, active.bytes, now.duration_since(self.start).as_millis()
+            );
+        }
         match active.next_req() {
             Ok(Some(req)) => self.queue.push_back(ServiceReq::Drop(req)),
             Ok(None) => {
@@ -409,31 +439,21 @@ impl AgentConsoleHarness {
         }
     }
 
-    fn start_next_drop(&mut self, now: Instant) -> bool {
-        while let Some(DropJob { id, staging: root, open, at, name }) = self.drops.waiting.pop_front() {
-            let mut entries = Vec::new();
-            if walk_staged(&root, "", &mut entries).is_err() {
-                println!("BVAGENT DROP failed {id} staging-unreadable t={}", self.t_ms(now));
-                continue;
-            }
-            let files = entries.iter().filter(|e| e.size.is_some()).count() as u64;
-            let bytes = entries.iter().filter_map(|e| e.size).sum();
-            println!(
-                "BVAGENT DROP start {id} files={files} bytes={bytes} t={}",
-                self.t_ms(now)
-            );
+    fn start_next_drop(&mut self, now: Instant) {
+        if let Some(DropJob { id, staging: root, open, at, name }) = self.drops.waiting.pop_front() {
+            self.queue.push_back(ServiceReq::Drop(DropReq::Caps));
             self.drops.active = Some(ActiveDrop {
                 id,
                 root,
-                entries,
+                entries: Vec::new(),
                 next: 0,
-                files,
-                bytes,
+                files: 0,
+                bytes: 0,
                 done_files: 0,
                 done_bytes: 0,
                 folders: HashMap::new(),
                 file: None,
-                caps: false,
+                scan: None,
                 started: now,
                 last_progress: None,
                 chunks: 0,
@@ -446,9 +466,7 @@ impl AgentConsoleHarness {
                 open_next: 0,
                 opened: 0,
             });
-            return true;
         }
-        false
     }
 
     fn finish_drop(&mut self, now: Instant) {
@@ -507,7 +525,14 @@ impl AgentConsoleHarness {
         match reply {
             DropReply::Ignored | DropReply::Aborted => {}
             DropReply::Failed(reason) => return self.fail_drop(&reason, now),
-            DropReply::Caps => active.caps = true,
+            DropReply::Caps => {
+                let Ok(scan) = scan_staged(active.root.clone()) else {
+                    return self.fail_drop("staging-unreadable", now);
+                };
+                active.started = now;
+                active.scan = Some(scan);
+                return;
+            }
             DropReply::Opened(ok) => active.opened += usize::from(ok),
             DropReply::Placed(effect) => active.placed = Some(effect),
             DropReply::Named(name) => {

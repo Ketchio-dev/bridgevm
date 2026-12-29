@@ -16,8 +16,8 @@ fn staging(label: &str) -> PathBuf {
     dir
 }
 
-/// A resident harness whose every `reply` runs one `advance` at one fixed instant: whatever it
-/// sends left because of that reply, not because time passed or a periodic tick came round.
+/// Each wire reply runs one advance at the same instant. The initial directory
+/// listing wakes the service separately, before the first entry can go out.
 struct Wire {
     h: AgentConsoleHarness,
     now: Instant,
@@ -59,7 +59,14 @@ impl Wire {
     fn reply(&mut self, line: &str) -> Vec<String> {
         self.h.inbound_scratch.extend_from_slice(line.as_bytes());
         self.h.inbound_scratch.push(b'\n');
-        self.tick()
+        let mut sent = self.tick();
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.h.drops.active.as_ref().is_some_and(|drop| drop.scan.is_some()) {
+            assert!(Instant::now() < until, "staged directory scan timed out");
+            std::thread::park_timeout(Duration::from_millis(10));
+            sent.extend(self.tick());
+        }
+        sent
     }
 }
 
@@ -157,6 +164,26 @@ fn an_agent_without_drop_verbs_ends_the_job_before_any_write() {
     assert!(wire.h.drops.active.is_none());
     assert!(wire.h.queue.is_empty() && wire.h.in_flight.is_none());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_blocked_folder_scan_leaves_the_wire_free_for_shutdown() {
+    let mut wire = Wire::new();
+    let root = staging("blocked");
+    assert_eq!(wire.submit("job-blocked", &root), ["DROPCAPS"]);
+    wire.h.handle_drop_reply("BVDROP_CAPS 1", wire.now);
+    // Hold the result back as if opening the staging folder never returned.
+    let (tx, pending) = mpsc::channel();
+    let active = wire.h.drops.active.as_mut().unwrap();
+    let scan = active.scan.replace(pending).unwrap();
+    wire.h.queue.push_back(ServiceReq::Ctl("shutdown.exe /p /f".into()));
+    assert_eq!(wire.tick(), [format!("RUN {}", b64(b"shutdown.exe /p /f"))]);
+    assert!(wire.h.drops.is_running());
+    wire.now += SERVICE_OVERDUE_INTERVAL * 3;
+    wire.tick();
+    assert!(!wire.h.drops.is_running());
+    assert!(tx.send(scan.recv_timeout(Duration::from_secs(5)).unwrap()).is_err());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
