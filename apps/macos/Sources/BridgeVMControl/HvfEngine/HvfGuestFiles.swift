@@ -107,8 +107,10 @@ try {
         let plain = folder.appendingPathComponent(name)
         let ending = plain.pathExtension.isEmpty ? "" : "." + plain.pathExtension
         var url = plain, number = 2
-        // Case-insensitive APFS equates e.g. Greek ς and σ, unlike lowercased().
-        while FileManager.default.fileExists(atPath: url.path) || taken.contains(where: { $0.caseInsensitiveCompare(url.path) == .orderedSame }) {
+        // A dangling link still occupies the name. Case-insensitive APFS also
+        // equates e.g. Greek ς and σ for files that are still on their way.
+        var info = stat()
+        while lstat(url.path, &info) == 0 || taken.contains(where: { $0.caseInsensitiveCompare(url.path) == .orderedSame }) {
             // APFS allows 255 UTF-16 units. If the extension alone won't fit, number the whole name instead.
             let suffix = " \(number)", limit = 255 - suffix.utf16.count
             let ext = ending.utf16.count < limit ? ending : ""

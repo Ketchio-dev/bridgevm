@@ -54,6 +54,21 @@ final class HvfGuestFilesTests: XCTestCase {
         XCTAssertNil(Files.shared(#"C:\Share\sub\a.txt"#, guestDir: nil, hostDir: nil))
     }
 
+    func testOpenOnMacNumbersDownloadsPastBrokenFinderLinks() throws {
+        let files = FileManager.default, folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let link = folder.appendingPathComponent("notes.txt")
+        try files.createSymbolicLink(atPath: link.path, withDestinationPath: "offline.txt")
+        let destination = Files.freeURL("notes.txt", in: folder, taken: [folder.appendingPathComponent("Notes 2.txt").path])
+        XCTAssertEqual(destination.lastPathComponent, "notes 3.txt")
+        let staged = folder.appendingPathComponent("staged")
+        try Data("new".utf8).write(to: staged)
+        try HvfDragOutOffer.place(staged, at: destination)
+        XCTAssertEqual(try files.destinationOfSymbolicLink(atPath: link.path), "offline.txt")
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+    }
+
     func testMaximumLengthCopiesAvoidExistingAndIncomingFiles() throws {
         let files = FileManager.default, folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
