@@ -106,13 +106,17 @@ fn mute_lines_reach_the_installed_output_once_without_waking_the_guest() {
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
-    struct Output(Arc<Mutex<Vec<bool>>>);
+    struct Output(Arc<Mutex<Vec<bool>>>, Arc<Mutex<Vec<u8>>>);
     impl HdaPcmSink for Output {
         fn write_pcm(&mut self, _: &[u8], _: u32, _: u8, _: u8) {
             panic!("mute must not advance DMA");
         }
         fn set_muted(&mut self, muted: bool) -> bool {
             self.0.lock().unwrap().push(muted);
+            true
+        }
+        fn set_volume(&mut self, percent: u8) -> bool {
+            self.1.lock().unwrap().push(percent);
             true
         }
     }
@@ -125,7 +129,8 @@ fn mute_lines_reach_the_installed_output_once_without_waking_the_guest() {
         },
     });
     let changes = Arc::new(Mutex::new(Vec::new()));
-    platform.set_hda_pcm_sink(Some(Box::new(Output(Arc::clone(&changes)))));
+    let volumes = Arc::new(Mutex::new(Vec::new()));
+    platform.set_hda_pcm_sink(Some(Box::new(Output(Arc::clone(&changes), Arc::clone(&volumes)))));
     let mut mem = FlatGuestRam::new(bridgevm_hvf::machine::RAM_BASE, 0);
     platform.add_wake_button(1);
     program_xhci_bar0(&mut platform, &mut mem);
@@ -134,13 +139,14 @@ fn mute_lines_reach_the_installed_output_once_without_waking_the_guest() {
     write_xhci_bar0(&mut platform, &mut mem, 0x40, 4, 1 << 8); // xHCI SAVE_STATE
     assert!(platform.guest_asleep());
 
-    let mut fixture = Fixture::new("MUTE on\r\nMUTE 1\nMUTE off now\nMUTE off\n");
+    let mut fixture = Fixture::new("MUTE on\r\nMUTE 1\nVOLUME 24\nVOLUME 101\nMUTE off now\nMUTE off\nVOLUME 0\n");
     for _ in 0..2 {
         fixture
             .input
             .tick(&mut platform, &mut mem, Instant::now(), true);
     }
     assert_eq!(*changes.lock().unwrap(), [true, false]);
+    assert_eq!(*volumes.lock().unwrap(), [24, 0]);
     assert!(fixture.input.pending.is_empty());
     assert!(platform.take_pending_spi_levels().is_empty());
     assert_eq!(platform.pending_keyboard_reports(), 0);

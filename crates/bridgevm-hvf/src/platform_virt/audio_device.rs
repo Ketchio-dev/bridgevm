@@ -54,6 +54,13 @@ impl VirtPlatform {
             .is_some_and(|sink| sink.set_muted(muted))
     }
 
+    pub fn set_hda_output_volume(&mut self, percent: u8) -> bool {
+        self.hda
+            .as_mut()
+            .and_then(|hda| hda.pcm_sink.as_mut())
+            .is_some_and(|sink| sink.set_volume(percent))
+    }
+
     /// The launch-time microphone setting: without it the guest sees main's
     /// HDA device, with no input stream or microphone pin (hda/layout.rs).
     pub fn set_hda_microphone(&mut self, on: bool) {

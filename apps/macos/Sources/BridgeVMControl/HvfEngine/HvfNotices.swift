@@ -152,8 +152,8 @@ struct HvfDisplayNoticeStrips: View {
                          text: session.inputStopped ? Self.inputStopped : nil, warning: true) { session.inputStopped = false }
             HvfGuestToolsStrip(session: session)
             HvfObserving(session.audioNotice) { audio in
-                HvfTextStrip(id: "bridgevm.display.sound", title: "sound notice", text: audio.muteFailure) {
-                    audio.muteFailure = nil
+                HvfTextStrip(id: "bridgevm.display.sound", title: "sound notice", text: audio.changeFailure) {
+                    audio.changeFailure = nil
                 }
             }
             HvfDisplayDriverNoticeView(session: session)

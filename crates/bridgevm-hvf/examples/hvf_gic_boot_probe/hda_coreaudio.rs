@@ -67,6 +67,10 @@ impl HdaPcmSink for CoreAudioPcmSink {
         self.producer.set_muted(muted)
     }
 
+    fn set_volume(&mut self, percent: u8) -> bool {
+        self.producer.set_volume(percent)
+    }
+
     fn stream_stopped(&mut self) {
         self.producer.stream_stopped();
     }

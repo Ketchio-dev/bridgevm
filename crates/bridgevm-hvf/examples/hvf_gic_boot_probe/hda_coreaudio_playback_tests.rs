@@ -73,6 +73,42 @@ fn mute_consumes_real_pcm_only_on_this_output_and_unmute_plays_fresh_sound() {
 }
 
 #[test]
+fn a_quieter_vm_scales_both_channels_and_mute_keeps_its_level() {
+    let (shared, mut output) = guest(FULL);
+    let frame = [0x00, 0x80, 0xff, 0x7f]; // -32768 left, 32767 right
+    let pcm = frame.repeat(FULL / FRAME_BYTES);
+    let mut buffer = [0; FULL];
+    output.write_pcm(&pcm, 48_000, 2, 16);
+    assert!(output.set_volume(50));
+    assert!(!output.set_volume(101));
+    fill(&mut buffer, &shared);
+    assert_eq!(
+        buffer[..],
+        [0x00, 0xc0, 0xff, 0x3f].repeat(FULL / FRAME_BYTES)
+    );
+
+    assert!(output.set_muted(true));
+    assert!(output.set_volume(25));
+    feed(&mut output, FULL);
+    assert_eq!(play(&shared), 0);
+    assert!(output.set_muted(false));
+    output.write_pcm(&pcm, 48_000, 2, 16);
+    fill(&mut buffer, &shared);
+    assert_eq!(
+        buffer[..],
+        [0x00, 0xe0, 0xff, 0x1f].repeat(FULL / FRAME_BYTES)
+    );
+
+    assert!(output.set_volume(0));
+    feed(&mut output, FULL);
+    assert!(output.set_volume(100));
+    feed(&mut output, FULL);
+    assert_eq!(play(&shared), 0, "nothing queued at zero volume comes back");
+    assert_eq!(play(&shared), FULL);
+    assert_eq!(gaps(&shared), 0);
+}
+
+#[test]
 fn playback_waits_for_the_reserve_which_then_covers_a_stall() {
     let (shared, mut producer) = guest(PREFILL_BYTES);
     feed(&mut producer, PREFILL_BYTES - 4);

@@ -65,6 +65,7 @@ enum LiveInputCommand {
     Disc(Option<PathBuf>),
     /// Silence this VM's host playback only.
     Mute(bool),
+    Volume(u8),
     /// Connect or disconnect the existing network cable for this boot.
     NetLink(bool),
     /// One press of the ACPI power button; needs no guest agent. With `true`
@@ -104,6 +105,7 @@ impl std::fmt::Debug for LiveInputCommand {
             Self::Snapshot(label) => f.debug_tuple("Snapshot").field(label).finish(),
             Self::Disc(path) => f.debug_tuple("Disc").field(path).finish(),
             Self::Mute(muted) => f.debug_tuple("Mute").field(muted).finish(),
+            Self::Volume(percent) => f.debug_tuple("Volume").field(percent).finish(),
             Self::NetLink(up) => f.debug_tuple("NetLink").field(up).finish(),
             Self::PowerButton(restart) => f.debug_tuple("PowerButton").field(restart).finish(),
             Self::Reset => f.write_str("Reset"),
@@ -186,6 +188,8 @@ impl LiveInputCommand {
             Self::Save(directory.into())
         } else if let Some(path) = line.strip_prefix("DISC insert ") {
             Self::Disc(Some(path.into()))
+        } else if let Some(value) = line.strip_prefix("VOLUME ") {
+            Self::Volume(value.parse::<u8>().ok().filter(|n| *n <= 100)?)
         } else {
             match line {
                 "POWERBUTTON" => Self::PowerButton(false),

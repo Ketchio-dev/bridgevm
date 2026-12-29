@@ -37,16 +37,55 @@ final class HvfAudioNoticeTests: XCTestCase {
         session.pause = .running
         display.perform(.mute(false))
         XCTAssertEqual(try commands(), "MUTE on\nMUTE off\n")
-        audio.expireMute(now: try XCTUnwrap(audio.muteRequestedAt) + 6)
-        XCTAssertNotNil(audio.muteFailure)
+        audio.expireChange(now: try XCTUnwrap(audio.request?.sentAt) + 6)
+        XCTAssertNotNil(audio.changeFailure)
         XCTAssertTrue(audio.muted)
         read("BVAUDIO muted=0")
-        XCTAssertNil(audio.muteFailure)
+        XCTAssertNil(audio.changeFailure)
         XCTAssertFalse(audio.muted)
         read("BVAUDIO muted=1", "PSCI SYSTEM_RESET: reboot 1/3")
         XCTAssertTrue(audio.muted, "the same host sink is still installed")
         read(HvfGuestResetRecord.processRecreation)
         XCTAssertFalse(audio.muted || session.canMuteSound)
+    }
+
+    func testPlaybackVolumeKeepsTheLastDragTargetUntilTheHostReplies() throws {
+        let f = try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true); defer { f.clean() }
+        let session = f.base.session()
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        let audio = session.audioNotice
+        let log = HvfSessionRunLog()
+        func read(_ lines: String...) {
+            for event in log.events(in: lines) { session.handle(event) }
+        }
+        session.setPlaybackVolume(45)
+        read("HDA CoreAudio output: s16le 48000 Hz stereo, enabled")
+        session.setPlaybackVolume(75)
+        session.setPlaybackVolume(34)
+        session.setPlaybackVolume(34)
+        session.setPlaybackVolume(-1)
+        read("BVAGENT CMD fixture exit=0", "BVAUDIO volume=99", "BVAGENT END fixture")
+        XCTAssertEqual(audio.volume, 100)
+        read("BVAUDIO volume=75")
+        XCTAssertEqual(audio.volume, 75)
+        XCTAssertEqual(audio.sliderVolume, 34)
+        read("BVAUDIO volume=34")
+        XCTAssertTrue(session.canMuteSound)
+        XCTAssertEqual(audio.volume, 34)
+        session.setSoundMuted(true)
+        read("BVAUDIO muted=1")
+        session.setPlaybackVolume(0)
+        audio.expireChange(now: try XCTUnwrap(audio.request?.sentAt) + 6)
+        XCTAssertEqual(audio.sliderVolume, 34, "time out to the last confirmed level")
+        read("BVAUDIO volume=0")
+        XCTAssertEqual(audio.volume, 0)
+        XCTAssertTrue(audio.muted)
+        let file = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("input.ctl")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "VOLUME 75\nVOLUME 34\nMUTE on\nVOLUME 0\n")
+        read(HvfGuestResetRecord.processRecreation)
+        XCTAssertEqual(audio.volume, 100)
+        XCTAssertFalse(session.canAdjustVolume)
     }
 
     func testAudioStartupTracksOnlyTheCurrentOwnedHelperAndItsHostRecords() throws {

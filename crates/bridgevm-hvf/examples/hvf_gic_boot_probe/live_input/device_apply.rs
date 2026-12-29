@@ -341,6 +341,13 @@ fn apply_host_command(
                 bridgevm_hvf::host_log::out("BVAUDIO unavailable");
             }
         }
+        LiveInputCommand::Volume(percent) => {
+            if platform.set_hda_output_volume(*percent) {
+                bridgevm_hvf::host_log::out(format_args!("BVAUDIO volume={percent}"));
+            } else {
+                bridgevm_hvf::host_log::out("BVAUDIO unavailable");
+            }
+        }
         LiveInputCommand::Disc(path) => {
             let changed = platform.change_disc(path.as_deref(), mem);
             crate::boot_media_setup::report_disc(path.as_deref(), changed.map(drop));

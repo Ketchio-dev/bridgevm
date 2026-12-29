@@ -16,32 +16,41 @@ final class HvfAudioNotice: ObservableObject {
     static let outputMovedPrefix = "HDA CoreAudio output: sound now plays on the Mac's current default output"
     @Published private(set) var outputStarted = false
     @Published private(set) var muted = false
-    @Published private(set) var muteRequestedAt: TimeInterval?
-    @Published var muteFailure: String?
+    @Published private(set) var volume = 100
+    @Published private(set) var request: (sentAt: TimeInterval, volume: Int?)?
+    @Published var changeFailure: String?
     @Published private(set) var soundOff = false
     @Published private(set) var soundNotMoved = false
     @Published private(set) var microphoneOff = false
 
-    func requestMute(at now: TimeInterval) {
-        muteRequestedAt = now
-        muteFailure = nil
+    var sliderVolume: Int { request?.volume ?? volume }
+
+    func requested(at now: TimeInterval, volume: Int?) {
+        request = (now, volume)
+        changeFailure = nil
     }
 
-    func expireMute(now: TimeInterval) {
-        guard let sent = muteRequestedAt, now - sent >= 5 else { return }
-        muteRequestedAt = nil
-        muteFailure = "BridgeVM couldn’t confirm the sound change. Check the VM’s sound before trying again."
+    func expireChange(now: TimeInterval) {
+        guard let request, now - request.sentAt >= 5 else { return }
+        self.request = nil
+        changeFailure = "BridgeVM couldn’t confirm the sound change. Check the VM’s sound before trying again."
     }
 
     func consume(_ line: String) {
         switch line {
         case "BVAUDIO muted=1", "BVAUDIO muted=0":
             muted = line == "BVAUDIO muted=1"
-            muteRequestedAt = nil
-            muteFailure = nil
+            request = nil
+            changeFailure = nil
         case "BVAUDIO unavailable":
-            muteRequestedAt = nil
-            muteFailure = "BridgeVM couldn’t change the VM’s sound. Check the audio output on your Mac."
+            request = nil
+            changeFailure = "BridgeVM couldn’t change the VM’s sound. Check the audio output on your Mac."
+        case _ where line.hasPrefix("BVAUDIO volume="):
+            guard let level = Int(line.dropFirst("BVAUDIO volume=".count)), (0...100).contains(level) else { return }
+            volume = level
+            // An earlier reply during a drag must not pull the slider back.
+            if request?.volume == level { request = nil }
+            changeFailure = nil
         case Self.outputStartedLine: outputStarted = true
         default: break
         }
@@ -55,8 +64,9 @@ final class HvfAudioNotice: ObservableObject {
     func reset() {
         outputStarted = false
         muted = false
-        muteRequestedAt = nil
-        muteFailure = nil
+        volume = 100
+        request = nil
+        changeFailure = nil
         if soundOff { soundOff = false }
         if soundNotMoved { soundNotMoved = false }
         if microphoneOff { microphoneOff = false }
@@ -72,23 +82,66 @@ final class HvfAudioNotice: ObservableObject {
         if microphoneOff {
             return "The Mac microphone didn’t start, so Windows is recording silence. BridgeVM keeps trying while Windows records."
         }
-        return muteFailure
+        return changeFailure
     }
 }
 
 extension HvfEngineSession {
-    var canMuteSound: Bool {
-        audioNotice.outputStarted && !audioNotice.soundOff && audioNotice.muteRequestedAt == nil
+    var canAdjustVolume: Bool {
+        audioNotice.outputStarted && !audioNotice.soundOff
+            && (audioNotice.request == nil || audioNotice.request?.volume != nil)
             && pauseAvailable && pause == .running && restartRequest == nil
     }
+
+    var canMuteSound: Bool { canAdjustVolume && audioNotice.request == nil }
 
     /// A host playback control, not a key press. Never change the guest mixer or microphone.
     func setSoundMuted(_ muted: Bool) {
         guard canMuteSound, muted != audioNotice.muted else { return }
-        guard appendVMMControl(muted ? "MUTE on" : "MUTE off") else {
-            audioNotice.muteFailure = "Couldn’t send the sound change to the VM. Try again in a moment."
+        changePlayback(muted ? "MUTE on" : "MUTE off")
+    }
+
+    func setPlaybackVolume(_ level: Int) {
+        guard canAdjustVolume, (0...100).contains(level), level != audioNotice.sliderVolume else { return }
+        changePlayback("VOLUME \(level)", volume: level)
+    }
+
+    private func changePlayback(_ command: String, volume: Int? = nil) {
+        guard appendVMMControl(command) else {
+            audioNotice.changeFailure = "Couldn’t send the sound change to the VM. Try again in a moment."
             return
         }
-        audioNotice.requestMute(at: ownedStartNow())
+        audioNotice.requested(at: ownedStartNow(), volume: volume)
+    }
+}
+
+struct HvfPlaybackVolume: View {
+    @ObservedObject var session: HvfEngineSession
+    @ObservedObject var audio: HvfAudioNotice
+
+    var body: some View {
+        if audio.outputStarted && !audio.soundOff {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Slider(value: Binding(get: { Double(audio.sliderVolume) },
+                                          set: { session.setPlaybackVolume(Int($0.rounded())) }),
+                           in: 0...100) { Text("Playback volume") }
+                        .accessibilityValue("\(audio.sliderVolume)%")
+                        .accessibilityIdentifier("bridgevm.runtime.sound.volume")
+                        .disabled(!session.canAdjustVolume)
+                    Text("\(audio.sliderVolume)%").monospacedDigit().frame(width: 50, alignment: .trailing)
+                        .accessibilityHidden(true)
+                    Button { session.setSoundMuted(!audio.muted) } label: {
+                        Image(systemName: audio.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    }
+                    .accessibilityLabel(audio.muted ? "Unmute Sound" : "Mute Sound")
+                    .help(audio.muted ? "Unmute Sound" : "Mute Sound")
+                    .disabled(!session.canMuteSound)
+                }
+                Text(audio.muted ? "Sound is muted. Unmute to hear this VM at the selected volume."
+                     : "Only this VM’s sound on your Mac. Playback starts at 100% each time.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }

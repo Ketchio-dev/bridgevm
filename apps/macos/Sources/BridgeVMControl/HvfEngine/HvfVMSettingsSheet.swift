@@ -37,7 +37,7 @@ struct HvfVMSettingsSheet: View {
         private func terms(linux: Bool) -> String {
             switch self {
             case .general: "VM name rename start this VM when BridgeVM opens startup show screen in library preview thumbnail"
-            case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio sound recording"
+            case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio sound recording playback volume mute"
                 + (linux ? "" : " gamepad controller joystick USB gaming")
             case .display: linux ? "startup resolution automatic firmware desktop" : "startup resolution automatic install display driver GPU second monitor"
             case .sharing: linux ? "share a shared Mac folder clipboard copy paste read-only mount systemd virtiofs \(HvfLinuxGuest.sharedFolderPath)"
@@ -192,6 +192,7 @@ struct HvfVMSettingsSheet: View {
                 .id(Destination.general)
             Section("Hardware") {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
+                HvfPlaybackVolume(session: session, audio: session.audioNotice)
                 microphoneToggle
                 if !session.isLinuxGuest {
                     HvfSettingToggle(title: "Use a gamepad in Windows", id: "gamepad", isOn: session.config.gamepadEnabled,

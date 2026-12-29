@@ -10,6 +10,8 @@ use bridgevm_hvf::hda::HdaPcmSink;
 
 pub(super) struct PcmProducer {
     shared: Arc<Shared>,
+    muted: bool,
+    volume: u8,
     /// The start of a frame that a DMA chunk split; the callback never sees it.
     partial: [u8; FRAME_BYTES],
     len: usize,
@@ -19,9 +21,18 @@ impl PcmProducer {
     pub(super) fn new(shared: &Arc<Shared>) -> Self {
         Self {
             shared: Arc::clone(shared),
+            muted: false,
+            volume: 100,
             partial: [0; FRAME_BYTES],
             len: 0,
         }
+    }
+
+    fn update_volume(&self) {
+        // A split frame that began in silence must not play its old half.
+        let next_frame = self.shared.ring.write_position() as u64 + u64::from(self.len != 0);
+        let percent = if self.muted { 0 } else { self.volume };
+        self.shared.playback.set_volume(percent, next_frame);
     }
 
     /// Whole frames that do not fit are dropped together, so the channels of what
@@ -89,9 +100,17 @@ impl HdaPcmSink for PcmProducer {
     }
 
     fn set_muted(&mut self, muted: bool) -> bool {
-        // A split frame that began while muted must not play its old half.
-        let next_frame = self.shared.ring.write_position() as u64 + u64::from(self.len != 0);
-        self.shared.playback.set_muted(muted, next_frame);
+        self.muted = muted;
+        self.update_volume();
+        true
+    }
+
+    fn set_volume(&mut self, percent: u8) -> bool {
+        if percent > 100 {
+            return false;
+        }
+        self.volume = percent;
+        self.update_volume();
         true
     }
 

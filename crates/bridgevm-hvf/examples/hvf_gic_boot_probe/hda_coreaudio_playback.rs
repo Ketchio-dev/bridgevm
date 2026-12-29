@@ -26,7 +26,10 @@
 //! Nothing here locks, allocates, waits or prints. The producer writes only the
 //! flags in the first group below; the rest belongs to the callback.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU64, AtomicU8,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::time::{Duration, Instant};
 
 use super::hda_audio_queue::{BUFFER_BYTES, FRAME_BYTES};
@@ -50,6 +53,7 @@ pub(super) struct Playback {
     stream_stops: AtomicU64,
     /// First audible frame in the ring's stream; MAX while muted.
     audible_from: AtomicU64,
+    volume: AtomicU8,
     prefill: usize,
     primed: AtomicBool,
     in_span: AtomicBool,
@@ -70,6 +74,7 @@ impl Playback {
             stopped_empty: AtomicBool::new(false),
             stream_stops: AtomicU64::new(0),
             audible_from: AtomicU64::new(0),
+            volume: AtomicU8::new(100),
             prefill,
             primed: AtomicBool::new(false),
             in_span: AtomicBool::new(false),
@@ -84,11 +89,15 @@ impl Playback {
 
     /// Only the producer changes this. On unmute, keep the reserve silent even
     /// if no callback ran during mute or there was too little PCM to prime.
-    pub(super) fn set_muted(&self, muted: bool, next_frame: u64) {
-        if muted {
+    pub(super) fn set_volume(&self, percent: u8, next_frame: u64) {
+        if percent == 0 {
             self.audible_from.store(u64::MAX, Relaxed);
-        } else if self.audible_from.load(Relaxed) == u64::MAX {
-            self.audible_from.store(next_frame, Relaxed);
+        } else {
+            self.volume.store(percent, Relaxed);
+            if self.audible_from.load(Relaxed) == u64::MAX {
+                // Publish the new level before the callback lets the first frame through.
+                self.audible_from.store(next_frame, Release);
+            }
         }
     }
 
@@ -194,10 +203,19 @@ pub(super) fn fill(buffer: &mut [u8], shared: &Shared) {
         let position = ring.read_position() as u64;
         played = ring.drain_into(buffer);
         // Mute the output, not the stream: priming and continuity still count PCM.
-        let first = playback.audible_from.load(Relaxed);
+        let first = playback.audible_from.load(Acquire);
         if first > position {
             let silent = (first - position).min((played / FRAME_BYTES) as u64);
             buffer[..silent as usize * FRAME_BYTES].fill(0);
+        }
+        // Scale both channels on the callback's copy, including any prefilled sound.
+        let volume = playback.volume.load(Relaxed);
+        if volume < 100 && first != u64::MAX {
+            for sample in buffer[..played].chunks_exact_mut(2) {
+                let value = i32::from(i16::from_le_bytes([sample[0], sample[1]]));
+                let scaled = value * i32::from(volume) / 100;
+                sample.copy_from_slice(&(scaled as i16).to_le_bytes());
+            }
         }
         let ran_dry = played < buffer.len();
         playback

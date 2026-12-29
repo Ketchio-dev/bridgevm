@@ -16,6 +16,11 @@ pub trait HdaPcmSink: Send {
         false
     }
 
+    /// Playback level from 0 to 100 percent. Leave recording sinks at the original level.
+    fn set_volume(&mut self, _percent: u8) -> bool {
+        false
+    }
+
     /// Guest stopped a running stream (RUN clear or reset), not a DMA error halt.
     fn stream_stopped(&mut self) {}
 
