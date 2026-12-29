@@ -114,6 +114,10 @@ def reply(command):
             return f"{verb} {request}", f"BVTEXT_UNSUPPORTED {request}"  # The text goes as keys.
         events = len(base64.b64decode(rest[0]).decode().encode("utf-16-le"))
         return f"{verb} {request}", f"BVINPUT_INSERTED {request} {events}"
+    if verb == "POINTERINPUT":
+        action = base64.b64decode(rest[0]).partition(b":")[0]
+        events = {b"drag": 14, b"doubleclick": 4, b"move": 1}.get(action, 2)
+        return f"{verb} {request}", f"BVINPUT_INSERTED {request} {events}"
     return f"{verb} {request}", f"BVINPUT_INSERTED {request} 2"
 
 

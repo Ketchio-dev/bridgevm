@@ -1268,6 +1268,12 @@ def pointer(guest, options):
     elif action == "drag":
         raise ControlError("A drag needs --on with the ref of a screenshot.")
     code, output, count = insert(guest, "POINTERINPUT", value, action=action == "drag")
+    # Guest Tools uses four events for a double-click and a press, twelve
+    # moves and a release for a drag. Never replay a partial gesture.
+    expected = {"doubleclick": 4, "drag": 14}.get(action)
+    if code == 0 and expected is not None and count != expected:
+        raise ControlError("Double-click not confirmed. One click may have happened. It was not replayed. Check Windows."
+                           if action == "doubleclick" else UNCERTAIN["pointer"])
     if code == 0 and action == "drag":
         return report(options, 0, insertedEvents=count, output="Guest Tools reports the press, moves and release inserted. "
                       "That is not proof the app handled a drag. Take a new screenshot.")

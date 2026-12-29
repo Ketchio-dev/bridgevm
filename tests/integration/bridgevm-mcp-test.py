@@ -987,7 +987,7 @@ sys.exit(0 if report['complete'] else 1)
             for bad in (dict(toX=2), dict(toY=1), dict(x=2), dict(toX=0), dict(toX=1.0), dict(frameId="0" * 32), dict(action="click"), dict(ticks=1)):
                 await self.call(client, tool, error=True, **dict(drag, **bad))
             self.assertEqual(self.fixture.commands, [])
-            self.assertEqual((await self.call(client, tool, **drag))["insertedEvents"], 2)
+            self.assertEqual((await self.call(client, tool, **drag))["insertedEvents"], 14)
             self.assertEqual(sent(), [b"drag:2x1/8192x16384,24576x16384"])
             # What was under both pixels may have moved, so even a confirmed drag spends the image.
             await self.call(client, tool, error=True, **drag)

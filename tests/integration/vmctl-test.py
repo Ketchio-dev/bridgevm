@@ -1101,6 +1101,16 @@ class InputTests(Run):
         self.assertIn("new screenshot at the current size", result["error"])
         self.assertEqual(self.verbs(), ["POINTERINPUT"])
 
+    def test_short_pointer_receipts_do_not_confirm_a_double_click_or_drag(self):
+        ref = self.capture()
+        for gesture, count in (("doubleclick:0x0", 2), ("drag:0x0,1x0", 13)):
+            self.answer = self.receipt(count)
+            with self.subTest(gesture=gesture):
+                reply = self.result("pointer", gesture, "--on", ref, status=1)
+                self.assertIn("not replayed", reply["error"])
+                self.assertNotIn("insertedEvents", reply)
+        self.assertEqual(self.verbs(), ["POINTERINPUT", "POINTERINPUT"])
+
     def test_drag_reports_what_may_have_happened_and_is_never_repeated(self):
         ref = self.capture().replace("/full/-/", "/0,0,2,1/7:9/")  # As --window gives it.
         drag = "pointer", "drag:0x0,1x0", "--on", ref
