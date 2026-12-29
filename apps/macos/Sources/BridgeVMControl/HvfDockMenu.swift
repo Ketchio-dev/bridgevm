@@ -93,6 +93,9 @@ enum HvfDockMenu {
             for line in lines {
                 let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
                 if let action = line.action {
+                    if case let .startApp(app) = action, display.startApps.isPinned(app) {
+                        item.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
+                    }
                     // The guest can restart while the menu is open or while BridgeVM comes forward.
                     let dispatch: @MainActor () -> Void = { [weak display] in
                         guard let display, display.session.guestBoot == boot else { return }

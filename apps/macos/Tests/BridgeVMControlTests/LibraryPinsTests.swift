@@ -56,6 +56,8 @@ final class LibraryPinsTests: XCTestCase {
             }, startsModelsAutomatically: false)
         library.pinDefaults = defaults
         library.setPinned(true, for: config)
+        let appPins = HvfGuestStartApps.pinsKey(root: f.root, slug: config.slug)
+        defaults.set(["demo.calculator"], forKey: appPins)
         library.confirmDeletion(config)
         let job = try XCTUnwrap(pending)
         pending = nil
@@ -65,6 +67,7 @@ final class LibraryPinsTests: XCTestCase {
         library.reload()
         XCTAssertEqual(library.vms.first?.slug, config.slug)
         XCTAssertTrue(library.pinnedSlugs.isEmpty)
+        XCTAssertNil(defaults.object(forKey: appPins))
     }
 
     func testPinsFollowARenamedVMThroughResortingAndARestoredRegistration() throws {

@@ -104,6 +104,7 @@ final class LibraryModel: ObservableObject {
                 let deleted = result.outcome == .deleted
                 if deleted {
                     self.setPinned(false, for: cfg)
+                    self.pinDefaults.removeObject(forKey: HvfGuestStartApps.pinsKey(root: self.rootURL, slug: slug))
                     #if canImport(AppKit)
                     HvfDisplayWindowPlacement.forget(slug: slug)
                     #endif

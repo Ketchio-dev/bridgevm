@@ -320,6 +320,46 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(display.startApps.status, .idle)
     }
 
+    func testPinnedAppsUseThisVMsCurrentListEvenAfterReopening() throws {
+        let suite = "app-pins-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let session = makeSession(marker: true)
+        session.config.libraryContext = HvfLibraryLaunchContext(config: f.config("work"), rootURL: f.root)
+        let display = HvfDisplayWindowState(session: session, pinDefaults: defaults)
+        let list = (0...HvfGuestStartApps.menuLimit).map { HvfGuestStartApp(name: "App \($0)", appID: "Demo.App\($0)") }
+        let last = try XCTUnwrap(list.last)
+        XCTAssertTrue(display.startApps.refresh())
+        try answerApps(display, apps: list)
+        XCTAssertFalse(display.startApps.menuApps.contains(last))
+        display.startApps.togglePin(last)
+        XCTAssertEqual(display.startApps.menuApps.first, last)
+        XCTAssertEqual(display.startApps.menuApps.count, HvfGuestStartApps.menuLimit)
+        XCTAssertEqual(display.startApps.apps, list)
+        XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") })
+
+        let reopened = HvfDisplayWindowState(session: session, pinDefaults: defaults)
+        XCTAssertTrue(reopened.startApps.menuApps.isEmpty, "a pin alone never offers an old launch target")
+        let renamed = HvfGuestStartApp(name: "작업", appID: last.appID.uppercased())
+        XCTAssertTrue(reopened.startApps.refresh())
+        try answerApps(reopened, apps: [list[0], renamed])
+        XCTAssertEqual(reopened.startApps.menuApps.first, renamed)
+        let dock = try XCTUnwrap(HvfDockMenu.make(displays: [reopened]))
+        XCTAssertNotNil(dock.item(withTitle: renamed.name)?.image)
+        XCTAssertTrue(reopened.startApps.launch(renamed))
+        let launch = try XCTUnwrap(sent().last)
+        XCTAssertEqual(launch, HvfGuestStartApps.launchCommand(renamed.appID))
+        try log(["BVAGENT CMD \(launch) exit=0"], session)
+        reopened.startApps.poll()
+        XCTAssertEqual(reopened.startApps.menuApps, [renamed, list[0]], "a recent, pinned app appears only once")
+        XCTAssertTrue(reopened.startApps.refresh())
+        try answerApps(reopened, apps: [list[0]])
+        XCTAssertEqual(reopened.startApps.menuApps, [list[0]])
+        session.config.libraryContext = HvfLibraryLaunchContext(config: f.config("home"), rootURL: f.root)
+        XCTAssertFalse(HvfGuestStartAppsController(session: session, pinDefaults: defaults).isPinned(renamed))
+    }
+
     /// AppKit tracks an open menu in the event-tracking run-loop mode: the reply is read there too, so the menu
     /// that asked fills in while it stays open.
     func testTheListArrivesWhileTheMenuThatAskedIsStillOpen() throws {
@@ -453,7 +493,12 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
 
     func testChooseAnAppFromTheSearchFieldWithoutAMouse() async throws {
         let session = makeSession(marker: true)
-        let display = HvfDisplayWindowState(session: session)
+        let suite = "app-pin-key-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        session.config.libraryContext = HvfLibraryLaunchContext(config: f.config(), rootURL: f.root)
+        let display = HvfDisplayWindowState(session: session, pinDefaults: defaults)
         XCTAssertTrue(display.startApps.refresh())
         let question = try XCTUnwrap(sent().last)
         let rows = ["Calendar", "Calculator"].map { name in
@@ -478,6 +523,15 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") }, "Don't guess between matches")
         press(#selector(NSResponder.moveDown(_:)))
         press(#selector(NSResponder.moveDown(_:)))
+        let pin = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: "p", charactersIgnoringModifiers: "p",
+            isARepeat: false, keyCode: 35))
+        for first in ["Calendar", "Calculator"] {
+            await FirstRunOptionalRecoveryFixture.settle(host)
+            XCTAssertTrue(host.performKeyEquivalent(with: pin) || window.performKeyEquivalent(with: pin))
+            XCTAssertEqual(display.startApps.menuApps.first?.name, first)
+            XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") })
+        }
         press(#selector(NSResponder.insertNewline(_:)))
         XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }, [try XCTUnwrap(HvfGuestStartApps.launchCommand("Demo.Calendar!App"))])
     }

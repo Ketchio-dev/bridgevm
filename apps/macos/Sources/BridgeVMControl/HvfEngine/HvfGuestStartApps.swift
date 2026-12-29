@@ -106,12 +106,20 @@ enum HvfGuestStartApps {
         }
     }
 
-    /// The controller's recently opened entries come first. Fill the remaining slots alphabetically,
+    static func pinsKey(root: URL, slug: String) -> String {
+        "pinnedWindowsApps " + root.standardizedFileURL.appendingPathComponent(slug).path
+    }
+
+    /// Pinned apps come first, then recent launches. Fill the remaining slots alphabetically,
     /// preferring apps over Windows' own tools, documents and uninstallers.
-    static func menuApps(_ apps: [HvfGuestStartApp], recent: [HvfGuestStartApp] = []) -> [HvfGuestStartApp] {
-        let all = sorted(apps.filter { !recent.contains($0) })
-        let remaining = (all.filter { !isSecondary($0) } + all.filter(isSecondary)).prefix(menuLimit - recent.count)
-        return recent + sorted(Array(remaining))
+    static func menuApps(_ apps: [HvfGuestStartApp], recent: [HvfGuestStartApp] = [],
+                         pinned: Set<String> = []) -> [HvfGuestStartApp] {
+        func isPinned(_ app: HvfGuestStartApp) -> Bool { !pinned.isEmpty && pinned.contains(app.appID.lowercased()) }
+        let first = sorted(apps.filter(isPinned)) + recent.filter { !isPinned($0) }
+        if first.count >= menuLimit { return Array(first.prefix(menuLimit)) }
+        let all = sorted(apps.filter { !isPinned($0) && !recent.contains($0) })
+        let remaining = (all.filter { !isSecondary($0) } + all.filter(isSecondary)).prefix(menuLimit - first.count)
+        return first + sorted(Array(remaining))
     }
 
     /// FOLDERID_System, FOLDERID_SystemX86 and FOLDERID_Windows: Windows' own tools (Command Prompt, Character Map).

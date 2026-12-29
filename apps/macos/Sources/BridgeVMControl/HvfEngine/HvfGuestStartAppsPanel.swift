@@ -69,15 +69,28 @@ struct HvfGuestStartAppsPanel: View {
             }
             ScrollViewReader { reader in
                 List(shown) { app in
-                    Button { launch(app) } label: {
-                        HStack {
-                            Text(app.name)
-                            Spacer()
-                            if app == choice { Image(systemName: "return").accessibilityLabel("Press Return to open") }
-                        }.contentShape(Rectangle())
+                    HStack(spacing: 10) {
+                        Button { launch(app) } label: {
+                            HStack {
+                                Text(app.name)
+                                Spacer()
+                                if app == choice { Image(systemName: "return").accessibilityLabel("Press Return to open") }
+                            }.contentShape(Rectangle())
+                        }
+                        .accessibilityAddTraits(selection == .app(app) ? .isSelected : [])
+                        if apps.canPin {
+                            let pinned = apps.isPinned(app)
+                            Button { apps.togglePin(app) } label: {
+                                Image(systemName: pinned ? "pin.fill" : "pin")
+                                    .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
+                                    .frame(width: 24, height: 24).contentShape(Rectangle())
+                            }
+                            .accessibilityLabel(pinned ? "Unpin \(app.name)" : "Pin \(app.name) to the top of the menus")
+                            .help(pinned ? "Unpin from Windows Apps and the Dock menu" : "Pin to the top of Windows Apps and the Dock menu")
+                            .keyboardShortcut(app == choice ? KeyboardShortcut("p", modifiers: .command) : nil)
+                        }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(selection == .app(app) ? .isSelected : [])
                     .listRowBackground(selection == .app(app) ? Color.accentColor.opacity(0.16) : Color.clear)
                 }
                 .onChange(of: selection) { _, choice in

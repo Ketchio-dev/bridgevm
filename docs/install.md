@@ -771,8 +771,15 @@ With Guest Tools connected, choose **Virtual Machine › Windows Apps › All Ap
 or **All Apps…** in BridgeVM’s Dock menu. Type part of an app name. Press Return
 to open the only match, or use ↑ and ↓ to choose a result and press Return.
 The app opens in Windows. Press Escape to close the list without opening an app.
-The Windows Apps and Dock menus put up to five recently opened apps first.
-This list resets when Windows restarts. **All Apps…** stays alphabetical.
+
+Click the pin next to an app in **All Apps…** to put it at the top of
+both menus. You can also select an app with the arrow keys and press ⌘P.
+Repeat to unpin it. BridgeVM remembers your pins for that VM on this Mac.
+After a restart, pins appear once Windows lists the apps again.
+
+The menus show up to 40 apps. Pinned apps come first, then up to five
+recently opened apps and an alphabetical selection. Recent apps reset
+when Windows restarts. **All Apps…** stays alphabetical.
 
 ### Switch to an open Windows window
 

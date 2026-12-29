@@ -58,7 +58,8 @@ administrator rights.
   In Windows, pinch to zoom, use page swipes for Back and Forward in supported
   apps, and press ⌘⇧Z to redo. A held letter repeats.
 - **Use Windows apps alongside Mac apps.** Press ⌃⌘C to enter or leave
-  **App Windows**. The Dock menu opens Windows apps. With the display driver
+  **App Windows**. Pin an app in **All Apps…** to keep it at the top of
+  the Dock and Windows Apps menus for that VM. With the display driver
   installed, **Settings › Display › Second display** adds a second Windows
   monitor in its own window. Both features are experimental.
 - **Capture Mouse** (experimental, ⌃⌘M) sends relative mouse movement to

@@ -17,9 +17,9 @@ final class HvfDisplayWindowState: ObservableObject {
     private(set) var detachedSheet: NSWindow?
     private var sheetEnd: AnyCancellable?
 
-    init(session: HvfEngineSession) {
+    init(session: HvfEngineSession, pinDefaults: UserDefaults = .standard) {
         self.session = session
-        startApps = HvfGuestStartAppsController(session: session)
+        startApps = HvfGuestStartAppsController(session: session, pinDefaults: pinDefaults)
         startApps.onNotice = { [weak self] in self?.tell($0) }
     }
 }
@@ -476,7 +476,7 @@ extension HvfAppWindows {
     static let shortcut = KeyboardShortcut("c", modifiers: [.control, .command])
 }
 
-/// Windows Apps's items: up to HvfGuestStartApps.menuLimit apps, alphabetically, or what the list is doing.
+/// The same pinned, recent and other apps as in the Dock menu.
 struct HvfGuestStartAppsMenuItems: View {
     @ObservedObject var apps: HvfGuestStartAppsController
     let perform: @MainActor (HvfVirtualMachineMenuAction) -> Void
@@ -484,7 +484,12 @@ struct HvfGuestStartAppsMenuItems: View {
     var body: some View {
         let shown = apps.menuApps
         if shown.isEmpty { Button(apps.statusText) {}.disabled(true) }
-        ForEach(shown) { app in Button(app.name) { perform(.startApp(app)) } }
+        ForEach(shown) { app in
+            Button { perform(.startApp(app)) } label: {
+                if apps.isPinned(app) { Label(app.name, systemImage: "pin.fill") }
+                else { Text(app.name) }
+            }
+        }
         Divider()
         Button("All Apps…") { perform(.allApps) }
         Button("Refresh List") { perform(.refreshApps) }.disabled(apps.status == .loading)

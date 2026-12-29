@@ -12,6 +12,9 @@ final class HvfGuestStartAppsController: ObservableObject {
     static let recentLimit = 5
     @Published private(set) var apps: [HvfGuestStartApp] = []
     @Published private var recent: [HvfGuestStartApp] = []
+    @Published private var pinned: Set<String> = []
+    private let pinDefaults: UserDefaults
+    private let pinsKey: String?
     @Published private(set) var status = Status.idle
     /// A launch the guest refused, in one sentence (the VM window shows it).
     var onNotice: (@MainActor (String) -> Void)?
@@ -24,8 +27,11 @@ final class HvfGuestStartAppsController: ObservableObject {
 
     private var bootChange: AnyCancellable?
 
-    init(session: HvfEngineSession) {
+    init(session: HvfEngineSession, pinDefaults: UserDefaults = .standard) {
         self.session = session
+        self.pinDefaults = pinDefaults
+        pinsKey = session.config.libraryContext.map { HvfGuestStartApps.pinsKey(root: $0.rootURL, slug: $0.config.slug) }
+        if let pinsKey { pinned = Set(pinDefaults.stringArray(forKey: pinsKey) ?? []) }
         // A reboot invalidates even a freshly loaded list and any answers still on their way.
         bootChange = session.$guestBoot.dropFirst().sink { [weak self] _ in
             guard let self else { return }
@@ -41,7 +47,18 @@ final class HvfGuestStartAppsController: ObservableObject {
     deinit { timer?.invalidate() }
 
     var unavailableReason: String? { HvfGuestStartApps.unavailableReason(session) }
-    var menuApps: [HvfGuestStartApp] { HvfGuestStartApps.menuApps(apps, recent: recent) }
+    var menuApps: [HvfGuestStartApp] { HvfGuestStartApps.menuApps(apps, recent: recent, pinned: pinned) }
+    var canPin: Bool { pinsKey != nil }
+    func isPinned(_ app: HvfGuestStartApp) -> Bool { pinned.contains(app.appID.lowercased()) }
+
+    /// Keep only the chosen IDs on this Mac. The name and the launch target always come from this boot's list.
+    func togglePin(_ app: HvfGuestStartApp) {
+        guard let pinsKey, apps.contains(app) else { return }
+        let id = app.appID.lowercased()
+        if isPinned(app) { pinned.remove(id) } else { pinned.insert(id) }
+        if pinned.isEmpty { pinDefaults.removeObject(forKey: pinsKey) }
+        else { pinDefaults.set(Array(pinned), forKey: pinsKey) }
+    }
 
     /// Match the list's case-insensitive AppIDs, using the current name and launch spelling after a refresh.
     private func currentApp(_ app: HvfGuestStartApp) -> HvfGuestStartApp? {
