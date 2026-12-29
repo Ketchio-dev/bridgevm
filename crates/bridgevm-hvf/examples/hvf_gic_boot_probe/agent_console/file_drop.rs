@@ -390,8 +390,11 @@ impl AgentConsoleHarness {
             return;
         }
         // A guest tools update restarts the agent: the next drop waits for it.
-        if self.drops.active.is_none() && (self.agent_update_busy() || !self.start_next_drop(now)) {
-            return;
+        if self.drops.active.is_none() {
+            let Some(job) = self.drops.waiting.front() else { return };
+            if self.agent_update_holds_drop(job.open) || !self.start_next_drop(now) {
+                return;
+            }
         }
         let Some(active) = self.drops.active.as_mut() else {
             return;

@@ -761,6 +761,31 @@ fn a_running_drop_goes_before_the_update() {
 }
 
 #[test]
+fn finder_open_before_the_update_waits_for_an_agent_that_can_open_the_copy() {
+    let bundle = Bundle::new("finder");
+    let mut h = resident(&bundle, "session-1");
+    let mut guest = Guest::default();
+    let t0 = h.start;
+    h.note_agent_ready(OLD_READY, t0);
+    let root = drop_staging("finder");
+    let path = base64_encode(root.to_str().unwrap().as_bytes());
+    h.drops.submit(&format!("finder {path} open"));
+    run(&mut h, &mut guest, t0);
+    assert!(!guest.verbs.iter().any(|verb| verb.starts_with("DROP")));
+
+    let t1 = t0 + SETTLE;
+    run(&mut h, &mut guest, t1);
+    assert!(matches!(phase(&h), UpdatePhase::Armed { .. }));
+    let id = bundled_id(&h);
+    let t2 = t1 + Duration::from_secs(8);
+    h.handle_service_reply_with_sender(&format!("READY BRIDGEVM v3-share2 openfile agent={id}"), t2, &mut |_| {});
+    run(&mut h, &mut guest, t2);
+    assert_eq!(phase(&h), UpdatePhase::Done);
+    assert_eq!(guest.verbs.iter().filter(|verb| *verb == "DROPCAPS").count(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_waiting_drop_lets_the_update_arm_and_starts_after_it() {
     let bundle = Bundle::new("drop-arm");
     let mut h = resident(&bundle, "session-1");
@@ -792,14 +817,18 @@ fn a_waiting_drop_lets_the_update_arm_and_starts_after_it() {
 }
 
 #[test]
-fn a_late_update_no_longer_holds_drops() {
+fn an_agent_that_opens_files_and_a_late_update_do_not_hold_drops() {
     let bundle = Bundle::new("drop-late");
     let mut h = resident(&bundle, "session-1");
     let t0 = h.start;
+    assert!(!h.agent_update_holds_drop(true), "no update before a READY");
+    h.note_agent_ready("BRIDGEVM v3-share2 openfile", t0);
+    assert!(!h.agent_update_holds_drop(true), "the installed tools can open the copy");
     h.agent_update.as_mut().unwrap().phase = UpdatePhase::Armed { since: t0, late: false };
-    assert!(h.agent_update_busy());
+    assert!(h.agent_update_holds_drop(false));
     h.agent_update.as_mut().unwrap().phase = UpdatePhase::Armed { since: t0, late: true };
-    assert!(!h.agent_update_busy());
+    assert!(!h.agent_update_holds_drop(false));
+    assert!(!h.agent_update_holds_drop(true));
 }
 
 /// The guard restarts the agent at any time: a DNS flush (or a desktop mode or

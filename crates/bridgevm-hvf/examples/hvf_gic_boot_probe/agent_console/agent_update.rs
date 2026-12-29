@@ -255,6 +255,7 @@ pub(super) struct AgentUpdate {
     pub(super) phase: UpdatePhase,
     /// The last READY's agent ID (None for an older agent).
     pub(super) guest: Option<Option<String>>,
+    opens_files: bool,
     /// The agent being replaced, for the log and the marker.
     pub(super) from: String,
     pub(super) service_since: Option<Instant>,
@@ -291,6 +292,7 @@ impl AgentUpdate {
             rollback_dir: None,
             phase: UpdatePhase::Idle,
             guest: None,
+            opens_files: false,
             from: String::new(),
             service_since: None,
             stop_requested: false,
@@ -479,6 +481,7 @@ impl AgentConsoleHarness {
         // waits all end in a confirmed update instead of a silent rollback.
         let pending = bundled && ready_update_pending(rest);
         update.guest = Some(id.clone());
+        update.opens_files = rest.split_whitespace().any(|word| word == "openfile");
         match update.phase {
             UpdatePhase::Armed { .. } if !bundled => {
                 let to = id.as_deref().unwrap_or("none");
@@ -506,8 +509,14 @@ impl AgentConsoleHarness {
 
     /// From the first step to the new agent's READY (or the deadline): the
     /// agent may restart under anything else that holds guest state.
-    pub(super) fn agent_update_busy(&self) -> bool {
+    pub(super) fn agent_update_holds_drop(&self, open: bool) -> bool {
         self.agent_update.as_ref().is_some_and(|update| {
+            // Finder can start a VM. During the settle period an old agent may
+            // refuse the copy outright, or copy the file without opening it.
+            // A PONG-only handshake has no READY and no planned update.
+            if matches!(update.phase, UpdatePhase::Idle) {
+                return open && update.guest.is_some() && !update.opens_files && !update.stop_requested;
+            }
             matches!(
                 update.phase,
                 UpdatePhase::Staging
