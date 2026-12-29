@@ -334,6 +334,8 @@ use **Save Screenshot…** to save an image on your Mac instead.
 
 With **Mac shortcuts** on, ⌘⇧Z redoes in Windows by sending Ctrl+Y. With current
 Guest Tools, pinch on the trackpad to zoom in Windows apps that zoom with Ctrl+scroll.
+If macOS sends a page swipe, BridgeVM sends Back or Forward to Windows apps that
+support those mouse buttons. Horizontal scrolling still scrolls the document.
 
 ### Save a screenshot
 

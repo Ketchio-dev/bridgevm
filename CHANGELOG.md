@@ -51,7 +51,8 @@ administrator rights.
   take a snapshot, send special keys, mute one VM, disconnect its network cable,
   hold the guest resolution, and copy files to the VM or a file from Windows.
   BridgeVM can also pause a VM when you minimize its window.
-  In Windows, pinch to zoom and press ⌘⇧Z to redo. A held letter repeats.
+  In Windows, pinch to zoom, use page swipes for Back and Forward in supported
+  apps, and press ⌘⇧Z to redo. A held letter repeats.
 - **Use Windows apps alongside Mac apps.** Press ⌃⌘C to enter or leave
   **App Windows**. The Dock menu opens Windows apps. With the display driver
   installed, **Settings › Display › Second display** adds a second Windows

@@ -261,8 +261,8 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
-    func testAPinchReachesTheSecondDisplayAndAppWindows() throws {
-        try withOrderedDisplay(pointer: ["SCROLL_UNITS", "MODIFIERS"]) { main, session, fixture in
+    func testPinchAndSwipeReachTheSecondDisplayAndAppWindows() throws {
+        try withOrderedDisplay(pointer: ["SCROLL_UNITS", "MODIFIERS", "XBUTTONS"]) { main, session, fixture in
             session.config.virtioGpu2d = true
             session.config.secondDisplay = true
             for (view, place) in [(FBLayerView(session: session, display: .second), "2/16384x16384"),
@@ -272,7 +272,9 @@ final class HvfPointerModifierInputTests: XCTestCase {
                 view.show(NSImage(size: main.frame.size), guestSize: main.frame.size)
                 negotiated = try fixture.commands().count
                 view.magnify(with: PointerEvent(pinch: 0.1, phase: .began))
-                XCTAssertEqual(try deliver(fixture, session), ["scrollunits:120,0@\(place):c"])
+                view.swipe(with: PointerEvent(moved: .init(dx: 1, dy: 0)))
+                XCTAssertEqual(try deliver(fixture, session), ["scrollunits:120,0@\(place):c",
+                                                               "backpress:\(place)", "backrelease:\(place)"])
             }
         }
     }
@@ -346,6 +348,35 @@ final class HvfPointerModifierInputTests: XCTestCase {
             view.otherMouseDown(with: PointerEvent(.command, button: 2))
             view.otherMouseUp(with: PointerEvent(.command, button: 2))
             XCTAssertEqual(try deliver(fixture, session), ["middlepress:16384x16384:c", "middlerelease:16384x16384:c"])
+        }
+    }
+
+    func testPageSwipesSendOneBackOrForwardClickAndLeaveAHeldButtonAlone() throws {
+        let back = PointerEvent(moved: .init(dx: 1, dy: 0))
+        let forward = PointerEvent(moved: .init(dx: -1, dy: 0))
+        try withOrderedDisplay(pointer: ["XBUTTONS"]) { view, session, fixture in
+            view.swipe(with: back)
+            view.swipe(with: forward)
+            view.swipe(with: PointerEvent(moved: .init(dx: 0, dy: 1)))
+            XCTAssertEqual(try deliver(fixture, session), ["backpress:16384x16384", "backrelease:16384x16384",
+                                                           "forwardpress:16384x16384", "forwardrelease:16384x16384"])
+            negotiated = try fixture.commands().count
+            view.otherMouseDown(with: PointerEvent(button: 3))
+            view.swipe(with: back)
+            XCTAssertEqual(try deliver(fixture, session), ["backpress:16384x16384"])
+            negotiated = try fixture.commands().count
+            view.otherMouseUp(with: PointerEvent(button: 3))
+            XCTAssertEqual(try deliver(fixture, session), ["backrelease:16384x16384"])
+        }
+        try withOrderedDisplay(pointer: []) { view, session, fixture in
+            view.swipe(with: back)
+            XCTAssertEqual(try deliver(fixture, session), [])
+            XCTAssertNil(try fixture.bytes(fixture.input))
+        }
+        try withOrderedDisplay(pointer: Self.capturing + ["XBUTTONS"]) { view, session, fixture in
+            capture(view, session)
+            view.swipe(with: back)
+            XCTAssertEqual(try deliver(fixture, session), [])
         }
     }
 

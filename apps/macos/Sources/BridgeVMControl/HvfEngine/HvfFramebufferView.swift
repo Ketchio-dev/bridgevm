@@ -534,6 +534,24 @@ final class FBLayerView: HvfFramebufferTextInput {
         pointerMoves.reset()
     }
 
+    /// AppKit's discrete page swipe, not horizontal scrolling in a document. The guest gets the
+    /// same Back or Forward click as a mouse at this point, including on a second display.
+    override func swipe(with event: NSEvent) {
+        guard event.deltaX != 0, event.deltaY == 0, let session, hasGuestSize, session.guestXButtons,
+              !session.mouseCaptured, !session.pause.holdsInput, !pointerCapture.hasPress else {
+            return super.swipe(with: event)
+        }
+        let button = event.deltaX > 0 ? 3 : 4
+        let location = point(event), modifiers = guestModifiers(event)
+        guard let release = pointerRelease(at: location, modifiers: modifiers, button: button) else { return }
+        cancelModifierTap()
+        settleCompositionForClick()
+        pointerMoves.reset()
+        let outcome = session.sendPointerXPress(button: button, location: location, viewSize: bounds.size,
+            imageSize: guestSize, crop: crop, display: display, modifiers: modifiers)
+        if HvfEngineSession.pressAdmitted(outcome) { release() }
+    }
+
     /// The part of a wheel notch the current pinch has not sent yet.
     private var pinchNotches = 0.0
 

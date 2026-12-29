@@ -3,6 +3,7 @@
 @MainActor
 final class HvfPointerCapture {
     private var pendingReleases: [Int: () -> Void] = [:]
+    var hasPress: Bool { !pendingReleases.isEmpty }
 
     func arm(button: Int = 0, release: @escaping () -> Void) { pendingReleases[button] = release }
 
