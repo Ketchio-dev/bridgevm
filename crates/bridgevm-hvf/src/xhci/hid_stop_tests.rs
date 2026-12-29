@@ -173,7 +173,7 @@ fn hid_reset_and_set_dequeue_reject_inappropriate_states_without_stranding_comma
         assert_eq!(m.read_u32(EVENT_RING + TRB_SIZE * 4 + 8) >> 24, 19);
         assert_eq!(m.read_u32(context) & 7, 3);
         // Halted recovery leaves Stopped, with the same dequeue, until a bell.
-        x.hid_endpoints[XhciController::hid_index(ep).unwrap()].state = 2;
+        x.hid(ep).state = 2;
         command(&mut x, &mut m, 14, ep, 0);
         assert_eq!(m.read_u32(EVENT_RING + TRB_SIZE * 5 + 8) >> 24, 1);
         assert_eq!(m.read_u32(context) & 7, 3);

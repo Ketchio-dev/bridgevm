@@ -31,6 +31,29 @@ pub(crate) fn report_pacing_allows_emission(
 }
 
 impl VirtPlatform {
+    pub fn enable_xhci_gamepad(&mut self) {
+        if self.devices.xhci_present {
+            self.xhci.enable_gamepad();
+        }
+    }
+
+    pub fn update_xhci_gamepad(
+        &mut self,
+        mem: &mut dyn GuestMemoryMut,
+        report: crate::xhci::GamepadReport,
+    ) {
+        self.xhci.set_gamepad_report(report);
+        self.drain_xhci_gamepad(mem);
+    }
+
+    /// A restored guest may already have posted its interrupt-IN transfer.
+    pub fn drain_xhci_gamepad(&mut self, mem: &mut dyn GuestMemoryMut) {
+        if self.xhci.drain_gamepad(mem) {
+            self.queue_xhci_completion_msix();
+            self.flush_xhci_pending_msix();
+        }
+    }
+
     /// Set the minimum host-time interval between consecutive HID interrupt-IN
     /// report emissions on DCI3/DCI5. `Duration::ZERO` disables pacing (drain a
     /// queued sequence as fast as the guest arms transfer descriptors). Live

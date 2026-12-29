@@ -104,7 +104,8 @@ extension HvfEngineSession {
         // Write HID key-ups and the command together. A busy or replaced channel must not forget
         // a physical key that still needs its release. Do not run a full log poll here.
         let releases = inputDriver.router.legacyHeldKeys.map { "KEY " + HvfModifierChord.up + $0 }
-        let batch = (releases + [command]).joined(separator: "\n")
+        let gamepad = gamepadReport == HvfGamepadReport() ? [] : [HvfGamepadReport().command]
+        let batch = (releases + gamepad + [command]).joined(separator: "\n")
         guard appendRunControl(batch, admit: { [self] in
             try admit?()
             cancelPendingPaste("input target changed")
@@ -116,6 +117,8 @@ extension HvfEngineSession {
             try admit?()
         }) else { return false }
         for line in releases { _ = inputDriver.allowLegacyWrite(line, binding: inputBinding) }
+        gamepadReport = HvfGamepadReport()
+        gamepadOwner = nil
         heldKeys = HvfHeldKeys()
         return true
     }

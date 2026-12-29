@@ -141,6 +141,10 @@ unsafe fn run_vm(
     } else {
         None
     };
+    if resume.is_some() {
+        // Answer an already armed interrupt-IN transfer with released controls.
+        platform.drain_xhci_gamepad(&mut guest_ram);
+    }
     install_gpu_shm_port(&mut platform, shm_page_size);
     // The 3D device keeps its copies locked until its queue thread starts.
     platform.set_virtio_gpu_unlocked_copy(true);

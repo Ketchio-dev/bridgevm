@@ -2,7 +2,7 @@ use crate::fwcfg::GuestMemoryMut;
 
 use super::{
     event::TRB_TYPE_COMMAND_COMPLETION_EVENT,
-    hid_endpoint::{DCI3, DCI5, EP0, EP_STATE_DISABLED, EP_STATE_HALTED, EP_STATE_STOPPED},
+    hid_endpoint::{DCI3, DCI5, DCI7, EP0, EP_STATE_DISABLED, EP_STATE_HALTED, EP_STATE_STOPPED},
     trb::{
         read_trb, trb_type, Trb, COMPLETION_CODE_SUCCESS, TRB_LINK_TOGGLE_CYCLE, TRB_SIZE,
         TRB_TYPE_LINK, TRB_TYPE_SHIFT,
@@ -56,6 +56,10 @@ impl XhciController {
                 self.restart_hid(mem, DCI5);
                 // Reports leave only through VirtPlatform's pacing path.
                 self.process_hid_input(mem, DCI5, true)
+            }
+            DCI7 if self.gamepad_enabled() => {
+                self.restart_hid(mem, DCI7);
+                self.process_hid_input(mem, DCI7, false)
             }
             _ => false,
         }
@@ -203,14 +207,14 @@ impl XhciController {
             self.write_slot1_ep0_output_stopped(mem);
             return COMPLETION_CODE_SUCCESS;
         }
-        let Some(i) = Self::hid_index(endpoint_id) else {
+        let Some(endpoint) = self.hid_endpoint(endpoint_id) else {
             return COMPLETION_CODE_ENDPOINT_NOT_ENABLED;
         };
-        match self.hid_endpoints[i].state {
+        match endpoint.state {
             EP_STATE_DISABLED => COMPLETION_CODE_ENDPOINT_NOT_ENABLED,
             EP_STATE_HALTED => {
-                self.hid_endpoints[i].pending = None;
-                self.hid_endpoints[i].state = EP_STATE_STOPPED;
+                endpoint.pending = None;
+                endpoint.state = EP_STATE_STOPPED;
                 self.write_output_ep_state(mem, endpoint_id, EP_STATE_STOPPED);
                 COMPLETION_CODE_SUCCESS
             }
@@ -226,8 +230,8 @@ impl XhciController {
         endpoint_id: u32,
     ) -> bool {
         if slot_id == SLOT_ID {
-            if let Some(i) = Self::hid_index(endpoint_id) {
-                if self.hid_endpoints[i].state == EP_STATE_DISABLED {
+            if let Some(endpoint) = self.hid_endpoint(endpoint_id) {
+                if endpoint.state == EP_STATE_DISABLED {
                     let code = COMPLETION_CODE_ENDPOINT_NOT_ENABLED;
                     return self.complete_command(mem, command_trb, slot_id, code);
                 }
@@ -252,8 +256,8 @@ impl XhciController {
         raw_dequeue: u64,
     ) -> bool {
         if slot_id == SLOT_ID {
-            if let Some(i) = Self::hid_index(endpoint_id) {
-                let state = self.hid_endpoints[i].state;
+            if let Some(endpoint) = self.hid_endpoint(endpoint_id) {
+                let state = endpoint.state;
                 if state != EP_STATE_STOPPED {
                     let code = if state == EP_STATE_DISABLED {
                         COMPLETION_CODE_ENDPOINT_NOT_ENABLED
@@ -262,7 +266,7 @@ impl XhciController {
                     };
                     return self.complete_command(mem, command_trb, slot_id, code);
                 }
-                self.hid_endpoints[i].pending = None;
+                endpoint.pending = None;
             }
             self.set_slot1_tr_dequeue(mem, endpoint_id, raw_dequeue);
         }
@@ -281,6 +285,7 @@ impl XhciController {
                 self.slot1_ep0_dcs = raw_dequeue & 1 != 0;
             }
             DCI3 | DCI5 => self.set_hid_ring(endpoint_id, raw_dequeue),
+            DCI7 if self.gamepad_enabled() => self.set_hid_ring(endpoint_id, raw_dequeue),
             _ => return,
         }
         self.write_output_dequeue(mem, endpoint_id);
@@ -299,6 +304,9 @@ impl XhciController {
         if posted && slot_id == SLOT_ID {
             self.usb_configuration = 0;
             self.hid_endpoints = Default::default();
+            if self.gamepad_enabled() {
+                self.enable_gamepad();
+            }
         }
         posted
     }

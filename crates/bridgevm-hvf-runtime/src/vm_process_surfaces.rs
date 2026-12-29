@@ -115,6 +115,9 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
             env.push(("BRIDGEVM_NET_FORWARD", pairs.collect::<Vec<_>>().join(",")));
         }
     }
+    if surfaces.gamepad {
+        env.push(("BRIDGEVM_USB_GAMEPAD", "1".to_string()));
+    }
     if surfaces.hda_audio {
         env.push(("BRIDGEVM_HDA", "1".to_string()));
         env.push(("BRIDGEVM_HDA_COREAUDIO", "1".to_string()));

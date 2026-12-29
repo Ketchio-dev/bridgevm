@@ -13,6 +13,9 @@ pub(crate) unsafe fn prepare_platform(
         HV_MEMORY_READ | HV_MEMORY_EXEC,
     );
     let mut platform = VirtPlatform::new_with_config_and_tpm_backend(config.platform_cfg, tpm_backend);
+    if config.gamepad {
+        platform.enable_xhci_gamepad();
+    }
     if config.qemu_guest_agent {
         platform.set_linux_guest();
         platform.add_wake_button(config.smp_cpus);

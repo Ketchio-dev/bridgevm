@@ -96,6 +96,8 @@ pub struct DeviceSurfaces {
     /// The user's opt-in: the guest microphone records the Mac's default input
     /// while the guest captures. Only with `hda_audio`; otherwise it records silence.
     pub hda_microphone: bool,
+    /// A third HID interface on the USB input device.
+    pub gamepad: bool,
     /// Installs the app's copy of the guest agent over an older one.
     pub agent_update: Option<AgentUpdateSurface>,
     /// App-owned tools image, never opened writable by the helper.

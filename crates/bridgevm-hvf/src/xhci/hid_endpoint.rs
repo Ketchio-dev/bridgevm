@@ -1,4 +1,4 @@
-//! Slot 1's endpoint contexts, and the lifecycle of its two HID interrupt-IN endpoints.
+//! Slot 1's endpoint contexts and HID interrupt-IN endpoints.
 use super::{
     device_context::{read_mem_array, read_mem_u32, read_mem_u64},
     trace::xhci_trace,
@@ -11,6 +11,7 @@ use crate::fwcfg::GuestMemoryMut;
 pub(super) const EP0: u32 = 1;
 pub(super) const DCI3: u32 = 3;
 pub(super) const DCI5: u32 = 5;
+pub(super) const DCI7: u32 = 7;
 
 pub(super) const EP_STATE_DISABLED: u32 = 0;
 pub(super) const EP_STATE_RUNNING: u32 = 1;
@@ -32,17 +33,18 @@ pub(super) struct HidEndpoint {
 }
 
 impl XhciController {
-    pub(super) fn hid_index(ep: u32) -> Option<usize> {
-        match ep {
-            DCI3 => Some(0),
-            DCI5 => Some(1),
-            _ => None,
-        }
+    pub(super) fn hid_endpoint(&mut self, ep: u32) -> Option<&mut HidEndpoint> {
+        Some(match ep {
+            DCI3 => &mut self.hid_endpoints[0],
+            DCI5 => &mut self.hid_endpoints[1],
+            DCI7 => &mut self.gamepad.as_mut()?.endpoint,
+            _ => return None,
+        })
     }
 
-    /// The keyboard endpoint, or for `DCI5` the pointer's.
+    /// Only for a device context index already selected by the controller.
     pub(super) fn hid(&mut self, ep: u32) -> &mut HidEndpoint {
-        &mut self.hid_endpoints[usize::from(ep == DCI5)]
+        self.hid_endpoint(ep).expect("known HID endpoint")
     }
 
     /// DCI3 (keyboard) and DCI5 (pointer).
@@ -79,6 +81,10 @@ impl XhciController {
     pub(super) fn write_output_dequeue(&self, mem: &mut dyn GuestMemoryMut, ep: u32) {
         let (dequeue, dcs) = match ep {
             EP0 => (self.slot1_ep0_dequeue, self.slot1_ep0_dcs),
+            DCI7 => {
+                let Some(pad) = &self.gamepad else { return };
+                (pad.endpoint.dequeue, pad.endpoint.dcs)
+            }
             _ => {
                 let endpoint = self.hid_endpoints[usize::from(ep == DCI5)];
                 (endpoint.dequeue, endpoint.dcs)
@@ -130,6 +136,11 @@ impl XhciController {
             ..Default::default()
         };
         self.set_hid_ring(ep, raw_dequeue);
+        if ep == DCI7 {
+            if let Some(pad) = &mut self.gamepad {
+                pad.pending = true;
+            }
+        }
         context[0] = (context[0] & !7) | EP_STATE_RUNNING as u8;
         if let Some(gpa) = self.output_context(mem, ep) {
             mem.write_bytes(gpa, &context);

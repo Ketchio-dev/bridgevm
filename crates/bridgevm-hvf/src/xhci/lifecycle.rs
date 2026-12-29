@@ -31,6 +31,7 @@ impl XhciController {
             event_interrupt: false,
             port_status_change_pending: false,
             hid_endpoints: Default::default(),
+            gamepad: None,
             slot1_ep0_dequeue: 0,
             slot1_ep0_dcs: false,
             boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue::default(),
@@ -54,6 +55,9 @@ impl XhciController {
         self.slot1_ep0_dequeue = 0;
         self.slot1_ep0_dcs = false;
         self.hid_endpoints = Default::default();
+        if self.gamepad_enabled() {
+            self.enable_gamepad();
+        }
         self.boot_keyboard_report_queue.clear();
         self.pointer_input_report_queue.clear();
         self.setup_input_report_stats.controller_reset_generation += 1;

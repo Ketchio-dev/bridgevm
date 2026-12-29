@@ -311,7 +311,11 @@ impl VirtPlatform {
             self.pcie.add_virtio_fs();
         }
         self.nvme.reset_registers_keep_disks();
+        let gamepad = self.xhci.gamepad_enabled();
         self.xhci = XhciController::new();
+        if gamepad {
+            self.xhci.enable_gamepad();
+        }
         if let Some(hda) = self.hda.as_mut() {
             hda.reset_runtime_state();
         }

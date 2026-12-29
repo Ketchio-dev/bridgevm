@@ -66,7 +66,7 @@ impl XhciController {
             return None;
         }
         let packet = parse_setup_packet(setup.parameter);
-        if !is_supported_setup_packet(packet, &self.usb_configuration) {
+        if !is_supported_setup_packet(packet, self) {
             return if is_microsoft_os_string_request(packet) {
                 None
             } else {
@@ -75,7 +75,8 @@ impl XhciController {
         }
         let next_gpa = setup.gpa.checked_add(TRB_SIZE)?;
         let set_configuration = set_configuration_value(packet);
-        if set_configuration.is_some() || is_request_without_effect(packet) {
+        if set_configuration.is_some() || is_request_without_effect(packet, self.gamepad.is_some())
+        {
             let completion = find_control_completion(mem, next_gpa)?;
             let posted = self.post_control_completion_events(mem, setup, None, completion, 0);
             if let Some(value) = set_configuration.filter(|_| posted) {
@@ -109,7 +110,7 @@ impl XhciController {
             ));
         }
 
-        let reply = data_in_for_setup_packet(packet, &self.usb_configuration)?;
+        let reply = data_in_for_setup_packet(packet, self)?;
         if !device_to_host || data_length == 0 {
             return None;
         }

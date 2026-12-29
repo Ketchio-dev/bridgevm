@@ -1,4 +1,4 @@
-//! The keyboard (device context index 3) and pointer (5) interrupt-IN endpoints.
+//! Interrupt-IN endpoints for the keyboard (3), pointer (5) and optional gamepad (7).
 
 use super::guest_test_support::*;
 use super::test_support::TRB_SIZE;
@@ -141,6 +141,46 @@ impl Guest {
             [0xaa; 8]
         );
     }
+}
+
+#[test]
+fn gamepad_reports_use_their_own_ring_and_release_after_restore() {
+    let pad = Hid {
+        ep: 7,
+        ring: 0x9600,
+        buffers: 0x9e00,
+    };
+    let mut guest = Guest::addressed();
+    guest.configure(&[pad], &[]);
+    assert_eq!(guest.mem.read_u64(pad.output_context() + 8), 0);
+    guest.xhci.enable_gamepad();
+    guest.configure(&[KEYBOARD, POINTER, pad], &[]);
+    guest.write_trbs(
+        pad.ring,
+        &[
+            (pad.buffer(0), 16, NORMAL | CHAIN),
+            (COOKIE, 0, EVENT_DATA | IOC),
+            (pad.buffer(1), 16, NORMAL | IOC),
+            (pad.buffer(2), 16, NORMAL | IOC),
+        ],
+    );
+    assert!(guest.ring_hid(pad));
+    let neutral = guest.mem.read_bytes(pad.buffer(0), 15).unwrap();
+    assert_eq!(neutral, [0, 64, 0, 64, 0, 0, 0, 64, 0, 64, 0, 0, 0, 0, 8]);
+    assert!(!guest.ring_hid(pad), "an idle gamepad must NAK");
+    let report = GamepadReport::new(0x801, 3, [0, 32767, 22, 23, 1000, 0]).unwrap();
+    guest.xhci.set_gamepad_report(report);
+    assert!(guest.xhci.drain_gamepad(&mut guest.mem));
+    assert_eq!(
+        guest.mem.read_bytes(pad.buffer(1), 15).unwrap(),
+        [0, 0, 255, 127, 22, 0, 23, 0, 232, 3, 0, 0, 1, 8, 3]
+    );
+    assert!(!guest.ring_hid(pad));
+    let data = guest.xhci.snapshot_state();
+    guest.xhci.restore_state(&data);
+    assert!(guest.xhci.drain_gamepad(&mut guest.mem));
+    assert_eq!(guest.mem.read_bytes(pad.buffer(2), 15).unwrap(), neutral);
+    assert_eq!(guest.xhci.hid_endpoints_running(), [true, true]);
 }
 
 #[test]

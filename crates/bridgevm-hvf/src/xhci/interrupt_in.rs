@@ -1,9 +1,9 @@
-//! The keyboard's (DCI3) and the pointer's (DCI5) interrupt-IN transfers.
+//! Interrupt-IN transfers for the keyboard, pointer and optional gamepad.
 
 use crate::fwcfg::GuestMemoryMut;
 
 use super::{
-    hid_endpoint::{DCI3, DCI5, EP_STATE_HALTED},
+    hid_endpoint::{DCI3, DCI5, DCI7, EP_STATE_HALTED},
     pointer_input_report::HID_ABSOLUTE_POINTER_REPORT_LEN,
     setup_input_report::{HID_BOOT_KEYBOARD_NO_KEY_REPORT, HID_BOOT_KEYBOARD_REPORT_LEN},
     trace::xhci_trace,
@@ -94,7 +94,7 @@ impl XhciController {
             return false;
         };
         // Without Event Data a boot-keyboard TD completes Success even when short.
-        let short_packet = ep == DCI5;
+        let short_packet = ep != DCI3;
         if !self.fill_interrupt_in_td(mem, ep, &normal, event_data.as_ref(), &report, short_packet)
         {
             return false;
@@ -113,6 +113,12 @@ impl XhciController {
     /// `ep`'s next queued report and true, or while the guest's buffer has no
     /// `room` for it an idle one and false.
     fn next_hid_report(&self, ep: u32, room: u32) -> Option<(Vec<u8>, bool)> {
+        if ep == DCI7 {
+            let pad = self.gamepad.as_ref()?;
+            return pad
+                .pending
+                .then(|| (pad.report.0.to_vec(), room >= pad.report.0.len() as u32));
+        }
         if ep == DCI3 {
             let queued = self.boot_keyboard_report_queue.peek()?;
             return Some(if room >= HID_BOOT_KEYBOARD_REPORT_LEN {
@@ -132,7 +138,11 @@ impl XhciController {
 
     /// The guest has `ep`'s next queued report.
     fn finish_hid_report(&mut self, ep: u32) {
-        if ep == DCI3 {
+        if ep == DCI7 {
+            if let Some(pad) = &mut self.gamepad {
+                pad.pending = false;
+            }
+        } else if ep == DCI3 {
             if let Some(report) = self.boot_keyboard_report_queue.peek() {
                 self.record_setup_input_report_emitted(report);
                 self.boot_keyboard_report_queue.pop_front();

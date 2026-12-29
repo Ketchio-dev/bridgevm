@@ -1,7 +1,8 @@
 pub(super) use super::usb_descriptors::CONFIGURATION_DESCRIPTOR;
 use super::usb_descriptors::{
-    DEVICE_DESCRIPTOR, HID_KEYBOARD_CLASS_DESCRIPTOR, HID_POINTER_CLASS_DESCRIPTOR,
-    HID_POINTER_REPORT_DESCRIPTOR, HID_REPORT_DESCRIPTOR, STRING0_DESCRIPTOR,
+    DEVICE_DESCRIPTOR, GAMEPAD_CONFIGURATION, GAMEPAD_REPORT_DESCRIPTOR,
+    HID_KEYBOARD_CLASS_DESCRIPTOR, HID_POINTER_CLASS_DESCRIPTOR, HID_POINTER_REPORT_DESCRIPTOR,
+    HID_REPORT_DESCRIPTOR, STRING0_DESCRIPTOR,
 };
 
 const USB_REQUEST_GET_STATUS: u8 = 0x00;
@@ -46,10 +47,10 @@ pub(super) fn parse_setup_packet(parameter: u64) -> SetupPacket {
     }
 }
 
-/// The data stage's bytes for a request the keyboard and pointer answer.
+/// The data stage's bytes for a request the HID device answers.
 pub(super) fn data_in_for_setup_packet(
     packet: SetupPacket,
-    current_configuration: &u8,
+    controller: &super::XhciController,
 ) -> Option<&[u8]> {
     let get_configuration = packet.bm_request_type
         == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE
@@ -58,7 +59,7 @@ pub(super) fn data_in_for_setup_packet(
         && packet.index == 0
         && packet.length == 1;
     if get_configuration {
-        return Some(std::slice::from_ref(current_configuration));
+        return Some(std::slice::from_ref(&controller.usb_configuration));
     }
     // GET_STATUS: bus-powered, no remote wakeup.
     let get_status = packet.bm_request_type == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE
@@ -69,7 +70,17 @@ pub(super) fn data_in_for_setup_packet(
     if get_status {
         return Some(&[0, 0]);
     }
-    descriptor_for_setup_packet(packet)
+    // HID GET_REPORT (input, no report ID).
+    if (
+        packet.bm_request_type,
+        packet.request,
+        packet.value,
+        packet.index,
+    ) == (0xa1, 1, 0x0100, 2)
+    {
+        return Some(&controller.gamepad.as_ref()?.report.0);
+    }
+    descriptor_for_setup_packet(packet, controller.gamepad.is_some())
 }
 
 /// The string request Windows makes once per new device. Its first boot was
@@ -78,21 +89,24 @@ pub(super) fn is_microsoft_os_string_request(packet: SetupPacket) -> bool {
     packet.request == USB_REQUEST_GET_DESCRIPTOR && packet.value == 0x03ee
 }
 
-pub(super) fn is_supported_setup_packet(packet: SetupPacket, current_configuration: &u8) -> bool {
+pub(super) fn is_supported_setup_packet(
+    packet: SetupPacket,
+    controller: &super::XhciController,
+) -> bool {
     set_configuration_value(packet).is_some()
-        || is_request_without_effect(packet)
+        || is_request_without_effect(packet, controller.gamepad.is_some())
         || is_hid_set_report_request(packet)
-        || data_in_for_setup_packet(packet, current_configuration).is_some()
+        || data_in_for_setup_packet(packet, controller).is_some()
 }
 
 /// Requests that are only acknowledged: this device keeps no state for them.
-pub(super) fn is_request_without_effect(packet: SetupPacket) -> bool {
+pub(super) fn is_request_without_effect(packet: SetupPacket, gamepad: bool) -> bool {
     is_hid_set_protocol_request(packet)
-        || is_hid_set_idle_request(packet)
-        || is_clear_endpoint_halt_request(packet)
+        || is_hid_set_idle_request(packet, gamepad)
+        || is_clear_endpoint_halt_request(packet, gamepad)
 }
 
-fn descriptor_for_setup_packet(packet: SetupPacket) -> Option<&'static [u8]> {
+fn descriptor_for_setup_packet(packet: SetupPacket, gamepad: bool) -> Option<&'static [u8]> {
     let [descriptor_index, descriptor_type] = packet.value.to_le_bytes();
     if packet.request != USB_REQUEST_GET_DESCRIPTOR || descriptor_index != 0 {
         return None;
@@ -102,10 +116,13 @@ fn descriptor_for_setup_packet(packet: SetupPacket) -> Option<&'static [u8]> {
     Some(
         match (packet.bm_request_type, descriptor_type, packet.index) {
             (DEVICE, USB_DESCRIPTOR_TYPE_DEVICE, 0) => &DEVICE_DESCRIPTOR,
+            (DEVICE, USB_DESCRIPTOR_TYPE_CONFIGURATION, 0) if gamepad => &GAMEPAD_CONFIGURATION,
             (DEVICE, USB_DESCRIPTOR_TYPE_CONFIGURATION, 0) => &CONFIGURATION_DESCRIPTOR,
             (DEVICE, USB_DESCRIPTOR_TYPE_STRING, 0) => &STRING0_DESCRIPTOR,
             (INTERFACE, USB_DESCRIPTOR_TYPE_HID_REPORT, 0) => &HID_REPORT_DESCRIPTOR,
             (INTERFACE, USB_DESCRIPTOR_TYPE_HID_REPORT, 1) => &HID_POINTER_REPORT_DESCRIPTOR,
+            (INTERFACE, USB_DESCRIPTOR_TYPE_HID_REPORT, 2) if gamepad => GAMEPAD_REPORT_DESCRIPTOR,
+            (INTERFACE, USB_DESCRIPTOR_TYPE_HID, 2) if gamepad => &GAMEPAD_CONFIGURATION[68..77],
             (INTERFACE, USB_DESCRIPTOR_TYPE_HID, 0) => &HID_KEYBOARD_CLASS_DESCRIPTOR,
             (INTERFACE, USB_DESCRIPTOR_TYPE_HID, 1) => &HID_POINTER_CLASS_DESCRIPTOR,
             _ => return None,
@@ -136,14 +153,14 @@ fn is_hid_set_protocol_request(packet: SetupPacket) -> bool {
 /// endpoint recipient, no data). Windows issues this to un-halt / reset the
 /// keyboard or pointer interrupt endpoint; a STALL here is a device fault. The USB spec
 /// also resets the endpoint's data toggle to DATA0 on this request.
-fn is_clear_endpoint_halt_request(packet: SetupPacket) -> bool {
+fn is_clear_endpoint_halt_request(packet: SetupPacket, gamepad: bool) -> bool {
     packet.bm_request_type == USB_REQUEST_TYPE_HOST_TO_DEVICE_STANDARD_ENDPOINT
         && packet.request == USB_REQUEST_CLEAR_FEATURE
         && packet.value == USB_FEATURE_ENDPOINT_HALT
-        && matches!(
+        && (matches!(
             packet.index,
             USB_ENDPOINT_ADDRESS_DCI3_INTERRUPT_IN | USB_ENDPOINT_ADDRESS_DCI5_INTERRUPT_IN
-        )
+        ) || (gamepad && packet.index == 0x83))
         && packet.length == 0
 }
 
@@ -151,10 +168,10 @@ fn is_clear_endpoint_halt_request(packet: SetupPacket) -> bool {
 /// keyboard enumeration and treats a STALL as a device fault, resetting and
 /// re-enumerating the keyboard. `value` carries duration<<8 | reportId, which
 /// this stateless model accepts and acknowledges without storing.
-fn is_hid_set_idle_request(packet: SetupPacket) -> bool {
+fn is_hid_set_idle_request(packet: SetupPacket, gamepad: bool) -> bool {
     packet.bm_request_type == USB_REQUEST_TYPE_HOST_TO_DEVICE_CLASS_INTERFACE
         && packet.request == USB_REQUEST_HID_SET_IDLE
-        && matches!(packet.index, 0 | 1)
+        && (matches!(packet.index, 0 | 1) || (gamepad && packet.index == 2))
         && packet.length == 0
 }
 

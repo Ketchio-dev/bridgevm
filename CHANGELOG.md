@@ -63,6 +63,9 @@ administrator rights.
   monitor in its own window. Both features are experimental.
 - **Capture Mouse** (experimental, ⌃⌘M) sends relative mouse movement to
   Windows. It hasn't been tested in a game.
+- **Use a gamepad in Windows** in **Settings › Hardware** connects one
+  controller as a generic USB gamepad while the VM has focus. Experimental
+  and off by default.
 - **Move files between desktops.** Drop a file on a Windows app or folder,
   or drag it out to Finder. Choose **Mac to Windows only** under **Settings ›
   Sharing** to copy new and changed Mac files without syncing Windows changes

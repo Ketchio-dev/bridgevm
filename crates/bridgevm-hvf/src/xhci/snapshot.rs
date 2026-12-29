@@ -45,6 +45,7 @@ impl XhciController {
             event_interrupt,
             port_status_change_pending,
             hid_endpoints,
+            gamepad,
             slot1_ep0_dequeue,
             slot1_ep0_dcs,
             boot_keyboard_report_queue,
@@ -56,7 +57,8 @@ impl XhciController {
         } = self;
 
         let mut out = StateWriter::new();
-        out.write_u32(2);
+        // Keep the two-interface layout byte for byte when the gamepad is off.
+        out.write_u32(if gamepad.is_some() { 3 } else { 2 });
         out.write_blob(&msix.snapshot_state());
         for port in ports {
             port.snapshot(&mut out);
@@ -108,6 +110,11 @@ impl XhciController {
         write_reports::<6>(&mut out, &[]);
         out.write_blob(&pointer_input_report_queue.idle_report());
         out.write_bool(*event_interrupt); // since version 2
+        if let Some(pad) = gamepad {
+            write_hid_endpoint(&mut out, &pad.endpoint);
+            out.write_u64(pad.endpoint.dequeue);
+            out.write_bool(pad.endpoint.dcs);
+        }
         out.into_inner()
     }
 
@@ -117,7 +124,7 @@ impl XhciController {
         let mut input = StateReader::new(data);
         let version = input.read_u32();
         assert!(
-            matches!(version, 1 | 2),
+            matches!(version, 1..=3),
             "unsupported xHCI snapshot version"
         );
         self.msix.restore_state(&input.read_blob());
@@ -140,6 +147,7 @@ impl XhciController {
             event_interrupt: false, // read last
             port_status_change_pending: input.read_bool(),
             hid_endpoints: std::array::from_fn(|_| read_hid_endpoint(&mut input)),
+            gamepad: None,
             slot1_ep0_dequeue: input.read_u64(),
             slot1_ep0_dcs: input.read_bool(),
             boot_keyboard_report_queue: Default::default(),
@@ -191,6 +199,16 @@ impl XhciController {
         // Version 1 does not say. A message sent just before it may not have reached the guest's
         // handler, which needs EINT; the bit set without one is harmless.
         self.event_interrupt = version == 1 || input.read_bool();
+        if version >= 3 {
+            let mut endpoint = read_hid_endpoint(&mut input);
+            endpoint.dequeue = input.read_u64();
+            endpoint.dcs = input.read_bool();
+            // Keep the guest's ring but release every button and centre both sticks.
+            self.gamepad = Some(super::gamepad::Gamepad {
+                endpoint,
+                ..Default::default()
+            });
+        }
         input.finish();
     }
 }

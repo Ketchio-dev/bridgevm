@@ -37,6 +37,7 @@ Display and input:
 Devices:
   --virtio-net               User-mode NAT network.
   --hda, --hda-coreaudio, --hda-microphone   HDA audio, with Mac playback, with the Mac microphone.
+  --gamepad             Add a generic USB gamepad.
   --nvme-durable-flush       Every guest flush waits for F_FULLFSYNC.
   --nvme-buffered-io         Buffered NVMe data path (diagnostic).
   --vtpm-state-dir DIR       TPM 2.0 whose state lives in DIR.
@@ -74,6 +75,7 @@ parse_args() {
       --virtio-gpu-3d) VIRTIO_GPU_3D=1; continue ;;
       --virtio-net) OPTION_ENV+=(BRIDGEVM_VIRTIO_NET=1 BRIDGEVM_VIRTIO_NET_BACKEND=nat); continue ;;
       --hda) OPTION_ENV+=(BRIDGEVM_HDA=1); continue ;;
+      --gamepad) OPTION_ENV+=(BRIDGEVM_USB_GAMEPAD=1); continue ;;
       --hda-coreaudio) OPTION_ENV+=(BRIDGEVM_HDA=1 BRIDGEVM_HDA_COREAUDIO=1); continue ;;
       --hda-microphone) OPTION_ENV+=(BRIDGEVM_HDA=1 BRIDGEVM_HDA_MICROPHONE=1); continue ;;
       --nvme-durable-flush) OPTION_ENV+=(BRIDGEVM_NVME_FLUSH=durable); continue ;;

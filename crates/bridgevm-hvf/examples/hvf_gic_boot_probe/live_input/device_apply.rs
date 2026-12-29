@@ -302,6 +302,7 @@ fn apply_host_command(
     mem: &mut dyn GuestMemoryMut,
 ) {
     match command {
+        LiveInputCommand::Gamepad(report) => platform.update_xhci_gamepad(mem, *report),
         LiveInputCommand::Resize {
             width,
             height,

@@ -35,6 +35,9 @@ pub(crate) struct LaunchSpecArgs {
     /// records the Mac's default input (`BRIDGEVM_HDA_MICROPHONE=1`).
     #[arg(long, requires = "helper")]
     pub(crate) helper_hda_microphone: bool,
+    /// Expose a generic USB gamepad next to the keyboard and pointer.
+    #[arg(long, requires = "helper")]
+    pub(crate) helper_gamepad: bool,
     /// The app's copy of the guest agent: an older agent in the guest gets
     /// these files (agent_console/agent_update.rs).
     #[arg(long, value_name = "DIR", requires_all = ["helper", "helper_agent_update_marker", "helper_agent_update_session"])]

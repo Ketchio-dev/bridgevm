@@ -34,4 +34,46 @@ pub(super) const HID_POINTER_REPORT_DESCRIPTOR: [u8; 63] = [
 
 pub(super) const HID_POINTER_CLASS_DESCRIPTOR: [u8; 9] = [9, 0x21, 0x11, 0x01, 0, 1, 0x22, 63, 0];
 
+// Six unsigned axes, twelve buttons and an eight-way hat with a null position.
+#[rustfmt::skip]
+pub(super) const GAMEPAD_REPORT_DESCRIPTOR: &[u8] = &[
+    0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, // Generic Desktop, Game Pad
+    0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01,
+    // A separate value for each axis. Windows' joystick API needs individual controls.
+    0x09, 0x30, 0x81, 0x02, // X
+    0x09, 0x31, 0x81, 0x02, // Y
+    0x09, 0x32, 0x81, 0x02, // Z
+    0x09, 0x33, 0x81, 0x02, // Rx
+    0x09, 0x34, 0x81, 0x02, // Ry
+    0x09, 0x35, 0x81, 0x02, // Rz
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x0c, 0x25, 0x01,
+    0x75, 0x01, 0x95, 0x0c, 0x81, 0x02, // Buttons 1–12
+    0x75, 0x04, 0x95, 0x01, 0x81, 0x03, // padding
+    0x05, 0x01, 0x09, 0x39, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3b, 0x01,
+    0x65, 0x14, 0x81, 0x42, // hat, 0 to 315 degrees
+    0x81, 0x03, 0xc0,
+];
+
+pub(super) const GAMEPAD_CONFIGURATION: [u8; 84] = {
+    let mut config = [0; 84];
+    let mut i = 0;
+    while i < CONFIGURATION_DESCRIPTOR.len() {
+        config[i] = CONFIGURATION_DESCRIPTOR[i];
+        i += 1;
+    }
+    config[2] = config.len() as u8;
+    config[4] = 3;
+    #[rustfmt::skip]
+    let interface = [
+        9, 4, 2, 0, 1, 3, 0, 0, 0,
+        9, 0x21, 0x11, 0x01, 0, 1, 0x22, GAMEPAD_REPORT_DESCRIPTOR.len() as u8, 0,
+        7, 5, 0x83, 3, 16, 0, 4,
+    ];
+    while i < config.len() {
+        config[i] = interface[i - CONFIGURATION_DESCRIPTOR.len()];
+        i += 1;
+    }
+    config
+};
+
 pub(super) const STRING0_DESCRIPTOR: [u8; 4] = [4, 3, 0x09, 0x04];

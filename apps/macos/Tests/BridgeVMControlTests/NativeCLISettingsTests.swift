@@ -58,6 +58,7 @@ final class NativeCLISettingsTests: XCTestCase {
             XCTAssertEqual(settings.text.contains("Discard changes at shutdown: on"), saved.rollbackEnabled == true)
             XCTAssertEqual(fields["rollbackEnabled"] as? Bool, saved.rollbackEnabled)
             XCTAssertEqual(fields["secondDisplayEnabled"] as? Bool, saved.secondDisplayEnabled)
+            XCTAssertEqual(fields["gamepadEnabled"] as? Bool, saved.gamepadEnabled)
             XCTAssertEqual(fields["libraryScreenPreviewEnabled"] as? Bool, saved.libraryScreenPreview != nil)
             if let preview = saved.libraryScreenPreview {
                 XCTAssertFalse(String(decoding: json, as: UTF8.self).contains(preview.uuidString))
@@ -97,6 +98,7 @@ final class NativeCLISettingsTests: XCTestCase {
         XCTAssertEqual(try read()["installerISOConfigured"] as? Bool, false)
         saved.bootMode = nil
         saved.secondDisplayEnabled = true
+        saved.gamepadEnabled = true
         saved.libraryScreenPreview = UUID()
         saved.rollbackEnabled = true
         _ = try read()

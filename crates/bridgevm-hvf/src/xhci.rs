@@ -6,6 +6,7 @@ mod commands;
 mod control;
 mod device_context;
 mod event;
+mod gamepad;
 mod hid_endpoint;
 mod interrupt_in;
 mod interrupts;
@@ -20,6 +21,7 @@ mod trb;
 mod usb;
 mod usb_descriptors;
 
+pub use gamepad::GamepadReport;
 pub use pointer_input_report::{
     PointerInputAction, PointerPosition, XhciPointerInputQueueError, XhciPointerInputReportStats,
 };
@@ -59,6 +61,7 @@ pub struct XhciController {
     event_interrupt: bool,
     port_status_change_pending: bool,
     hid_endpoints: [hid_endpoint::HidEndpoint; 2],
+    gamepad: Option<gamepad::Gamepad>,
     slot1_ep0_dequeue: u64,
     slot1_ep0_dcs: bool,
     boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue,

@@ -11,6 +11,7 @@ extension FBLayerView {
         let started = HvfAppPacingClock.now()
         let timestamp = link.timestamp, target = link.targetTimestamp
         let tick = refreshFrame(at: timestamp, target: target)
+        sampleGamepad()
         if drivesFrames, display == .first {
             session?.appPacing.display(tick, timestamp: timestamp, target: target,
                                        link: ObjectIdentifier(link), work: HvfAppPacingClock.now() &- started)

@@ -195,6 +195,7 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             net_forwards: Vec::new(),
             hda_audio: true,
             hda_microphone: false,
+            gamepad: true,
             agent_update: None,
             guest_tools: None,
             data_disks: Vec::new(),
@@ -237,6 +238,7 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_SHARE_MS"), "2000");
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_SHARE_MAX_KB"), "65536");
     assert_eq!(get("BRIDGEVM_HDA_COREAUDIO"), "1");
+    assert_eq!(get("BRIDGEVM_USB_GAMEPAD"), "1");
     assert_eq!(get("BRIDGEVM_NVME_BUFFERED_IO"), "1");
     // The threaded renderer the driver was proven on; the probe's async
     // scanout default stays. Readback keeps the display-export cadence: a zero
@@ -297,6 +299,7 @@ fn surfaced_spawns_append_to_the_run_log_across_generations() {
             net_forwards: Vec::new(),
             hda_audio: false,
             hda_microphone: false,
+            gamepad: false,
             agent_update: None,
             host_diagnostic_stop: false,
             guest_tools: None,
@@ -377,6 +380,7 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
         net_forwards: Vec::new(),
         hda_audio: false,
         hda_microphone: false,
+        gamepad: false,
         agent_update: None,
         host_diagnostic_stop: false,
         guest_tools: None,

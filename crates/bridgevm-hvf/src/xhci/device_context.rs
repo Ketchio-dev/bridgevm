@@ -1,5 +1,5 @@
 use super::{
-    hid_endpoint::{DCI3, DCI5, EP0, EP_STATE_RUNNING, EP_STATE_STOPPED},
+    hid_endpoint::{DCI3, DCI5, DCI7, EP0, EP_STATE_RUNNING, EP_STATE_STOPPED},
     XhciController,
 };
 use crate::fwcfg::GuestMemoryMut;
@@ -75,6 +75,9 @@ impl XhciController {
             self.write_output_dequeue(mem, DCI3);
         }
         self.capture_hid_input_context(mem, input_context, DCI5);
+        if self.gamepad_enabled() {
+            self.capture_hid_input_context(mem, input_context, DCI7);
+        }
     }
 
     pub(super) fn capture_configure_endpoint_input_context(
@@ -88,7 +91,8 @@ impl XhciController {
         }
         let input_context = input_context & CONTEXT_POINTER_MASK;
         let drop_context = read_mem_u32(mem, input_context).unwrap_or(0);
-        for ep in [DCI3, DCI5] {
+        let pad = self.gamepad_enabled().then_some(DCI7);
+        for ep in [DCI3, DCI5].into_iter().chain(pad) {
             if drop_context & (1 << ep) != 0 {
                 *self.hid(ep) = Default::default();
                 self.disable_output_endpoint(mem, ep);
@@ -106,6 +110,10 @@ impl XhciController {
         self.slot1_ep0_dequeue = 0;
         self.slot1_ep0_dcs = false;
         self.hid_endpoints = Default::default();
+        if self.gamepad_enabled() {
+            self.enable_gamepad();
+            self.disable_output_endpoint(mem, DCI7);
+        }
         for ep in [EP0, DCI3, DCI5] {
             self.disable_output_endpoint(mem, ep);
         }

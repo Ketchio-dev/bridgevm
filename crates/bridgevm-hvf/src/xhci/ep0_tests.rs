@@ -19,6 +19,34 @@ fn device_descriptor(length: u16) -> [RawTrb; 2] {
 }
 
 #[test]
+fn the_optional_gamepad_keeps_both_existing_hid_interfaces() {
+    let mut guest = Guest::addressed();
+    guest.xhci.enable_gamepad();
+    let request = setup(0x80, 6, 0x0200, 0, 255);
+    assert!(guest.ep0(&[request, (DATA, 255, DATA_IN), STATUS_TRB]));
+    let config = guest.data(84);
+    assert_eq!(&config[..5], &[9, 2, 84, 0, 3]);
+    assert_eq!(&config[5..59], &CONFIGURATION_DESCRIPTOR[5..]);
+    assert_eq!(&config[59..68], &[9, 4, 2, 0, 1, 3, 0, 0, 0]);
+    assert_eq!(&config[77..84], &[7, 5, 0x83, 3, 16, 0, 4]);
+    let request = setup(0x81, 6, 0x2200, 2, 255);
+    assert!(guest.ep0(&[request, (DATA, 255, DATA_IN), STATUS_TRB]));
+    let report = guest.data(usize::from(config[75]));
+    assert_eq!(&report[..6], &[5, 1, 9, 5, 0xa1, 1]);
+    assert_eq!(report.last(), Some(&0xc0));
+    // A single range for X through Rz enumerates, but the WinMM reader crashed.
+    for axis in 0x30..=0x35 {
+        assert!(report.windows(4).any(|item| item == [9, axis, 0x81, 2]));
+    }
+
+    let sample = GamepadReport::new(2065, 2, [32767, 0, 0, 0, 0, 32767]).unwrap();
+    guest.xhci.set_gamepad_report(sample);
+    let request = setup(0xa1, 1, 0x0100, 2, 15);
+    assert!(guest.ep0(&[request, (DATA, 15, DATA_IN), STATUS_TRB]));
+    assert_eq!(guest.data(15), sample.0);
+}
+
+#[test]
 fn descriptor_reads_return_at_most_what_was_asked_for() {
     for (kind, value, index, length, reply) in [
         (0x80, 0x0100, 0, 8, &DEVICE_DESCRIPTOR[..]),

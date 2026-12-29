@@ -53,6 +53,13 @@ extension HvfEngineSession {
         }
     }
 
+    func applyGamepadToggle(_ enabled: Bool,
+        publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
+        applySwitch("Gamepad", enabled, machine: true, \.gamepadEnabled, saved: { $0.gamepadEnabled ?? false }, publish: publish) {
+            $0.gamepadEnabled = enabled ? true : nil
+        }
+    }
+
     func applyDurableDiskWritesToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
         applySwitch("Disk writes", enabled, \.durableDiskWrites, saved: { $0.durableDiskWritesEnabled ?? false }, publish: publish) {

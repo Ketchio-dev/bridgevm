@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import GameController
 import XCTest
 @testable import BridgeVMControl
 
@@ -6,6 +8,39 @@ import XCTest
 @MainActor
 final class HvfGuestPauseTests: XCTestCase {
     private typealias Owned = HvfOwnedRuntimeControllerTests.Fixture
+
+    func testOnlyTheFocusedDisplaySendsGamepadChangesAndPauseReleasesTheButtons() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .connected(host: "WIN")
+        session.beginOwnedInputBoot()
+        let view = FBLayerView(session: session)
+        defer { view.teardown() }
+        view.show(NSImage(), guestSize: CGSize(width: 1280, height: 800))
+        let controller = GCController.withExtendedGamepad()
+        let pad = try XCTUnwrap(controller.extendedGamepad)
+        pad.buttonA.setValue(1)
+        pad.leftThumbstick.setValueForXAxis(-1, yAxis: 1)
+        pad.dpad.setValueForXAxis(1, yAxis: -1)
+        view.updateGamepad(focused: true, pad: pad)
+        session.config.gamepadEnabled = true
+        view.updateGamepad(focused: false, pad: pad)
+        XCTAssertEqual(try input(f), "")
+        let press = "GAMEPAD 1 3 0 0 0 16384 16384 0\n"
+        let release = "GAMEPAD 0 8 16384 16384 0 16384 16384 0\n"
+        view.updateGamepad(focused: true, pad: pad)
+        view.updateGamepad(focused: true, pad: pad)
+        XCTAssertEqual(try input(f), press)
+        view.windowResignedKey()
+        XCTAssertEqual(try input(f), press + release)
+        view.updateGamepad(focused: true, pad: pad)
+        view.updateGamepad(focused: true, pad: nil)
+        XCTAssertEqual(try input(f), press + release + press + release)
+        view.updateGamepad(focused: true, pad: pad)
+        XCTAssertEqual(session.requestPause(), .requested)
+        view.updateGamepad(focused: true, pad: pad)
+        XCTAssertEqual(try input(f), String(repeating: press + release, count: 3) + "PAUSE\n")
+    }
 
     func testOnlyAnUninterruptedHiddenIntervalPausesTheSameRun() async throws {
         let f = try Owned(inputFile: true); defer { f.clean() }

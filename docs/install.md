@@ -811,6 +811,26 @@ hidden and Windows gets the mouse's movement. ⌃⌘M, or another window in fron
 gives it back. Keys are held by their place on the keyboard, so W, A, S and D work
 with any Mac input source. It needs current Guest Tools. Leave App Windows first. Linux doesn’t support it.
 
+### Use a gamepad
+
+Gamepad support is experimental and off by default. Shut down Windows, open
+the VM’s **Settings › Hardware**, and turn on **Use a gamepad in Windows**.
+Connect a gamepad to your Mac, start Windows, click the VM display and
+press a button. To check the controls, press **Windows-R** in Windows,
+enter `joy.cpl` and choose **Properties** for the USB gamepad.
+
+BridgeVM uses the current macOS controller if it supports the extended
+gamepad profile. The sticks, triggers, direction pad
+and buttons go to the focused VM. Switching windows or disconnecting the
+controller releases the controls. Windows sees a generic USB gamepad.
+Games that require XInput may not recognize it. Vibration isn’t supported.
+The Windows input path has been tested with simulated controls. Physical
+controllers and games haven’t been tested yet.
+
+A live snapshot restores the USB devices it had when saved. If you changed
+the gamepad setting since then, shut down Windows and start it again to
+apply the current setting.
+
 ### Second display
 
 This is experimental and off by default. With the display driver installed, shut

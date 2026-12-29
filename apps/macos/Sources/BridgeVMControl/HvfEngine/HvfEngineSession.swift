@@ -223,6 +223,8 @@ final class HvfEngineSession: ObservableObject {
     private(set) var keyboardDraft = HvfKeyboardDraft()
     weak var submittedKeyboardDraft: HvfTextDraftDelivery?
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
+    weak var gamepadOwner: FBLayerView?
+    var gamepadReport = HvfGamepadReport()
     var guestCaretQuery: HvfGuestCaretQuery? // where the guest's text caret is, asked once per composition
     let inputDriver = HvfSessionInputDriver()
     @Published var mouseCaptured = false // HvfMouseCapture
@@ -550,6 +552,8 @@ final class HvfEngineSession: ObservableObject {
     func pressGuestPowerButton() -> Bool { writeLiveInput("POWERBUTTON") }
 
     func closeLiveInput() {
+        gamepadOwner = nil
+        gamepadReport = HvfGamepadReport()
         liveInputFile.close()
     }
 }

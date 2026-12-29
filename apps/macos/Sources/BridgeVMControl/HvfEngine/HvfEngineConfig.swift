@@ -38,6 +38,7 @@ struct HvfEngineConfig: Equatable {
     var rollback: Bool = false
     /// A second Windows display in a window of its own (HvfSecondDisplay.swift).
     var secondDisplay: Bool = false
+    var gamepadEnabled: Bool = false
     /// The user's microphone setting. It reaches the VM only with macOS's permission
     /// (HvfMicrophoneSetting.swift); otherwise the guest has no microphone.
     var microphoneEnabled: Bool = false
@@ -136,6 +137,7 @@ struct HvfEngineConfig: Equatable {
             for forward in portForwards { args.append(contentsOf: ["--net-forward", "\(forward.host):\(forward.guest)"]) }
         }
         if audioEnabled { args.append("--helper-hda") }
+        if gamepadEnabled && !linuxGuest { args.append("--helper-gamepad") }
         if audioEnabled && microphoneEnabled && microphone.status == .authorized { args.append("--helper-hda-microphone") }
         if !linuxGuest, let libraryContext, let agentAssetsDir {
             args.append(contentsOf: HvfAgentUpdate.runnerArguments(bundlePath: libraryContext.config.bundlePath, assetsDir: agentAssetsDir))

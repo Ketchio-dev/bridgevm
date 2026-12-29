@@ -28,6 +28,7 @@ pub(crate) struct ProbeConfig {
     pub(crate) tpm_key_stdin: bool,
     pub(crate) platform_cfg: VirtPlatformConfig,
     pub(crate) hda_coreaudio: bool,
+    pub(crate) gamepad: bool,
     pub(crate) virtio_gpu_3d: bool,
     /// Where the battery reading comes from; followed when the VM has one.
     pub(crate) power_source: PowerSource,
@@ -127,6 +128,7 @@ impl ProbeConfig {
             platform_cfg,
             hda_coreaudio: vars.flag("HDA_COREAUDIO"),
             virtio_gpu_3d,
+            gamepad: vars.flag("USB_GAMEPAD"),
             power_source,
             ram_size,
             watchdog_ms,

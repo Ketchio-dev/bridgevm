@@ -157,6 +157,7 @@ final class FBLayerView: HvfFramebufferTextInput {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        releaseGamepad()
         pointerCapture.cancel()
         cancelGuestInputTarget()
         inputFocusMonitor.watch(window: window) { [weak self] in self?.windowResignedKey() }
@@ -306,6 +307,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// which publishes changes, and SwiftUI on macOS 15 aborts on a change during its own teardown ("Fatal
     /// access conflict detected", seen on the CI runner with the stop-wait strip): the cancel waits one turn.
     func teardown(whileSwiftUITearsDown: Bool = false) {
+        releaseGamepad()
         releaseMouse(later: whileSwiftUITearsDown)
         giveBackInputSource()
         if whileSwiftUITearsDown {
@@ -710,6 +712,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// goes up as at a mouse-up and the held keys go up; queued input still reaches Windows
     /// (HvfEngineSession.displayLostFocus).
     private func releaseGuestInputForFocusLoss() {
+        releaseGamepad()
         cancelModifierTap()
         commitTextCompositionForFocusLoss()
         releaseMouse()
@@ -858,6 +861,7 @@ extension FBLayerView {
             frameSource.resetFrameRequests()
             if display == .first { session?.appPacing.displayWasCovered() }
         }
+        if covered { releaseGamepad() }
         link.isPaused = covered
         // A hidden window reports no size (reportDisplaySize), so a screen-scale change while it was
         // minimised or hidden, as when its display was unplugged, goes out now. A size already sent is dropped.

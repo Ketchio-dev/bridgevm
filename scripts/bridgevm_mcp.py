@@ -302,7 +302,7 @@ def summary(command, report, allowed):
         return select(report, "displayWidth displayHeight cpuCount memoryMiB installPending "
                       "dataDiskCount portForwardCount installerISOConfigured "
                       "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
-                      "retinaResolution secondDisplayEnabled libraryScreenPreviewEnabled microphoneEnabled "
+                      "retinaResolution secondDisplayEnabled gamepadEnabled libraryScreenPreviewEnabled microphoneEnabled "
                       "clipboardSyncEnabled sharedFolderConfigured sharedFolderDirection durableDiskWritesEnabled rollbackEnabled "
                       "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")
     if command == "snapshot-list":

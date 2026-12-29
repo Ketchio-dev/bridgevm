@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use bridgevm_hvf::xhci::GamepadReport;
 
 #[path = "input_control_file.rs"]
 mod input_control_file;
@@ -51,6 +52,7 @@ mod restart_resume;
 enum LiveInputCommand {
     Key(String),
     Pointer(String),
+    Gamepad(GamepadReport),
     Resize {
         width: u32,
         height: u32,
@@ -87,6 +89,7 @@ impl std::fmt::Debug for LiveInputCommand {
             // Diagnostics must never persist typed text or individual keys.
             Self::Key(_) => f.write_str("Key(<redacted>)"),
             Self::Pointer(value) => f.debug_tuple("Pointer").field(value).finish(),
+            Self::Gamepad(_) => f.write_str("Gamepad"),
             Self::Resize {
                 width,
                 height,
@@ -154,6 +157,8 @@ impl LiveInputCommand {
             Self::Key(value.to_string())
         } else if let Some(value) = line.strip_prefix("POINTER ") {
             Self::Pointer(value.to_string())
+        } else if let Some(value) = line.strip_prefix("GAMEPAD ") {
+            Self::Gamepad(parse_gamepad(value)?)
         } else if let Some(value) = line.strip_prefix("RESIZE ") {
             let Some((width, height, scale)) = parse_resize(value) else {
                 eprintln!("live input rejected: kind=resize parse_error");
@@ -201,6 +206,19 @@ impl LiveInputCommand {
             }
         })
     }
+}
+
+/// A USB gamepad sample, independent of the ordered mouse and keyboard stream.
+fn parse_gamepad(value: &str) -> Option<GamepadReport> {
+    let mut fields = value.split_ascii_whitespace();
+    let buttons = fields.next()?.parse().ok()?;
+    let hat = fields.next()?.parse().ok()?;
+    let mut axes = [0; 6];
+    for axis in &mut axes {
+        *axis = fields.next()?.parse().ok()?;
+    }
+    if fields.next().is_some() { return None; }
+    GamepadReport::new(buttons, hat, axes)
 }
 
 /// `WxH`, optionally `@P`: a Windows display scale in percent.
@@ -376,6 +394,17 @@ mod tests {
             assert_eq!(format!("{command:?}"), "Key(<redacted>)");
             assert_eq!(format!("{command:#?}"), "Key(<redacted>)");
         }
+    }
+
+    #[test]
+    fn gamepad_updates_are_whole_reports_with_bounded_axes() {
+        let mut input = controller();
+        input.push_line("GAMEPAD 1 8 16384 0 0 32767 16384 512");
+        input.push_line("GAMEPAD 1 8 16384 0 0 32768 16384 512");
+        input.push_line("GAMEPAD 1 8 16384 0 0 32767 16384");
+        let sample = super::GamepadReport::new(1, 8, [16384, 0, 0, 32767, 16384, 512]).unwrap();
+        assert!(matches!(input.pending.pop_front(), Some(LiveInputCommand::Gamepad(p)) if p == sample));
+        assert!(input.pending.is_empty());
     }
 
     #[test]

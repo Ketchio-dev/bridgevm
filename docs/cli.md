@@ -78,9 +78,10 @@ vmctl get-file dev-vm 'C:\Users\Public\result.txt' ~/Downloads/result.txt
 vmctl settings dev-vm --json                # Read saved settings without stopping the VM
 ```
 
-`secondDisplayEnabled` and `libraryScreenPreviewEnabled` report saved choices,
-not whether a monitor is connected or a [preview](install.md#library-previews)
-exists. Settings include neither the picture nor its filename.
+`secondDisplayEnabled`, `gamepadEnabled` and `libraryScreenPreviewEnabled`
+report saved choices. A device may be disconnected or a
+[preview](install.md#library-previews) may be missing. Settings omit
+the picture and its filename.
 
 **Before stopping**, save your work. If `rollbackEnabled` is `true`, shutdown discards
 even saved files on the system disk. Copy important files outside the VM first.
