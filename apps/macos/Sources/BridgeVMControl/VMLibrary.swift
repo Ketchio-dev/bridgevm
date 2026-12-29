@@ -235,22 +235,31 @@ extension VMLibrary {
                              beforeRemoval: () throws -> Void = {}) throws {
         let across = acrossVolumes ?? isOnAnotherVolume(source, than: destination.deletingLastPathComponent())
         guard across else { return try moveWithoutReplacing(source, to: destination, fileManager: fm, registration: registration) }
+        guard let original = NativeRuntimeFileIdentity(directoryAt: source.path) else { throw MoveFailure.uncertain }
         let copy = VMRelocationJournal.unfinishedCopy(of: destination.path, id: copyID)
         guard cloneOrCopyFile(from: source.path, to: copy.path) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: copy.path])
         }
+        guard let staged = NativeRuntimeFileIdentity(directoryAt: copy.path) else { throw MoveFailure.uncertain }
         do {
             try syncTree(copy, fileManager: fm)
+            guard staged == NativeRuntimeFileIdentity(directoryAt: copy.path) else { throw MoveFailure.uncertain }
             try moveWithoutReplacing(copy, to: destination, fileManager: fm, registration: registration)
         } catch {
-            // A missing stage after a rename error could mean the rename took effect.
-            guard fm.fileExists(atPath: copy.path) else { throw MoveFailure.uncertain }
+            // A missing or replaced stage could mean the rename took effect.
+            guard staged == NativeRuntimeFileIdentity(directoryAt: copy.path) else { throw MoveFailure.uncertain }
             try? fm.removeItem(at: copy)
             throw error
         }
         do {
+            // Check both folders again after the drive and the move record have been synced.
+            // Either path could now belong to a different folder, even on a different drive.
+            guard let published = NativeRuntimeFileIdentity(directoryAt: destination.path) else { throw MoveFailure.uncertain }
             try DurableFile.sync(destination.deletingLastPathComponent())
+            guard published == NativeRuntimeFileIdentity(directoryAt: destination.path) else { throw MoveFailure.uncertain }
             try beforeRemoval()
+            guard original == NativeRuntimeFileIdentity(directoryAt: source.path),
+                  published == NativeRuntimeFileIdentity(directoryAt: destination.path) else { throw MoveFailure.uncertain }
             try fm.removeItem(at: source)
         } catch {
             // The new drive may already have disappeared. Absence now says nothing about publication.

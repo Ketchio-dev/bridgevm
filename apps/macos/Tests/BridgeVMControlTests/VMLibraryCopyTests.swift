@@ -84,6 +84,27 @@ final class VMLibraryCopyTests: XCTestCase {
                       "A refused move keeps the source")
     }
 
+    /// A removable drive can disappear while the app records which folder is whole.
+    /// A different folder under the same path is neither the source nor a confirmed copy.
+    func testMoveKeepsTheSourceAndAReplacementWhileRecordingTheCopy() throws {
+        let files = FileManager.default
+        for replaceSource in [true, false] {
+            let source = try sparseBundle(named: "source-\(replaceSource).vmbridge")
+            let destination = root.appendingPathComponent("copy-\(replaceSource).vmbridge")
+            let old = root.appendingPathComponent("away-\(replaceSource)")
+            let changed = replaceSource ? source : destination
+            let note = changed.appendingPathComponent("unrelated.txt")
+            XCTAssertThrowsError(try VMLibrary.relocateItem(at: source, to: destination,
+                                                          fileManager: files, acrossVolumes: true) {
+                try files.moveItem(at: changed, to: old)
+                try files.createDirectory(at: changed, withIntermediateDirectories: false)
+                try Data("keep".utf8).write(to: note)
+            })
+            XCTAssertEqual(try Data(contentsOf: note), Data("keep".utf8))
+            XCTAssertTrue(files.fileExists(atPath: (replaceSource ? old : source).appendingPathComponent("disks/hvf-target.raw").path))
+        }
+    }
+
     private func sparseBundle(named name: String) throws -> URL {
         let bundle = root.appendingPathComponent(name)
         let disks = bundle.appendingPathComponent("disks")
