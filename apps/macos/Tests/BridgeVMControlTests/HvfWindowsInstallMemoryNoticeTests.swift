@@ -30,18 +30,18 @@ final class HvfWindowsInstallMemoryNoticeTests: XCTestCase {
                 try FileManager.default.createDirectory(atPath: plan.stagingDirectory, withIntermediateDirectories: true)
                 try Data("prepared".utf8).write(to: URL(fileURLWithPath: plan.stagingVarsPath))
             }, finalize: { _ in })
-        let session = HvfWindowsInstallSession(plan: plan, execution: execution)
+        let queue = HvfWindowsInstallPipelineQueue()
+        let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue, execution: execution)
         let power = ControlAppPower(api: ControlAppPowerTests.API())
         session.sleepPrevention = power
         probe.memory = { power.runningMemoryMiB[session.id] }
-        session.attemptActive = true
-        await session.run()
+        await session.start()?.value
+        await queue.runNext()
         let install = try XCTUnwrap(probe.seen.first { $0.script == "scripts/run-hvf-windows-scripted-install.sh" })
         XCTAssertEqual(install.memoryMiB, HvfWindowsInstallPlan.installVMMemoryMiB, "the install VM's memory counts")
         for step in probe.seen where step.script != "scripts/run-hvf-windows-scripted-install.sh" {
             XCTAssertNil(step.memoryMiB, "\(step.script) runs no VM")
         }
         XCTAssertNil(power.runningMemoryMiB[session.id], "nothing counts once the install VM is gone")
-        session.attemptActive = false
     }
 }

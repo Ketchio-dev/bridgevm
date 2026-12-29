@@ -157,6 +157,53 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
         XCTAssertNil(Fixture.status(old), "a finished VM drops the copies")
     }
 
+    func testQueuedSetupDoesNotPrepareOrRecoverAReplacementBundle() async throws {
+        for recovering in [false, true] {
+            let f = try installed(), queue = HvfWindowsInstallPipelineQueue()
+            if recovering { XCTAssertThrowsError(try f.finalize(crashingAt: 0)) }
+            let process = HvfWindowsInstallCancellationProcess(gate: .init(), heldRequest: 0)
+            let session = HvfWindowsInstallSession(plan: f.plan, validate: { _ in nil }, schedule: queue.enqueue,
+                execution: .init(process: process, prepareMedia: { _ in XCTFail("Replaced setup files") },
+                                 finalize: { _ in XCTFail("Adopted a different installation") }))
+            await session.start()?.value
+            let original = f.root.appendingPathComponent("original")
+            try FileManager.default.moveItem(at: f.bundle, to: original)
+            try FileManager.default.copyItem(at: original, to: f.bundle)
+            await queue.runNext()
+            XCTAssertEqual(process.requests, 0)
+            guard case .failed = session.stage else { return XCTFail("Expected a folder change notice") }
+            XCTAssertFalse(session.isRunning)
+            XCTAssertEqual(f.plan.files.isInterrupted, recovering)
+        }
+    }
+
+    func testSuccessfulInstallerCannotPublishIntoAReplacementBundle() async throws {
+        let f = try installed(), queue = HvfWindowsInstallPipelineQueue()
+        let gate = HvfWindowsInstallCancellationGate()
+        let process = HvfWindowsInstallCancellationProcess(gate: gate, heldRequest: 2)
+        let session = HvfWindowsInstallSession(plan: f.plan, validate: { _ in nil }, schedule: queue.enqueue,
+            execution: .init(process: process, prepareMedia: { _ in }, finalize: { _ in try f.finalize() }))
+        await session.start()?.value
+        let work = Task { await queue.runNext() }
+        let entered = await gate.waitForEntry()
+        defer { gate.release() }
+        XCTAssertTrue(entered)
+        let original = f.root.appendingPathComponent("original")
+        let fm = FileManager.default
+        try fm.moveItem(at: f.bundle, to: original)
+        try fm.copyItem(at: original, to: f.bundle)
+        let files = f.plan.files
+        try Data("other installation".utf8).write(to: files.stagedDisk)
+        gate.release()
+        await work.value
+        XCTAssertEqual(try pending(f), true)
+        XCTAssertNil(Fixture.status(files.disk))
+        XCTAssertEqual(try Data(contentsOf: files.stagedDisk), Data("other installation".utf8))
+        XCTAssertFalse(files.isInterrupted)
+        guard case .failed(let message) = session.stage else { return XCTFail("Unexpected result: \(session.stage)") }
+        XCTAssertTrue(message.contains("original VM"), message)
+    }
+
     func testUnconfirmedRegistrationKeepsRecoveryFilesUntilTheLibraryIsAvailable() throws {
         let f = try installed()
         XCTAssertThrowsError(try f.finalize(crashingAt: 3))

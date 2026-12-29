@@ -22,10 +22,11 @@ final class HvfWindowsInstallFailureFeedbackTests: XCTestCase {
             defer { try? FileManager.default.removeItem(at: plan.repoRoot) }
             try FileManager.default.createDirectory(at: plan.files.setupDisk.deletingLastPathComponent(), withIntermediateDirectories: true)
             let process = HvfWindowsInstallCancellationProcess(gate: HvfWindowsInstallCancellationGate(), heldRequest: 0)
-            let session = HvfWindowsInstallSession(plan: plan, execution: .init(process: process,
-                prepareMedia: { _ in throw error }))
-            session.attemptActive = true
-            await session.run()
+            let queue = HvfWindowsInstallPipelineQueue()
+            let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
+                execution: .init(process: process, prepareMedia: { _ in throw error }))
+            await session.start()?.value
+            await queue.runNext()
             XCTAssertEqual(session.stage, .failed(WindowsFileFailureFeedback.preparation), String(reflecting: error))
             XCTAssertTrue(session.logLines.contains { $0.contains(String(reflecting: error)) }, "raw diagnostic retained")
         }

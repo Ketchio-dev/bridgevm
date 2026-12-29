@@ -38,6 +38,23 @@ final class HvfWindowsInstallCancellationTests: XCTestCase {
         XCTAssertEqual(fixture.process.requests, 2)
     }
 
+    func testReplacementBundleStopsTheNextSetupStepEvenWithoutCancellation() async throws {
+        for (boundary, requests) in [(HvfWindowsInstallCancellationFixture.Boundary.media, 0), (.source, 1)] {
+            let fixture = try HvfWindowsInstallCancellationFixture(boundary: boundary)
+            defer { fixture.clean() }
+            let files = fixture.plan.files
+            try await fixture.whilePaused { _ in
+                let original = fixture.plan.repoRoot.appendingPathComponent("original")
+                try FileManager.default.moveItem(at: files.bundle, to: original)
+                try FileManager.default.createDirectory(at: files.staging, withIntermediateDirectories: true)
+                try fixture.sentinel.write(to: files.stagedDisk)
+            }
+            XCTAssertEqual(fixture.process.requests, requests)
+            XCTAssertEqual(fixture.finalizations, 0)
+            XCTAssertEqual(try Data(contentsOf: files.stagedDisk), fixture.sentinel)
+        }
+    }
+
     func testCancelPreservesStagedMediaInAReplacementBundle() async throws {
         let fixture = try HvfWindowsInstallCancellationFixture(boundary: .install)
         defer { fixture.clean() }

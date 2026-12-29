@@ -198,8 +198,18 @@ extension HvfWindowsInstallSession {
         schedule { await self.run() }
     }
 
-    func run() async {
-        guard !acknowledgeCancellation() else { return }
+    /// Each step reopens paths after a potentially long wait. A restored copy of
+    /// the bundle can have the same registration and request as the one we started.
+    private func stillInstallingOriginal() -> Bool {
+        guard let admittedBundle, admittedBundle == NativeRuntimeFileIdentity(directoryAt: plan.bundlePath) else {
+            finish(.failed("The VM folder changed during setup. Reconnect its drive or put the original VM folder back, then refresh the library."))
+            return false
+        }
+        return true
+    }
+
+    private func run() async {
+        guard !acknowledgeCancellation(), stillInstallingOriginal() else { return }
         do {
             try await execution.prepareMedia(plan)
         } catch {
@@ -208,7 +218,7 @@ extension HvfWindowsInstallSession {
             failUnlessCancelled(WindowsFileFailureFeedback.preparation)
             return
         }
-        guard !acknowledgeCancellation(cleanup: true) else { return }
+        guard !acknowledgeCancellation(cleanup: true), stillInstallingOriginal() else { return }
         let build = plan.sourceBuildCommand()
         guard await runProcess(arguments: build.arguments, extraEnvironment: build.environment, progressLog: nil) else {
             if logLines.contains(where: { $0.hasPrefix("FAIL: ISO not found:") }) {
@@ -234,7 +244,7 @@ extension HvfWindowsInstallSession {
             }
             return
         }
-        guard !acknowledgeCancellation(cleanup: true) else { return }
+        guard !acknowledgeCancellation(cleanup: true), stillInstallingOriginal() else { return }
 
         stage = .installing
         if let refusal = continuationAdmission?() {
@@ -256,6 +266,7 @@ extension HvfWindowsInstallSession {
 
     /// The save has no rollback: from here a cancellation waits for it.
     private func save(as saving: HvfWindowsInstallStage) async {
+        guard stillInstallingOriginal() else { return }
         commitStarted = true
         stage = saving
         do {

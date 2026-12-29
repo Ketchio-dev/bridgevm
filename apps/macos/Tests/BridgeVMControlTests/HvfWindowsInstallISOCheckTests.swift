@@ -150,9 +150,11 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: false)
         let failed = "echo '[build-src] attaching ISO'\necho 'hdiutil: attach failed - 리소스 사용 중' >&2\nexit 1\n"
         try Data(failed.utf8).write(to: scripts.appendingPathComponent("build-hvf-windows-scripted-source.sh"))
-        let session = HvfWindowsInstallSession(plan: plan, execution: .init(prepareMedia: { _ in }))
-        session.attemptActive = true
-        await session.run()
+        let queue = HvfWindowsInstallPipelineQueue()
+        let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
+            execution: .init(prepareMedia: { _ in }))
+        await session.start()?.value
+        await queue.runNext()
         guard case let .failed(message) = session.stage else { return XCTFail("Expected a failed attach") }
         XCTAssertTrue(message.contains("already open"), message)
         XCTAssertTrue(message.contains("Try Again"))
@@ -162,11 +164,10 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         // A failure later in the copy isn't an attach failure, even if the image is still open.
         let later = "echo '[build-src] attaching ISO'\necho '[build-src] ISO mounted at /example'\nexit 1\n"
         try Data(later.utf8).write(to: scripts.appendingPathComponent("build-hvf-windows-scripted-source.sh"))
-        let retry = HvfWindowsInstallSession(plan: plan, execution: .init(prepareMedia: { _ in }))
-        retry.attemptActive = true
-        await retry.run()
-        XCTAssertEqual(retry.stage, .failed(HvfWindowsInstallSession.setupFilesFailed))
-        XCTAssertEqual(retry.replacement, .installer)
+        await session.start()?.value
+        await queue.runNext()
+        XCTAssertEqual(session.stage, .failed(HvfWindowsInstallSession.setupFilesFailed))
+        XCTAssertEqual(session.replacement, .installer)
     }
 
     /// The menu's names and numbers come from the image itself; an install.esd has the same header.
