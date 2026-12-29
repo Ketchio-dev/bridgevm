@@ -1027,10 +1027,24 @@ def linux_exec(guest, options, script):
 LINUX_PUBLISH = r'''
 umask 022
 save='cd "$1" 2>/dev/null || exit 1
+# Keep incomplete bytes out of the final name. Move into . so a new folder
+# taking the name cannot turn the destination into a nested path.
+tmp=$(mktemp -d ./.bridgevm-XXXXXXXXXX) || exit 1
+trap "rm -rf $tmp" EXIT
+cat > "$tmp/$2" || exit 1
 case $2 in ?*.*) stem=${2%.*} end=.${2##*.} ;; *) stem=$2 end= ;; esac
-new=$2 n=1
-until [ ! -e "./$new" ] && [ ! -L "./$new" ] && (set -C; : > "./$new") 2>/dev/null; do
-  [ -e "./$new" ] || [ -L "./$new" ] || exit 1
+new=$2 staged=$2 n=1
+while :; do
+  if [ ! -e "./$new" ] && [ ! -L "./$new" ]; then
+    if [ "$staged" != "$new" ]; then
+      mv "$tmp/$staged" "$tmp/$new" || exit 1
+      staged=$new
+    fi
+    mv -n "$tmp/$new" .
+    # Some mv versions report success even when they skipped an existing file.
+    [ -e "$tmp/$new" ] || break
+    [ -e "./$new" ] || [ -L "./$new" ] || exit 1
+  fi
   n=$((n + 1)); [ $n -lt 1000 ] || exit 1
   # Keep numbered names within 255 bytes. Trim whole UTF-8 characters only.
   LC_ALL=C
@@ -1048,7 +1062,6 @@ until [ ! -e "./$new" ] && [ ! -L "./$new" ] && (set -C; : > "./$new") 2>/dev/nu
   fi
   new="$stem$suffix$end"
 done
-cat > "./$new" || { rm -f "./$new"; exit 1; }
 printf %s "${1%/}/$new" | base64 | tr -d "\n"'
 user=
 for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do

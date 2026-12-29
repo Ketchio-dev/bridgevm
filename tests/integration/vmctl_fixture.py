@@ -183,7 +183,7 @@ class Fixture:
             answer = f"BVQGA failed {request}: not finished at the time limit"
         elif action == "exec":
             output = self.exec_output
-            if "mktemp" in fields[0]:
+            if fields[0].startswith("umask 077; mktemp -d /var/tmp/bridgevm-put."):
                 output = "/var/tmp/bridgevm-put.abcdefghij"
             elif "loginctl" in fields[0]:
                 output = base64.b64encode("/home/me/Desktop/메모 (2).txt".encode()).decode()

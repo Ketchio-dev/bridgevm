@@ -242,7 +242,9 @@ for windows, controls and apps are for Windows only.
   script that works in a terminal.
 - `put-file` tries the desktop of the user at the screen, then their home folder,
   then `/var/tmp/bridgevm` (only if it is root-owned and not a link). Other Linux
-  users may be able to read the fallback copy. Check `file.folder` in JSON.
+  users may be able to read the fallback copy. If the name is taken, the copy gets
+  a number such as `report (2).txt`. Check `file.folder` and `file.name` in JSON.
+  Both `put-file` and `get-file` support up to 4 GiB per file in Linux.
 
 ## Create and install Windows
 

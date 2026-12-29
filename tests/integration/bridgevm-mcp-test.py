@@ -522,6 +522,10 @@ sys.exit(0 if report['complete'] else 1)
         self.assertEqual(self.fixture.received, {"notes.txt": b"from the Mac"})
         (self.fixture.library / self.vm / "linux").touch()
         (folder / "result.txt").unlink()
+        async with self.client("--vm", self.vm, "--files", str(folder), "--allow", "put-file") as client:
+            data = await self.call(client, "put_file", **put)
+            self.assertEqual(data["file"], dict(folder="/home/me/Desktop", name="메모 (2).txt", bytes=12))
+            self.assertEqual(self.fixture.received["/var/tmp/bridgevm-put.abcdefghij/file"], b"from the Mac")
         async with self.client("--vm", self.vm, "--files", str(folder), "--allow", "get-file") as client:
             await self.call(client, "get_file", vm=self.vm, guestPath=vmctl_fixture.LINUX_FILE)
         self.assertEqual((folder / "result.txt").read_text(), "from Linux")

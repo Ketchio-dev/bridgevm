@@ -249,6 +249,31 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         self.assertEqual(publish("a $x's.txt"), desktop / "a $x's (3).txt")
         self.assertEqual((desktop / "a $x's.txt").read_text(), "old")
         self.assertEqual(publish("-n"), desktop / "-n")
+        # An editor finishes saving the requested name while the guest is still
+        # copying bytes. The copy must not appear early or replace that save.
+        writer = tools / "cat"
+        writer.write_text('''#!/bin/sh
+if [ -e report.txt ]; then echo partial > ../exposed; fi
+printf editor > .save && mv .save report.txt
+exec /bin/cat "$@"
+''')
+        writer.chmod(0o755)
+        copied = publish("report.txt")
+        writer.unlink()
+        self.assertFalse((home / "exposed").exists())
+        self.assertEqual(copied, desktop / "report (2).txt")
+        self.assertEqual((desktop / "report.txt").read_bytes(), b"editor")
+        # Another save wins at the move itself. mv -n can return zero on a skip.
+        move = tools / "mv"
+        move.write_text('''#!/bin/sh
+if [ "$1" = -n ] && [ ! -e late.txt ]; then printf late > late.txt; fi
+exec /bin/mv "$@"
+''')
+        move.chmod(0o755)
+        self.assertEqual(publish("late.txt"), desktop / "late (2).txt")
+        move.unlink()
+        self.assertEqual((desktop / "late.txt").read_bytes(), b"late")
+        self.assertFalse(list(desktop.glob(".bridgevm-*")))
         long_name = "한" * 83 + "ab.txt"  # 255 UTF-8 bytes before numbering.
         (desktop / long_name).write_text("original")
         numbered = publish(long_name)
