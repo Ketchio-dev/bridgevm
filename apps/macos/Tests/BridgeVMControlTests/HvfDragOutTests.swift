@@ -177,6 +177,36 @@ final class HvfDragOutTests: XCTestCase {
         }
     }
 
+    func testPromisedFileKeepsQuarantineOnTheDestinationDrive() throws {
+        let files = FileManager.default
+        let volume = ProcessInfo.processInfo.environment["BRIDGEVM_TEST_SECOND_VOLUME"]
+            ?? ProcessInfo.processInfo.environment["BRIDGEVM_TEST_EXFAT_VOLUME"]
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let parent = volume.map { URL(fileURLWithPath: $0) } ?? root
+        let folder = parent.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: folder) }
+        let source = root.appendingPathComponent("report.txt"), output = folder.appendingPathComponent("report.txt")
+        let event = UUID().uuidString, mark = "0083;12345678;BridgeVM;\(event)"
+        try Data("report".utf8).write(to: source)
+        XCTAssertEqual(mark.withCString { setxattr(source.path, "com.apple.quarantine", $0, mark.utf8.count, 0, 0) }, 0)
+        try HvfDragOutOffer.place(source, at: output)
+        XCTAssertEqual(try Data(contentsOf: output), Data("report".utf8))
+        var bytes = [UInt8](repeating: 0, count: 256)
+        let count = getxattr(output.path, "com.apple.quarantine", &bytes, bytes.count, 0, 0)
+        // macOS can refresh the timestamp and agent on a cross-volume copy.
+        let fields = String(decoding: bytes.prefix(max(0, count)), as: UTF8.self)
+            .split(separator: ";", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(fields.first, "0083")
+        XCTAssertEqual(fields.last, event)
+        try Data("other".utf8).write(to: source)
+        XCTAssertThrowsError(try HvfDragOutOffer.place(source, at: output))
+        XCTAssertEqual(try Data(contentsOf: output), Data("report".utf8))
+        XCTAssertEqual(try Data(contentsOf: source), Data("other".utf8))
+    }
+
     func testGreekFinalSigmaPromisesLandInReverseOrder() async throws {
         try await checkPromises("Οδηγός.txt", "ΟΔΗΓΌΣ.txt", secondName: "ΟΔΗΓΌΣ 2.txt")
     }
