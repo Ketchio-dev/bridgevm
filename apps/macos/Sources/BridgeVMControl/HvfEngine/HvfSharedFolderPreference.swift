@@ -89,6 +89,25 @@ extension HvfEngineConfig {
 extension HvfEngineSession {
     var defaultShareGuestDir: String { isLinuxGuest ? HvfLinuxGuest.sharedFolderPath : "C:\\bridgevm-share" }
 
+    var sharedFolderPath: String? {
+        guard let host = config.shareHostDir, host.hasPrefix("/"), config.shareGuestDir?.isEmpty == false else { return nil }
+        return host
+    }
+
+    var canOpenWindowsShare: Bool {
+        guard case .connected = connectionState else { return false }
+        return !isLinuxGuest && sharedFolderPath != nil && guestOpenShare && serviceStarted && !pause.holdsInput
+    }
+
+    func revealSharedFolder(at path: String) -> String? {
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
+            return "The shared folder “\((path as NSString).lastPathComponent)” is unavailable. Check the Mac folder path or reconnect its drive."
+        }
+        revealInFinder(URL(fileURLWithPath: path, isDirectory: true))
+        return nil
+    }
+
     /// vm.json's pair for a library VM after the attempt (the selection itself otherwise), plus any message.
     func applySharedFolderSelection(_ selection: HvfSharedFolderSelection?,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) })

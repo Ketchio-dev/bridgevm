@@ -37,12 +37,7 @@ struct HvfSharedFolderSettings: View {
 
     func revealSharedFolder() -> String? {
         guard let path = savedHostPath else { return "Save the shared folder before showing it in Finder." }
-        var directory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else {
-            return "The shared folder “\((path as NSString).lastPathComponent)” is unavailable. Check the Mac folder path or reconnect its drive."
-        }
-        session.revealInFinder(URL(fileURLWithPath: path, isDirectory: true))
-        return nil
+        return session.revealSharedFolder(at: path)
     }
 
     var body: some View {

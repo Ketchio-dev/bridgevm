@@ -52,7 +52,8 @@ administrator rights.
 - **Control a running VM.** The **Virtual Machine** menu can save a screenshot,
   take a snapshot, send special keys, mute one VM, disconnect its network cable,
   hold the guest resolution, and copy files to the VM or a file from Windows.
-  BridgeVM can also pause a VM when you minimize its window.
+  Use **Shared Folder** to show the Mac folder in Finder or open the Windows
+  folder in File Explorer. BridgeVM can also pause a VM when you minimize its window.
   In Windows, pinch to zoom, use page swipes for Back and Forward in supported
   apps, and press ⌘⇧Z to redo. A held letter repeats.
 - **Use Windows apps alongside Mac apps.** Press ⌃⌘C to enter or leave

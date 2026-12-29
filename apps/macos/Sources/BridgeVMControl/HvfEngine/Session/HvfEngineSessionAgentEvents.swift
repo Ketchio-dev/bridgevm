@@ -27,6 +27,7 @@ extension HvfEngineSession {
         let token = ready.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("agent=") }
         guestToolsID = token?.dropFirst(6).wholeMatch(of: #/[0-9a-f]{16}/#).map { String($0.output) }
         guestStartApps = HvfGuestStartApps.advertised(ready)
+        guestOpenShare = ready.split(whereSeparator: \.isWhitespace).dropFirst().contains("openshare")
         guestDragOut = HvfDragOut.advertised(ready)
         guestSecondDisplay = HvfSecondDisplay.advertised(ready)
     }

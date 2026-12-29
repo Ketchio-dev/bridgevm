@@ -18,6 +18,7 @@ function New-Object([string]$ComObject) {
         $script:pins++
     }
     $shell = [pscustomobject]@{ Item = $item }
+    $shell | Add-Member ScriptMethod Open { param($path) $script:opened += $path }
     $shell | Add-Member ScriptMethod Namespace { param($path)
         Assert ([IO.Directory]::Exists($path)) 'folder exists before pin'
         $script:shellRoot = $path
@@ -70,7 +71,19 @@ try {
     Pin-ShareQuickAccess $root
     Assert ($script:pins -eq 1 -and [IO.File]::Exists($marker)) 'the older marker carries over, so moving ProgramData\BridgeVM aside later changes nothing'
     Assert ($source.Contains('Pin-ShareQuickAccess $rootFull')) 'called only from sharing LSR'
-    'PASS: Quick Access contract (10 cases)'
+    $script:opened = @()
+    $script:BvShareRoot = $null
+    Assert ((Open-BvShare).Exit -eq 1) 'nothing listed yet'
+    $script:BvShareRoot = Join-Path $temp 'My shared files & notes'
+    Assert ((Open-BvShare).Exit -eq 1) 'missing folder is not created'
+    [void][IO.Directory]::CreateDirectory($script:BvShareRoot)
+    $expected = $script:BvShareRoot
+    $script:BvShareRoot += [IO.Path]::DirectorySeparatorChar
+    Assert ((Open-BvShare).Exit -eq 0) 'open the listed folder'
+    Assert ($script:opened.Count -eq 1 -and $script:opened[0] -ceq $expected) 'one literal path, no arguments'
+    $script:fail = $true
+    Assert ((Open-BvShare).Exit -eq 1) 'report a missing shell'
+    'PASS: Quick Access and opening the shared folder'
 } finally {
     $env:ProgramData = $old
     $env:LOCALAPPDATA = $oldLocal

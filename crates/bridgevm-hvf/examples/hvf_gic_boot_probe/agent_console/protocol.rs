@@ -108,6 +108,7 @@ pub(super) fn is_raw_verb(token: &str) -> bool {
             | "CARET"
             | "STARTAPPS"
             | "STARTAPP"
+            | "OPENSHARE"
             | "INPUTCAPS"
             | "TEXTINPUT"
             | "KEYINPUT"
@@ -134,8 +135,8 @@ pub(super) fn write_command_wire_line_into(command: &str, out: &mut String) {
         out.push_str(args);
     } else if verb == "WINLIST" {
         out.push_str(verb);
-    } else if verb == "STARTAPP" {
-        // vmctl's launch UUID is only for the host receipt.
+    } else if matches!(verb, "STARTAPP" | "OPENSHARE") {
+        // The launch UUID is only for the host receipt.
         let tagged = command.rsplit_once(' ').filter(|(_, id)| valid_request_id(id));
         out.push_str(tagged.map_or(command, |(launch, _)| launch));
     } else if is_raw_verb(verb) {

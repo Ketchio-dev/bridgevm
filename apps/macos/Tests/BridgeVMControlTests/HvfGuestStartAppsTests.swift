@@ -372,6 +372,38 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }.count, 1)
     }
 
+    func testOpenTheSharedFolderOnEitherSideOnlyWhileConfigured() throws {
+        let session = makeSession(marker: true)
+        let display = HvfDisplayWindowState(session: session)
+        var revealed: URL?
+        session.revealInFinder = { revealed = $0 }
+        var message: String?
+        display.startApps.onNotice = { message = $0 }
+        XCTAssertFalse(HvfVirtualMachineMenuState(session: session).sharesFolder)
+        session.config.shareHostDir = session.config.evidenceDir
+        session.config.shareGuestDir = "C:\\My files & notes"
+        let older = HvfVirtualMachineMenuState(session: session)
+        XCTAssertTrue(older.sharesFolder)
+        XCTAssertFalse(older.opensWindowsShare)
+        display.perform(.showSharedFolder)
+        XCTAssertEqual(revealed?.path, session.config.evidenceDir)
+
+        try log(["BVAGENT re-READY host=WIN startapps openshare t=2"], session)
+        session.poll()
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).opensWindowsShare)
+        display.perform(.openWindowsShare)
+        let command = try XCTUnwrap(sent().last)
+        XCTAssertTrue(command.hasPrefix("OPENSHARE "))
+        XCTAssertNotNil(UUID(uuidString: String(command.dropFirst("OPENSHARE ".count))))
+        try log(["BVAGENT CMD \(command) exit=1", "| BVOPENSHARE missing", "BVAGENT END \(command)"], session)
+        display.startApps.poll()
+        XCTAssertEqual(message, HvfGuestStartApps.shareFailed)
+        try log([HvfGuestResetRecord.processRecreation], session)
+        display.perform(.openWindowsShare)
+        XCTAssertFalse(HvfVirtualMachineMenuState(session: session).opensWindowsShare)
+        XCTAssertEqual(sent().filter { $0.hasPrefix("OPENSHARE ") }.count, 1)
+    }
+
     func testWindowsAppsMenuWaitsForTheNewBootsList() throws {
         guard #available(macOS 14.4, *) else { throw XCTSkip("Requires NSHostingMenu") }
         let session = makeSession(marker: true)

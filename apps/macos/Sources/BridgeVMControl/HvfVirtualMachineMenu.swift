@@ -65,6 +65,8 @@ struct HvfVirtualMachineMenuState: Equatable {
     var takesSnapshot = false
     var copiesFiles = false
     var copiesFromWindows = false
+    var sharesFolder = false
+    var opensWindowsShare = false
     var pauses = false
     var paused = false
     var canMute = false
@@ -96,6 +98,8 @@ extension HvfVirtualMachineMenuState {
         sendsKeys = running && !session.pause.holdsInput && !session.controlAltDeleteWouldOnlyWake
         copiesFiles = session.canCopyFilesFromMac || session.copyFilesRefusal != nil // choosing it says why
         copiesFromWindows = session.canCopyFromWindows
+        sharesFolder = session.sharedFolderPath != nil
+        opensWindowsShare = session.canOpenWindowsShare
         paused = session.pause.showsResume
         canMute = session.canMuteSound
         muted = session.audioNotice.muted
@@ -138,6 +142,7 @@ enum HvfVirtualMachineMenuAction {
     case ctrlAltDelete, screenCapture, saveScreenshot, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
     case sendKey(String), takeSnapshot, copyFiles, copyFromWindows
+    case showSharedFolder, openWindowsShare
     case mute(Bool)
 }
 
@@ -158,6 +163,11 @@ extension HvfDisplayWindowState {
             chooseFilesToCopy()
         case .copyFromWindows:
             askForWindowsFile()
+        case .showSharedFolder:
+            if let path = session.sharedFolderPath { tell(session.revealSharedFolder(at: path)) }
+        case .openWindowsShare:
+            guard session.catchUpForAppLaunch(), session.canOpenWindowsShare else { return }
+            if !startApps.openSharedFolder() { tell(HvfGuestStartApps.notSent) }
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
@@ -366,6 +376,7 @@ private struct HvfVirtualMachineSessionMenuItems: View {
             if case .takeSnapshot = $0, session.guestBoot != boot { return }
             if case .copyFiles = $0, session.guestBoot != boot { return }
             if case .copyFromWindows = $0, session.guestBoot != boot { return }
+            if case .openWindowsShare = $0, session.guestBoot != boot { return }
             display.perform($0)
         }
     }
@@ -384,6 +395,16 @@ struct HvfVirtualMachineMenuItems: View {
         if !state.linux {
             Button("Copy File from Windows…") { perform(.copyFromWindows) }.disabled(!state.copiesFromWindows)
                 .accessibilityIdentifier("runtime.copyFromWindows")
+        }
+        if state.sharesFolder {
+            Menu("Shared Folder") {
+                Button("Show in Finder") { perform(.showSharedFolder) }
+                    .accessibilityIdentifier("runtime.share.finder")
+                if !state.linux {
+                    Button("Open in Windows") { perform(.openWindowsShare) }.disabled(!state.opensWindowsShare)
+                        .accessibilityIdentifier("runtime.share.windows")
+                }
+            }
         }
         Button("Send Ctrl+Alt+Delete") { perform(.ctrlAltDelete) }.disabled(!state.sendsKeys)
         Menu("Send Key") {

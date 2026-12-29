@@ -196,7 +196,7 @@ pub(super) mod tests {
         for v in [
             "CLIPGET", "CLIPSET", "LS", "LSR", "GET", "PUT", "PUTBEG", "PUTCHUNK", "PUTEND", "DEL",
             "PING", "WINLIST", "WINBOUNDS", "WINFOCUS", "WINCLOSE", "DISPLAYMODE", "DISPLAYSCALE",
-            "CARET", "STARTAPPS", "STARTAPP", "WINMIN", "WINRESTORE", "SHELLBAR", "WINWATCH", "WINICON",
+            "CARET", "STARTAPPS", "STARTAPP", "OPENSHARE", "WINMIN", "WINRESTORE", "SHELLBAR", "WINWATCH", "WINICON",
         ] {
             assert!(is_raw_verb(v), "{v} should be raw");
         }
@@ -226,6 +226,8 @@ pub(super) mod tests {
         assert_eq!(command_wire_line(list), format!("{list}\n"));
         let launch = format!("STARTAPP {}", base64_encode(b"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
         assert_eq!(command_wire_line(&launch), format!("{launch}\n"));
+        let share = "OPENSHARE 12345678-1234-1234-1234-123456789abc";
+        assert_eq!(command_wire_line(share), "OPENSHARE\n");
         let mut h = harness();
         let rows = format!("{}|{}", base64_encode(b"Calculator"), base64_encode(b"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
         let reply = format!("OUT 0 {}", base64_encode(rows.as_bytes()));
@@ -235,6 +237,8 @@ pub(super) mod tests {
         assert!(matches!(h.handle_reply_line("OUTEND 1", list), ReplyProgress::Complete));
         let refused = format!("OUT 1 {}", base64_encode(b"BVSTARTAPP refused"));
         assert!(matches!(h.handle_reply_line(&refused, &launch), ReplyProgress::Complete));
+        let opened = format!("OUT 0 {}", base64_encode(b"BVOPENSHARE ok"));
+        assert!(matches!(h.handle_reply_line(&opened, share), ReplyProgress::Complete));
     }
 
     #[test]

@@ -2860,15 +2860,39 @@ $script:BvLsrMaxAgeTicks = [long](600 * [System.Diagnostics.Stopwatch]::Frequenc
 
 # True while `root` is watched; the listing is then cached between changes.
 # >>> share quick access
-function Pin-ShareQuickAccess([string]$root) {
-    # LSR is only sent while sharing is on. Do not inspect the folder on agent startup.
-    if (-not [IO.Directory]::Exists($root)) { return }
-    # LSR uses a trailing separator; pinning, logging and the marker use one canonical form.
+function Get-ShareShellPath([string]$root) {
+    # LSR uses a trailing separator. Explorer, the log and the pin marker use one path.
     $root = [IO.Path]::GetFullPath($root)
     $volumeRoot = [IO.Path]::GetPathRoot($root)
     while ($root.Length -gt $volumeRoot.Length -and ($root.EndsWith('\') -or $root.EndsWith('/'))) {
         $root = $root.Substring(0, $root.Length - 1)
     }
+    return $root
+}
+
+# Ask the interactive user's shell to open only the folder already listed for sync.
+# The request carries no path or shell command. It never creates or pins a folder.
+function Open-BvShare {
+    try {
+        $root = $script:BvShareRoot
+        if (-not [IO.Directory]::Exists($root)) { return @{ Exit = 1; Out = 'BVOPENSHARE missing' } }
+        $root = Get-ShareShellPath $root
+        if (([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return @{ Exit = 1; Out = 'BVOPENSHARE refused' }
+        }
+        $shell = New-Object -ComObject Shell.Application
+        $shell.Open($root)
+        return @{ Exit = 0; Out = 'BVOPENSHARE ok' }
+    } catch {
+        Log ('OPENSHARE failed: ' + $_.Exception.Message)
+        return @{ Exit = 1; Out = 'BVOPENSHARE failed' }
+    }
+}
+
+function Pin-ShareQuickAccess([string]$root) {
+    # LSR is only sent while sharing is on. Do not inspect the folder on agent startup.
+    if (-not [IO.Directory]::Exists($root)) { return }
+    $root = Get-ShareShellPath $root
     # Quick Access is per user, so the marker is too. Older agents kept it in ProgramData\BridgeVM,
     # which the display-driver install locks by moving an unlocked folder aside.
     $marker = Join-Path $env:LOCALAPPDATA 'BridgeVM\share-quick-access.attempted'
@@ -3654,7 +3678,7 @@ function Get-BvAgentId([string]$Dir) {
 # Until an agent says so, the host shows Windows the Mac on AC power, since
 # Task Scheduler would not start an older agent's task on battery.
 function Get-BvReady([string]$Dir, [string]$Id) {
-    $ready = 'READY ' + $env:COMPUTERNAME + ' v3-share2 putdata bigfile lssame startapps openfile onbattery print putmtime delcheck dragout display2 appwindows'
+    $ready = 'READY ' + $env:COMPUTERNAME + ' v3-share2 putdata bigfile lssame startapps openfile onbattery print putmtime delcheck dragout display2 appwindows openshare'
     if (-not $Id) { return $ready }
     $ready += ' agent=' + $Id
     $root = Split-Path -Parent $Dir
@@ -3715,6 +3739,7 @@ while ($true) {
                 'CONTROLS' { Write-CommandResult $h (Invoke-BvControls $arg) }
                 'STARTAPPS' { Write-CommandResult $h (Get-BvStartApps) }
                 'STARTAPP' { Write-CommandResult $h (Start-BvStartApp $arg) }
+                'OPENSHARE' { Write-CommandResult $h (Open-BvShare) }
                 # App windows (READY appwindows). WINLIST -> 'WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title>
                 # [min=1] [fg=1] [exe=<b64>] [own=<hwnd>] [pop=1] [outer=<x>,<y>,<w>,<h>]' lines in z-order,
                 # front first, then WINEND; an owned window or popup names the app window it belongs to with

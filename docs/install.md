@@ -622,8 +622,11 @@ Disk**. This removes the entry from Settings without moving any files.
 
 ### Shared folder and dropped files
 
-In **Settings › Sharing**, choose **Show in Finder** to locate the saved Mac
-folder, even while Windows or Linux is running.
+With the VM display active, choose **Virtual Machine › Shared Folder › Show in
+Finder** to locate the shared Mac folder. For Windows with current Guest Tools,
+choose **Open in Windows** in the same menu to open the other side in File
+Explorer. If the folder hasn't appeared yet, wait for syncing to start and try
+again. You can also use **Settings › Sharing › Show in Finder** with the VM off.
 
 By default, a new Windows installation or disk import shares
 `~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows.

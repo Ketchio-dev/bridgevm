@@ -50,6 +50,7 @@ enum HvfGuestStartApps {
     static let listUnavailable = "Windows couldn’t provide its Start menu apps. Try again in a moment."
     static let noAnswer = "Windows didn’t respond to the app list request. Try again in a moment."
     static let notSent = "Couldn’t send the request to Windows. Try again in a moment."
+    static let shareFailed = "Windows couldn’t open the shared folder. Check the folder in Sharing settings and try again."
     static func launchFailed(_ name: String) -> String { "Windows couldn’t open “\(name)”." }
 
     /// Whether a READY line's text (`<host> v3-share2 ... startapps agent=<id>`) has the marker.
@@ -170,12 +171,12 @@ struct HvfGuestStartAppsRequest {
     }
 }
 
-/// One `STARTAPP <b64(AppID)>`: `exit=0` is opened, another exit refused; a guest restart or no answer within
+/// A Start menu app or the shared folder. A nonzero exit means Windows refused to open it. A restart or no answer within
 /// `timeout` ends it without a word (the app may still have opened).
 struct HvfGuestStartAppLaunch {
     enum Answer: Equatable { case opened, refused, gone }
     static let timeout: TimeInterval = 30
-    let app: HvfGuestStartApp
+    let app: HvfGuestStartApp? // nil for the shared folder, which never goes in Recent
     let command: String
     let deadline: Date
 
@@ -183,6 +184,12 @@ struct HvfGuestStartAppLaunch {
         guard let command = HvfGuestStartApps.launchCommand(app.appID) else { return nil }
         self.app = app
         self.command = command
+        deadline = now.addingTimeInterval(Self.timeout)
+    }
+
+    init(sharedFolderAt now: Date) {
+        app = nil
+        command = "OPENSHARE " + UUID().uuidString
         deadline = now.addingTimeInterval(Self.timeout)
     }
 

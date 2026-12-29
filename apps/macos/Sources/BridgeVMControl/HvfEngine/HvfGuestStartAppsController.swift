@@ -84,6 +84,15 @@ final class HvfGuestStartAppsController: ObservableObject {
     func launch(_ app: HvfGuestStartApp) -> Bool {
         guard let session, HvfGuestStartApps.unavailableReason(session) == nil,
               let launch = HvfGuestStartAppLaunch(app: app, now: session.guestNow()) else { return false }
+        return send(launch, to: session)
+    }
+
+    func openSharedFolder() -> Bool {
+        guard let session, session.canOpenWindowsShare else { return false }
+        return send(.init(sharedFolderAt: session.guestNow()), to: session)
+    }
+
+    private func send(_ launch: HvfGuestStartAppLaunch, to session: HvfEngineSession) -> Bool {
         beginReading(session)
         guard session.sendCtl(launch.command) else { endReadingIfIdle(); return false }
         launches.append(launch)
@@ -111,8 +120,12 @@ final class HvfGuestStartAppsController: ObservableObject {
         var refusals: [String] = []
         launches.removeAll { launch in
             guard let answer = launch.consume(lines: lines, now: now) else { return false }
-            if answer == .refused { refusals.append(HvfGuestStartApps.launchFailed(launch.app.name)) }
-            if answer == .opened, let app = currentApp(launch.app) {
+            guard let launched = launch.app else {
+                if answer == .refused { refusals.append(HvfGuestStartApps.shareFailed) }
+                return true
+            }
+            if answer == .refused { refusals.append(HvfGuestStartApps.launchFailed(launched.name)) }
+            if answer == .opened, let app = currentApp(launched) {
                 updated.removeAll { $0 == app }
                 updated.insert(app, at: 0)
                 if updated.count > Self.recentLimit { updated.removeLast() }

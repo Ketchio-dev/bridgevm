@@ -140,6 +140,7 @@ extension HvfEngineSession {
         if guestAsleep { guestAsleep = false }
         guestToolsID = nil
         guestStartApps = false
+        guestOpenShare = false
         guestSecondDisplay = false
         guestShowsPointer = false
         abandonDragOuts()
