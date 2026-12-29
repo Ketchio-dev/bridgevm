@@ -35,11 +35,14 @@ impl AgentConsoleHarness {
         // The first full listing confirms conflict handling even on resume without READY.
         // Early agents decode the entire argument as the path. That failure says nothing
         // about whether the folder exists, so don't ask Windows to make one.
-        if let Some(share) = self.share.as_mut().filter(|s| s.engine.to_windows_only()) {
-            if (line.starts_with("LSOK ") && !line.ends_with(" keepcopy"))
+        if let Some(share) = self.share.as_mut() {
+            if (share.engine.to_windows_only() && line.starts_with("LSOK ") && !line.ends_with(" keepcopy"))
                 || (line.starts_with("ERR LSR ") && line.contains("FromBase64String"))
             {
                 share.listing_same.forget();
+                if share.engine.has_synced() {
+                    share.engine.for_pass().note_guest_root_lost();
+                }
                 share.note_copy_tools_missing();
                 self.complete_in_flight();
                 return;

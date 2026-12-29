@@ -69,13 +69,21 @@ fn missing_folder_reply(h: &mut AgentConsoleHarness) {
 #[test]
 fn an_old_agent_tries_to_decode_the_options_as_part_of_the_folder_path() {
     ShareState::take_pause_lines();
-    let mut h = share_with(ShareSync::to_windows(512, false));
-    let now = Instant::now();
-    h.in_flight = Some((ServiceReq::ShareLs, now));
-    h.handle_service_reply(r#"ERR LSR Exception calling "FromBase64String" with "1" argument(s)"#, None, None, now);
-    assert!(h.in_flight.is_none());
-    assert!(h.queue.is_empty(), "a protocol mismatch should not create a directory");
-    assert_eq!(ShareState::take_pause_lines(), ["BVAGENT SHARE paused needs-keepcopy"]);
+    for engine in [ShareSync::new(512), ShareSync::to_windows(512, false)] {
+        let reply = if engine.to_windows_only() { "LSOK  1 keepcopy" } else { "LSOK  1" };
+        let mut h = share_with(engine);
+        let now = Instant::now();
+        h.in_flight = Some((ServiceReq::ShareLs, now));
+        h.handle_service_reply(r#"ERR LSR Exception calling "FromBase64String" with "1" argument(s)"#, None, None, now);
+        assert!(h.in_flight.is_none());
+        assert!(h.queue.is_empty(), "a protocol mismatch should not create a directory");
+        assert_eq!(ShareState::take_pause_lines(), ["BVAGENT SHARE paused needs-keepcopy"]);
+        // After the update, Windows can list the folder and sharing resumes.
+        h.in_flight = Some((ServiceReq::ShareLs, now));
+        h.handle_service_reply(reply, None, None, now);
+        assert!(!h.share.as_ref().unwrap().listing_held());
+        assert_eq!(ShareState::take_pause_lines(), ["BVAGENT SHARE resumed"]);
+    }
 }
 
 fn powershell_script(command: &str) -> String {

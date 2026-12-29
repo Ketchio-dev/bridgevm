@@ -33,7 +33,7 @@ extension HvfShareRootNotice {
                 let limit = paused.limit.formatted()
                 switch paused.reason {
                 case .needsKeepCopy:
-                    return ("Copying to Windows is waiting for newer Guest Tools.",
+                    return ("Folder sharing is waiting for newer Guest Tools.",
                             "Let the Guest Tools update finish or reinstall Guest Tools in Windows.")
                 case .tooManyEntries:
                     return ("Folder sync paused because the Windows folder has more than \(limit) items.",
