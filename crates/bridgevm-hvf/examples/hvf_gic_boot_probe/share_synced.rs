@@ -229,7 +229,17 @@ impl ShareSync {
         let (stem, extension) = (format!("{} (Windows copy", &name[..dot]), &name[dot..]);
         self.host_files_scratch.iter().any(|(copy, file)| {
             let same_time = [1, 10, 2_000].iter().any(|step| file.mtime_ms == guest.mtime_ms / step * step);
-            file.size == guest.size && same_time && copy.starts_with(&stem) && copy.ends_with(extension)
+            if file.size != guest.size || !same_time {
+                return false;
+            }
+            // Match only the labels the agent creates. A prefix match can mistake an
+            // unrelated file (even one in another directory) for the only backup.
+            let Some(label) = copy.strip_prefix(&stem).and_then(|s| s.strip_suffix(extension)).and_then(|s| s.strip_suffix(')')) else {
+                return false;
+            };
+            label.is_empty() || label.strip_prefix(' ').is_some_and(|n| {
+                !n.starts_with(['0', '+']) && n.parse::<u64>().is_ok_and(|number| number >= 2)
+            })
         })
     }
 

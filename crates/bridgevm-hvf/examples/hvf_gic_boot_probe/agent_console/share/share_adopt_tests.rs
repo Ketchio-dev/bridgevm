@@ -1119,6 +1119,35 @@ fn a_windows_edit_the_mac_never_saw_is_kept_beside_when_the_mac_file_changed_too
     }
 }
 
+#[test]
+fn a_similarly_named_sibling_is_not_a_backup_of_the_windows_save() {
+    let mut rig = Rig::new("copy-lookalike");
+    let other = "doc (Windows copy) notes.bin";
+    std::fs::write(rig.dir.join("doc.bin"), b"Mac original").unwrap();
+    std::fs::write(rig.dir.join(other), b"notes").unwrap();
+    let stamp = now_ms() + HOUR_MS;
+    let time = std::time::UNIX_EPOCH + Duration::from_millis(stamp as u64);
+    std::fs::File::options().write(true).open(rig.dir.join(other)).unwrap().set_modified(time).unwrap();
+    rig.guest.write("doc.bin", b"saved");
+    rig.guest.stamps.insert("DOC.BIN".into(), stamp);
+    new_session(&mut rig, None);
+    rig.run(24);
+    assert_eq!(rig.host(other).as_deref(), Some(&b"notes"[..]));
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"Mac original"[..]));
+    let backup = "doc (Windows copy).bin";
+    assert_eq!(rig.host(backup).as_deref(), Some(&b"saved"[..]));
+
+    // A real numbered copy, on the other hand, still covers a rollback of Windows.
+    std::fs::rename(rig.dir.join(backup), rig.dir.join("doc (Windows copy 2).bin")).unwrap();
+    std::fs::remove_file(rig.dir.join(other)).unwrap();
+    rig.guest = NtfsGuest::default();
+    rig.guest.write("doc.bin", b"saved");
+    rig.guest.stamps.insert("DOC.BIN".into(), stamp);
+    new_session(&mut rig, None);
+    rig.run(24);
+    assert_eq!(rig.host_names(), ["doc (Windows copy 2).bin", "doc.bin"]);
+}
+
 /// With Discard changes on, Windows starts every time with the same old disk, and maybe no saved state.
 #[test]
 fn a_windows_file_kept_beside_once_is_not_kept_again_at_every_start() {
