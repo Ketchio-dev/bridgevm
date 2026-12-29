@@ -30,7 +30,8 @@ final class HvfAppWindowsNoticePanel {
 
     init(session: HvfEngineSession, visibleFrame: CGRect) {
         self.visibleFrame = visibleFrame
-        host = Host(rootView: Content(session: session, empty: empty, offer: offer))
+        let apps = HvfDisplayWindowController.openStates.first { $0.session === session }?.startApps
+        host = Host(rootView: Content(session: session, apps: apps, empty: empty, offer: offer))
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
                         defer: true)
         panel.becomesKeyOnlyIfNeeded = true
@@ -111,6 +112,7 @@ final class HvfAppWindowsNoticePanel {
     /// App Windows' own: no window to show.
     fileprivate struct Content: View {
         let session: HvfEngineSession
+        let apps: HvfGuestStartAppsController?
         @ObservedObject var empty: Empty
         @ObservedObject var offer: Offer
 
@@ -137,6 +139,7 @@ final class HvfAppWindowsNoticePanel {
                 }
                 HvfDisplayNoticeStrips(session: session)
                 if empty.shown && !empty.dismissed { EmptyStrip(session: session, empty: empty) }
+                if let apps { HvfOpeningAppNotice(apps: apps) }
                 // Copy Files to VM and Open With. A drop on an app window shows its notice there.
                 HvfObserving(session.fileDrops) { drops in
                     if drops.noticeWindow == nil { HvfFileDropNoticeView(drops: drops, margin: 8) }

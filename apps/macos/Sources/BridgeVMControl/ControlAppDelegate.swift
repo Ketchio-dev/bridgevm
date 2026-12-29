@@ -60,9 +60,9 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
         }
         return true
     }
-    /// The Dock icon's menu: Windows' Start menu and apps for each VM window (HvfDockMenu).
+    /// The VM windows and the apps pinned to stopped or suspended Windows VMs.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
-        HvfDockMenu.make(displays: HvfDisplayWindowController.openStates)
+        HvfDockMenu.make(displays: HvfDisplayWindowController.openStates, library: NativeRuntimeAppOwner.retainedLibrary)
     }
     /// Finder's Open With > BridgeVM and files dropped on the Dock icon (CFBundleDocumentTypes,
     /// rank Alternate): copied to the running Windows and opened there (HvfOpenFiles).

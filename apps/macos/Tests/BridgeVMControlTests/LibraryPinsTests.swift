@@ -57,7 +57,7 @@ final class LibraryPinsTests: XCTestCase {
         library.pinDefaults = defaults
         library.setPinned(true, for: config)
         let appPins = HvfGuestStartApps.pinsKey(root: f.root, slug: config.slug)
-        defaults.set(["demo.calculator"], forKey: appPins)
+        defaults.set(["demo.calculator": "Calculator"], forKey: appPins)
         library.confirmDeletion(config)
         let job = try XCTUnwrap(pending)
         pending = nil

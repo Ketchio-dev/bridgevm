@@ -370,9 +370,15 @@ final class HvfEngineSession: ObservableObject {
         rememberGuestKeyboard(lines: lines)
         // AppKit takes the Dock menu all at once. Refresh pins from this boot's Start
         // menu as soon as Windows is ready, even if the menu bar hasn't been opened.
-        if let apps = pinnedAppsWaiting, runLog.caughtUp, apps.unavailableReason == nil {
-            pinnedAppsWaiting = nil
-            apps.loadIfStale()
+        if let apps = pinnedAppsWaiting, runLog.caughtUp {
+            if apps.unavailableReason == nil {
+                pinnedAppsWaiting = nil
+                apps.loadIfStale()
+            } else if apps.opening != nil,
+                      !runsWindows || guestToolsMissing || (serviceStarted && !guestStartApps && agentUpdateNotice.text != nil) {
+                // The session already explains why Windows or Guest Tools couldn't start.
+                apps.cancelOpening()
+            }
         }
         // Guest Tools from a boot in the attachment backlog is not the one running now.
         if let waiting = appWindowsPending, runLog.caughtUp, HvfAppWindowsController.canEnter(self) {

@@ -60,7 +60,9 @@ administrator rights.
   apps, and press ⌘⇧Z to redo. A held letter repeats.
 - **Use Windows apps alongside Mac apps.** Press ⌃⌘C to enter or leave
   **App Windows**. Pin an app in **All Apps…** to keep it at the top of
-  the Dock and Windows Apps menus for that VM. With the display driver
+  the Dock and Windows Apps menus for that VM. To start or resume Windows
+  and open a pinned app, Control-click the VM in the library and choose
+  **Start and Open App** or **Resume and Open App**. With the display driver
   installed, **Settings › Display › Second display** adds a second Windows
   monitor in its own window. Both features are experimental.
 - **Capture Mouse** (experimental, ⌃⌘M) sends relative mouse movement to

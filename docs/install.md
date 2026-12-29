@@ -793,8 +793,18 @@ The app opens in Windows. Press Escape to close the list without opening an app.
 
 Click the pin next to an app in **All Apps…** to put it at the top of
 both menus. You can also select an app with the arrow keys and press ⌘P.
-Repeat to unpin it. BridgeVM remembers your pins for that VM on this Mac.
-After a restart, pins appear once Windows lists the apps again.
+Repeat to unpin it. BridgeVM saves the names and IDs of apps you pin for
+that VM on this Mac.
+
+When the VM is off or suspended, Control-click it in the library and choose
+**Start and Open App** or **Resume and Open App**, then choose a pinned app.
+Or select the VM, press **⌘K** and type the app’s name. While BridgeVM is
+open, you can also Control-click its Dock icon and choose the VM’s **Start**
+or **Resume** submenu, even if none of the VM windows are open.
+BridgeVM waits for Windows to list the app before opening it. Click **Cancel**
+in the VM window while you wait to leave Windows running without opening
+the app. If you’ve removed the app in Windows, use **Unpin** in the same
+library submenu to remove the shortcut.
 
 The menus show up to 40 apps. Pinned apps come first, then up to five
 recently opened apps and an alphabetical selection. Recent apps reset

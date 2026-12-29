@@ -101,24 +101,26 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         session.appWindowsPending = nil
     }
 
-    static func present(session: HvfEngineSession, title: String) {
+    @discardableResult
+    static func present(session: HvfEngineSession, title: String) -> HvfDisplayWindowState? {
         session.appWindows?.leave() // the VM window asked for by name ends App Windows
         let identifier = ObjectIdentifier(session)
 
         if let controller = controllers[identifier], let window = controller.window {
             window.title = title
             reveal(window)
-            return
+            return controller.state
         }
 
         let controller = HvfDisplayWindowController(session: session, title: title)
         controllers[identifier] = controller
-        guard let window = controller.window else { return }
+        guard let window = controller.window else { return nil }
         controller.stepOff(controllers.values.compactMap(\.window).filter { $0.isVisible && !$0.styleMask.contains(.fullScreen) })
         reveal(window)
         controller.placement.reenterFullScreen(window)
         controller.state.resumeRememberedAppWindows()
         session.secondDisplay.show()
+        return controller.state
     }
 
     /// Before the window is shown: not exactly on top of another VM's, which would look as if only one were open.
@@ -231,6 +233,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         coverObservation = nil
+        state.startApps.cancelOpening()
         covered.waiting?.cancel() // closing a paused window leaves it paused
         if let window { placement.willClose(window) }
         state.session.secondDisplay.close()

@@ -44,6 +44,18 @@ struct CommandPaletteView: View {
             let target = vm.name + suffix(vm)
             let pinned = pins.contains(vm.slug)
             let stillSelected = { library.selectedID == vm.slug && library.vms.contains(vm) }
+            let apps = library.pinnedWindowsApps(for: vm)
+            if !apps.isEmpty {
+                let verb = HvfSuspend.isSuspended(bundlePath: vm.bundlePath) ? "Resume" : "Start"
+                for app in apps {
+                    c.append(.init(id: "app.\(verb).\(vm.slug).\(app.id)", title: "Open \(app.name)",
+                                   subtitle: "\(verb) \(target)", systemImage: "app") {
+                        guard stillSelected(), library.pinnedWindowsApps(for: vm).contains(app) else { return }
+                        dismiss()
+                        Task { if stillSelected() { await library.openPinnedApp(app, in: vm) } }
+                    })
+                }
+            }
             c.append(.init(id: pinned ? "unpin.\(vm.slug)" : "pin.\(vm.slug)", title: pinned ? "Unpin" : "Pin to Top",
                            subtitle: target, systemImage: pinned ? "pin.slash" : "pin") {
                 guard stillSelected(), library.pinnedSlugs.contains(vm.slug) == pinned else { return }

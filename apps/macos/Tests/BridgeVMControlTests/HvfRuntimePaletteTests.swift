@@ -128,6 +128,35 @@ final class HvfRuntimePaletteTests: XCTestCase {
         XCTAssertEqual(fixture.creations, [0, 0, 0])
     }
 
+    func testPaletteListsPinsForTheSelectedVMWithoutStartingIt() throws {
+        let fixture = Fixture(); defer { fixture.clean() }
+        let vm = fixture.config()
+        fixture.save(vm)
+        let library = fixture.library()
+        let suite = "pin-palette-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        library.pinDefaults = defaults
+        library.selectedID = vm.slug
+        let key = HvfGuestStartApps.pinsKey(root: fixture.root, slug: vm.slug)
+        defaults.set(["demo.notepad": "메모장"], forKey: key)
+        let palette = CommandPaletteView(library: library, createAction: {})
+        func choice() -> PaletteCommand? {
+            palette.commands(dismiss: { XCTFail("A stale choice must leave the palette open") }, reveal: { _ in })
+                .first { $0.title == "Open 메모장" }
+        }
+        let command = try XCTUnwrap(choice())
+        XCTAssertEqual(command.subtitle, "Start Windows")
+        library.selectedID = nil
+        command.action()
+        XCTAssertNil(choice())
+        library.selectedID = vm.slug
+        defaults.removeObject(forKey: key)
+        command.action()
+        XCTAssertNil(choice())
+        XCTAssertEqual(fixture.creations, [0, 0, 0])
+    }
+
     func testPalettePinsAndRevealsOnlyTheSelectedVMAndOrdersGoToLikeTheSidebar() throws {
         let fixture = Fixture()
         defer { fixture.clean() }

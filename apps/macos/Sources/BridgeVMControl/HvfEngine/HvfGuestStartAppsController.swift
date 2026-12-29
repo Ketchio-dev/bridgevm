@@ -12,7 +12,8 @@ final class HvfGuestStartAppsController: ObservableObject {
     static let recentLimit = 5
     @Published private(set) var apps: [HvfGuestStartApp] = []
     @Published private var recent: [HvfGuestStartApp] = []
-    @Published private var pinned: Set<String> = []
+    @Published private var pinned: [String: String] = [:]
+    @Published private(set) var opening: HvfGuestStartApp?
     private let pinDefaults: UserDefaults
     private let pinsKey: String?
     @Published private(set) var status = Status.idle
@@ -31,41 +32,77 @@ final class HvfGuestStartAppsController: ObservableObject {
         self.session = session
         self.pinDefaults = pinDefaults
         pinsKey = session.config.libraryContext.map { HvfGuestStartApps.pinsKey(root: $0.rootURL, slug: $0.config.slug) }
-        if let pinsKey { pinned = Set(pinDefaults.stringArray(forKey: pinsKey) ?? []) }
-        if !pinned.isEmpty { session.pinnedAppsWaiting = self }
+        loadPins()
         // A reboot invalidates even a freshly loaded list and any answers still on their way.
         bootChange = session.$guestBoot.dropFirst().sink { [weak self] _ in
             guard let self else { return }
             pending = nil
+            opening = nil
             launches.removeAll()
             endReadingIfIdle()
             recent = []
             apps = []
             status = .idle
-            if !pinned.isEmpty { self.session?.pinnedAppsWaiting = self }
+            loadPins()
         }
     }
 
     deinit { timer?.invalidate() }
 
-    var unavailableReason: String? { HvfGuestStartApps.unavailableReason(session) }
-    var menuApps: [HvfGuestStartApp] { HvfGuestStartApps.menuApps(apps, recent: recent, pinned: pinned) }
-    var canPin: Bool { pinsKey != nil }
-    func isPinned(_ app: HvfGuestStartApp) -> Bool { pinned.contains(app.appID.lowercased()) }
+    /// A VM window can stay open through shutdown and an Unpin in the library.
+    private func loadPins() {
+        guard let pinsKey else { return }
+        pinned = HvfGuestStartApps.pins(in: pinDefaults, key: pinsKey)
+        if !pinned.isEmpty { session?.pinnedAppsWaiting = self }
+        else if session?.pinnedAppsWaiting === self { session?.pinnedAppsWaiting = nil }
+    }
 
-    /// Keep only the chosen IDs on this Mac. The name and the launch target always come from this boot's list.
+    var unavailableReason: String? { HvfGuestStartApps.unavailableReason(session) }
+    var menuApps: [HvfGuestStartApp] { HvfGuestStartApps.menuApps(apps, recent: recent, pinned: Set(pinned.keys)) }
+    var canPin: Bool { pinsKey != nil }
+    func isPinned(_ app: HvfGuestStartApp) -> Bool { pinned[app.appID.lowercased()] != nil }
+
     func togglePin(_ app: HvfGuestStartApp) {
-        guard let pinsKey, apps.contains(app) else { return }
+        guard canPin, apps.contains(app) else { return }
         let id = app.appID.lowercased()
-        if isPinned(app) { pinned.remove(id) } else { pinned.insert(id) }
-        if pinned.isEmpty { pinDefaults.removeObject(forKey: pinsKey) }
-        else { pinDefaults.set(Array(pinned), forKey: pinsKey) }
+        pinned[id] = isPinned(app) ? nil : app.name
+        savePins()
+    }
+
+    private func savePins() {
+        guard let pinsKey else { return }
+        HvfGuestStartApps.savePins(pinned, in: pinDefaults, key: pinsKey)
+        session?.library?.objectWillChange.send()
     }
 
     /// Match the list's case-insensitive AppIDs, using the current name and launch spelling after a refresh.
     private func currentApp(_ app: HvfGuestStartApp) -> HvfGuestStartApp? {
         let id = app.appID.lowercased()
         return apps.first { $0.appID.lowercased() == id }
+    }
+
+    /// The library chose a pin and started this boot. Only its current Start menu can supply the launch target.
+    func openAfterStart(_ app: HvfGuestStartApp) {
+        guard let session, isPinned(app), session.runsWindows else { return }
+        opening = app
+        if unavailableReason != nil { session.pinnedAppsWaiting = self }
+        else if status == .loaded { finishOpening() }
+        else if pending == nil { refresh() }
+    }
+
+    func cancelOpening() { opening = nil }
+
+    private func finishOpening() {
+        guard let wanted = opening, let session else { return }
+        opening = nil
+        guard isPinned(wanted), !ControlDisplayClose.quitting else { return }
+        guard status == .loaded else { onNotice?(statusText); return }
+        guard session.catchUpForAppLaunch() else { onNotice?(HvfGuestStartApps.notSent); return }
+        guard let app = currentApp(wanted) else {
+            onNotice?("Couldn’t find “\(wanted.name)” in Windows. Choose another app in All Apps.")
+            return
+        }
+        if !launch(app) { onNotice?(HvfGuestStartApps.notSent) }
     }
 
     /// What the menu says while it lists no app.
@@ -92,6 +129,7 @@ final class HvfGuestStartAppsController: ObservableObject {
         guard session.sendCtl(request.command) else {
             status = .failed(HvfGuestStartApps.notSent)
             endReadingIfIdle()
+            finishOpening()
             return false
         }
         pending = request
@@ -123,11 +161,15 @@ final class HvfGuestStartAppsController: ObservableObject {
         let lines = reader.readNewLines(from: session.config.runLogURL)
         let now = session.guestNow()
         var updated = recent
-        if let result = pending?.consume(lines: lines, now: now) {
+        let answer = pending?.consume(lines: lines, now: now)
+        if let result = answer {
             pending = nil
             switch result {
             case let .success(list):
                 apps = list
+                var names = pinned
+                for app in list where isPinned(app) { names[app.appID.lowercased()] = app.name }
+                if names != pinned { pinned = names; savePins() }
                 updated = recent.compactMap { currentApp($0) }
                 loadedAt = Date()
                 status = .loaded
@@ -155,6 +197,7 @@ final class HvfGuestStartAppsController: ObservableObject {
         endReadingIfIdle()
         // A modal notice can run a nested event loop and synchronously invalidate this list.
         let boot = session.guestBoot
+        if answer != nil { finishOpening() }
         for message in refusals {
             guard session.guestBoot == boot else { break }
             onNotice?(message)

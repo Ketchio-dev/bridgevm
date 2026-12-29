@@ -110,6 +110,17 @@ enum HvfGuestStartApps {
         "pinnedWindowsApps " + root.standardizedFileURL.appendingPathComponent(slug).path
     }
 
+    /// A name for the library while Windows is off. Earlier pins have only an ID until the next app list.
+    static func pins(in defaults: UserDefaults, key: String) -> [String: String] {
+        if let named = defaults.dictionary(forKey: key) as? [String: String] { return named }
+        return (defaults.stringArray(forKey: key) ?? []).reduce(into: [:]) { $0[$1] = "" }
+    }
+
+    static func savePins(_ pins: [String: String], in defaults: UserDefaults, key: String) {
+        if pins.isEmpty { defaults.removeObject(forKey: key) }
+        else { defaults.set(pins, forKey: key) }
+    }
+
     /// Pinned apps come first, then recent launches. Fill the remaining slots alphabetically,
     /// preferring apps over Windows' own tools, documents and uninstallers.
     static func menuApps(_ apps: [HvfGuestStartApp], recent: [HvfGuestStartApp] = [],

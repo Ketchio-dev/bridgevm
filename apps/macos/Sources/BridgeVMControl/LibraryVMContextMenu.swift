@@ -35,6 +35,24 @@ struct LibraryVMContextMenu: View {
         let pinned = isPinned
         let pinTitle: LocalizedStringKey = pinned ? "Unpin" : "Pin to Top"
         Button(pinTitle, systemImage: pinned ? "pin.slash" : "pin", action: togglePin)
+        if !running {
+            let apps = library.pinnedWindowsApps(for: config)
+            if !apps.isEmpty {
+                let suspended = HvfSuspend.isSuspended(bundlePath: config.bundlePath)
+                Menu(suspended ? "Resume and Open App" : "Start and Open App", systemImage: "app") {
+                    ForEach(apps) { app in
+                        Button(app.name) {
+                            Task { await library.openPinnedApp(app, in: config) }
+                        }
+                    }
+                    Divider()
+                    Menu("Unpin", systemImage: "pin.slash") {
+                        ForEach(apps) { app in Button(app.name) { library.unpinWindowsApp(app, for: config) } }
+                    }
+                }
+                .accessibilityIdentifier("bridgevm.library.vm.start-app")
+            }
+        }
         Divider()
         Toggle("Start when BridgeVM opens", isOn: Binding(
             get: { library.startsWithBridgeVM(config) },

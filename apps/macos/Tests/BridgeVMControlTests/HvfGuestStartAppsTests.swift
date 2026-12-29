@@ -340,9 +340,119 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
             try answerApps(display)
             let menu = try XCTUnwrap(HvfDockMenu.make(displays: [display]))
             XCTAssertNotNil(menu.item(withTitle: "Calculator")?.image)
+            let key = HvfGuestStartApps.pinsKey(root: f.root, slug: "work")
+            XCTAssertEqual(defaults.dictionary(forKey: key)?["demo.calculator!app"] as? String, "Calculator")
             XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") })
             session.guestBootChanged()
         }
+    }
+
+    func testStartingWithAPinWaitsForThisBootsListAndOpensTheCurrentAppOnce() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let suite = "open-pin-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = f.library(), config = f.config()
+        library.pinDefaults = defaults
+        let session = makeSession(marker: true)
+        session.config.libraryContext = HvfLibraryLaunchContext(config: config, rootURL: f.root)
+        let display = HvfDisplayWindowState(session: session, pinDefaults: defaults)
+        let apps = display.startApps
+        apps.onNotice = { XCTFail($0) }
+        XCTAssertTrue(apps.refresh())
+        try answerApps(display)
+        apps.togglePin(try XCTUnwrap(apps.apps.first))
+        XCTAssertTrue(library.pinnedWindowsApps(for: f.config("home")).isEmpty)
+        let pin = try XCTUnwrap(library.pinnedWindowsApps(for: config).first)
+        XCTAssertEqual(pin.name, "Calculator")
+
+        session.guestBootChanged()
+        session.connectionState = .booting
+        apps.openAfterStart(pin)
+        session.handle(.ready(host: "WIN v3-share2", tMs: 1))
+        session.serviceStarted = true
+        session.poll()
+        XCTAssertEqual(apps.opening, pin)
+        XCTAssertEqual(apps.status, .idle, "wait for the updated agent")
+        session.handle(.ready(host: "WIN startapps", tMs: 2))
+        session.poll()
+        XCTAssertEqual(apps.status, .loading)
+        XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") })
+        let current = HvfGuestStartApp(name: "계산기", appID: "DEMO.Calculator!App")
+        try answerApps(display, apps: [current])
+        XCTAssertNil(apps.opening)
+        XCTAssertEqual(library.pinnedWindowsApps(for: config).first?.name, current.name)
+        XCTAssertTrue(apps.refresh())
+        try answerApps(display, apps: [current])
+        XCTAssertEqual(sent().filter { $0.hasPrefix("STARTAPP ") }, [try XCTUnwrap(HvfGuestStartApps.launchCommand(current.appID))])
+    }
+
+    func testCancelledRestartedAndMissingPinsNeverLaunchAndStalePinsCanBeRemoved() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let suite = "missing-pin-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = f.library(), config = f.config()
+        library.pinDefaults = defaults
+        let key = HvfGuestStartApps.pinsKey(root: f.root, slug: config.slug)
+        defaults.set(["demo.calculator!app": "Calculator"], forKey: key)
+        let session = makeSession(marker: true)
+        session.config.libraryContext = HvfLibraryLaunchContext(config: config, rootURL: f.root)
+        let display = HvfDisplayWindowState(session: session, pinDefaults: defaults)
+        let apps = display.startApps
+        var notices = [String]()
+        apps.onNotice = { notices.append($0) }
+        let pin = try XCTUnwrap(library.pinnedWindowsApps(for: config).first)
+        apps.openAfterStart(pin)
+        XCTAssertEqual(apps.status, .loading)
+        apps.cancelOpening()
+        try answerApps(display)
+        XCTAssertNil(apps.opening)
+        session.guestBootChanged()
+        apps.openAfterStart(pin)
+        XCTAssertEqual(apps.opening, pin)
+        session.guestBootChanged()
+        XCTAssertNil(apps.opening)
+        session.handle(.ready(host: "WIN startapps", tMs: 3))
+        session.serviceStarted = true
+        session.poll()
+        try answerApps(display, id: "Different.Calculator!App")
+        XCTAssertTrue(notices.isEmpty)
+        apps.openAfterStart(pin)
+        XCTAssertEqual(notices.count, 1, "same name, different app")
+        XCTAssertFalse(sent().contains { $0.hasPrefix("STARTAPP ") })
+        library.unpinWindowsApp(pin, for: config)
+        XCTAssertNil(defaults.object(forKey: key))
+        session.guestBootChanged()
+        XCTAssertFalse(apps.isPinned(pin), "an open VM window also forgets a pin removed from the library")
+        XCTAssertNil(session.pinnedAppsWaiting)
+    }
+
+    func testDockOffersStoppedPinsWithoutMakingSessionsAndIgnoresAStaleChoice() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let suite = "dock-off-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = f.config("work")
+        var other = f.config("home")
+        other.name = vm.name
+        f.save(vm)
+        f.save(other)
+        let library = f.library()
+        library.pinDefaults = defaults
+        let key = HvfGuestStartApps.pinsKey(root: f.root, slug: vm.slug)
+        defaults.set(["demo.notes": "Notepad", "demo.calc": "Calculator"], forKey: key)
+        let menu = try XCTUnwrap(HvfDockMenu.make(displays: [], library: library))
+        let submenu = try XCTUnwrap(menu.item(withTitle: "Start work (work) and Open App")?.submenu)
+        XCTAssertEqual(submenu.items.map(\.title), ["Calculator", "Notepad"])
+        XCTAssertEqual(menu.items.count, 1)
+        let item = try XCTUnwrap(submenu.items.first)
+        let target = try XCTUnwrap(item.target as? HvfMenuAction)
+        defaults.removeObject(forKey: key)
+        XCTAssertNil(HvfDockMenu.make(displays: [], library: library))
+        target.run()
+        XCTAssertTrue(library.hvfRuntimeSessions.sessions.isEmpty)
+        XCTAssertTrue(library.cachedControlModels.isEmpty)
     }
 
     func testPinnedAppsUseThisVMsCurrentListEvenAfterReopening() throws {

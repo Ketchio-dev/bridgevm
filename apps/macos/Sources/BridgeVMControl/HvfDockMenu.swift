@@ -70,9 +70,9 @@ enum HvfDockMenu {
         }
     }
 
-    /// The menu for the open VM windows (applicationDockMenu); nil with none. A VM's name heads its lines when more than
+    /// The menu for the VM windows and pins in the library. A VM's name heads its lines when more than
     /// one VM has a window. Opening it asks Windows for its apps again when the list is stale, as the menu bar does.
-    static func make(displays: [HvfDisplayWindowState]) -> NSMenu? {
+    static func make(displays: [HvfDisplayWindowState], library: LibraryModel? = nil) -> NSMenu? {
         let menu = NSMenu()
         for display in displays {
             let session = display.session
@@ -114,7 +114,33 @@ enum HvfDockMenu {
                 menu.addItem(item)
             }
         }
+        if let library { addLibraryPins(to: menu, library: library) }
         return menu.items.isEmpty ? nil : menu
+    }
+
+    /// AppKit takes a new menu on every click. Reading pins must not create a runtime or start a VM.
+    private static func addLibraryPins(to menu: NSMenu, library: LibraryModel) {
+        let counts = library.vmNameCounts
+        var separate = !menu.items.isEmpty
+        for vm in library.vms {
+            let pins = library.pinnedWindowsApps(for: vm)
+            guard !pins.isEmpty else { continue }
+            if separate { menu.addItem(.separator()); separate = false }
+            let name = counts[vm.name] == 1 ? vm.name : "\(vm.name) (\(vm.slug))"
+            let verb = HvfSuspend.isSuspended(bundlePath: vm.bundlePath) ? "Resume" : "Start"
+            let title = "\(verb) \(name) and Open App"
+            let submenu = NSMenu(title: title)
+            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = submenu
+            for app in pins {
+                let item = submenu.addItem(withTitle: app.name, action: #selector(HvfMenuAction.run), keyEquivalent: "")
+                let run = HvfMenuAction { [weak library] in
+                    guard let library, library.vms.contains(vm), library.pinnedWindowsApps(for: vm).contains(app) else { return }
+                    whenActive { Task { await library.openPinnedApp(app, in: vm) } }
+                }
+                item.target = run
+                item.representedObject = run
+            }
+        }
     }
 }
 
