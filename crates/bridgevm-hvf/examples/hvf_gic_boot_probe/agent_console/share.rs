@@ -154,6 +154,33 @@ pub(super) fn file_mtime_ms_from_meta(meta: &std::fs::Metadata) -> Option<u128> 
 
 // Shared-folder skip diagnostics.
 
+/// A primary key cannot contain a backslash (host_rel_path). Show the
+/// Windows destination for additional copies so a file in one folder
+/// cannot clear a pending notice for a namesake in another.
+fn notice_name<'a>(copy_to: Option<&str>, name: &'a str) -> std::borrow::Cow<'a, str> {
+    match copy_to {
+        None => name.into(),
+        Some(dir) => format!(r"{dir}\{}", name.replace('/', r"\")).into(),
+    }
+}
+
+impl ShareState {
+    fn notice_name<'a>(&self, name: &'a str) -> std::borrow::Cow<'a, str> {
+        notice_name(self.copy_number.map(|_| self.guest_dir.as_str()), name)
+    }
+
+    fn print_skip(&self, name: &str, mut reason: SkipReason) {
+        if self.copy_number.is_some() {
+            if let SkipReason::WindowsAlias(names) = &mut reason {
+                for other in names {
+                    *other = self.notice_name(other).into_owned();
+                }
+            }
+        }
+        print_share_skip(&self.notice_name(name), reason);
+    }
+}
+
 pub(in crate::agent_console) fn print_host_skip_once(
     share: &mut ShareState,
     name: &str,
@@ -162,7 +189,8 @@ pub(in crate::agent_console) fn print_host_skip_once(
     size: u64,
 ) {
     let limit = share.engine.max_bytes();
-    print_host_skip_once_seen(&mut share.host_skip_seen, name, mtime_ms, kind, size, limit);
+    let shown = share.notice_name(name);
+    print_host_skip_once_seen(&mut share.host_skip_seen, &shown, mtime_ms, kind, size, limit);
 }
 
 pub(in crate::agent_console) fn print_host_skip_once_seen(

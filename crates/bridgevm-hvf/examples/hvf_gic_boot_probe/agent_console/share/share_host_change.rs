@@ -132,7 +132,7 @@ impl AgentConsoleHarness {
                     });
                     return true;
                 }
-                SyncAction::Skip { name, reason } => print_share_skip(&name, reason),
+                SyncAction::Skip { name, reason } => share.print_skip(&name, reason),
                 SyncAction::DeleteHost { .. } => {}
             }
         }

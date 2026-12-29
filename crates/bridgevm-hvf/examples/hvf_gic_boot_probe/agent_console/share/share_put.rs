@@ -115,11 +115,9 @@ impl AgentConsoleHarness {
                 return;
             };
             let len = bytes.len();
-            println!(
-                "BVAGENT SHARE host->guest {name} bytes={len} t={}",
-                self.t_ms(now)
-            );
+            let t = self.t_ms(now);
             if let Some(share) = self.share.as_mut() {
+                println!("BVAGENT SHARE host->guest {} bytes={len} t={t}", share.notice_name(&name));
                 share.engine.put_confirmed(&name, len as u64, mtime_ms, now);
                 share.engine.on_put_ok_with_mtime(name, len as u64, hash, mtime_ms);
             }
@@ -130,8 +128,8 @@ impl AgentConsoleHarness {
             let Some((ServiceReq::SharePut { name, .. }, _)) = self.in_flight.take() else {
                 return;
             };
-            println!("BVAGENT SHARE put-error {name} {line}");
             if let Some(share) = self.share.as_mut() {
+                println!("BVAGENT SHARE put-error {} {line}", share.notice_name(&name));
                 share.engine.on_put_rejected(&name, now);
             }
         }

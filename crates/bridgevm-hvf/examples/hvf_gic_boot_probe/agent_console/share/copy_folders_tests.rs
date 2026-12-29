@@ -31,6 +31,11 @@ fn a_copy_with_the_same_file_name_keeps_its_own_requests_and_never_pulls() {
     ]);
     main.h.waiting_shares = copy_folders(main.h.share.as_ref().unwrap(), &pairs.to_string(), false);
     assert_eq!(main.h.waiting_shares.len(), 1);
+    assert_eq!(main.h.share.as_ref().unwrap().notice_name("Q1/doc"), "Q1/doc");
+    assert_eq!(
+        main.h.waiting_shares[0].notice_name("Q1/doc"),
+        format!(r"{EXTRA}\Q1\doc")
+    );
     let mut copied = 0;
     let mut saw_list = false;
     for _ in 0..24 {

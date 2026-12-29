@@ -96,7 +96,7 @@ pub(in crate::agent_console) fn copy_folders(
                             .is_some_and(|root| !dest.starts_with(root) && !root.starts_with(dest))
                 })
         });
-        if !path.is_absolute() || !separate {
+        if !path.is_absolute() || !separate || guest.chars().any(char::is_control) {
             println!("BVAGENT COPYFOLDER {number} invalid");
             continue;
         }

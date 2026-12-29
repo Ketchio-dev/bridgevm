@@ -150,11 +150,13 @@ enum BvAgentEvent: Equatable, Identifiable {
     }
 
     private static func parseShare(_ line: String) -> BvAgentEvent? {
-        guard let tMs = tMs(in: line) else { return nil }
-        let body = String(line.dropFirst("BVAGENT SHARE ".count))
-        let parts = body.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-        if parts.count >= 3, parts[0] == "del" {
-            return .shareEvent(kind: .delete, path: parts[2], bytes: nil, tMs: tMs)
+        // A file name can include spaces, " t=" and " bytes=".
+        let body = line.dropFirst("BVAGENT SHARE ".count)
+        guard let stamp = body.range(of: " t=", options: .backwards),
+              let tMs = Int(body[stamp.upperBound...].prefix { $0.isNumber }) else { return nil }
+        let parts = body[..<stamp.lowerBound].split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+        if parts.first == "del", parts.count == 3, !parts[2].isEmpty {
+            return .shareEvent(kind: .delete, path: String(parts[2]), bytes: nil, tMs: tMs)
         }
         let kind: BvAgentShareKind
         switch parts.first {

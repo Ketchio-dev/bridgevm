@@ -134,15 +134,21 @@ final class HvfShareRootNotice: ObservableObject {
         return nil
     }
 
-    /// The actual leaf name reported by whichever side kept the Windows edit.
+    /// The leaf name reported by whichever side kept the Windows edit.
+    /// Additional folders can keep identical names. Include their Windows root.
     private static func recoveredCopy(in line: String) -> String? {
         // Guest Tools can keep a sibling in Windows during a PUT, before the next sync to the Mac.
         let guest = "BVAGENT SHARE guest-copy "
         if line.hasPrefix(guest) {
-            let encoded = line.dropFirst(guest.count)
+            let fields = line.dropFirst(guest.count).split(separator: " ", maxSplits: 1)
+            guard let encoded = fields.first else { return nil }
             guard encoded.utf8.count <= 1024, let bytes = Data(base64Encoded: String(encoded)),
                   let leaf = String(data: bytes, encoding: .utf8), !leaf.isEmpty, leaf != ".", leaf != "..",
                   !leaf.contains("/"), !leaf.contains("\\"), !leaf.contains(":"), hvfShareShowable(leaf[...]) else { return nil }
+            if fields.count == 2, fields[1].hasPrefix("root=") {
+                let root = fields[1].dropFirst("root=".count)
+                if !root.isEmpty, hvfShareShowable(root) { return "\(leaf)  ·  \(root)" }
+            }
             return leaf
         }
         let prefix = "BVAGENT SHARE conflict kept-mac="

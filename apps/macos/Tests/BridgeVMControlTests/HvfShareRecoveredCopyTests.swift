@@ -4,6 +4,27 @@ import SwiftUI
 
 final class HvfShareRecoveredCopyTests: XCTestCase {
     @MainActor
+    func testOnlyTheRightFolderCanClearAFailedCopy() {
+        let notice = HvfShareRootNotice()
+        let name = "analysis t=late bytes=tbd.txt"
+        let first = #"C:\BridgeVM Copies\Work\\#(name)"#
+        let second = #"C:\BridgeVM Copies\Work (2)\\#(name)"#
+        let reports = BvAgentEvent.parse(lines: [
+            "BVAGENT SHARE put-error \(first) ERR PUT locked",
+            "BVAGENT SHARE host->guest \(second) bytes=40 t=11",
+            "BVAGENT SHARE host->guest \(name) bytes=30 t=12",
+            "BVAGENT SHARE host->guest \(first) bytes=20 t=13"
+        ])
+        for event in reports.dropLast() { notice.consume(event) }
+        XCTAssertEqual(notice.putFailed?.last, first)
+        XCTAssertEqual(reports.last, .shareEvent(kind: .hostToGuest, path: first, bytes: 20, tMs: 13))
+        if let last = reports.last { notice.consume(last) }
+        XCTAssertNil(notice.putFailed)
+        XCTAssertEqual(BvAgentEvent.parse(lines: ["BVAGENT SHARE del guest->host \(name) t=14"]),
+                       [.shareEvent(kind: .delete, path: name, bytes: nil, tMs: 14)])
+    }
+
+    @MainActor
     func testRecentCopiesStayVisibleThroughRetriesUntilRestart() throws {
         let notice = HvfShareRootNotice()
         var stream = BvAgentEvent.Stream()
@@ -59,6 +80,12 @@ final class HvfShareRecoveredCopyTests: XCTestCase {
             notice.consume(event)
         }
         XCTAssertEqual(notice.lastRecoveredCopy, copy)
+        let a = #"C:\BridgeVM Copies\계획"#
+        let b = a + " (2)"
+        for dir in [a, b] {
+            for event in stream.parse([report(copy) + " root=" + dir]) { notice.consume(event) }
+        }
+        XCTAssertEqual(notice.recoveredCopyNotice?.help, "\(copy)  ·  \(b)\n\(copy)  ·  \(a)\n\(copy)")
     }
 
     @MainActor

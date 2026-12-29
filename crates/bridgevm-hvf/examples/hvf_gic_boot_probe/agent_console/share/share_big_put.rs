@@ -75,7 +75,7 @@ pub(in crate::agent_console) fn start_big_put(share: &mut ShareState, name: &str
         return BigPutStart::No;
     }
     share.mark_put(name, now);
-    println!("BVAGENT SHARE transfer host->guest {name} bytes={size}");
+    println!("BVAGENT SHARE transfer host->guest {} bytes={size}", share.notice_name(name));
     share.big = Some(BigTransfer::Put(BigPut {
         name: name.to_string(),
         file,
@@ -227,7 +227,7 @@ impl AgentConsoleHarness {
         };
         let written = line.rsplit(' ').next().and_then(|n| n.parse::<u64>().ok());
         if written != Some(put.size) {
-            println!("BVAGENT SHARE put-error {} {line}", put.name);
+            println!("BVAGENT SHARE put-error {} {line}", share.notice_name(&put.name));
             share.engine.on_put_rejected(&put.name, now);
             return;
         }
@@ -237,10 +237,10 @@ impl AgentConsoleHarness {
         // the next scan finds it synced instead of sending it again.
         share.engine.on_host_write_succeeded(&put.name, Some(put.mtime_ms));
         let ms = now.duration_since(put.started).as_millis().max(1);
-        println!("BVAGENT SHARE host->guest {} bytes={} t={t}", put.name, put.size);
+        let shown = share.notice_name(&put.name);
+        println!("BVAGENT SHARE host->guest {shown} bytes={} t={t}", put.size);
         println!(
-            "BVAGENT SHARE transfer-done host->guest {} bytes={} ms={ms} mbps={:.1} t={t}",
-            put.name,
+            "BVAGENT SHARE transfer-done host->guest {shown} bytes={} ms={ms} mbps={:.1} t={t}",
             put.size,
             put.size as f64 / 1e3 / ms as f64
         );
@@ -253,7 +253,7 @@ impl AgentConsoleHarness {
         let Some(BigTransfer::Put(put)) = share.big.take() else {
             return;
         };
-        println!("BVAGENT SHARE put-error {} {line}", put.name);
+        println!("BVAGENT SHARE put-error {} {line}", share.notice_name(&put.name));
         share.engine.on_put_rejected(&put.name, now);
         self.queue
             .retain(|req| !matches!(req, ServiceReq::ShareBigPut(_)));
@@ -271,7 +271,7 @@ impl AgentConsoleHarness {
         };
         println!(
             "BVAGENT SHARE put-abort {} {reason} bytes={}/{} t={t}",
-            put.name, put.read, put.size
+            share.notice_name(&put.name), put.read, put.size
         );
         self.queue
             .retain(|req| !matches!(req, ServiceReq::ShareBigPut(_)));

@@ -642,7 +642,11 @@ impl AgentConsoleHarness {
                 ServiceReq::SharePut { phase: SharePutPhase::Legacy | SharePutPhase::End, .. }
                     | ServiceReq::ShareBigPut(BigPutStep::End { .. })
             ) && leaf.len() <= 1024 && base64_decode(leaf).is_ok() {
-                println!("BVAGENT SHARE guest-copy {leaf}");
+                if let Some(copy) = self.share.as_ref().filter(|s| s.copy_number.is_some()) {
+                    println!("BVAGENT SHARE guest-copy {leaf} root={}", copy.guest_dir);
+                } else {
+                    println!("BVAGENT SHARE guest-copy {leaf}");
+                }
             }
             return;
         }

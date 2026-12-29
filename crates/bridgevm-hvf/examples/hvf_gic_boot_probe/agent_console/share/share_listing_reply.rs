@@ -275,7 +275,11 @@ impl AgentConsoleHarness {
                     name,
                     direction: ShareDelDirection::HostToGuest,
                 }),
-                SyncAction::Skip { name, reason } => print_share_skip(&name, reason),
+                SyncAction::Skip { name, reason } => {
+                    if let Some(share) = self.share.as_ref() {
+                        share.print_skip(&name, reason);
+                    }
+                }
             }
         }
     }

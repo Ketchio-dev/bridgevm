@@ -41,6 +41,7 @@ pub(in crate::agent_console) fn scan_share_host_dir(share: &mut ShareState, now:
     let listed = scan_share_host_dir_inner(
         &share.host_dir,
         &share.host_dir,
+        share.copy_number.map(|_| share.guest_dir.as_str()),
         &share.engine,
         &mut share.host_skip_seen,
         &mut share.host_scan_work,
@@ -98,6 +99,7 @@ fn settle_returned_root(share: &mut ShareState) {
 fn scan_share_host_dir_inner(
     root: &Path,
     dir: &Path,
+    copy_to: Option<&str>,
     engine: &ShareSync,
     host_skip_seen: &mut HashSet<(String, u128, HostSkipKind)>,
     files: &mut Vec<HostFile>,
@@ -132,7 +134,7 @@ fn scan_share_host_dir_inner(
             continue;
         }
         if meta.as_ref().is_ok_and(|meta| meta.is_dir()) {
-            if !scan_share_host_dir_inner(root, &path, engine, host_skip_seen, files, unseen) {
+            if !scan_share_host_dir_inner(root, &path, copy_to, engine, host_skip_seen, files, unseen) {
                 unseen.push(name);
             }
             continue;
@@ -146,7 +148,7 @@ fn scan_share_host_dir_inner(
         if size > max_bytes {
             print_host_skip_once_seen(
                 host_skip_seen,
-                &name,
+                &notice_name(copy_to, &name),
                 mtime_ms,
                 HostSkipKind::TooLarge,
                 size,
