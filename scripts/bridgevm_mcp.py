@@ -329,6 +329,11 @@ def summary(command, report, allowed):
             # HvfWindowsInstallPlan.missingBundleMessage includes the Mac path on the next line.
             data["note"] = ("Reconnect the VM’s drive or put the whole VM folder back in its original location, "
                             "then choose Check Again in BridgeVM.")
+        elif phase == "failed" and observation.get("failure") == (
+                "Windows is installed, but BridgeVM couldn’t confirm the save. "
+                "Keep the drive connected and check the VM in the library before starting it."):
+            data["note"] = ("Windows is installed, but the save wasn’t confirmed. Keep the drive connected and "
+                            "check bridgevm_status with about: readiness instead of reinstalling.")
         elif phase in ("failed", "cancelled"):
             data["note"] = "Installation did not finish. The user should check the VM in BridgeVM before starting another installation."
         else:

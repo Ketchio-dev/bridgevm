@@ -146,6 +146,10 @@ choose **Start Installation** or **Try Again**. After a full-drive error, free a
 the VM drive and the Mac's own disk first. Copying an ISO from another drive
 also needs its size plus 1 GiB free on the VM drive.
 
+If Windows is installed but BridgeVM couldn’t confirm the save, keep the drive
+connected and refresh the library. Check **Library warnings** before starting
+the VM. Don’t run Setup again if the VM is already listed as installed.
+
 If BridgeVM says the Windows ISO is already open, eject the installer image in
 Finder, then choose **Try Again**. If the image isn’t listed, save your work and
 restart the Mac before retrying. You don’t need to download another ISO.

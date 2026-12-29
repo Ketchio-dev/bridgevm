@@ -45,7 +45,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
 
     let plan: HvfWindowsInstallPlan
     var workAdmission: LibraryWorkAdmission?
-    /// Called after the completed config is saved.
+    /// Called when the completed config is visible, even if its sync failed.
     var onCompleted: (() -> Void)?
     let execution: HvfWindowsInstallExecution
     typealias Validator = @Sendable (HvfWindowsInstallPlan) -> String?
@@ -260,6 +260,11 @@ extension HvfWindowsInstallSession {
         stage = saving
         do {
             try await execution.finalize(plan)
+        } catch let published as HvfWindowsInstallFinalization.PublishedButUnconfirmed {
+            appendLog(WindowsFileFailureFeedback.diagnostic("\(saving)", published.cause))
+            finish(.failed(HvfWindowsInstallFinalization.PublishedButUnconfirmed.message))
+            onCompleted?()
+            return
         } catch {
             appendLog(WindowsFileFailureFeedback.diagnostic("\(saving)", error))
             // Try Again skips Setup only after the staged pair has its recovery marker.

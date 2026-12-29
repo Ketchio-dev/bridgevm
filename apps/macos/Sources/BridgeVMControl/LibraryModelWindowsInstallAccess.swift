@@ -47,6 +47,7 @@ extension LibraryModel {
             guard let self, let session else { return }
             windowsInstallSessions.finish(session, slug: slug)
             reload()
+            if case let .failed(message) = session.stage { operationError = message }
         }
     }
 }

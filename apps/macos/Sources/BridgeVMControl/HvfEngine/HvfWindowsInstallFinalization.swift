@@ -54,12 +54,24 @@ enum HvfWindowsInstallFinalization {
         }
     }
 
+    struct PublishedButUnconfirmed: Error {
+        let config: VMConfig
+        let cause: Error
+        static let message = "Windows is installed, but BridgeVM couldn’t confirm the save. Keep the drive connected and check the VM in the library before starting it."
+    }
+
     /// Runs in every library scan: finishes an interrupted save, or removes what a finished one left.
     static func reconcile(config: VMConfig, libraryRoot: URL, secureBootSeeder: SecureBootSeeder = defaultSecureBootSeeder)
         -> (config: VMConfig, issue: String?) {
         let files = HvfWindowsInstallFiles(bundlePath: config.bundlePath)
         guard config.installPending == true else {
             if [files.staging, files.earlierTransaction].contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+                // A previous save may have published vm.json without syncing its directory.
+                // Confirm it before throwing away the files a pending registration needs.
+                if files.isInterrupted {
+                    do { try DurableFile.sync(libraryRoot.appendingPathComponent(config.slug)) }
+                    catch { return (config, PublishedButUnconfirmed.message) }
+                }
                 cleanUp(files)
             }
             return (config, nil)
@@ -70,6 +82,8 @@ enum HvfWindowsInstallFinalization {
                 try commit(files, slug: config.slug, libraryRoot: libraryRoot, secureBootSeeder: secureBootSeeder)
             }
             return (committed, nil)
+        } catch let published as PublishedButUnconfirmed {
+            return (published.config, PublishedButUnconfirmed.message)
         } catch is Busy {
             return (config, nil)
         } catch {
@@ -108,8 +122,16 @@ enum HvfWindowsInstallFinalization {
         }
         config.id = slug
         config.installPending = false
-        try DurableFile.write(config.vmJSON(keepingUnknownKeysOf: saved), to: saved)
-        try checkpoint()
+        let registration = try config.vmJSON(keepingUnknownKeysOf: saved)
+        do {
+            try DurableFile.write(registration, to: saved)
+            try checkpoint()
+        } catch {
+            // rename can succeed before the directory sync fails. Only recognize
+            // the exact registration we prepared, not another VM using this slug.
+            guard (try? DurableFile.read(saved)) == registration else { throw error }
+            throw PublishedButUnconfirmed(config: config, cause: error)
+        }
         cleanUp(files)
         return config
     }

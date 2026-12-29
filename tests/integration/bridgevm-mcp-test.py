@@ -194,6 +194,13 @@ sys.exit(0 if report['complete'] else 1)
                                         note="Reconnect the VM’s drive or put the whole VM folder back in its original location, "
                                              "then choose Check Again in BridgeVM."))
             self.assertEqual(len(self.fixture.calls), before + 1)
+            observation["failure"] = ("Windows is installed, but BridgeVM couldn’t confirm the save. "
+                                      "Keep the drive connected and check the VM in the library before starting it.")
+            app.with_name("reply").write_text(json.dumps(dict(complete=True, observation=observation)))
+            data = await self.call(client, "status", about="installation")
+            self.assertFalse(data["complete"])
+            self.assertIn("readiness", data["note"])
+            self.assertNotIn("private", str(data))
             app.with_name("reply").write_text(json.dumps(dict(complete=False, unavailableReason="targetUnavailable")))
             missing = await self.call(client, "status", about="installation", error=True)
             self.assertIn("readiness", missing["error"])

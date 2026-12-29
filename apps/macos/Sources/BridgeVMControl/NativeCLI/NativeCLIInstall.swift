@@ -73,7 +73,8 @@ struct NativeCLIInstallResult: Encodable {
 extension NativeInstallObservation {
     func cliNextAction(vmID: String) -> String {
         switch phase {
-        case .done:
+        case .done,
+             .failed where failure == HvfWindowsInstallFinalization.PublishedButUnconfirmed.message:
             return "Next: run `bridgevm app readiness \(vmID)`, and start the VM only if it’s ready."
         case .failed where failure == HvfWindowsInstallPlan.invalidDiskSize:
             return "In BridgeVM, select this VM and choose New VM… to choose a disk size."

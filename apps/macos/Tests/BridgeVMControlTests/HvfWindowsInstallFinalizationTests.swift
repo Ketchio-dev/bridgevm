@@ -157,6 +157,48 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
         XCTAssertNil(Fixture.status(old), "a finished VM drops the copies")
     }
 
+    func testUnconfirmedRegistrationKeepsRecoveryFilesUntilTheLibraryIsAvailable() throws {
+        let f = try installed()
+        XCTAssertThrowsError(try f.finalize(crashingAt: 3))
+        let saved = try JSONDecoder().decode(VMConfig.self, from: Data(contentsOf: f.configURL))
+        let offline = f.root.appendingPathComponent("offline")
+        try FileManager.default.moveItem(at: f.library, to: offline)
+        let result = HvfWindowsInstallFinalization.reconcile(config: saved, libraryRoot: f.library)
+        XCTAssertNotNil(result.issue)
+        XCTAssertTrue(f.plan.files.isInterrupted)
+        XCTAssertNotNil(Fixture.status(f.plan.files.pendingRequest))
+        XCTAssertNotNil(Fixture.status(f.plan.files.iso))
+        try FileManager.default.moveItem(at: offline, to: f.library)
+        XCTAssertNil(try f.reconcile().issue)
+        try assertSaved(f)
+    }
+
+    func testLateSaveFailureKeepsThePublishedVMAndDoesNotOfferAnotherInstall() async throws {
+        let f = try installed(), queue = HvfWindowsInstallPipelineQueue()
+        let process = HvfWindowsInstallCancellationProcess(gate: .init(), heldRequest: 0)
+        let library = LibraryModel(rootURL: f.library, migrateLegacy: false, installSessionFactory: { plan in
+            HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
+                execution: .init(process: process, prepareMedia: { _ in }, finalize: { _ in try f.finalize(crashingAt: 3) }))
+        }, installRepoRoot: f.root, startsModelsAutomatically: false)
+        let session = library.windowsInstallSession(for: try XCTUnwrap(library.vms.first))
+        await session.start()?.value
+        await queue.runNext()
+        XCTAssertEqual(try pending(f), false)
+        XCTAssertEqual(library.vms.first?.installPending, false)
+        XCTAssertFalse(library.operationError?.isEmpty ?? true)
+        let status = try XCTUnwrap(library.requestOwnedInstall(vmID: f.plan.slug, .installStatus).observation)
+        XCTAssertEqual(status.operationID, session.id.uuidString)
+        XCTAssertEqual(status.phase, .failed)
+        XCTAssertEqual(status.failure, library.operationError)
+        XCTAssertFalse(try XCTUnwrap(status.failure).contains("Try Again"))
+        XCTAssertTrue(status.cliNextAction(vmID: f.plan.slug).contains("readiness"))
+        XCTAssertThrowsError(try library.requestOwnedInstall(vmID: f.plan.slug, .install)) {
+            XCTAssertEqual($0 as? NativeInstallRefusal, .unsupportedTarget)
+        }
+        XCTAssertEqual(process.requests, 2)
+        try assertSaved(f)
+    }
+
     /// Try Again after a failed save must save the finished Windows, not spend half an hour installing again.
     func testTryAgainSavesTheInstalledWindowsWithoutInstallingAgain() async throws {
         let f = try installed()

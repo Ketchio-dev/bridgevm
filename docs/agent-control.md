@@ -57,7 +57,9 @@ in it. With exactly one `--vm`, the client can leave out `vm`.
 For Windows setup, call `bridgevm_status` with `about: installation`. While setup
 runs, `elapsedSeconds` counts from the start of the attempt. During media preparation,
 `sourceActivity` can include the percentage of the Windows image copied, not the
-percentage of setup completed. Only `phase: done` means installation finished.
+percentage of setup completed. Only `phase: done` confirms the full installation
+and save. If `phase: failed` says Windows is installed but the save wasn’t
+confirmed, check `about: readiness` instead of starting another installation.
 
 The settings response reports `secondDisplayEnabled` and `libraryScreenPreviewEnabled`
 as saved choices. It never includes a [library preview](install.md#library-previews)

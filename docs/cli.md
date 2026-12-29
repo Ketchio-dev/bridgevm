@@ -290,7 +290,9 @@ with `install-status` or `install-cancel` while the app is running that installa
 To cancel, run `bridgevm app install-cancel dev-vm`, then check `install-status` until it says
 **Canceled**. `install-status` shows this command only while canceling is possible. After a
 failed or canceled attempt, follow the next step it prints: usually `install` again with the
-same ID, not another `create-windows`. For a missing drive, ISO or drivers, see
+same ID, not another `create-windows`. If Windows is installed but BridgeVM couldn’t
+confirm the save, keep the drive connected and run `bridgevm app readiness dev-vm`
+instead of reinstalling. For a missing drive, ISO or drivers, see
 [Interrupted setup](install.md#install-windows-from-an-iso).
 
 When installation is done, start the VM from the library and finish setup in its window. If you used `vmctl start`, choose
