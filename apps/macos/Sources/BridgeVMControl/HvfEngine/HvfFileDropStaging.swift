@@ -14,6 +14,7 @@ enum HvfFileDropStaging {
         var copied = 0
         /// Symlinks, devices and other non-regular items, never followed.
         var skipped = 0
+        var skippedVM = false
         /// Missing or unreadable items. Keep one name so the user knows what to check.
         var unreadable = 0
         var firstUnreadable: String?
@@ -38,9 +39,12 @@ enum HvfFileDropStaging {
     /// Stages regular files and folders under case-insensitively unique NFC names. Only Windows
     /// drops need Windows-safe names. Symlinks are skipped and never followed.
     static func stage(_ items: [URL], into root: URL, linux: Bool = false, free: Int64? = nil,
+                      vmFolders: [String] = [],
                       clone: @escaping (String, String) -> Bool = cloneFile) throws -> Summary {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         var walk = Walk(linux: linux, clone: clone)
+        // Look up a VM on another drive only if a directory name might match.
+        walk.vmFolders = Dictionary(grouping: vmFolders) { ($0 as NSString).lastPathComponent.lowercased() }
         // A dropped folder may contain the VM bundle (the home folder, say), and with it this
         // staging folder: skip it and its drops/ parent, by identity, or the copy feeds itself.
         for path in [root.path, root.deletingLastPathComponent().path] {
@@ -77,6 +81,7 @@ enum HvfFileDropStaging {
         let linux: Bool
         let clone: (String, String) -> Bool
         var excluded = Set<Identity>()
+        var vmFolders = [String: [String]]()
         var summary = Summary()
         /// Files that could not be cloned, copied once all are known to fit.
         var plain: [Plain] = []
@@ -116,6 +121,13 @@ enum HvfFileDropStaging {
         guard lstat(source, &info) == 0 else { return walk.summary.couldNotRead(leaf) }
         guard !walk.excluded.contains(Identity(info)) else { return }
         let kind = info.st_mode & S_IFMT
+        if kind == S_IFDIR, let matches = walk.vmFolders[leaf.lowercased()] {
+            var vm = stat()
+            for path in matches where stat(path, &vm) == 0 && Identity(vm) == Identity(info) {
+                walk.summary.skippedVM = true
+                return
+            }
+        }
         guard kind == S_IFDIR || kind == S_IFREG else {
             walk.summary.skipped += 1
             return

@@ -121,6 +121,9 @@ final class HvfFileDropQueue: ObservableObject {
 
     func nothingToCopy(_ id: String, summary: HvfFileDropStaging.Summary) {
         guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        if summary.skippedVM {
+            return finish(index, Notice(text: "VM folders stay on your Mac. Choose the documents you want to copy.", failed: true))
+        }
         finish(index, Notice(text: summary.unreadable > 0
             ? "Nothing was copied." + unreadable(summary)
             : "Nothing to copy. Choose regular files or folders instead of symbolic links or special files.", failed: true))
@@ -228,7 +231,8 @@ final class HvfFileDropQueue: ObservableObject {
     }
 
     private func left(_ job: HvfFileDropStaging.Summary) -> String {
-        (job.skipped > 0 ? " Skipped \(Self.quantity(job.skipped, "unsupported item")) (symbolic links or special files)." : "")
+        (job.skippedVM ? " VM folders stayed on your Mac." : "")
+            + (job.skipped > 0 ? " Skipped \(Self.quantity(job.skipped, "unsupported item")) (symbolic links or special files)." : "")
             + unreadable(job)
     }
 
@@ -318,7 +322,7 @@ final class HvfFileDropQueue: ObservableObject {
                 let name = job.itemName.map { "“\($0)”: " } ?? ""
                 earlierIssue?.message += "\n" + name + result.text
                 earlierIssue?.linuxPaths += result.linuxPaths
-            } else if result.failed || job.staged.skipped > 0 {
+            } else if result.failed || job.staged.skipped > 0 || job.staged.skippedVM {
                 noteEarlierIssue(job, result)
             }
             return show()

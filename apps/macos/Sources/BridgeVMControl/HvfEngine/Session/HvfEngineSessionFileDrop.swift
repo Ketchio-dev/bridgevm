@@ -20,6 +20,21 @@ extension HvfEngineSession {
         HvfDragOutOffer.cleanUp(in: HvfDragOut.root(ctlFilePath: config.ctlFilePath))
     }
 
+    /// Dragging a project folder must not also send the VMs stored inside it.
+    private var vmDropExclusions: [String] {
+        var paths = [String]()
+        if let library {
+            paths.append(library.rootURL.path)
+            for vm in library.vms {
+                paths.append(library.rootURL.appendingPathComponent(vm.slug).path)
+                paths.append(vm.bundlePath)
+            }
+        } else if let context = config.libraryContext {
+            paths = [context.rootURL.path, context.rootURL.appendingPathComponent(context.config.slug).path, context.config.bundlePath]
+        }
+        return paths
+    }
+
     /// A Finder drop onto the display: stage the items next to the control file, then hand the
     /// folder to the runtime, which copies it to the guest user's Desktop (file_drop.rs); with
     /// `open` (Finder's Open With, a drop on the Dock icon, HvfOpenFiles) it then opens each item
@@ -40,15 +55,15 @@ extension HvfEngineSession {
         if linux, let linuxDropRefusal { fileDrops.refuse(linuxDropRefusal, itemName: itemName); return nil }
         if guestToolsMissing { fileDrops.refuse(HvfFileDropQueue.noGuestToolsText, itemName: itemName); return nil }
         fileDrops.linux = linux
-        let root = dropsFolder, available = freeSpace
+        let root = dropsFolder, available = freeSpace, vmFolders = vmDropExclusions
         let (id, staging) = fileDrops.begin(in: root, open: open, itemName: itemName, at: at)
         return Task { [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) {
                 Result(catching: {
                     let free = available(root.deletingLastPathComponent())
-                    guard linux else { return try HvfFileDropStaging.stage(items, into: staging, free: free) }
+                    guard linux else { return try HvfFileDropStaging.stage(items, into: staging, free: free, vmFolders: vmFolders) }
                     let files = staging.appendingPathComponent("files")
-                    let summary = try HvfFileDropStaging.stage(items, into: files, linux: true, free: free)
+                    let summary = try HvfFileDropStaging.stage(items, into: files, linux: true, free: free, vmFolders: vmFolders)
                     if summary.bytes <= HvfLinuxFileDrop.maxBytes {
                         try HvfLinuxFileDrop.pack(files, to: staging.appendingPathComponent("files.tar"))
                     }

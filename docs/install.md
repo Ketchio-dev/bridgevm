@@ -825,6 +825,11 @@ on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the
 items to a window, BridgeVM tells you. Drag the copies from the Windows desktop
 instead of copying them again from Finder.
 
+When a dropped folder contains the BridgeVM library or one of its registered
+VM folders, BridgeVM skips that folder and copies the other items. This applies
+to drops on Windows and Linux and to **Open With › BridgeVM**. Check the files
+you select directly inside a VM folder before sending them.
+
 ### Open a Mac file in Windows
 
 In Finder, choose **Open With › BridgeVM** or drop files on BridgeVM’s

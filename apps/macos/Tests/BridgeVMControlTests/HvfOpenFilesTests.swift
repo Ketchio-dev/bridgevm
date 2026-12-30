@@ -125,6 +125,37 @@ final class HvfOpenFilesTests: XCTestCase {
         XCTAssertTrue([linux, paused, booting].allSatisfy { $0.fileDrops.notice == nil })
     }
 
+    func testFolderDropKeepsRegisteredVMsOnTheMacAndSendsTheOtherFiles() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { cleanUp(); f.clean() }
+        let folder = try file("notes.txt").deletingLastPathComponent()
+        var other = f.config("other")
+        other.bundlePath = folder.appendingPathComponent("VM 자료/bundle").path
+        f.save(other)
+        let vm = URL(fileURLWithPath: other.bundlePath)
+        try Data("guest disk".utf8).write(to: vm.appendingPathComponent("image"))
+        // A different directory with the same name is still an ordinary document folder.
+        let documents = folder.appendingPathComponent("bundle")
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        try Data("regular file".utf8).write(to: documents.appendingPathComponent("report.txt"))
+        let library = f.library(), running = session(running: true)
+        running.library = library
+        XCTAssertEqual(library.vms.map(\.slug), ["other"])
+        await open([folder], sessions: [running])
+        let fields = try XCTUnwrap(ctlLines(running).first).split(separator: " ").map(String.init)
+        let encoded = try XCTUnwrap(Data(base64Encoded: fields[2]))
+        let staged = URL(fileURLWithPath: String(decoding: encoded, as: UTF8.self))
+        let result = staged.appendingPathComponent(folder.lastPathComponent)
+        XCTAssertEqual(try FileManager.default.subpathsOfDirectory(atPath: result.path).sorted(),
+                       ["VM 자료", "bundle", "bundle/report.txt", "notes.txt"])
+        running.fileDrops.consume(.unknown("BVAGENT DROP done \(fields[1]) files=2 bytes=17 ms=3 chunks=2 chunk_avg_us=9 opened=1/1 t=2"))
+        XCTAssertTrue(running.fileDrops.notice?.text.contains("VM folder") == true)
+
+        await running.copyDroppedFiles([vm])?.value
+        XCTAssertEqual(ctlLines(running).count, 1)
+        XCTAssertTrue(running.fileDrops.notice?.text.contains("VM folder") == true)
+    }
+
     func testTheOnlyRunningVMCopiesTwoFilesAndOpensTheirSelectedFolder() async throws {
         defer { cleanUp() }
         let stopped = session(running: false)
