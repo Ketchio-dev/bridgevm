@@ -122,7 +122,7 @@ pub(super) const UPDATE_SESSION_ENV: &str = "BRIDGEVM_VIRTIO_CONSOLE_AGENT_UPDAT
 
 /// One folder per agent ID. Only administrators can write below Program Files.
 pub(super) const GUEST_ROOT: &str = r"C:\Program Files\BridgeVM\Agent";
-/// Boot-time traffic first: the update starts this long after the service.
+/// Give boot traffic priority unless the user is waiting for the update.
 pub(super) const SETTLE: Duration = Duration::from_secs(20);
 /// From Arm to the new agent's READY. The guard rolls back after 180 s.
 pub(super) const READY_DEADLINE: Duration = Duration::from_secs(200);
@@ -577,7 +577,12 @@ impl AgentConsoleHarness {
         };
         let since = *update.service_since.get_or_insert(now);
         match update.phase {
-            UpdatePhase::Idle if now.duration_since(since) >= SETTLE => {
+            // A file opened from Finder can start this VM. If only new
+            // tools can open it, the update itself is startup work.
+            UpdatePhase::Idle
+                if now.duration_since(since) >= SETTLE
+                    || (!update.opens_files && self.drops.waiting_to_open()) =>
+            {
                 // No READY (a PONG-only handshake): the agent is unknown.
                 let Some(id) = update.guest.clone() else {
                     return;

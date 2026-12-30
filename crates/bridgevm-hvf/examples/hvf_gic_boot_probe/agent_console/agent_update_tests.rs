@@ -772,12 +772,9 @@ fn finder_open_before_the_update_waits_for_an_agent_that_can_open_the_copy() {
     h.drops.submit(&format!("finder {path} open"));
     run(&mut h, &mut guest, t0);
     assert!(!guest.verbs.iter().any(|verb| verb.starts_with("DROP")));
-
-    let t1 = t0 + SETTLE;
-    run(&mut h, &mut guest, t1);
-    assert!(matches!(phase(&h), UpdatePhase::Armed { .. }));
+    assert!(matches!(phase(&h), UpdatePhase::Armed { .. }), "Finder is waiting for this update");
     let id = bundled_id(&h);
-    let t2 = t1 + Duration::from_secs(8);
+    let t2 = t0 + Duration::from_secs(8);
     h.handle_service_reply_with_sender(&format!("READY BRIDGEVM v3-share2 openfile agent={id}"), t2, &mut |_| {});
     run(&mut h, &mut guest, t2);
     assert_eq!(phase(&h), UpdatePhase::Done);

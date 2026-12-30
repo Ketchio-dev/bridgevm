@@ -155,6 +155,10 @@ impl FileDrops {
     pub(super) fn is_running(&self) -> bool {
         self.active.is_some()
     }
+
+    pub(super) fn waiting_to_open(&self) -> bool {
+        self.waiting.front().is_some_and(|job| job.open)
+    }
 }
 
 /// `<x>,<y>` in guest pixels.
