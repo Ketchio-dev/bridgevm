@@ -994,11 +994,16 @@ as its own Mac window, without the Windows desktop. Press ⌃⌘C again or choos
 
 ### Capture Mouse
 
-This is experimental, and not yet tried in a game. For games that turn with the
-mouse, choose **View › Capture Mouse** (⌃⌘M) in the VM window. The Mac pointer is
-hidden and Windows gets the mouse's movement. ⌃⌘M, or another window in front,
-gives it back. Keys are held by their place on the keyboard, so W, A, S and D work
-with any Mac input source. It needs current Guest Tools. Leave App Windows first. Linux doesn’t support it.
+For Windows games that turn with the mouse, leave App Windows and choose
+**View › Capture Mouse** (⌃⌘M) in the VM window. The Mac pointer disappears
+and Windows gets relative movement. Press ⌃⌘M again or switch windows to
+release the pointer and any held keys and buttons. W, A, S and D follow
+their physical positions even when you switch Mac input sources.
+
+This experimental feature requires current Guest Tools. We tested
+aiming, firing, scrolling and releasing controls with simulated Mac
+input in a small Windows game that reads raw mouse input. We haven’t
+tested commercial games. Linux doesn’t support Capture Mouse.
 
 ### Use a gamepad
 
@@ -1013,8 +1018,10 @@ gamepad profile. The sticks, triggers, direction pad
 and buttons go to the focused VM. Switching windows or disconnecting the
 controller releases the controls. Windows sees a generic USB gamepad.
 Games that require XInput may not recognize it. Vibration isn’t supported.
-The Windows input path has been tested with simulated controls. Physical
-controllers and games haven’t been tested yet.
+In a small Windows test game, simulated stick and button presses hit
+three targets. Switching windows or disconnecting the simulated controller
+returned the controls to neutral. We haven’t tested physical controllers
+or commercial games.
 
 A live snapshot restores the USB devices it had when saved. If you changed
 the gamepad setting since then, shut down Windows and start it again to
