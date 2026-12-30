@@ -137,24 +137,24 @@ final class HvfOrderedPointerCoalescingTests: XCTestCase {
         XCTAssertEqual(try queue.take(now: now).event, .pointer("move:2x2"))
     }
 
-    /// A trackpad flick sends scrolls faster than the agent answers: one slot holds them behind the request in flight.
-    func testScrollsBehindAnInFlightRequestBecomeOneQueuedScroll() throws {
+    /// The last 20 deltas of a fast two-axis flick need a second slot to preserve the full distance.
+    func testScrollsBehindAnInFlightRequestKeepBothAxesWithinEachRequestLimit() throws {
         var queue = HvfOrderedInputQueue()
         XCTAssertTrue(queue.enqueue(.pointer("scrollunits:-10,0@1x1"), now: now))
         var ticket = try queue.take(now: now)
         for index in 0..<100 { XCTAssertTrue(queue.enqueue(.pointer("scrollunits:-15,3@\(index)x7"), now: now)) }
-        XCTAssertEqual(queue.count, 2)
+        XCTAssertEqual(queue.count, 3)
         let apart: [HvfOrderedInputQueue.Event] = [.pointer("scrollunits:-15,0@5x5:c"),
             .pointer("scrollunits:15,0@6x6:c"), .key("enter"), .pointer("scrollunits:-1,0@7x7")]
         for event in apart { XCTAssertTrue(queue.enqueue(event, now: now)) }
-        XCTAssertEqual(queue.count, 6, "other modifiers, a zero sum and a key between keep scrolls apart")
+        XCTAssertEqual(queue.count, 7, "other modifiers, a zero sum and a key between keep scrolls apart")
         var events: [HvfOrderedInputQueue.Event] = []
         while queue.confirm(ticket, now: now), queue.count > 0 {
             ticket = try queue.take(now: now)
             events.append(ticket.event)
         }
-        XCTAssertEqual(events, [.pointer("scrollunits:-1200,300@99x7")] + apart,
-                       "summed within the agent's bound, at the newest position")
+        XCTAssertEqual(events, [.pointer("scrollunits:-1200,240@79x7"), .pointer("scrollunits:-300,60@99x7")] + apart,
+                       "each request keeps the latest position of the deltas it carries")
         XCTAssertEqual(queue.byteCount, 0)
     }
 

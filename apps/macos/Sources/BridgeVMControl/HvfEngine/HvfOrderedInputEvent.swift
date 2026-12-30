@@ -39,8 +39,8 @@ extension HvfOrderedInputQueue {
 
         /// What takes this unsent event's place when `newer` is queued right behind it, or nil when both go: a newer
         /// move, or one `scrollunits:` scroll with the same held modifiers at the newer position, each axis summed
-        /// within the agent's bound (a trackpad sends scrolls faster than the agent's round trip). A sum of zero
-        /// stays two scrolls, since the agent refuses `0,0`. Captured mouse movement (`moveby:`) is summed the same way. Typed text joins the typed text before it, so typing
+        /// within the agent's bound. A zero sum or a sum too large for one request stays two scrolls.
+        /// Captured mouse movement (`moveby:`) is summed the same way. Typed text joins the typed text before it, so typing
         /// while Windows has not yet taken the last text fills no slot per key (64 keys refused the rest); a
         /// draft's text keeps its own delivery. Nothing else merges.
         func absorbing(_ newer: Self) -> Self? {
@@ -54,9 +54,8 @@ extension HvfOrderedInputQueue {
                   old.at.drop(while: { $0 != ":" }) == new.at.drop(while: { $0 != ":" }),
                   old.at.hasPrefix("2/") == new.at.hasPrefix("2/") else { return nil }
             let bound = HvfPointerScrollEncoding.maxUnits
-            let vertical = max(-bound, min(bound, old.vertical + new.vertical))
-            let horizontal = max(-bound, min(bound, old.horizontal + new.horizontal))
-            guard vertical != 0 || horizontal != 0 else { return nil }
+            let vertical = old.vertical + new.vertical, horizontal = old.horizontal + new.horizontal
+            guard abs(vertical) <= bound, abs(horizontal) <= bound, vertical != 0 || horizontal != 0 else { return nil }
             return .pointer("scrollunits:\(vertical),\(horizontal)@\(new.at)")
         }
 
