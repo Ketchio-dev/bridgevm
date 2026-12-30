@@ -73,10 +73,11 @@ _DISK_IO = (
     " w ? 2u : 3u, NoBuffer | (w ? WriteThrough : 0), IntPtr.Zero); if (h.IsInvalid) throw new Exception(\"open \" + Marshal.GetLastWin32Error()); return h; }"
     " public static string Run(string p) { const int M = 1 << 20; var buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)M, 0x3000, 4);"
     " var rnd = new Random(5); var bytes = new byte[M]; rnd.NextBytes(bytes); Marshal.Copy(bytes, 0, buf, M); int n;"
-    " var sw = Stopwatch.StartNew(); using (var h = Open(p, true)) { for (int i = 0; i < 1024; i++) { if (!WriteFile(h, buf, M, out n, IntPtr.Zero)) throw new Exception(\"write\"); } } sw.Stop(); double w = 1024 / sw.Elapsed.TotalSeconds;"
+    " var sw = Stopwatch.StartNew(); using (var h = Open(p, true)) { for (int i = 0; i < 1024; i++) { if (!WriteFile(h, buf, M, out n, IntPtr.Zero) || n != M) throw new Exception(\"write\"); } } sw.Stop(); double w = 1024 / sw.Elapsed.TotalSeconds;"
     " sw.Restart(); using (var h = Open(p, false)) { for (int i = 0; i < 1024; i++) { if (!ReadFile(h, buf, M, out n, IntPtr.Zero) || n != M) throw new Exception(\"read\"); } } sw.Stop(); double r = 1024 / sw.Elapsed.TotalSeconds;"
-    " int ops = 0; sw.Restart(); using (var h = Open(p, false)) { while (sw.ElapsedMilliseconds < 5000) { SetFilePointerEx(h, (long)rnd.Next(262144) * 4096, IntPtr.Zero, 0);"
-    " if (!ReadFile(h, buf, 4096, out n, IntPtr.Zero)) throw new Exception(\"rread\"); ops++; } } sw.Stop();"
+    " int ops = 0; sw.Restart(); using (var h = Open(p, false)) { while (sw.ElapsedMilliseconds < 5000) {"
+    " if (!SetFilePointerEx(h, (long)rnd.Next(262144) * 4096, IntPtr.Zero, 0)) throw new Exception(\"seek\");"
+    " if (!ReadFile(h, buf, 4096, out n, IntPtr.Zero) || n != 4096) throw new Exception(\"rread\"); ops++; } } sw.Stop();"
     " return string.Format(\"BVBENCH disk-write-seq-1m {0:F1} MB/s\\nBVBENCH disk-read-seq-1m {1:F1} MB/s\\nBVBENCH disk-read-rand-4k {2:F0} IOPS\", w, r, ops / sw.Elapsed.TotalSeconds); } }';"
     "$p=Join-Path $env:TEMP 'bvbench.bin'; [BvIo]::Run($p); Remove-Item $p"
 )
@@ -94,7 +95,8 @@ _SMALL_FILES = (
 )
 
 _PROCESS_SPAWN = (
-    "$s=[Diagnostics.Stopwatch]::StartNew(); for($i=0;$i -lt 50;$i++){$null=cmd.exe /c exit 0};"
+    "$s=[Diagnostics.Stopwatch]::StartNew(); for($i=0;$i -lt 50;$i++){$null=cmd.exe /c exit 0;"
+    " if ($LASTEXITCODE -ne 0) { throw 'Child process failed' }};"
     "$s.Stop(); 'BVBENCH process-spawn {0:F1} proc/s' -f (50/$s.Elapsed.TotalSeconds)"
 )
 
