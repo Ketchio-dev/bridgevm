@@ -162,6 +162,9 @@ enum HvfWindowsSnapshotCommand {
     /// Returns what to tell the user about a restore that worked.
     static func restore(plan: Plan, arguments: [String], libraryRoot: URL? = nil) throws -> String? {
         let expected = HvfLiveSnapshot.Expected(plan.snapshot)
+        // A readable disk can belong to a damaged live session. Check it before
+        // the helper is allowed to replace the user's current disk and firmware.
+        _ = try checkSession(plan.snapshot, helper: plan.executable, before: expected.memory)
         _ = try invoke(plan.executable, arguments)
         try? FileManager.default.removeItem(at: plan.bundle.appendingPathComponent("metadata/agent-update.json"))
         try? FileManager.default.removeItem(at: plan.bundle.appendingPathComponent("logs/hvf/" + VMLibrary.agentSeenMarkerName))
@@ -270,30 +273,39 @@ enum HvfWindowsSnapshotCommand {
         }
     }
 
+    private static var badSession: NSError {
+        failure("Couldn’t verify the saved session. Check the drive or choose another snapshot before restoring.", .live)
+    }
+
+    private static func checkSession(_ snapshot: URL, helper: URL,
+                                     before: HvfLiveSnapshot.Expected.Sidecar) throws -> MemoryCheck {
+        let memory = HvfLiveSnapshot.stateFile(snapshot)
+        switch before {
+        case .absent: return .absent
+        case .unavailable: return .unavailable
+        case .file:
+            do {
+                let reply = try invoke(helper, ["verify-memory", memory.path])
+                guard HvfLiveSnapshot.Expected.Sidecar(memory) == before else { throw badSession }
+                let checked = reply.split(whereSeparator: \.isNewline).contains {
+                    $0.split(whereSeparator: \.isWhitespace) == ["memory_checked", "true"]
+                }
+                return checked ? .checked : .older
+            } catch let cancel as HvfHelperProcess.Cancelled {
+                throw cancel
+            } catch {
+                throw badSession
+            }
+        }
+    }
+
     /// A live snapshot keeps memory beside the saved disk, outside its manifest.
     static func verify(_ snapshot: URL, helper: URL) throws -> MemoryCheck {
         let memory = HvfLiveSnapshot.stateFile(snapshot)
         let before = HvfLiveSnapshot.Expected.Sidecar(memory)
-        let result: MemoryCheck
-        let issue = failure("Couldn’t verify the saved session. Check the drive or choose another snapshot before restoring.", .live)
-        switch before {
-        case .absent: result = .absent
-        case .unavailable: result = .unavailable
-        case .file:
-            do {
-                let reply = try invoke(helper, ["verify-memory", memory.path])
-                let checked = reply.split(whereSeparator: \.isNewline).contains {
-                    $0.split(whereSeparator: \.isWhitespace) == ["memory_checked", "true"]
-                }
-                result = checked ? .checked : .older
-            } catch let cancel as HvfHelperProcess.Cancelled {
-                throw cancel
-            } catch {
-                throw issue
-            }
-        }
+        let result = try checkSession(snapshot, helper: helper, before: before)
         _ = try invoke(helper, ["verify", snapshot.path])
-        guard HvfLiveSnapshot.Expected.Sidecar(memory) == before else { throw issue }
+        guard HvfLiveSnapshot.Expected.Sidecar(memory) == before else { throw badSession }
         return result
     }
 

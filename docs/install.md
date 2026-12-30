@@ -497,6 +497,11 @@ saved memory and device state for damage. The result says if the copy has no
 saved session or if memory couldn’t be checked. Older sessions may lack
 checksums. The check excludes TPM state and doesn’t confirm the VM will boot.
 
+**Restore** and **Save Current and Restore** also check the saved session
+before replacing your disk. If they detect damage, your current disk and boot
+settings stay in place. To recover files from the saved disk, use **New VM…**
+to open a separate copy without the saved session.
+
 To back up the current system disk and boot settings without creating a local
 snapshot, shut down the VM and choose **Settings › Snapshots › Export Current
 Disk…**. Choose a destination outside the VM. Each export creates a new folder;

@@ -501,6 +501,10 @@ Check the hardware settings before restoring a live snapshot. When available,
 saved session. Match those values first. They don’t verify the saved state. The next `start`
 tries to resume the saved session. It can’t resume with added data disks attached.
 
+If the saved session fails its integrity check, `snapshot-restore` stops before
+replacing the current disk and boot settings. To recover just the saved disk
+and boot settings, use `snapshot-export` with the same `--snapshot` ID.
+
 - Read the text or the JSON `warning` even after a successful restore. If the snapshot's saved
   memory couldn't be copied, the disk is restored and the VM starts as after a power loss.
 - `snapshot-export ID FOLDER` copies the **current** disk and boot settings from a shut-down VM.

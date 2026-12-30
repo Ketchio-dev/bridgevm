@@ -56,9 +56,9 @@ extension HvfEngineSession {
             unreservedSnapshotOperations -= 1
             library?.finishVMPreparation(succeeded: true)
         }
-        return try await HvfWindowsSnapshotCommand.run(.delete, plan: plan) {
+        return try await HvfWindowsSnapshotCommand.run(.delete, plan: plan, checkAdmission: {
             try await self.checkSnapshotRegistration(configuration)
-        }
+        })
     }
 
     private func snapshotUnderReservation(_ operation: HvfWindowsSnapshotCommand.Operation,

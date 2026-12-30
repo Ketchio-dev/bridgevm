@@ -346,7 +346,7 @@ final class NativeCLISnapshotTests: XCTestCase {
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? NSDictionary
         XCTAssertEqual(json?["warning"] as? String, expected)
         XCTAssertNil(json?["unavailableReason"])
-        XCTAssertEqual(try fixture.invocations().map { $0.first }, ["create", "restore"])
+        XCTAssertEqual(try fixture.invocations().map { $0.first }, ["create", "verify-memory", "restore"])
     }
 
     func testPendingAndUnsupportedVMsRefuseBeforeHelperDispatch() throws {

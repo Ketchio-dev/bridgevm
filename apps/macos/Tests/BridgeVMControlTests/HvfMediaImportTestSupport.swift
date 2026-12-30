@@ -2,6 +2,19 @@ import Foundation
 import XCTest
 
 enum HvfMediaImportTestSupport {
+    static let legacySession: Data = {
+        // A small version 1 session with no CPUs or devices and a 32-byte
+        // firmware digest. It has no block checksums, but is still readable.
+        func word(_ value: UInt64) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        var state = Data(count: 8 + 4 + 8)  // shape, disks, optical drive
+        state += word(32) + Data(count: 32)
+        state += Data(count: 8 + 4)  // guest counter and CPU count
+        state += word(4) + Data(count: 4)  // empty register array
+        state += word(0) + word(0)  // interrupt controller and devices
+        let header = Data("BVMSUSP1".utf8) + word(6) + word(UInt64(state.count))
+        return header + Data(count: 16384 - header.count) + Data("memory".utf8) + state
+    }()
+
     /// The real helper, provided the way CI provides it: the harness exports the path that
     /// scripts/prepare-hvf-import-test-helper.sh built, and a plain `swift test` runs that
     /// script here once (cargo rebuilds a stale helper). Missing native coverage is a failure.

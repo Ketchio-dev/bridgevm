@@ -78,13 +78,14 @@ final class HvfLiveSnapshotTests: XCTestCase {
         XCTAssertFalse(session.preparingSnapshot)
         session.connectionState = .booting
 
+        let sessionFile = HvfMediaImportTestSupport.legacySession
         func finishSave() async throws {
             for _ in 0..<200 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertNotNil(session.liveSaveReply)
             try files.createDirectory(at: staging, withIntermediateDirectories: true)
             try files.copyItem(at: disk, to: staging.appendingPathComponent("disk.raw"))
             try files.copyItem(at: vars, to: staging.appendingPathComponent("vars.fd"))
-            try Data("memory".utf8).write(to: staging.appendingPathComponent("suspend.state"))
+            try sessionFile.write(to: staging.appendingPathComponent("suspend.state"))
             try Data("pcrs".utf8).write(to: staging.appendingPathComponent("tpm"))
             // Windows runs on, and a suspend right after `SAVE` writes its own.
             try Data("later".utf8).write(to: tpm)
@@ -136,7 +137,7 @@ final class HvfLiveSnapshotTests: XCTestCase {
         }))?.value
         XCTAssertEqual(model.status, "Snapshot restored", session.events.last?.displayText ?? "")
         XCTAssertTrue(session.isSuspended)
-        XCTAssertEqual(try String(contentsOf: HvfSuspend.stateURL(bundlePath: bundle.path), encoding: .utf8), "memory")
+        XCTAssertEqual(try Data(contentsOf: HvfSuspend.stateURL(bundlePath: bundle.path)), sessionFile)
         XCTAssertEqual(try String(contentsOf: tpm, encoding: .utf8), "pcrs")
 
         try HvfWindowsSnapshotStore.delete(snapshot.url, bundle: bundle)

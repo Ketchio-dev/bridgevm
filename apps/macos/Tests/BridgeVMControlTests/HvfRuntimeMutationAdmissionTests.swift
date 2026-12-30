@@ -54,10 +54,10 @@ final class HvfRuntimeMutationAdmissionTests: XCTestCase {
             snapshot: output, vmID: "synthetic")
         stillRegistered = false
         do {
-            _ = try await HvfWindowsSnapshotCommand.run(.create, plan: plan) {
+            _ = try await HvfWindowsSnapshotCommand.run(.create, plan: plan, checkAdmission: {
                 guard await session.validateRuntimeMutation(reservation) else { throw CocoaError(.userCancelled) }
                 try reservation.checkEffect()
-            }
+            })
             XCTFail("Removed library admission cannot create or launch")
         } catch { XCTAssertEqual((error as NSError).code, CocoaError.userCancelled.rawValue) }
         XCTAssertEqual(checks, 2)

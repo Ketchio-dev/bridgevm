@@ -60,6 +60,23 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: f.vars.path))
     }
 
+    func testADamagedSavedSessionLeavesTheCurrentDiskAndBootSettingsInPlace() throws {
+        let f = try Fixture(); defer { f.remove() }
+        XCTAssertTrue(f.run(.create).complete)
+        try Data("BVMSUSP2".utf8).write(to: HvfLiveSnapshot.stateFile(f.snapshot))
+        let work = Data(repeating: 3, count: 64), boot = Data([1, 2, 3, 4])
+        try work.write(to: f.disk)
+        try boot.write(to: f.vars)
+        let result = f.run(.restore)
+        XCTAssertFalse(result.complete)
+        XCTAssertTrue(result.text.contains("saved session"), result.text)
+        // A restore can select a different pair while keeping the original paths.
+        let output = f.root.appendingPathComponent("export/current")
+        guard f.export(to: output).complete else { return XCTFail("The current pair must still be usable") }
+        XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent("disk.raw")), work)
+        XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent("vars.fd")), boot)
+    }
+
     func testVerifyReadsTheSelectedSnapshotWithoutRestoringOrLockingTheCurrentDisk() throws {
         let f = try Fixture(); defer { f.remove() }
         let id = try XCTUnwrap(f.run(.create).snapshotID)

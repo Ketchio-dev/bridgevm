@@ -279,7 +279,10 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                 status = notice ?? (operation == .create ? "Snapshot created" : operation == .restore ? "Snapshot restored" : "Snapshot deleted")
             } catch {
                 let message = Self.message(for: error, operation: operation)
-                status = savingCurrent ? message + " Check the snapshot list for a new copy before trying again." : message
+                let failedBeforeSaving = (error as NSError).domain == HvfWindowsSnapshotCommand.errorDomain
+                    && (error as NSError).code == HvfWindowsSnapshotCommand.Failure.live.rawValue
+                status = savingCurrent && !failedBeforeSaving
+                    ? message + " Check the snapshot list for a new copy before trying again." : message
                 failed = true
                 waitingForFolder = (error as NSError).domain == HvfWindowsSnapshotCommand.errorDomain
                     && (error as NSError).code == HvfWindowsSnapshotCommand.Failure.missingMedia.rawValue

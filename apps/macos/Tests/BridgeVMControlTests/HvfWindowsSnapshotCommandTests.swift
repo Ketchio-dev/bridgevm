@@ -111,7 +111,7 @@ final class HvfWindowsSnapshotCommandTests: XCTestCase {
             try Data("pcrs".utf8).write(to: HvfLiveSnapshot.tpmFile(snapshot))
             let plan = try HvfWindowsSnapshotCommand.plan(config: fixture.config, repoRoot: fixture.repo,
                                                           operation: .restore, target: snapshot)
-            try Data("#!/bin/sh\ncd \"$(dirname \"$2\")\" || exit 1\n\(change)\n".utf8).write(to: plan.executable)
+            try Data("#!/bin/sh\n[ \"$1\" = restore ] || exit 0\ncd \"$(dirname \"$2\")\" || exit 1\n\(change)\n".utf8).write(to: plan.executable)
             XCTAssertEqual(try HvfWindowsSnapshotCommand.restore(plan: plan, arguments: plan.arguments(for: .restore)), expected, change)
             XCTAssertEqual(HvfSuspend.isSuspended(bundlePath: fixture.bundle.path), expected == nil, change)
         }
