@@ -123,3 +123,60 @@ fn rejects_overflowing_guest_address() {
     assert!(!read(&mem, &backing, 1, &mut dst));
     assert_eq!(mem.reads.get(), 0);
 }
+
+#[test]
+fn a_full_width_transfer_reads_each_fragment_once_across_rows() {
+    use super::super::{
+        resource::copy_backing_to_resource, GpuResource, Rect, FORMAT_B8G8R8X8_UNORM,
+    };
+
+    let mem = FragmentedMem::new([
+        (0x100, b"abcdefghij".as_slice()),
+        (0x300, b"klmnopqrstuvwx".as_slice()),
+    ]);
+    let mut resource = GpuResource {
+        format: FORMAT_B8G8R8X8_UNORM,
+        width: 2,
+        height: 4,
+        host_pixels: vec![b'.'; 32],
+        backing: vec![
+            BackingEntry {
+                addr: 0x100,
+                len: 10,
+            },
+            BackingEntry {
+                addr: 0x300,
+                len: 14,
+            },
+        ],
+        backing_len: 24,
+    };
+    let rect = Rect {
+        x: 0,
+        y: 1,
+        width: 2,
+        height: 3,
+    };
+    copy_backing_to_resource(&mem, &mut resource, rect, 0);
+    assert_eq!(&resource.host_pixels, b"........abcdefghijklmnopqrstuvwx");
+    assert_eq!(mem.reads.get(), 2);
+
+    // A range that fails part way through must still copy later readable rows.
+    resource.host_pixels.fill(b'.');
+    resource.backing = vec![
+        BackingEntry {
+            addr: 0x100,
+            len: 8,
+        },
+        BackingEntry {
+            addr: 0x200,
+            len: 8,
+        },
+        BackingEntry {
+            addr: 0x300,
+            len: 8,
+        },
+    ];
+    copy_backing_to_resource(&mem, &mut resource, rect, 0);
+    assert_eq!(&resource.host_pixels, b"........abcdefgh........klmnopqr");
+}

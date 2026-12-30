@@ -38,6 +38,24 @@ pub(crate) fn copy_backing_to_resource(
     let stride = u64::from(resource.width) * 4;
     let row_bytes = ((x_end - rect.x) as usize) * 4;
     let mut cursor = BackingReadCursor::default();
+    // The Windows driver sends full rows in page-sized entries. Do not
+    // split another read each time an entry crosses a row boundary.
+    if rect.x == 0 && x_end == resource.width {
+        let start = rect.y as usize * row_bytes;
+        let end = y_end as usize * row_bytes;
+        if backing_len.saturating_sub(offset) >= (end - start) as u64
+            && read_from_backing_into_from(
+                mem,
+                &resource.backing,
+                offset,
+                &mut resource.host_pixels[start..end],
+                &mut cursor,
+            )
+        {
+            return;
+        }
+        // A short or unreadable backing still supplies individual rows.
+    }
     // Per the OASIS virtio-gpu contract, `offset` locates the box's top-left
     // (rect.x, rect.y) in the backing; source rows advance by `stride` from
     // there. So the backing offset for absolute pixel (x, y) is
