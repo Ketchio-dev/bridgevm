@@ -292,6 +292,20 @@ Linux may be behind. With the `qemu-guest-agent` package in Linux, BridgeVM sets
 Ubuntu Desktop doesn't install that package by default. Without it, restart Linux. Keep an
 attached installer ISO where it is while the VM is suspended.
 
+#### Run KVM inside Linux (experimental)
+
+On a supported Mac, shut down the Linux VM, open **Settings › Hardware** and
+turn on **Enable nested virtualization (experimental)**. Start Linux and check
+for `/dev/kvm`. Your Linux kernel must support Arm KVM. If the Mac cannot
+provide it, BridgeVM starts the VM without KVM and shows a notice.
+
+You can pause and resume the VM with this option on. Shut Linux down to take
+a snapshot. To use Suspend or take a snapshot while Linux runs, turn the
+option off before starting the VM. This setting is off by default and applies
+only to Linux.
+
+#### Graphics and files
+
 In a [development build with the 3D stack](#build-and-package-the-app),
 **Settings › Display › Use 3D graphics (experimental)** gives Vulkan apps in Linux
 your Mac's GPU, from the next start. Linux needs Mesa's Vulkan drivers

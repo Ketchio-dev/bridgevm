@@ -31,6 +31,9 @@ administrator rights.
   Share a Mac folder read-only at `/media/Mac` on recent systemd desktops.
   Copy text both ways with `spice-vdagent` and drop files into Linux with
   `qemu-guest-agent`. See [Linux setup](docs/install.md#install-or-import-linux-experimental).
+- **Try [KVM inside Linux](docs/install.md#run-kvm-inside-linux-experimental).**
+  On supported Macs, enable nested virtualization in Hardware to run another
+  Arm VM. Pause and Resume work. Shut down Linux to create a snapshot.
 - **Keep a VM in view.** Choose **View › Enter Picture in Picture** for a
   small floating window. Resizing it keeps the guest’s desktop resolution.
 - **Recognize a VM by its screen.** Turn on [Show screen in library](docs/install.md#library-previews)
@@ -103,6 +106,8 @@ administrator rights.
 
 ### What's fixed
 
+- Printing a boot log containing “Kernel panic” or “Shell>” on the serial
+  console could stop a running VM without shutting down.
 - In **v0.1.1 and v0.1.2**, typing while BridgeVM was still pasting into
   Windows could lose keystrokes or crash the app. That is fixed, along with
   dropped text when Windows is busy and split Korean letters in pasted text.

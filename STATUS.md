@@ -71,7 +71,9 @@ serial and network drivers.
 - A moved legacy VM can need its original location to recover older snapshots.
   [Recovery steps](docs/cli.md#recover-a-moved-vm-with-older-snapshots).
 - [Linux support](docs/install.md#install-or-import-linux-experimental) is
-  experimental. Clipboard sharing is text only; shared Mac folders are read-only.
+  experimental. Clipboard sharing is text only and shared Mac folders are read-only.
+  [Nested virtualization](docs/install.md#run-kvm-inside-linux-experimental)
+  is opt-in on supported Macs. Turn it off to use Suspend or live snapshots.
 
 ## Verify the repository
 

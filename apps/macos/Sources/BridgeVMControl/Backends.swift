@@ -56,6 +56,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var clipboardSyncEnabled: Bool? = nil  // nil == on for Windows, off for Linux (sharesClipboard; HVF only)
     var secondDisplayEnabled: Bool? = nil  // nil == off; true: with the 2D display driver Windows gets a second monitor (HVF only, HvfSecondDisplay.swift)
     var gamepadEnabled: Bool? = nil
+    var nestedVirtualizationEnabled: Bool? = nil // Linux KVM, opt-in on supported Macs.
     var cameraEnabled: Bool? = nil  // virtual USB device only. Connecting Mac video is per boot.
     var rollbackEnabled: Bool? = nil  // nil == off; true: changes to the disk are discarded when Windows shuts down (HVF only, HvfRollback.swift)
     var durableDiskWritesEnabled: Bool? = nil  // nil == off: guest flushes are ordered, durable within ~1 s; true: every flush waits for F_FULLFSYNC (HVF only)

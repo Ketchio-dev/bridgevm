@@ -1,4 +1,7 @@
 import SwiftUI
+#if arch(arm64)
+import Hypervisor
+#endif
 
 /// One on/off row of the Settings sheet: the switch, what it does, and an alert when a change wasn't saved.
 /// `apply` is the session's save for that setting; it returns the message.
@@ -40,6 +43,26 @@ extension HvfVMSettingsSheet {
             // The caption says it if the user refuses macOS's question.
             session.applyMicrophoneToggle($0, permission: permission) { _ in }.message
         }
+    }
+
+    private static let supportsNestedVirtualization: Bool = {
+        #if arch(arm64)
+        if #available(macOS 15, *) {
+            var supported = false
+            return hv_vm_config_get_el2_supported(&supported) == HV_SUCCESS && supported
+        }
+        #endif
+        return false
+    }()
+
+    var nestedVirtualizationToggle: HvfSettingToggle {
+        let supported = Self.supportsNestedVirtualization
+        let on = session.config.nestedVirtualization
+        return HvfSettingToggle(title: "Enable nested virtualization (experimental)", id: "nested-virtualization",
+            isOn: on, caption: supported
+                ? "Run Arm virtual machines with KVM inside Linux. You can pause this VM. Shut it down to take a snapshot or turn this off to use Suspend."
+                : "This Mac can’t run KVM inside Linux. The VM will start without nested virtualization.",
+            enabled: (supported || on) && session.canChange(.machine)) { session.applyNestedVirtualizationToggle($0).message }
     }
 
     var durableWritesToggle: HvfSettingToggle {

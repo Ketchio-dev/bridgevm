@@ -31,6 +31,7 @@ enum HvfSuspend {
 
     /// `BVSUSPEND failed: <reason>`: Windows runs on.
     static func failedNotice(_ reason: String, discardChanges: Bool = false) -> String {
+        if reason.contains("nested virtualization") { return "Use Pause or shut down Linux and turn off nested virtualization to use Suspend." }
         if reason.contains("3D graphics") { return "Windows can’t be suspended with 3D graphics on. It is still running." }
         if reason.contains("Guest Tools drive") {
             if discardChanges {
@@ -112,6 +113,7 @@ extension HvfEngineSession {
     }
 
     private var suspendRefusal: String? {
+        if usingNestedVirtualization { return HvfSuspend.failedNotice("nested virtualization") }
         if config.virtioGpu3d { return guestText(HvfSuspend.failedNotice("3D graphics")) }
         if guestToolsDriveAttached { return HvfSuspend.failedNotice("Guest Tools drive", discardChanges: config.rollback) }
         if let diskFullPath {
@@ -163,6 +165,12 @@ extension HvfEngineSession {
             pause = .suspending // also for a request this app didn't send
         } else if line == "BVSUSPEND resumed" || line.hasPrefix("BVSUSPEND resumed ") {
             observedResume = true
+            // A restored snapshot can predate the user's KVM choice. The next
+            // fresh helper reports whether it could enable the feature.
+            if isLinuxGuest && config.nestedVirtualization {
+                nestedUnavailable = true
+                nestedNotice = "Linux resumed without KVM. Shut down and start the VM to use nested virtualization."
+            }
             // Windows' agent sets its clock; nothing in Linux does until its time sync next corrects it.
             if isLinuxGuest { pauseNotice = HvfLinuxGuest.clockNotice }
         }

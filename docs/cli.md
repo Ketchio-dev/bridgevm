@@ -420,6 +420,10 @@ To wait for the Mac disk to finish each guest flush, shut down the VM and run
 `bridgevm app set dev-vm durable-disk-writes=on`. Use
 `durable-disk-writes=off` to restore the [default write policy](install.md#when-saves-reach-the-mac-disk).
 
+For [experimental KVM inside a Linux VM](install.md#run-kvm-inside-linux-experimental),
+shut it down and run `vmctl set dev-vm nested-virtualization=on`. This needs a
+supported Mac. Use `nested-virtualization=off` to restore Suspend and live snapshots.
+
 ## Back up a data disk
 
 Use `vmctl data-disk-list dev-vm --json` for the disk IDs in the VM’s saved

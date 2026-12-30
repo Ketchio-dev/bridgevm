@@ -49,6 +49,7 @@ final class NativeCLISetTests: XCTestCase {
             (["command-key=mac"], .commandKey("mac")), (["command-key=windows"], .commandKey("windows"))]
         for mode in ["auto"] + HvfGuestResolutionPicker.resolutions { commands.append((["resolution=" + mode], .resolution(mode))) }
         for (name, toggle) in [("network", NativeRuntimeSetting.Toggle.network), ("durable-disk-writes", .durableDiskWrites),
+                               ("nested-virtualization", .nestedVirtualization),
                                ("auto-start", .autoStart), ("retina", .retina), ("hardware-cursor", .hardwareCursor)] {
             commands.append(([name + "=on"], .toggle(toggle, true)))
             commands.append(([name + "=off"], .toggle(toggle, false)))
@@ -236,6 +237,19 @@ final class NativeCLISetTests: XCTestCase {
         expected.isoPath = nil
         XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: linux.slug), expected)
         XCTAssertEqual(try send(detach, expected, model), .unchanged)
+    }
+
+    func testOnlyLinuxCanEnableKVMThroughTheCLI() throws {
+        let windows = try installedVM()
+        let linux = try installedVM("linux") { $0.bootMode = HvfLinuxGuest.bootMode }
+        let model = f.library(probe: probe)
+        let setting = NativeRuntimeSetting.toggle(.nestedVirtualization, true)
+        XCTAssertEqual(try send(setting, windows, model), .unsupportedTarget)
+        XCTAssertEqual(try send(setting, linux, model), .saved)
+        let saved = try NativeLibraryReader.readConfig(rootURL: f.root, id: linux.slug)
+        XCTAssertEqual(saved.nestedVirtualizationEnabled, true)
+        XCTAssertEqual(try send(.toggle(.nestedVirtualization, false), saved, model), .saved)
+        XCTAssertNil(try NativeLibraryReader.readConfig(rootURL: f.root, id: linux.slug).nestedVirtualizationEnabled)
     }
 
     func testLinuxCanSetStartupResolutionButCannotEnableRetina() throws {

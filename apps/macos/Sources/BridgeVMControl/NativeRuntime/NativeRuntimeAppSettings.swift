@@ -26,6 +26,7 @@ extension HvfEngineSession {
         case .portForwards(let rules): return applyPortForwards(rules ?? "", publish: publish).message
         case .commandKey(let mode): return applyCommandKeyMode(.init(saved: mode), publish: publish).message
         case .toggle(.network, let on): return applyNetworkToggle(on, publish: publish).message
+        case .toggle(.nestedVirtualization, let on): return applyNestedVirtualizationToggle(on, publish: publish).message
         case .toggle(.durableDiskWrites, let on): return applyDurableDiskWritesToggle(on, publish: publish).message
         case .toggle(.autoStart, let on): return setStartWithBridgeVM(on, publish: publish)
         case .toggle(.retina, let on): return applyRetinaResolutionToggle(on, publish: publish).message
@@ -62,7 +63,7 @@ extension LibraryModel {
         case .toggle(.hardwareCursor, _):
             guard saved.virtioDisplayDriverInstalled == true else { return .unsupportedTarget }
             pending = hostSettingPending || driverPending != nil
-        case .installerISO:
+        case .installerISO, .toggle(.nestedVirtualization, _):
             guard saved.isLinux else { return .unsupportedTarget }
         case .portForwards(let rules):
             if let rules, HvfPortForwards.parse(rules)?.isEmpty != false { return .saveRefused }

@@ -67,6 +67,15 @@ extension HvfEngineSession {
         }
     }
 
+    func applyNestedVirtualizationToggle(_ enabled: Bool,
+        publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
+        guard isLinuxGuest else { return (false, "Choose a Linux VM to use nested virtualization.") }
+        return applySwitch("Nested virtualization", enabled, machine: true, \.nestedVirtualization,
+                           saved: { $0.nestedVirtualizationEnabled ?? false }, publish: publish) {
+            $0.nestedVirtualizationEnabled = enabled ? true : nil
+        }
+    }
+
     func applyDurableDiskWritesToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
         applySwitch("Disk writes", enabled, \.durableDiskWrites, saved: { $0.durableDiskWritesEnabled ?? false }, publish: publish) {

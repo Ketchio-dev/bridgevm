@@ -39,7 +39,7 @@ struct HvfVMSettingsSheet: View {
             switch self {
             case .general: "VM name rename start this VM when BridgeVM opens startup show screen in library preview thumbnail"
             case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio sound recording playback volume mute"
-                + (linux ? "" : " gamepad controller joystick USB gaming camera webcam video calls")
+                + (linux ? " nested virtualization KVM EL2 experimental" : " gamepad controller joystick USB gaming camera webcam video calls")
             case .display: linux ? "startup resolution automatic firmware desktop" : "startup resolution automatic install display driver GPU second monitor"
             case .sharing: linux ? "share a shared Mac folder clipboard copy paste read-only mount systemd virtiofs \(HvfLinuxGuest.sharedFolderPath)"
                 : "share a shared Mac Windows folder additional Mac folders add folder recent folder copies direction both ways one-way Mac to Windows only clipboard copy paste print to Mac open Windows links files on Mac"
@@ -204,7 +204,9 @@ struct HvfVMSettingsSheet: View {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
                 HvfPlaybackVolume(session: session, audio: session.audioNotice)
                 microphoneToggle
-                if !session.isLinuxGuest {
+                if session.isLinuxGuest {
+                    nestedVirtualizationToggle
+                } else {
                     HvfSettingToggle(title: "Add a USB camera to Windows", id: "camera", isOn: session.config.cameraEnabled,
                         caption: "Experimental. Windows sees a black picture until you choose Virtual Machine › Connect Mac Camera. Pausing or restarting disconnects it.",
                         enabled: session.canChange(.machine)) { session.applyCameraToggle($0).message }

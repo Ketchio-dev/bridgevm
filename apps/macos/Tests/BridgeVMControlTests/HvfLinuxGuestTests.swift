@@ -23,6 +23,43 @@ final class HvfLinuxGuestTests: XCTestCase {
         return (root, config)
     }
 
+    func testKVMIsOptInAndAnUnavailableHostStillAllowsLiveSaves() throws {
+        let (root, saved) = try importLinux(HvfQCOW2TestImage.make().1, named: "linux.raw")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel(rootURL: root.appendingPathComponent("library"), migrateLegacy: false)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        func requestsKVM(_ config: HvfEngineConfig) -> Bool {
+            config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f",
+                                   probePath: "p").contains("--helper-nested-virtualization")
+        }
+        XCTAssertFalse(requestsKVM(session.config))
+        XCTAssertTrue(session.applyNestedVirtualizationToggle(true) == (true, nil))
+        let enabled = library.latestConfiguration(for: saved)
+        XCTAssertTrue(requestsKVM(try XCTUnwrap(HvfEngineConfig.libraryVM(enabled))))
+        XCTAssertTrue(requestsKVM(session.config))
+        var windows = session.config
+        windows.linuxGuest = false
+        XCTAssertFalse(requestsKVM(windows))
+        session.suspendReported("BVSUSPEND resumed")
+        XCTAssertFalse(session.usingNestedVirtualization)
+        XCTAssertNil(session.liveSnapshotBlocker)
+        session.handle(.unknown("BVNESTED enabled"))
+        XCTAssertNil(session.nestedNotice)
+        XCTAssertTrue(session.usingNestedVirtualization)
+        XCTAssertTrue(session.liveSnapshotBlocker?.contains("nested virtualization") == true)
+        if case let .refused(why) = session.requestSuspend() {
+            XCTAssertTrue(why.contains("nested virtualization"))
+        } else { XCTFail("EL2 registers cannot be saved yet") }
+        session.handle(.unknown("BVNESTED unavailable"))
+        XCTAssertNotNil(session.nestedNotice)
+        XCTAssertFalse(session.usingNestedVirtualization)
+        XCTAssertNil(session.liveSnapshotBlocker)
+        XCTAssertTrue(session.applyNestedVirtualizationToggle(false) == (false, nil))
+        XCTAssertNil(library.latestConfiguration(for: saved).nestedVirtualizationEnabled)
+        XCTAssertEqual(HvfVMSettingsSheet.Destination.matches("KVM", linux: true), [.hardware])
+        XCTAssertTrue(HvfVMSettingsSheet.Destination.matches("KVM").isEmpty)
+    }
+
     func testALinuxVMSharesOnlyTheFolderTheUserChose() throws {
         let (root, saved) = try importLinux(HvfQCOW2TestImage.make().1, named: "linux.raw")
         defer { try? FileManager.default.removeItem(at: root) }

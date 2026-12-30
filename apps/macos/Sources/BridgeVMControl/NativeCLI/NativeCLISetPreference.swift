@@ -76,7 +76,8 @@ struct NativeCLISetPreference: Encodable {
             let choices = CreateVMMemoryOptions.current.choicesMiB.map(String.init).joined(separator: ", ")
             return "Keep the saved value or choose 1–\(NativeRuntimeSetting.cpuLimit) CPUs and memory in MiB from: \(choices).\n"
         case ("configurationUnavailable", _): return "Check the VM ID and its saved settings in BridgeVM.\n"
-        case ("unsupportedTarget", .installerISO): return "Choose a Linux VM that uses the BridgeVM engine.\n"
+        case ("unsupportedTarget", .installerISO), ("unsupportedTarget", .toggle(.nestedVirtualization, _)):
+            return "Choose a Linux VM that uses the BridgeVM engine.\n"
         case ("invalidInstallerISO", _): return "Choose a readable ARM64 Linux installer ISO, not a Windows or Intel/AMD installer.\n"
         case ("unsupportedTarget", .toggle(.hardwareCursor, _)):
             return "Choose an installed BridgeVM Windows VM with the VirtIO display driver.\n"
@@ -151,6 +152,8 @@ extension NativeRuntimeSetting {
           command-key=mac|windows    What the Command key does in the VM.
           hardware-cursor=on|off     On: the Mac draws the pointer.
           auto-start=on|off          Start or resume this VM when BridgeVM opens.
+          nested-virtualization=on|off
+                                     Experimental Linux KVM on supported Macs. Disables Suspend and live snapshots.
           durable-disk-writes=on|off Slower. Off can lose the last second of writes
                                      if the Mac loses power.
     """

@@ -149,6 +149,7 @@ enum NativeRuntimeSetting: Codable, Equatable, Sendable {
     enum Toggle: String, Codable, CaseIterable, Sendable {
         case network, durableDiskWrites = "durable-disk-writes", autoStart = "auto-start", retina
         case hardwareCursor = "hardware-cursor"
+        case nestedVirtualization = "nested-virtualization"
     }
     case resources(cpuCount: Int, memoryMiB: Int)
     case toggle(Toggle, Bool)

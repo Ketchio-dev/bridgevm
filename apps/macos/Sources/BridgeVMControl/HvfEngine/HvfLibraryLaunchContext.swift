@@ -46,6 +46,7 @@ extension HvfEngineConfig {
             rollback: config.rollbackEnabled ?? false,
             secondDisplay: config.secondDisplayEnabled ?? false,
             gamepadEnabled: config.gamepadEnabled ?? false,
+            nestedVirtualization: linux && config.nestedVirtualizationEnabled == true,
             cameraEnabled: config.cameraEnabled ?? false,
             microphoneEnabled: config.microphoneEnabled ?? false,
             portForwards: HvfPortForwards.saved(config.portForwards),

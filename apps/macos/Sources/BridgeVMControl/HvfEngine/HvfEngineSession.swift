@@ -71,6 +71,11 @@ final class HvfEngineSession: ObservableObject {
     /// Why Restart Now didn't restart: refused before the shutdown, or the start after it refused.
     @Published var displayDriverRestartNote: String?
     @Published var graphics3DNoticeDismissedRun: UUID?
+    @Published var nestedUnavailable = false
+    @Published var nestedNotice: String?
+    var usingNestedVirtualization: Bool {
+        isLinuxGuest && config.nestedVirtualization && !nestedUnavailable
+    }
     @Published var graphics3DStatus: HvfGraphics3DStatus = .requested
     var repoRoot: URL
     weak var library: LibraryModel?
@@ -495,6 +500,8 @@ final class HvfEngineSession: ObservableObject {
         runLog = HvfSessionRunLog()
         observedResume = false
         helperLogGeneration = 0
+        nestedUnavailable = false
+        nestedNotice = nil
         vmmListening = !isSuspended
         deviceShape = HvfDeviceShape()
         displayDriverUnboundDismissed = false

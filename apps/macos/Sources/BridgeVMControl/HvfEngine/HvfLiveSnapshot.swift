@@ -24,6 +24,7 @@ enum HvfLiveSnapshot {
 
     /// Why the VM can't be saved while it runs, from `BVSAVE failed: <reason>`.
     static func failedText(_ line: String) -> String {
+        if line.contains("nested virtualization") { return "Shut down Linux before creating a snapshot with nested virtualization on." }
         if line.contains("3D graphics") { return "With 3D graphics on, shut down Windows before creating a snapshot." }
         if line.contains("data disks") { return "Snapshots don’t include data disks, so shut down Windows before creating one." }
         if line.contains("Guest Tools drive") { return "The Guest Tools drive is attached. Save your work and shut down Windows before creating a snapshot." }
@@ -167,6 +168,7 @@ extension HvfEngineSession {
 
     /// What this run has that a snapshot of the running VM can't include, as a sentence.
     var liveSnapshotBlocker: String? {
+        if usingNestedVirtualization { return HvfLiveSnapshot.failedText("nested virtualization") }
         if config.virtioGpu3d { return HvfLiveSnapshot.failedText("3D graphics") }
         if !config.dataDisks.isEmpty { return HvfLiveSnapshot.failedText("data disks") }
         return guestToolsDriveAttached ? HvfLiveSnapshot.failedText("Guest Tools drive") : nil
@@ -207,8 +209,7 @@ extension HvfEngineSession {
         typealias Command = HvfWindowsSnapshotCommand
         let configuration = config
         let plan = try Command.plan(config: configuration, repoRoot: repoRoot, operation: .create, name: name)
-        if config.virtioGpu3d { throw Command.failure(HvfLiveSnapshot.failedText("3D graphics"), .live) }
-        if !config.dataDisks.isEmpty { throw Command.failure(HvfLiveSnapshot.failedText("data disks"), .live) }
+        if let liveSnapshotBlocker { throw Command.failure(liveSnapshotBlocker, .live) }
         unreservedSnapshotOperations += 1
         var succeeded = false
         defer {

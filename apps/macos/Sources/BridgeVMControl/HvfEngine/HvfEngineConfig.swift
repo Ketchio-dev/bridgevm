@@ -39,6 +39,7 @@ struct HvfEngineConfig: Equatable {
     /// A second Windows display in a window of its own (HvfSecondDisplay.swift).
     var secondDisplay: Bool = false
     var gamepadEnabled: Bool = false
+    var nestedVirtualization = false
     var cameraEnabled: Bool = false
     /// The user's microphone setting. It reaches the VM only with macOS's permission
     /// (HvfMicrophoneSetting.swift); otherwise the guest has no microphone.
@@ -102,7 +103,10 @@ struct HvfEngineConfig: Equatable {
             "--helper-firmware", firmwareCodePath
         ]
         args.append(contentsOf: ["--helper-agent-control", ctlFilePath])
-        if linuxGuest { args.append("--helper-linux-guest") }
+        if linuxGuest {
+            args.append("--helper-linux-guest")
+            if nestedVirtualization { args.append("--helper-nested-virtualization") }
+        }
         args.append(contentsOf: ["--helper-evidence-dir", evidenceDir])
         if linuxGuest, let installerISO { args.append(contentsOf: ["--helper-installer-iso", installerISO]) }
         if let tools = HvfGuestTools.attachment(self) {
