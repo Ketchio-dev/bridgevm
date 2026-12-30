@@ -16,8 +16,8 @@ final class HvfDurableDiskWritesTests: XCTestCase {
         let library = fixture.library(probe: probe)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         func caption() -> String? { HvfVMSettingsSheet(session: session).durableWritesToggle.caption }
-        let ordered = "Windows doesn’t wait, and its saved changes are stored on your Mac’s disk within about a second. If your Mac loses power, Windows may lose about the last second of saved changes, but its disk stays intact."
-        let durable = "Each time Windows asks to save its changes, it waits until they’re stored on your Mac’s disk. This is safest if your Mac loses power, but can slow Windows down."
+        let ordered = "BridgeVM keeps writes in order. Windows can continue before changes reach your Mac’s disk. If your Mac loses power, you may lose about the last second of saved changes."
+        let durable = "When Windows asks to save changes, it waits for your Mac to write them to disk. This reduces the risk of data loss if your Mac loses power, but saves can take longer."
         XCTAssertFalse(session.config.durableDiskWrites, "An absent key keeps ordered flushes")
         XCTAssertEqual(caption(), ordered)
         XCTAssertFalse(ownedArguments(session.config).contains("--nvme-durable-flush"))

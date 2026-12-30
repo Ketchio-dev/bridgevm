@@ -416,6 +416,10 @@ effect you might not expect:
 - `hardware-cursor` needs one more restart of Windows after the next start.
 - `auto-start=on` starts or resumes the VM each time BridgeVM opens. To skip it once, hold Option while opening BridgeVM.
 
+To wait for the Mac disk to finish each guest flush, shut down the VM and run
+`bridgevm app set dev-vm durable-disk-writes=on`. Use
+`durable-disk-writes=off` to restore the [default write policy](install.md#when-saves-reach-the-mac-disk).
+
 ## Back up a data disk
 
 Use `vmctl data-disk-list dev-vm --json` for the disk IDs in the VM’s saved

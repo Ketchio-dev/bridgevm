@@ -50,8 +50,8 @@ extension HvfVMSettingsSheet {
 
     /// Only flushes change, not every write, so this speaks of Windows asking to save its changes.
     static func durableWritesCaption(_ on: Bool) -> String {
-        on ? "Each time Windows asks to save its changes, it waits until they’re stored on your Mac’s disk. This is safest if your Mac loses power, but can slow Windows down."
-            : "Windows doesn’t wait, and its saved changes are stored on your Mac’s disk within about a second. If your Mac loses power, Windows may lose about the last second of saved changes, but its disk stays intact."
+        on ? "When Windows asks to save changes, it waits for your Mac to write them to disk. This reduces the risk of data loss if your Mac loses power, but saves can take longer."
+            : "BridgeVM keeps writes in order. Windows can continue before changes reach your Mac’s disk. If your Mac loses power, you may lose about the last second of saved changes."
     }
 
     var rollbackToggle: HvfSettingToggle {

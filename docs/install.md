@@ -653,6 +653,18 @@ The library lists the total capacity of configured data disks separately. If a d
 is missing, unusable or points to the same file as another disk, the library shows
 its number instead of a partial total. This isn’t a list of live attachments.
 
+### When saves reach the Mac disk
+
+By default, BridgeVM keeps disk writes in order. When the VM asks to save
+changes, it can continue while your Mac finishes writing them to disk.
+If your Mac loses power, you could lose about the last second of saved
+changes. A clean guest shutdown finishes writing them before the VM stops.
+
+To wait for each save, shut down the VM and turn on **Settings › Disk ›
+Wait until each save reaches your Mac’s disk**. Saving can take longer,
+especially in apps that save many small files. This setting applies when
+the guest asks to flush changes. It can’t protect edits an app hasn’t saved.
+
 ### Data disks
 
 Shut down the VM, open **Settings › Disk**, enter a size beside **New data

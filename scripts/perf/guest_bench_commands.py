@@ -82,8 +82,9 @@ _DISK_IO = (
     "$p=Join-Path $env:TEMP 'bvbench.bin'; [BvIo]::Run($p); Remove-Item $p"
 )
 
-# 1000 x (create, write 4 KiB, FlushFileBuffers, close): the guest flush path down
-# to the host's durable flush. Typed C# avoids PowerShell overload guessing.
+# 1000 x (create, write 4 KiB, FlushFileBuffers, close). This measures when
+# the guest sees a flush complete. BridgeVM's default ordered mode can finish
+# the full sync later. Typed C# avoids PowerShell overload guessing.
 _SMALL_FILES = (
     "Add-Type -TypeDefinition 'using System; using System.Diagnostics; using System.IO; public static class BvFiles {"
     " public static double Run(string d) { if (Directory.Exists(d)) { Directory.Delete(d, true); } Directory.CreateDirectory(d);"
