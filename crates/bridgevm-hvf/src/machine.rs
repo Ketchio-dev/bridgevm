@@ -160,6 +160,8 @@ pub const PPI_TIMER_NONSEC: u32 = 14;
 pub const PPI_TIMER_VIRT: u32 = 11;
 /// EL2 hypervisor timer.
 pub const PPI_TIMER_HYP: u32 = 10;
+/// GIC maintenance for an EL2 guest (HV_GIC_INT_MAINTENANCE, INTID 25).
+pub const PPI_GIC_MAINTENANCE: u32 = 9;
 /// PMU overflow interrupt.
 pub const PPI_PMU: u32 = 7;
 

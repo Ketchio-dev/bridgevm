@@ -47,7 +47,7 @@ fn the_wake_button_interrupts_until_the_pl061_driver_acknowledges_it() {
         MmioOutcome::KnownUnimplemented("gpio"),
         "a Windows VM has none"
     );
-    p.add_wake_button(1);
+    p.add_wake_button(1, false);
     let id = |p: &mut VirtPlatform, mem: &mut FlatGuestRam, base| {
         (0..4).fold(0, |id, byte| {
             id | read(p, mem, machine::GPIO.base + base + 4 * byte, 4) << (8 * byte)
@@ -72,7 +72,7 @@ fn the_wake_button_interrupts_until_the_pl061_driver_acknowledges_it() {
     // The press survives a suspend of the VM.
     let saved = p.snapshot_state();
     let mut p = platform();
-    p.add_wake_button(1);
+    p.add_wake_button(1, false);
     p.restore_state(&saved);
     assert_eq!(read(&mut p, &mut mem, machine::GPIO.base + 0x418, 1), 1);
     write(&mut p, &mut mem, 0x41c, 1); // acknowledge
@@ -84,7 +84,7 @@ fn the_wake_button_interrupts_until_the_pl061_driver_acknowledges_it() {
 fn a_linux_vm_suspended_before_it_had_a_wake_button_still_restores() {
     let saved = platform().snapshot_state();
     let mut p = platform();
-    p.add_wake_button(1);
+    p.add_wake_button(1, false);
     p.restore_state(&saved);
     assert!(!p.guest_asleep());
 }

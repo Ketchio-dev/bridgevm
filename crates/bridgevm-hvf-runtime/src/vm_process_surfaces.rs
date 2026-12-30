@@ -15,6 +15,9 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         // Linux keeps ramfb as a second monitor the window can't show, so the
         // firmware uses the virtio-gpu too (as scripts/linux/run-desktop.py).
         env.push(("BRIDGEVM_LINUX_KEYBOARD", "1".to_string()));
+        if surfaces.nested_virtualization {
+            env.push(("BRIDGEVM_NESTED_VIRTUALIZATION", "1".to_string()));
+        }
         // Linux reads the hardware clock as UTC, Windows as local time.
         env.push(("BRIDGEVM_RTC_UTC", "1".to_string()));
     } else {

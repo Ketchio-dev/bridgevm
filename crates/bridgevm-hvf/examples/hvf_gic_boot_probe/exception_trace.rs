@@ -49,6 +49,26 @@ pub(crate) unsafe fn emulate_debug_os_lock_sysreg(vcpu: HvVcpuT, trap: SysRegTra
         trap.op2,
         trap.is_read,
     ) {
+        // KVM switches the virtual timer controls and debug interrupt state.
+        // Only forward its two trapped EL2 accesses to HVF's guest register bank.
+        (2, 0, 0, 2, 0, read) | (3, 4, 14, 1, 0, read)
+            if read_reg(vcpu, HV_REG_CPSR) & 0xc == 0x8 =>
+        {
+            let reg = if trap.op0 == 2 {
+                HV_SYS_REG_MDCCINT_EL1
+            } else {
+                HV_SYS_REG_CNTHCTL_EL2
+            };
+            let rt = HV_REG_X0 + trap.rt;
+            if read {
+                let mut value = 0;
+                hv_vcpu_get_sys_reg(vcpu, reg, &mut value) == 0
+                    && (trap.rt == 31 || hv_vcpu_set_reg(vcpu, rt, value) == 0)
+            } else {
+                let value = if trap.rt == 31 { 0 } else { read_reg(vcpu, rt) };
+                hv_vcpu_set_sys_reg(vcpu, reg, value) == 0
+            }
+        }
         // Linux clears the Arm debug OS lock / double lock while bringing up
         // debug infrastructure. HVF traps these implementation-defined debug
         // registers; treating the writes as no-ops and reads as unlocked lets

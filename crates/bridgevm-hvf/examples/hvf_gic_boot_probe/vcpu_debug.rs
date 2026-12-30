@@ -88,7 +88,7 @@ pub(crate) fn print_vcpu_registers(index: u64, vcpu: HvVcpuT, exits: u64) {
 
 /// The state a CPU starts in, at its reset or CPU_ON: at `entry` with `x0`.
 /// Call on the vCPU's own thread, outside `hv_vcpu_run`.
-pub(crate) fn reset_vcpu(vcpu: HvVcpuT, mpidr: u64, entry: u64, x0: u64) {
+pub(crate) fn reset_vcpu(vcpu: HvVcpuT, mpidr: u64, entry: u64, x0: u64, nested: bool) {
     // SAFETY: Category 8 - FFI boundary. `vcpu` is the live HVF vCPU handle
     // reset on the run-loop thread while it is not inside `hv_vcpu_run`; all
     // register identifiers are HVF constants, and every output pointer below
@@ -122,12 +122,30 @@ pub(crate) fn reset_vcpu(vcpu: HvVcpuT, mpidr: u64, entry: u64, x0: u64) {
         let dfr0 = read_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1) & !(0xf << 8) | (0x1 << 8);
         hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1, dfr0);
         hv_vcpu_set_reg(vcpu, HV_REG_PC, entry);
-        hv_vcpu_set_reg(vcpu, HV_REG_CPSR, BOOT_CPSR);
+        if nested {
+            // Linux initializes LORC_EL1 when FEAT_LOR is advertised. HVF
+            // cannot supply this register to a guest hypervisor.
+            let mmfr1 = read_sys_reg(vcpu, HV_SYS_REG_ID_AA64MMFR1_EL1);
+            hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_ID_AA64MMFR1_EL1, mmfr1 & !(0xf << 16));
+            for (reg, value) in [
+                (HV_SYS_REG_SCTLR_EL2, 0),
+                (HV_SYS_REG_HCR_EL2, 1 << 31), // AArch64 EL1
+                (HV_SYS_REG_CPTR_EL2, 0x33ff), // RES1 bits, no FP trap
+                (HV_SYS_REG_CNTHCTL_EL2, 3),   // EL1 physical counter and timer access
+                (HV_SYS_REG_CNTVOFF_EL2, 0),
+                (HV_SYS_REG_CNTHP_CTL_EL2, 0),
+            ] {
+                hv_vcpu_set_sys_reg(vcpu, reg, value);
+            }
+        }
+        let cpsr = if nested { EL2H_MASKED } else { EL1H_MASKED };
+        hv_vcpu_set_reg(vcpu, HV_REG_CPSR, cpsr);
         hv_vcpu_set_reg(vcpu, HV_REG_X0, x0);
         hv_vcpu_set_vtimer_mask(vcpu, false);
     }
 }
 
-/// EL1h with DAIF masked.
-const BOOT_CPSR: u64 = 0x3c5;
+// Boot with DAIF masked on primary reset and secondary CPU_ON.
+const EL1H_MASKED: u64 = 0x3c5;
+const EL2H_MASKED: u64 = 0x3c9;
 

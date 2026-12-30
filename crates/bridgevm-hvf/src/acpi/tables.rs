@@ -151,6 +151,8 @@ pub struct AcpiDeviceConfig {
     pub host_power_present: bool,
     /// A Linux VM's wake button (`GPO0`).
     pub wake_button_present: bool,
+    /// The guest runs its own hypervisor at EL2 and uses SMC for PSCI.
+    pub nested_virtualization: bool,
 }
 
 /// Build the ACPI blobs for the default device set.
@@ -175,7 +177,7 @@ pub fn build_acpi_with_devices(cpu_count: u64, devices: AcpiDeviceConfig) -> Acp
     const TABLES_BASE: u64 = 0;
 
     let dsdt = build_dsdt(cpu_count, devices);
-    let madt = build_madt(cpu_count);
+    let madt = build_madt(cpu_count, devices.nested_virtualization);
     let pptt = build_pptt(cpu_count);
     let gtdt = build_gtdt();
     let mcfg = build_mcfg();
@@ -201,7 +203,7 @@ pub fn build_acpi_with_devices(cpu_count: u64, devices: AcpiDeviceConfig) -> Acp
     let off_dbg2 = off_spcr + spcr.len() as u64;
     let off_tpm2 = tpm2.as_ref().map(|_| off_dbg2 + dbg2.len() as u64);
 
-    let fadt = build_fadt(TABLES_BASE + off_dsdt);
+    let fadt = build_fadt(TABLES_BASE + off_dsdt, devices.nested_virtualization);
     assert_eq!(fadt.len() as u64, fadt_len());
 
     let mut xsdt_entries = vec![
@@ -501,11 +503,11 @@ pub(crate) fn build_xsdt(entries: &[u64]) -> Vec<u8> {
 }
 
 /// FADT (Fixed ACPI Description Table), revision 6. Hardware-reduced ACPI with
-/// PSCI-via-HVC declared through the ARM boot flags; `X_Dsdt` points at the DSDT.
+/// PSCI declared through the ARM boot flags. `X_Dsdt` points at the DSDT.
 /// `LOW_POWER_S0_IDLE_CAPABLE` stays clear because BridgeVM has no platform
 /// power engine/idle implementation, so advertising that platform contract
 /// would describe power-management support the VMM does not provide.
-pub(crate) fn build_fadt(dsdt_address: u64) -> Vec<u8> {
+pub(crate) fn build_fadt(dsdt_address: u64, nested: bool) -> Vec<u8> {
     let mut t = Table::new(b"FACP", 6); // FADT signature is "FACP"
     t.u32(0); // FIRMWARE_CTRL (FACS) — none under HW-reduced ACPI
     t.u32(0); // DSDT (32-bit) — superseded by X_DSDT below
@@ -547,7 +549,12 @@ pub(crate) fn build_fadt(dsdt_address: u64) -> Vec<u8> {
     t.u32(FADT_FLAG_HW_REDUCED_ACPI); // Flags
     t.gas_null(); // RESET_REG
     t.u8(0); // RESET_VALUE
-    t.u16(FADT_ARM_BOOT_PSCI_COMPLIANT | FADT_ARM_BOOT_PSCI_USE_HVC); // ARM_BOOT_ARCH
+    let conduit = if nested {
+        0
+    } else {
+        FADT_ARM_BOOT_PSCI_USE_HVC
+    };
+    t.u16(FADT_ARM_BOOT_PSCI_COMPLIANT | conduit); // ARM_BOOT_ARCH
     t.u8(0); // FADT Minor Version
     t.u64(0); // X_FIRMWARE_CTRL
     t.u64(dsdt_address); // X_DSDT (64-bit pointer to the DSDT)
@@ -568,7 +575,7 @@ pub(crate) fn build_fadt(dsdt_address: u64) -> Vec<u8> {
 /// Length of the FADT this module emits (header + the fields appended above).
 pub(crate) fn fadt_len() -> u64 {
     // Built once to keep the layout single-sourced; cheap enough at startup.
-    build_fadt(0).len() as u64
+    build_fadt(0, false).len() as u64
 }
 
 /// TPM2 ACPI revision-4 client table for a FIFO/TIS device, following the TCG
@@ -590,7 +597,7 @@ pub(crate) fn build_tpm2() -> Vec<u8> {
 
 /// MADT (Multiple APIC Description Table) for GICv3: one GICC per CPU, a single
 /// GICD, and a GICR covering the whole redistributor window.
-pub(crate) fn build_madt(cpu_count: u64) -> Vec<u8> {
+pub(crate) fn build_madt(cpu_count: u64, nested: bool) -> Vec<u8> {
     let mut t = Table::new(b"APIC", 4); // MADT signature is "APIC"
     t.u32(0); // Local Interrupt Controller Address (unused on GICv3)
     t.u32(0); // Flags (no PC-AT 8259)
@@ -619,7 +626,11 @@ pub(crate) fn build_madt(cpu_count: u64) -> Vec<u8> {
         t.u64(0); // Physical Base Address (0 on GICv3 — sysreg interface)
         t.u64(0); // GICV (virtual CPU interface)
         t.u64(0); // GICH (hypervisor interface)
-        t.u32(0); // VGIC Maintenance interrupt
+        t.u32(if nested {
+            ppi_to_gsiv(machine::PPI_GIC_MAINTENANCE)
+        } else {
+            0
+        });
         t.u64(redistributor_base(cpu)); // GICR Base Address (per-CPU)
                                         // MPIDR: affinity packed Aff3[39:32] | Aff2[23:16] | Aff1[15:8] | Aff0[7:0].
         t.u64(mpidr_for(cpu));

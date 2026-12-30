@@ -91,6 +91,11 @@ impl ProbeConfig {
             fdt: VirtFdtConfig {
                 cpu_count: smp_cpus,
                 ram_size: media.ram_size,
+                // A saved CPU resumes at EL1, even after a settings change.
+                nested_virtualization: wants_agent
+                    && console
+                    && vars.flag("NESTED_VIRTUALIZATION")
+                    && !suspend_state.as_deref().is_some_and(Path::exists),
             },
             devices: VirtPlatformDeviceConfig {
                 tpm_tis_present: tpm_state_dir.is_some(),

@@ -27,6 +27,7 @@ pub(crate) fn surfaces() -> DeviceSurfaces {
         rollback_dir: None,
         second_display: false,
         linux_guest: false,
+        nested_virtualization: false,
         installer_iso: None,
         host_diagnostic_stop: false,
     }
@@ -55,6 +56,18 @@ fn tools_never_replace_or_enable_writes_to_the_boot_disk() {
     surfaces.guest_tools = Some("/tools.raw".into());
     assert_eq!(values(&surfaces, "BRIDGEVM_GUEST_TOOLS"), ["/tools.raw"]);
     assert!(values(&surfaces, "BRIDGEVM_NVME_DISK").is_empty());
+}
+
+#[test]
+fn only_an_opted_in_linux_guest_gets_el2() {
+    let mut vm = surfaces();
+    let setting = "BRIDGEVM_NESTED_VIRTUALIZATION";
+    vm.linux_guest = true;
+    assert!(values(&vm, setting).is_empty());
+    vm.nested_virtualization = true;
+    assert_eq!(values(&vm, setting), ["1"]);
+    vm.linux_guest = false;
+    assert!(values(&vm, setting).is_empty());
 }
 
 #[test]

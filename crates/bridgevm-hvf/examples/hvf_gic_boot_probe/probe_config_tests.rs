@@ -29,6 +29,16 @@ fn an_empty_environment_is_the_plain_vm() {
 }
 
 #[test]
+fn el2_requires_a_fresh_linux_boot() {
+    let mut options = vec![("NESTED_VIRTUALIZATION", "1"), ("VIRTIO_CONSOLE", "1")];
+    assert!(!config(&options).platform_cfg.fdt.nested_virtualization);
+    options.push(("QEMU_GUEST_AGENT", "1"));
+    assert!(config(&options).platform_cfg.fdt.nested_virtualization);
+    options.push(("SUSPEND_STATE", env!("CARGO_MANIFEST_DIR")));
+    assert!(!config(&options).platform_cfg.fdt.nested_virtualization);
+}
+
+#[test]
 fn the_runtimes_variables_set_the_vm_up() {
     let vm = config(&[
         ("NVME_DISK", "/vm/disk.raw"),

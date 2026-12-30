@@ -64,6 +64,9 @@ pub(crate) struct LaunchSpecArgs {
     /// A Linux guest: one virtio-gpu display, 2D or 3D, and Linux keyboard input.
     #[arg(long, requires = "helper")]
     pub(crate) helper_linux_guest: bool,
+    /// Allow this Linux VM to run KVM on a Mac with EL2 support.
+    #[arg(long, requires = "helper_linux_guest")]
+    pub(crate) helper_nested_virtualization: bool,
     /// A Linux installer ISO, attached read-only and started after the disk.
     #[arg(long, value_name = "PATH", requires = "helper_linux_guest")]
     pub(crate) helper_installer_iso: Option<PathBuf>,

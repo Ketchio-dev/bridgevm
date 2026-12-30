@@ -13,6 +13,7 @@ pub(crate) fn controls(count: u64) -> Vec<Arc<VcpuControl>> {
 fn shared(count: u64) -> SecondaryShared {
     let platform = VirtPlatform::new(bridgevm_hvf::dtb::VirtFdtConfig::default());
     SecondaryShared {
+        nested: false,
         shutdown: AtomicBool::new(false),
         terminal: OnceLock::new(),
         controls: controls(count),

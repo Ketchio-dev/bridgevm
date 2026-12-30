@@ -9,10 +9,26 @@ extern "C" {
     fn os_release(object: *mut c_void);
 }
 
-pub(crate) unsafe fn create_vm(use_4k_ipa: bool) -> GpuShmPageSize {
+pub(crate) unsafe fn create_vm(use_4k_ipa: bool, nested: &mut bool) -> GpuShmPageSize {
     // The PCIe ECAM sits at 256 GiB, beyond the 36-bit default IPA window.
     let mut max_ipa = 0;
     hv_vm_config_get_max_ipa_size(&mut max_ipa);
+    if *nested {
+        let mut supported = false;
+        if hv_vm_config_get_el2_supported(&mut supported) == 0 && supported {
+            if let Some(page) = try_create_vm(max_ipa, use_4k_ipa, true) {
+                println!("BVNESTED enabled");
+                return page;
+            }
+        }
+        // Keep the reset vector and firmware in sync with the VM we created.
+        *nested = false;
+        println!("BVNESTED unavailable");
+    }
+    try_create_vm(max_ipa, use_4k_ipa, false).expect("hv_vm_create")
+}
+
+unsafe fn try_create_vm(max_ipa: u32, use_4k_ipa: bool, nested: bool) -> Option<GpuShmPageSize> {
     if use_4k_ipa {
         // Resolve the optional symbol at runtime so the same probe still
         // loads on macOS 15. Only the standard-PCI-ID Venus Lab uses it.
@@ -21,33 +37,37 @@ pub(crate) unsafe fn create_vm(use_4k_ipa: bool) -> GpuShmPageSize {
             eprintln!("4 KiB IPA granules are unavailable. Using 16 KiB for Venus.");
         } else {
             let set_granule = std::mem::transmute::<*mut c_void, SetIpaGranule>(symbol);
-            let status = create_vm_with_ipa(max_ipa, Some(set_granule));
+            let status = create_vm_with_ipa(max_ipa, Some(set_granule), nested);
             println!("hv_vm_create(ipa={max_ipa}, granule=4 KiB) = {status:#x}");
             if status == 0 {
-                return GpuShmPageSize::KiB4;
+                return Some(GpuShmPageSize::KiB4);
             }
             eprintln!("4 KiB IPA setup failed. Using 16 KiB for Venus.");
         }
     }
-    let status = create_vm_with_ipa(max_ipa, None);
+    let status = create_vm_with_ipa(max_ipa, None, nested);
     println!("hv_vm_create(ipa={max_ipa}) = {status:#x}");
-    assert_eq!(status, 0, "hv_vm_create");
-    GpuShmPageSize::KiB16
+    (status == 0).then_some(GpuShmPageSize::KiB16)
 }
 
-unsafe fn create_vm_with_ipa(max_ipa: u32, set_granule: Option<SetIpaGranule>) -> HvReturn {
+unsafe fn create_vm_with_ipa(
+    max_ipa: u32,
+    set_granule: Option<SetIpaGranule>,
+    nested: bool,
+) -> HvReturn {
     let config = hv_vm_config_create();
-    let granule_status = set_granule.map_or(0, |set| set(config, HV_IPA_GRANULE_4KB));
-    let status = if granule_status != 0 {
-        granule_status
-    } else {
+    let mut status = set_granule.map_or(0, |set| set(config, HV_IPA_GRANULE_4KB));
+    if status == 0 && nested {
+        status = hv_vm_config_set_el2_enabled(config, true);
+    }
+    if status == 0 {
         let size_status = hv_vm_config_set_ipa_size(config, max_ipa);
-        if set_granule.is_some() && size_status != 0 {
+        status = if (nested || set_granule.is_some()) && size_status != 0 {
             size_status
         } else {
             hv_vm_create(config)
-        }
-    };
+        };
+    }
     os_release(config);
     status
 }

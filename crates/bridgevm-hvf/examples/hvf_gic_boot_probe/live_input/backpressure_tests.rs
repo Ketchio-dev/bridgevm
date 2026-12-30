@@ -132,7 +132,7 @@ fn mute_lines_reach_the_installed_output_once_without_waking_the_guest() {
     let volumes = Arc::new(Mutex::new(Vec::new()));
     platform.set_hda_pcm_sink(Some(Box::new(Output(Arc::clone(&changes), Arc::clone(&volumes)))));
     let mut mem = FlatGuestRam::new(bridgevm_hvf::machine::RAM_BASE, 0);
-    platform.add_wake_button(1);
+    platform.add_wake_button(1, false);
     program_xhci_bar0(&mut platform, &mut mem);
     let unmask = MmioOp::Write { size: 1, value: 1 };
     platform.on_mmio(bridgevm_hvf::machine::GPIO.base + 0x410, unmask, &mut mem);
@@ -185,7 +185,7 @@ fn netlink_changes_only_the_cable_while_the_guest_sleeps() {
         let op = MmioOp::Write { size, value };
         platform.on_mmio(cfg + u64::from(reg), op, &mut mem);
     }
-    platform.add_wake_button(1);
+    platform.add_wake_button(1, false);
     program_xhci_bar0(&mut platform, &mut mem);
     let unmask = MmioOp::Write { size: 1, value: 1 };
     platform.on_mmio(machine::GPIO.base + 0x410, unmask, &mut mem);

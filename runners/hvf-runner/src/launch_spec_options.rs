@@ -96,6 +96,7 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             rollback_dir: args.typed.helper_rollback_dir.clone(),
             second_display: args.typed.helper_second_display,
             linux_guest: args.typed.helper_linux_guest,
+            nested_virtualization: args.typed.helper_nested_virtualization,
             installer_iso: args.typed.helper_installer_iso.clone(),
             host_diagnostic_stop: args.typed.helper_host_diagnostic_stop,
         }),
@@ -156,10 +157,15 @@ mod tests {
         assert_eq!(on.guest_tools.as_deref(), Some(Path::new("/tools.raw")));
         assert!(parse(&["--virtio-net", "--net-forward", "80"]).is_err());
         assert!(!on.linux_guest);
-        let mut linux = vec!["--virtio-gpu", "--helper-linux-guest"];
+        assert!(!on.nested_virtualization);
+        let mut linux = vec![
+            "--virtio-gpu",
+            "--helper-linux-guest",
+            "--helper-nested-virtualization",
+        ];
         linux.extend(["--helper-installer-iso", "/linux.iso"]);
         let linux = surfaces(&linux);
-        assert!(linux.linux_guest);
+        assert!(linux.linux_guest && linux.nested_virtualization);
         // The app names one display: with 3D on, only the 3D one.
         assert!(parse(&["--virtio-gpu-3d", "--helper-linux-guest"]).is_ok());
         assert_eq!(

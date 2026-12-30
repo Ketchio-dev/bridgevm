@@ -25,6 +25,8 @@ pub(crate) struct HvVcpuExit {
 extern "C" {
     pub(crate) fn hv_vm_create(config: *mut c_void) -> HvReturn;
     pub(crate) fn hv_vm_config_create() -> *mut c_void;
+    pub(crate) fn hv_vm_config_get_el2_supported(supported: *mut bool) -> HvReturn;
+    pub(crate) fn hv_vm_config_set_el2_enabled(config: *mut c_void, enabled: bool) -> HvReturn;
     pub(crate) fn hv_vm_config_set_ipa_size(config: *mut c_void, ipa_bit_length: u32) -> HvReturn;
     pub(crate) fn hv_vm_config_get_max_ipa_size(ipa_bit_length: *mut u32) -> HvReturn;
     pub(crate) fn hv_vm_destroy() -> HvReturn;
@@ -93,6 +95,8 @@ pub(crate) const EC_DATA_ABORT: u64 = 0x24;
 
 pub(crate) const EC_HVC: u64 = 0x16;
 
+pub(crate) const EC_SMC: u64 = 0x17;
+
 pub(crate) const EC_SYS_REG_TRAP: u64 = 0x18;
 
 pub(crate) const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
@@ -100,6 +104,15 @@ pub(crate) const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
 pub(crate) const HV_SYS_REG_ID_AA64PFR1_EL1: u16 = 0xc021;
 
 pub(crate) const HV_SYS_REG_ID_AA64DFR0_EL1: u16 = 0xc028;
+
+pub(crate) const HV_SYS_REG_ID_AA64MMFR1_EL1: u16 = 0xc039;
+pub(crate) const HV_SYS_REG_MDCCINT_EL1: u16 = 0x8010;
+pub(crate) const HV_SYS_REG_SCTLR_EL2: u16 = 0xe080;
+pub(crate) const HV_SYS_REG_HCR_EL2: u16 = 0xe088;
+pub(crate) const HV_SYS_REG_CPTR_EL2: u16 = 0xe08a;
+pub(crate) const HV_SYS_REG_CNTVOFF_EL2: u16 = 0xe703;
+pub(crate) const HV_SYS_REG_CNTHCTL_EL2: u16 = 0xe708;
+pub(crate) const HV_SYS_REG_CNTHP_CTL_EL2: u16 = 0xe711;
 
 pub(crate) const HV_SYS_REG_SCTLR_EL1: u16 = 0xc080;
 

@@ -181,6 +181,7 @@ impl FdtBuilder {
 pub struct VirtFdtConfig {
     pub cpu_count: u64,
     pub ram_size: u64,
+    pub nested_virtualization: bool,
 }
 
 impl Default for VirtFdtConfig {
@@ -188,6 +189,7 @@ impl Default for VirtFdtConfig {
         Self {
             cpu_count: 4,
             ram_size: 6 * 1024 * 1024 * 1024,
+            nested_virtualization: false,
         }
     }
 }
@@ -251,7 +253,14 @@ pub fn build_virt_fdt_with_devices(cfg: &VirtFdtConfig, devices: VirtFdtDeviceCo
     // /psci — power state coordination (CPU on/off, reset, poweroff).
     b.begin_node("psci");
     b.prop_str_list("compatible", &["arm,psci-1.0", "arm,psci-0.2", "arm,psci"]);
-    b.prop_str("method", "hvc");
+    b.prop_str(
+        "method",
+        if cfg.nested_virtualization {
+            "smc"
+        } else {
+            "hvc"
+        },
+    );
     b.end_node();
 
     // /apb-pclk — fixed clock feeding PL011/PL031.
@@ -310,6 +319,12 @@ pub fn build_virt_fdt_with_devices(cfg: &VirtFdtConfig, devices: VirtFdtDeviceCo
     b.begin_node("intc@8000000");
     b.prop_str_list("compatible", &["arm,gic-v3"]);
     b.prop_empty("interrupt-controller");
+    if cfg.nested_virtualization {
+        b.prop_cells(
+            "interrupts",
+            &[IRQ_PPI, machine::PPI_GIC_MAINTENANCE, IRQ_LEVEL_HI],
+        );
+    }
     b.prop_u32("#interrupt-cells", 3);
     b.prop_u32("#address-cells", 2);
     b.prop_u32("#size-cells", 2);
@@ -667,6 +682,7 @@ mod tests {
         build_virt_fdt(&VirtFdtConfig {
             cpu_count: 300, // > MAX_CPUS (256) for the Apple hv_gic redist region
             ram_size: 1 << 30,
+            ..VirtFdtConfig::default()
         });
     }
 }

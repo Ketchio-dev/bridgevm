@@ -13,6 +13,7 @@ impl BootGeneration {
         let secondary_vcpus = (config.smp_cpus > 1).then(|| {
             let controls = (1..config.smp_cpus).map(|index| Arc::new(VcpuControl::new(index)));
             let shared = SecondaryShared {
+                nested: config.platform_cfg.fdt.nested_virtualization,
                 shutdown: AtomicBool::new(false),
                 terminal: OnceLock::new(),
                 controls: controls.collect(),

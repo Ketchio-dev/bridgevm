@@ -21,7 +21,10 @@ pub(crate) unsafe fn prepare_platform(
     }
     if config.qemu_guest_agent {
         platform.set_linux_guest();
-        platform.add_wake_button(config.smp_cpus);
+        platform.add_wake_button(
+            config.smp_cpus,
+            config.platform_cfg.fdt.nested_virtualization,
+        );
         if let Some(folder) = &config.linux_share {
             platform.add_shared_folder(folder.clone(), config.platform_cfg.fdt.cpu_count, config.ram_size as u64);
         }

@@ -65,6 +65,10 @@ fn disk_stamps(media: &VirtBootMediaConfig, platform: &VirtPlatform) -> io::Resu
 
 /// Why this VM can't be suspended at all.
 fn unsupported(platform: &VirtPlatform, config: &ProbeConfig) -> Option<&'static str> {
+    // The saved register bundle does not include EL2.
+    if config.platform_cfg.fdt.nested_virtualization {
+        return Some("turn off nested virtualization before suspending this VM");
+    }
     let media = &config.media;
     if config.virtio_gpu_3d {
         return Some("a VM with 3D graphics can't be suspended");

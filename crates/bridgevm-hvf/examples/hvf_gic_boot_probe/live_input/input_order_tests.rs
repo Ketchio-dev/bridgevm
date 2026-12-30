@@ -422,7 +422,7 @@ fn a_key_or_click_wakes_a_sleeping_linux_and_is_not_typed_later() {
     const USBCMD: u64 = 0x40;
     const SAVE_STATE: u64 = 1 << 8;
     let (mut platform, mut mem) = new_platform_and_ram();
-    platform.add_wake_button(1);
+    platform.add_wake_button(1, false);
     program_xhci_bar0(&mut platform, &mut mem);
     // The driver armed the pin.
     let unmask = MmioOp::Write { size: 1, value: 1 };

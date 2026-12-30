@@ -156,6 +156,7 @@ impl VirtPlatform {
                 tpm_tis_present: config.devices.tpm_tis_present,
                 host_power_present: config.devices.host_power.is_some(),
                 wake_button_present: false,
+                nested_virtualization: config.fdt.nested_virtualization,
             },
         );
         fw_cfg.add_file(ACPI_RSDP_FILE, acpi.rsdp);
@@ -268,7 +269,7 @@ impl VirtPlatform {
     /// Give a Linux VM its wake button ([`crate::wake_gpio`]), before it boots.
     /// Not part of the device config: resume compares that with the suspended
     /// VM's, and would refuse every VM saved without this.
-    pub fn add_wake_button(&mut self, cpu_count: u64) {
+    pub fn add_wake_button(&mut self, cpu_count: u64, nested_virtualization: bool) {
         self.wake_gpio = Some(WakeGpio::default());
         let acpi = build_acpi_with_devices(
             cpu_count,
@@ -276,6 +277,7 @@ impl VirtPlatform {
                 tpm_tis_present: self.devices.tpm_tis_present,
                 host_power_present: self.devices.host_power.is_some(),
                 wake_button_present: true,
+                nested_virtualization,
             },
         );
         self.fw_cfg.add_file(ACPI_RSDP_FILE, acpi.rsdp);

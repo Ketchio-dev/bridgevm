@@ -96,6 +96,29 @@ fn rsdp_points_at_the_xsdt_and_xsdt_lists_every_table() {
 }
 
 #[test]
+fn an_el2_guest_uses_smc_and_gets_a_maintenance_interrupt_per_cpu() {
+    let blobs = build_acpi_with_devices(
+        2,
+        AcpiDeviceConfig {
+            nested_virtualization: true,
+            ..Default::default()
+        },
+    );
+    let tables = split_tables(&blobs.tables);
+    let fadt = find(&tables, "FACP");
+    assert_eq!(
+        u16::from_le_bytes([fadt[129], fadt[130]]),
+        FADT_ARM_BOOT_PSCI_COMPLIANT
+    );
+    let madt = find(&tables, "APIC");
+    // Header, fixed fields, GICD, then the GICCs. INTID at GICC byte 56.
+    for start in [44 + 24, 44 + 24 + 80] {
+        assert_eq!(madt[start], 0x0b);
+        assert_eq!(le32(madt, start + 56), 25);
+    }
+}
+
+#[test]
 fn fadt_is_hw_reduced_and_points_at_the_dsdt() {
     let blobs = build_acpi(1);
     let tables = split_tables(&blobs.tables);

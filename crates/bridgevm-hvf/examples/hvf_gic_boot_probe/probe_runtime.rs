@@ -84,7 +84,7 @@ pub(crate) fn run() -> ExitCode {
 /// vCPU0's NVMe worker, vCPU0, the guest RAM backing, then the VM; `config`
 /// last of all.
 unsafe fn run_vm(
-    config: ProbeConfig,
+    mut config: ProbeConfig,
     media_lease: &Arc<Mutex<RuntimeLease>>,
     tpm_backend: Tpm,
 ) -> StopKind {
@@ -96,7 +96,10 @@ unsafe fn run_vm(
         && config.virtio_gpu_3d;
     #[cfg(not(feature = "venus"))]
     let use_4k_ipa = false;
-    let shm_page_size = create_vm(use_4k_ipa);
+    let shm_page_size = create_vm(
+        use_4k_ipa,
+        &mut config.platform_cfg.fdt.nested_virtualization,
+    );
     let _vm_guard = HvVmGuard;
     create_gic();
     let (mut platform, boot_dtb) = prepare_platform(&config, tpm_backend);
@@ -127,7 +130,7 @@ unsafe fn run_vm(
     let mut nvme_io_worker = vcpu_nvme_io_worker(0, ram as usize, ram_size);
     reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
     let supervision = BootSupervision::start(vcpu);
-    reset_primary(vcpu);
+    reset_primary(vcpu, config.platform_cfg.fdt.nested_virtualization);
     crate::suspend::remove_unfinished(&config);
     let resume = if config.suspended().is_some() {
         // The boot DTB goes too: the saved RAM image leaves out zero pages.
@@ -169,8 +172,8 @@ unsafe fn run_vm(
 }
 
 /// vCPU0 at the firmware's reset vector, with the DTB's address in X0.
-fn reset_primary(vcpu: HvVcpuT) {
-    reset_vcpu(vcpu, 0x8000_0000, 0, machine::RAM_BASE);
+fn reset_primary(vcpu: HvVcpuT, nested: bool) {
+    reset_vcpu(vcpu, 0x8000_0000, 0, machine::RAM_BASE, nested);
 }
 
 /// vCPU0, guest RAM and the platform as `run_vm` made them, moved into the
@@ -487,7 +490,7 @@ unsafe fn run_boots(
                     println!("hv_gic_reset = {gic_reset_status:#x}");
                     let Some(reason) = system_reset_failure(gic_reset_status, &platform) else {
                         reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
-                        reset_primary(vcpu);
+                        reset_primary(vcpu, config.platform_cfg.fdt.nested_virtualization);
                         continue;
                     };
                     stop = Stop::failed(reason);

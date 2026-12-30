@@ -96,6 +96,7 @@ impl VcpuControl {
 
 /// What the primary and every secondary share during one boot.
 pub(crate) struct SecondaryShared {
+    pub(crate) nested: bool,
     pub(crate) shutdown: AtomicBool,
     /// The first PSCI SYSTEM_OFF or SYSTEM_RESET a secondary called.
     pub(crate) terminal: OnceLock<PsciTerminalAction>,

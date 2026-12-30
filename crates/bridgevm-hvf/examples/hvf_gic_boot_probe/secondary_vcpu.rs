@@ -44,7 +44,7 @@ pub(crate) fn secondary_vcpu_thread(control: &VcpuControl, shared: &SecondarySha
                     _vcpu_guard = Some(guard);
                     control.publish_vcpu(vcpu);
                 }
-                reset_vcpu(vcpu, control.mpidr, entry, context);
+                reset_vcpu(vcpu, control.mpidr, entry, context, shared.nested);
                 let resume = control.resume.lock().expect("secondary resume mutex").take();
                 if resume.is_some_and(|resume| !resume.run(vcpu)) {
                     state = lock_state();
@@ -210,6 +210,7 @@ impl SecondaryRunLoopContext<'_> {
         }
         let stopped = StoppedVcpu {
             vcpu,
+            nested: self.shared.nested,
             // SAFETY: HVF's exit record of this thread's vCPU, outside hv_vcpu_run.
             exception: unsafe { &(*self.exit).exception },
             platform: &self.shared.platform,

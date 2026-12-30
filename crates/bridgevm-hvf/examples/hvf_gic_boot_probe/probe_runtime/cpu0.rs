@@ -298,6 +298,7 @@ impl BootGeneration {
         let controls = self.secondary_vcpus.as_ref();
         let stopped = StoppedVcpu {
             vcpu: probe.vcpu,
+            nested: probe.config.platform_cfg.fdt.nested_virtualization,
             exception: &(*probe.exit).exception,
             platform: probe.platform,
             guest_ram: probe.guest_ram,

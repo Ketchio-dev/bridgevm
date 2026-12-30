@@ -21,6 +21,7 @@ pub(crate) enum Handled {
 /// One stopped vCPU and what its thread works with.
 pub(crate) struct StoppedVcpu<'a> {
     pub(crate) vcpu: HvVcpuT,
+    pub(crate) nested: bool,
     pub(crate) exception: &'a HvVcpuExitException,
     pub(crate) platform: &'a Mutex<VirtPlatform>,
     pub(crate) guest_ram: &'a mut MappedRam,
@@ -45,6 +46,8 @@ impl StoppedVcpu<'_> {
             EC_DATA_ABORT => self.data_abort(pc),
             // HVF reports the PC already past the `hvc`, unlike a data abort's.
             EC_HVC => return Ok(smccc_call(vcpu, self.controls)),
+            // PSCI from an EL2 guest uses SMC. Its PC is still on the call.
+            EC_SMC if self.nested => Ok(smccc_call(vcpu, self.controls)),
             EC_SYS_REG_TRAP => {
                 let trap = SysRegTrap::decode(esr);
                 if emulate_debug_os_lock_sysreg(vcpu, trap) {
