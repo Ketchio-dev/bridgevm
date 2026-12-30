@@ -31,7 +31,10 @@ extension HvfEngineSession {
 
     /// The Retina setting changed while the view stays: the size for the new setting goes out now.
     func displayResizeSettingChanged() {
-        if keepsGuestResolution { keepsGuestResolution = false }
+        if keepsGuestResolution {
+            keepsGuestResolution = false
+            displayResize.deviceRestarted() // Windows may have changed modes while automatic sizing was off.
+        }
         displayResize.settingChanged(retina: config.retinaResizeSetting)
         #if canImport(AppKit)
         if config.usesSecondDisplay { secondDisplay.settingChanged() }

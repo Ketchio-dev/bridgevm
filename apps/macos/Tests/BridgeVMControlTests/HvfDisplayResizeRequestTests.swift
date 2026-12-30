@@ -269,6 +269,24 @@ final class HvfDisplayResizeRequestTests: XCTestCase {
     }
 
     @MainActor
+    func testLeavingKeepOnAStandardScreenRestoresTheWindowEvenAtTheSameScale() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            session.config.virtioGpu2d = true
+            session.config.retinaResolution = false
+            session.displayViewResized(to: .init(width: 1280, height: 800), settled: true)
+            session.setKeepGuestResolution(true, boot: session.guestBoot)
+            // Windows may now be at any size. On a 1× monitor both Retina settings ask for 100%.
+            session.config.retinaResolution = true
+            session.displayResizeSettingChanged()
+            XCTAssertFalse(session.keepsGuestResolution)
+            XCTAssertEqual(try fixture.bytes(fixture.input), Data("RESIZE 1280x800@100\nRESIZE 1280x800@100\n".utf8))
+        }
+    }
+
+    @MainActor
     func testEnteringAppWindowsAndChangingRetinaReturnToAutomaticSizing() throws {
         let rig = try HvfAppWindowsRig.Rig(); defer { rig.clean() }
         let session = rig.session
