@@ -310,6 +310,50 @@ final class HvfDisplayResizeRequestTests: XCTestCase {
     }
 
     @MainActor
+    func testRequestingAWindowsSizeKeepsItUntilFitAndRecoversFromARejectedMode() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            session.config.virtioGpu2d = true
+            session.config.retinaResolution = true
+            session.displayViewResized(to: .init(width: 1280, height: 800), scale: 2, settled: true)
+            let boot = session.guestBoot
+            let fullHD = Request.Size(width: 1920, height: 1080)
+            session.requestWindowsResolution(fullHD, boot: boot - 1)
+            XCTAssertFalse(session.keepsGuestResolution)
+            session.requestWindowsResolution(fullHD, boot: boot)
+            XCTAssertTrue(session.keepsGuestResolution)
+            session.displayViewResized(to: .init(width: 1440, height: 900), scale: 2, settled: true)
+            session.displayDriverReported("BVDISPLAY target=2560x1600 after=1280x800 result=-2")
+            XCTAssertTrue(session.keepsGuestResolution)
+            for event in BvAgentEvent.parse(lines: ["BVAGENT CMD DISPLAYMODE 1920 1080 exit=0",
+                "| BVDISPLAY target=1920x1080 virtio=found before=1280x800 after=1920x1080 result=0",
+                "BVAGENT END DISPLAYMODE 1920 1080"]) { session.handle(event) }
+            XCTAssertNil(session.pendingResolution)
+            XCTAssertTrue(session.keepsGuestResolution)
+            session.setKeepGuestResolution(false, boot: boot)
+            let first = "RESIZE 2560x1600@200\nRESIZE 1920x1080@200\nRESIZE 2880x1800@200\n"
+            XCTAssertEqual(try fixture.bytes(fixture.input), Data(first.utf8))
+            session.requestWindowsResolution(fullHD, boot: boot)
+            session.displayDriverReported("BVDISPLAY target=1920x1080 after=2880x1800 result=not_listed")
+            XCTAssertFalse(session.keepsGuestResolution)
+            XCTAssertTrue(session.resolutionNotice?.contains("fit") == true)
+            session.requestWindowsResolution(fullHD, boot: boot)
+            session.displayDriverReported("BVDISPLAY target=1920x1080 virtio=none result=none")
+            XCTAssertFalse(session.keepsGuestResolution)
+            XCTAssertNil(session.pendingResolution)
+            let final = first + String(repeating: "RESIZE 1920x1080@200\nRESIZE 2880x1800@200\n", count: 2)
+            XCTAssertEqual(try fixture.bytes(fixture.input), Data(final.utf8))
+            session.config.linuxGuest = true
+            XCTAssertFalse(session.canRequestWindowsResolution)
+            session.requestWindowsResolution(fullHD, boot: boot)
+            XCTAssertFalse(session.keepsGuestResolution)
+            XCTAssertEqual(try fixture.bytes(fixture.input), Data(final.utf8))
+        }
+    }
+
+    @MainActor
     func testWindowSizeIsSentAgainAfterGuestServiceStart() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }

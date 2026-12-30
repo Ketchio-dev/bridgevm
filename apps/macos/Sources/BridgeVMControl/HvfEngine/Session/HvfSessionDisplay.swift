@@ -7,9 +7,48 @@ extension HvfEngineSession {
             && pauseAvailable && !pause.holdsInput && !guestAsleep && displayResize.view != nil
     }
 
+    var canRequestWindowsResolution: Bool {
+        canKeepGuestResolution && !isLinuxGuest && serviceStarted && !displayDriverUnbound
+    }
+
+    /// Request one desktop size without changing the VM's startup resolution or Retina preference.
+    func requestWindowsResolution(_ mode: HvfDisplayResizeRequest.Size, boot: Int) {
+        guard guestBoot == boot, canRequestWindowsResolution else { return }
+        var size = mode
+        size.scale = displayResize.sent?.scale ?? displayResize.latest?.scale
+        guard appendDisplayResize(size) else {
+            resolutionNotice = "Couldn’t send the resolution to Windows. Try again from the View menu."
+            return
+        }
+        resolutionNotice = nil
+        pendingResolution = "\(size.width)x\(size.height)"
+        displayResize.didSend(size)
+        keepsGuestResolution = true
+    }
+
+    /// Ignore earlier resize replies while Windows is still switching modes.
+    func checkResolutionReply(_ output: String) {
+        guard let target = pendingResolution else { return }
+        for line in output.split(whereSeparator: \.isNewline) {
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard parts.first == "BVDISPLAY", parts.contains(where: { $0 == "target=" + target }) else { continue }
+            let after = parts.first(where: { $0.hasPrefix("after=") }).map(String.init)
+            guard after != nil || parts.contains("virtio=none") else { continue }
+            pendingResolution = nil
+            if after != "after=" + target {
+                keepsGuestResolution = false
+                displayResize.deviceRestarted()
+                flushDisplayResize()
+                resolutionNotice = "Windows couldn’t switch to \(target), so BridgeVM asked it to fit the window."
+            }
+            return
+        }
+    }
+
     /// Hold only BridgeVM’s automatic requests. The guest is free to change its own mode.
     func setKeepGuestResolution(_ keep: Bool, boot: Int) {
         guard guestBoot == boot, canKeepGuestResolution, keepsGuestResolution != keep else { return }
+        if resolutionNotice != nil { resolutionNotice = nil }
         keepsGuestResolution = keep
         if !keep {
             // The guest may have changed its mode even if the window did not move.

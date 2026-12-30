@@ -898,6 +898,12 @@ The guest can still change its own resolution. This option is for a single
 2D virtio display. Restarting the guest, changing Retina resolution or
 entering App Windows turns automatic resizing back on.
 
+For a specific size in Windows, choose **View › Windows Resolution**
+and a size such as **1920 × 1080**. This turns on **Keep Guest Resolution**
+for the current session and leaves the startup resolution unchanged.
+Choose **Fit to Window** in the same menu to size the desktop automatically
+again. This needs Guest Tools and the 2D Windows display driver.
+
 ### Open a Windows app
 
 With Guest Tools connected, choose **Virtual Machine › Windows Apps › All Apps…**

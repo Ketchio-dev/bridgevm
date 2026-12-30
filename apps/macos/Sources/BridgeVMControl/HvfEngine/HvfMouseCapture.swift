@@ -111,6 +111,12 @@ private struct HvfMouseCaptureMenuItem: View {
     private struct Item: View {
         @ObservedObject var session: HvfEngineSession
 
+        private static let modes: [HvfDisplayResizeRequest.Size] = [
+            .init(width: 1280, height: 800), .init(width: 1440, height: 900),
+            .init(width: 1600, height: 900), .init(width: 1920, height: 1080),
+            .init(width: 2560, height: 1440), .init(width: 3840, height: 2160)
+        ]
+
         var body: some View {
             let boot = session.guestBoot
             Toggle("Keep Guest Resolution", isOn: Binding(get: { session.keepsGuestResolution }, set: {
@@ -118,6 +124,22 @@ private struct HvfMouseCaptureMenuItem: View {
             }))
             .disabled(!session.canKeepGuestResolution)
             .accessibilityIdentifier("runtime.keepGuestResolution")
+            if !session.isLinuxGuest {
+                Menu("Windows Resolution") {
+                    Button("Fit to Window") { session.setKeepGuestResolution(false, boot: boot) }
+                        .disabled(!session.keepsGuestResolution)
+                    Divider()
+                    ForEach(Self.modes, id: \.width) { mode in
+                        let title = "\(mode.width) × \(mode.height)"
+                        Button(title) {
+                            session.requestWindowsResolution(mode, boot: boot)
+                        }
+                        .disabled(!session.canRequestWindowsResolution)
+                    }
+                }
+                .disabled(!session.canKeepGuestResolution || (!session.keepsGuestResolution && !session.canRequestWindowsResolution))
+                .accessibilityIdentifier("runtime.windowsResolution")
+            }
             let reason = session.mouseCaptured ? nil : session.mouseCaptureUnavailable
             Button(session.mouseCaptured ? "Release Mouse" : "Capture Mouse" + (reason.map { " (\($0))" } ?? "")) {
                 guard let view = session.captureView else { return }

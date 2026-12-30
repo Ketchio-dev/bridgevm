@@ -161,6 +161,9 @@ struct HvfDisplayNoticeStrips: View {
             }
             HvfCameraNotice(camera: session.camera)
             HvfDisplayDriverNoticeView(session: session)
+            HvfTextStrip(id: "bridgevm.display.resolution", title: "resolution notice", text: session.resolutionNotice) {
+                session.resolutionNotice = nil
+            }
             HvfTextStrip(id: "bridgevm.display.graphics-3d", title: "3D graphics notice", text: session.graphics3DNotice) {
                 session.graphics3DNoticeDismissedRun = session.ownedController?.identity.token
             }

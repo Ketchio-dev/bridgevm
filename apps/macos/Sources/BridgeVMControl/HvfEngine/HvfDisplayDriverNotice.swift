@@ -52,6 +52,7 @@ extension HvfEngineSession {
 
     /// The latest known adapter status wins; recovery never resets this run's dismissal.
     func displayDriverReported(_ output: String) {
+        checkResolutionReply(output)
         guard config.libraryContext?.config.virtioDisplayDriverInstalled == true else { return }
         if let virtio = output.split(whereSeparator: \.isNewline).compactMap({
             HvfDisplayDriverNotice.virtio(in: String($0))

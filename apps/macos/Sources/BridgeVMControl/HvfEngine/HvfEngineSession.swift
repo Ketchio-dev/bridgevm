@@ -254,7 +254,11 @@ final class HvfEngineSession: ObservableObject {
     private var attachedLivenessLookupInFlight = false
     let liveInputFile = HvfLiveInputFile()
     private var liveInputWriteFailureReported = false
-    @Published var keepsGuestResolution = false
+    @Published var keepsGuestResolution = false {
+        didSet { if !keepsGuestResolution { pendingResolution = nil } }
+    }
+    var pendingResolution: String?
+    @Published var resolutionNotice: String?
     var displayResize = HvfDisplayResizeRequest() // the display window size the guest display should follow
     /// App Windows waiting for Guest Tools: after a Windows restart, or a VM window opened for a VM last left in App
     /// Windows (HvfDisplayWindowPlacement.appWindows). poll() enters it once Guest Tools runs; the run's end, Leave or

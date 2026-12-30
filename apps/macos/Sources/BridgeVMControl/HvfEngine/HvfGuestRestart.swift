@@ -137,6 +137,7 @@ extension HvfEngineSession {
         serviceStarted = false
         linuxAgentReady = false
         if keepsGuestResolution { keepsGuestResolution = false }
+        if resolutionNotice != nil { resolutionNotice = nil }
         savedResumeResources = nil
         if guestAsleep { guestAsleep = false }
         guestToolsID = nil
