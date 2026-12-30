@@ -87,6 +87,7 @@ enum HvfSuspend {
             else if reason.contains("disk changed") || reason.contains("variables changed") { "because the VM’s disk changed while it was suspended. Undo that change" }
             else if reason.contains("TPM did not open") { "because its TPM didn’t open. Restart your Mac and try again" }
             else if reason.contains("another version") { "because another version of BridgeVM saved it. Use that version" }
+            else if reason.contains("damaged suspended") { "because its saved session is damaged. Restore the whole VM from a backup" }
             else { "from its saved state. Try again" }
         // The cause can include a verbatim Mac path, not guest-specific wording.
         return "\(guest) couldn’t continue \(cause), or choose Discard Suspended State to start \(guest) as after a power loss."

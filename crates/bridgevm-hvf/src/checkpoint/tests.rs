@@ -148,6 +148,41 @@ fn a_sparse_session_saved_before_memory_compression_still_resumes() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn a_bit_flip_in_saved_memory_or_devices_never_reaches_the_guest() {
+    use std::os::unix::fs::FileExt;
+    let dir = Dir::new("corruption");
+    let path = dir.0.join("suspend.state");
+    // One incompressible byte. Both the payload and the device array remain
+    // structurally valid after the change.
+    saved().save(&path, &[42]).unwrap();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let original = fs::read(&path).unwrap();
+    let mut ram = [0];
+    file.write_all_at(&[43], 16384).unwrap();
+    let loaded = SavedVmFile::open(&path).unwrap().read_ram(&mut ram);
+    assert!(loaded.is_err(), "resumed with {ram:?} instead of [42]");
+    file.write_all_at(&[42], 16384).unwrap();
+    let device = original.len() - 12 - 1; // last device byte, before the one index entry
+    file.write_all_at(&[original[device] ^ 1], device as u64)
+        .unwrap();
+    assert!(SavedVmFile::open(&path).is_err());
+    // A compressed save from before these checks has zero header padding.
+    file.write_all_at(&original[device..=device], device as u64)
+        .unwrap();
+    file.write_all_at(&[0; 64], 32).unwrap();
+    SavedVmFile::open(&path)
+        .unwrap()
+        .read_ram(&mut ram)
+        .unwrap();
+    assert_eq!(ram, [42]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn packed_memory_round_trips_mixed_blocks_and_rejects_a_damaged_index() {
     use std::io::Read;
     use std::os::unix::fs::FileExt;
@@ -173,6 +208,8 @@ fn packed_memory_round_trips_mixed_blocks_and_rejects_a_damaged_index() {
     let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
     // Point a full block at another block. Every offset is in range and the
     // sizes still sum to the saved length, but part of RAM would be replayed twice.
+    // Use an earlier header so the index checks have to catch this themselves.
+    file.write_all_at(&[0; 64], 32).unwrap();
     let mut offset = [0; 8];
     let source = fs::File::open(&path).unwrap();
     source.read_exact_at(&mut offset, len - 3 * 12).unwrap();

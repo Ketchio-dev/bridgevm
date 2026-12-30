@@ -203,10 +203,10 @@ impl SavedVm {
             .open(staged)?;
         progress(0);
         #[cfg(target_os = "macos")]
-        let (magic, state_offset, state) = {
+        let (magic, state_offset, state, digest) = {
             let mut state = self.encode();
-            let offset = packed::write(&file, ram, &mut state, progress)?;
-            (packed::MAGIC, offset, state)
+            let (offset, digest) = packed::write(&file, ram, &mut state, progress)?;
+            (packed::MAGIC, offset, state, digest)
         };
         #[cfg(not(target_os = "macos"))]
         let (magic, state_offset, state) = {
@@ -229,7 +229,11 @@ impl SavedVm {
         header.extend((ram.len() as u64).to_le_bytes());
         header.extend((state.len() as u64).to_le_bytes());
         #[cfg(target_os = "macos")]
-        header.extend(state_offset.to_le_bytes());
+        {
+            header.extend(state_offset.to_le_bytes());
+            header.extend(digest);
+            header.extend(packed::state_digest(&header, &state));
+        }
         file.write_all_at(&header, 0)?;
         progress(100);
         file.sync_all()
@@ -249,7 +253,7 @@ pub struct SavedVmFile {
 impl SavedVmFile {
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
-        let mut header = [0u8; 32];
+        let mut header = [0u8; 96];
         file.read_exact_at(&mut header, 0)?;
         let word = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap());
         let (ram_len, state_len) = (word(8), word(16));
@@ -271,7 +275,7 @@ impl SavedVmFile {
         file.read_exact_at(&mut state, state_offset)?;
         #[cfg(target_os = "macos")]
         let packed = (header[..8] == packed::MAGIC)
-            .then(|| packed::Index::take(&mut state, ram_len, state_offset))
+            .then(|| packed::Index::take(&mut state, ram_len, state_offset, &header))
             .transpose()?;
         Ok(Self {
             state: SavedVm::decode(&state)?,

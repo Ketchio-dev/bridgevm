@@ -540,6 +540,12 @@ BridgeVM compresses the memory saved by Suspend and live snapshots. How much
 space you save depends on what’s in memory. Keep at least the VM’s memory size
 free on the drive, plus room for any disk copies a snapshot needs.
 
+On resume, BridgeVM checks saved memory and device data for damage in new
+saves. If the check fails, the VM stays suspended. Restore the whole VM
+from a backup if you have one. **Discard Suspended State** loses open work
+and leaves the guest disk as after a power loss. Earlier saves can still
+resume, but lack these checks.
+
 To keep your place when you quit BridgeVM, press **Command-Q** and choose
 **Suspend and Quit**. This is available when every running VM can suspend and
 no Windows installation is in progress. BridgeVM waits for the saves to finish.
