@@ -18,6 +18,8 @@ extension FBLayerView {
         }
         // Present the retained final frame once. A new boot on this same view restarts the link.
         if session?.connectionState == .stopped { stopDisplayLink() }
+        // A newly opened or uncovered window also gets the last paused frame before resting.
+        else if session?.pause == .paused, tick != .busy { setDisplayLinkPaused(true) }
     }
 }
 

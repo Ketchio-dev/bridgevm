@@ -132,6 +132,12 @@ final class HvfEngineSession: ObservableObject {
             }
             guestRunClock.hold(pause.holdsInput, host: hostNow())
             updateSleepPrevention()
+            #if canImport(AppKit)
+            if oldValue == .paused, pause != .paused {
+                frameSource.resumeDisplayLinks()
+                if config.usesSecondDisplay { secondDisplay.frameSource.resumeDisplayLinks() }
+            }
+            #endif
         }
     }
     /// A pause and resume can be reported in one log poll, with no display tick between them.

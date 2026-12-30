@@ -853,20 +853,23 @@ extension FBLayerView {
 
     // A view display link can keep firing through a fully opaque window. Keep the last frame on
     // the layer and resume when a viewer can see it on screen or via a window-sharing session.
-    @objc private func displayVisibilityChanged(_ notification: Notification? = nil) {
-        guard let link = frameDisplayLink, let window else { return }
-        let covered = !window.occlusionState.contains(.visible) && !window.hasActiveWindowSharingSession
-        guard link.isPaused != covered else { return }
+    @objc func displayVisibilityChanged(_ notification: Notification? = nil) {
+        guard let window else { return }
+        setDisplayLinkPaused(!window.occlusionState.contains(.visible) && !window.hasActiveWindowSharingSession)
+    }
+
+    func setDisplayLinkPaused(_ paused: Bool) {
+        guard let link = frameDisplayLink, link.isPaused != paused else { return }
         pointerMoves.reset()
-        if covered, drivesFrames {
+        if paused, drivesFrames {
             frameSource.resetFrameRequests()
             if display == .first { session?.appPacing.displayWasCovered() }
         }
-        if covered { releaseGamepad() }
-        link.isPaused = covered
+        if paused { releaseGamepad() }
+        link.isPaused = paused
         // A hidden window reports no size (reportDisplaySize), so a screen-scale change while it was
         // minimised or hidden, as when its display was unplugged, goes out now. A size already sent is dropped.
-        if !covered { reportDisplaySize(settled: true) }
+        if !paused { reportDisplaySize(settled: true) }
     }
 
     func stopDisplayLink() {
@@ -879,7 +882,7 @@ extension FBLayerView {
         }
     }
 
-    /// Whether this view's display link is running: its window is visible or shared.
+    /// Whether this view's display link is ticking.
     var displayLinkRuns: Bool { frameDisplayLink.map { !$0.isPaused } ?? false }
 
     /// Whether this view's ticks read the session's frames (HvfFramebufferFrameSource.driver), or would.

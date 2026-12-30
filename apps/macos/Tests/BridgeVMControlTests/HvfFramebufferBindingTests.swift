@@ -35,6 +35,34 @@ final class HvfFramebufferBindingTests: XCTestCase {
         XCTAssertNil(view.session)
     }
 
+    func testPausedWindowTakesOneFinalFrameAndResumesOnTheSameLink() throws {
+        final class Window: NSWindow {
+            override var occlusionState: NSWindow.OcclusionState { [.visible] }
+        }
+        try HvfFramebufferAvailabilityFixture.run { fixture, session, view, path in
+            let window = Window(contentRect: view.bounds, styleMask: [], backing: .buffered, defer: true)
+            window.contentView = view
+            defer { window.contentView = nil }
+            let link = try XCTUnwrap(view.frameDisplayLink)
+            session.pauseReported("BVPAUSE paused")
+            try HvfFramebufferAvailabilityFixture.update(UInt64(4), offset: 24, path: path)
+            view.step(link)
+            XCTAssertTrue(link.isPaused)
+            XCTAssertEqual(view.frameSource.lastProcessedSeq, 4)
+            XCTAssertNotNil(view.layer?.contents)
+
+            let before = try fixture.commands()
+            view.mouseMoved(with: try HvfFramebufferAvailabilityFixture.mouse(.mouseMoved))
+            session.pauseReported("BVPAUSE resumed paused_ms=500 vtimer_offset=0x2b")
+            XCTAssertTrue(view.frameDisplayLink === link)
+            XCTAssertFalse(link.isPaused)
+            try HvfFramebufferAvailabilityFixture.update(UInt64(6), offset: 24, path: path)
+            view.step(link)
+            XCTAssertEqual(view.frameSource.lastProcessedSeq, 6)
+            XCTAssertEqual(try fixture.commands(), before, "A pointer move from the paused window must not play on resume")
+        }
+    }
+
     func testStoppedWindowKeepsFinalFrameAndRestartsOnNextBoot() throws {
         try HvfFramebufferAvailabilityFixture.run { _, session, view, path in
             let window = NSWindow(contentRect: view.bounds, styleMask: [], backing: .buffered, defer: true)

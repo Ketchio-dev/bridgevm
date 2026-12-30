@@ -46,6 +46,10 @@ final class HvfFramebufferFrameSource {
         else { view.invalidateDisplay(waitingForFirstFrame: true) }
     }
 
+    func resumeDisplayLinks() {
+        for view in views.allObjects { view.displayVisibilityChanged() }
+    }
+
     /// A replacement helper starts with a fresh mouse. A pause keeps releases the HID mouse still needs.
     func discardPointerInput(keeping buttons: Int = 0) {
         for view in views.allObjects { view.discardPointerInput(keeping: buttons) }
