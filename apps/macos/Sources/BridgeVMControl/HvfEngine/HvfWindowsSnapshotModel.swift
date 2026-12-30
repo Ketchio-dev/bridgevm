@@ -188,7 +188,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         session.unreservedSnapshotOperations += 1
         busy = true; failed = false
         status = exporting ? "Exporting the saved disk and boot settings for “\(entry.label)”…"
-            : "Checking the saved disk and boot settings for “\(entry.label)”…"
+            : "Checking “\(entry.label)”…"
         return Task {
             defer {
                 exporting = false; checkHandle = nil; busy = false
@@ -209,7 +209,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                     status = "Wait for the library to finish working on this VM, then export again."
                     return
                 }
-                let output = try await Task.detached(priority: .utility) { [report = diskReporter()] () throws -> URL? in
+                status = try await Task.detached(priority: .utility) { [report = diskReporter()] () throws -> String in
                     let target = try HvfWindowsSnapshotStore.validatedTarget(entry.url, bundle: bundle)
                     let helper = try HvfWindowsSnapshotCommand.helper(in: repo)
                     return try HvfHelperProcess.$cancelHandle.withValue(handle) {
@@ -219,21 +219,17 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                                   !VMRelocationJournal.isPending(context.config, rootURL: context.rootURL) else {
                                 throw HvfWindowsSnapshotCommand.failure(HvfEngineSession.refreshStorage, .registrationChanged)
                             }
-                            return try HvfHelperProcess.$diskCheck.withValue(report) {
+                            let output = try HvfHelperProcess.$diskCheck.withValue(report) {
                                 try HvfSavedSnapshotExport.copy(target, to: folder, context: context, helper: helper)
                             }
+                            return "Exported “\(entry.label)” to “\(output.lastPathComponent)”. \(HvfSavedSnapshotExport.scope)"
                         }
-                        _ = try HvfHelperProcess.$diskCheck.withValue(report) {
-                            try HvfWindowsSnapshotCommand.invoke(helper, ["verify", target.path])
+                        let check = try HvfHelperProcess.$diskCheck.withValue(report) {
+                            try HvfWindowsSnapshotCommand.verify(target, helper: helper)
                         }
-                        return nil
+                        return "The disk and boot settings for “\(entry.label)” match the manifest. \(check.detail) TPM state wasn’t checked."
                     }
                 }.value
-                if let output {
-                    status = "Exported “\(entry.label)” to “\(output.lastPathComponent)”. \(HvfSavedSnapshotExport.scope)"
-                } else {
-                    status = "The saved disk and boot settings for “\(entry.label)” match the manifest. Memory and TPM state weren’t checked."
-                }
             } catch is HvfHelperProcess.Cancelled {
                 status = exporting ? "Snapshot export canceled." : "Snapshot check canceled."
             } catch {
@@ -244,6 +240,9 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                     status = HvfEngineSession.refreshStorage
                 } else if exporting {
                     status = HvfSavedSnapshotExport.message(for: error)
+                } else if detail.domain == HvfWindowsSnapshotCommand.errorDomain,
+                          detail.code == HvfWindowsSnapshotCommand.Failure.live.rawValue {
+                    status = detail.localizedDescription
                 } else {
                     status = "Couldn’t verify “\(entry.label)”. Check the VM’s drive or choose another snapshot before restoring."
                 }

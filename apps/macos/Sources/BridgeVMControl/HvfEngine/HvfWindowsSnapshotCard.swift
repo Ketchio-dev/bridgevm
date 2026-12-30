@@ -194,7 +194,7 @@ struct HvfWindowsSnapshotCard: View {
                     }
                     HStack {
                         Button("Verify") { announceResult(of: model.verify(entry, session: session, configuration: config)) }
-                            .help("Check the saved disk and boot settings without restoring the snapshot.")
+                            .help("Check the disk, boot settings and any saved session with checksums before restoring.")
                             .accessibilityLabel("Verify \(label)")
                             .accessibilityIdentifier(snapshots.identifier("verify", entry))
                         Button("Export…") { chooseDestination(for: entry, label: label) }

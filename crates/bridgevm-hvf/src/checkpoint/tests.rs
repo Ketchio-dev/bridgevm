@@ -163,6 +163,7 @@ fn a_bit_flip_in_saved_memory_or_devices_never_reaches_the_guest() {
     let original = fs::read(&path).unwrap();
     let mut ram = [0];
     file.write_all_at(&[43], 16384).unwrap();
+    assert!(SavedVmFile::verify_memory(&path).is_err());
     let loaded = SavedVmFile::open(&path).unwrap().read_ram(&mut ram);
     assert!(loaded.is_err(), "resumed with {ram:?} instead of [42]");
     file.write_all_at(&[42], 16384).unwrap();
@@ -174,6 +175,7 @@ fn a_bit_flip_in_saved_memory_or_devices_never_reaches_the_guest() {
     file.write_all_at(&original[device..=device], device as u64)
         .unwrap();
     file.write_all_at(&[0; 64], 32).unwrap();
+    assert!(!SavedVmFile::verify_memory(&path).unwrap());
     SavedVmFile::open(&path)
         .unwrap()
         .read_ram(&mut ram)
@@ -199,6 +201,7 @@ fn packed_memory_round_trips_mixed_blocks_and_rejects_a_damaged_index() {
     saved().save(&path, &ram).unwrap();
     let len = path.metadata().unwrap().len();
     assert!(len < 2 * mib as u64);
+    assert!(SavedVmFile::verify_memory(&path).unwrap());
     let mut read = vec![0; ram.len()];
     SavedVmFile::open(&path)
         .unwrap()

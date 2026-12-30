@@ -257,6 +257,46 @@ enum HvfWindowsSnapshotCommand {
         return executable
     }
 
+    enum MemoryCheck {
+        case absent, unavailable, older, checked
+
+        var detail: String {
+            switch self {
+            case .absent: return "There was no saved session to check."
+            case .unavailable: return "Saved memory was unavailable and couldn’t be checked."
+            case .older: return "This older session has no memory checksums."
+            case .checked: return "The saved memory and device checksums match."
+            }
+        }
+    }
+
+    /// A live snapshot keeps memory beside the saved disk, outside its manifest.
+    static func verify(_ snapshot: URL, helper: URL) throws -> MemoryCheck {
+        let memory = HvfLiveSnapshot.stateFile(snapshot)
+        let before = HvfLiveSnapshot.Expected.Sidecar(memory)
+        let result: MemoryCheck
+        let issue = failure("Couldn’t verify the saved session. Check the drive or choose another snapshot before restoring.", .live)
+        switch before {
+        case .absent: result = .absent
+        case .unavailable: result = .unavailable
+        case .file:
+            do {
+                let reply = try invoke(helper, ["verify-memory", memory.path])
+                let checked = reply.split(whereSeparator: \.isNewline).contains {
+                    $0.split(whereSeparator: \.isWhitespace) == ["memory_checked", "true"]
+                }
+                result = checked ? .checked : .older
+            } catch let cancel as HvfHelperProcess.Cancelled {
+                throw cancel
+            } catch {
+                throw issue
+            }
+        }
+        _ = try invoke(helper, ["verify", snapshot.path])
+        guard HvfLiveSnapshot.Expected.Sidecar(memory) == before else { throw issue }
+        return result
+    }
+
     static func invoke(_ executable: URL, _ arguments: [String]) throws -> String {
         var report: ((Int) -> Void)?
         if arguments.first == "restore-saving", let progress = HvfHelperProcess.diskCheck {

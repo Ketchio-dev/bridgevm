@@ -184,6 +184,30 @@ impl Index {
         Ok(Self { entries, digest })
     }
 
+    /// The index and devices were checked on open. Hash the stored bytes in
+    /// guest block order using only one block of scratch space per worker.
+    pub(super) fn verify(&self, file: &File) -> io::Result<bool> {
+        if self.digest.is_none() {
+            return Ok(false);
+        }
+        let mut hashes = vec![[0; 4]; self.entries.len() / ENTRY];
+        let count = hashes.len().div_ceil(workers()).max(1);
+        in_parallel(hashes.chunks_mut(count), |worker, hashes| {
+            let mut buf = vec![0; BLOCK];
+            let entries = self.entries[worker * count * ENTRY..].chunks_exact(ENTRY);
+            for (entry, hash) in entries.zip(hashes) {
+                let (offset, n) = location(entry);
+                if n != 0 {
+                    file.read_exact_at(&mut buf[..n], offset)?;
+                    *hash = checksum(&buf[..n]);
+                }
+            }
+            Ok(())
+        })?;
+        self.check_hashes(&hashes)?;
+        Ok(true)
+    }
+
     pub(super) fn read(&self, file: &File, ram: &mut [u8]) -> io::Result<()> {
         let piece = ram.len().div_ceil(workers()).max(1).next_multiple_of(BLOCK);
         let mut hashes = vec![[0; 4]; self.entries.len() / ENTRY];
@@ -230,9 +254,13 @@ impl Index {
                 Ok(())
             },
         )?;
+        self.check_hashes(&hashes)
+    }
+
+    fn check_hashes(&self, hashes: &[[u8; 4]]) -> io::Result<()> {
         if self
             .digest
-            .is_some_and(|expected| expected != digest(&hashes))
+            .is_some_and(|expected| expected != digest(hashes))
         {
             return Err(invalid("damaged suspended memory"));
         }

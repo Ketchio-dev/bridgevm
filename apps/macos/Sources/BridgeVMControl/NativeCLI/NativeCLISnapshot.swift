@@ -12,6 +12,8 @@ struct NativeCLISnapshotResult: Encodable {
     var detail: String? = nil
     /// The snapshot’s ID on successful creation, verification, rename or selected export.
     var snapshotID: String? = nil
+    /// Only a successful check of the saved session reports true.
+    var memoryChecked: Bool? = nil
     /// A successful disk operation may still have lost the name or running session.
     var warning: String? = nil
     /// The SIGINT or SIGTERM that cancelled the helper; the exit status is 128 plus it.
@@ -58,7 +60,7 @@ struct NativeCLISnapshotResult: Encodable {
 }
 
 enum NativeCLISnapshot {
-    /// Hash the selected backup, never the active pair. The helper checks only the two manifest members.
+    /// Check the selected backup, never the active pair.
     static func verify(rootURL: URL, id: String, snapshotID: String,
                        repoRoot: URL = HvfEngineSession.defaultRepoRoot()) -> NativeCLISnapshotResult {
         do {
@@ -66,10 +68,11 @@ enum NativeCLISnapshot {
             let engine = try NativeCLISnapshotAdmission.engine(config, rootURL: rootURL)
             let target = try selected(snapshotID, in: HvfDiskGrow.bundle(config: engine))
             let helper = try HvfWindowsSnapshotCommand.helper(in: repoRoot)
-            _ = try HvfWindowsSnapshotCommand.invoke(helper, ["verify", target.path])
+            let check = try HvfWindowsSnapshotCommand.verify(target, helper: helper)
             return .init(command: "verify", vmID: id, libraryPath: rootURL.path, snapshotPath: target.path,
                          complete: true, unavailableReason: nil, snapshotID: snapshotID,
-                         warning: "Only the system disk and boot settings matched the manifest. Saved memory and TPM state weren’t checked.")
+                         memoryChecked: check == .checked,
+                         warning: "The system disk and boot settings match the manifest. \(check.detail) TPM state wasn’t checked.")
         } catch let cancel as HvfHelperProcess.Cancelled {
             return .cancelled(cancel, command: "verify", vmID: id, libraryPath: rootURL.path)
         } catch {

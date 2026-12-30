@@ -1149,12 +1149,16 @@ sys.exit(0 if report['complete'] else 1)
             self.assertEqual(data["snapshotId"], snapshot)
             self.assertEqual(data["checked"], ["systemDisk", "uefiVariables"])
             self.assertNotIn("private", str(data))
+            reply.write_text(json.dumps(report | dict(memoryChecked=True)))
+            data = await self.call(client, "snapshot_verify", snapshotId=snapshot)
+            self.assertEqual(data["checked"], ["systemDisk", "uefiVariables", "savedMemory", "deviceState"])
+            self.assertNotIn("private", str(data))
             for bad in (dict(complete=False), dict(snapshotID="20261226-120003.snapshot"), dict(command="create")):
                 reply.write_text(json.dumps(report | bad))
                 data = await self.call(client, "snapshot_verify", snapshotId=snapshot, error=True)
                 self.assertNotIn("private", str(data))
                 self.assertNotIn("snapshotId", data)
-            self.assertEqual([args[1:-3] for args in self.fixture.calls], [["snapshot-verify", self.vm, "--snapshot", snapshot]] * 4)
+            self.assertEqual([args[1:-3] for args in self.fixture.calls], [["snapshot-verify", self.vm, "--snapshot", snapshot]] * 5)
 
     async def test_snapshot_create_returns_only_the_confirmed_id_without_listing(self):
         reply = self.recorded_app()

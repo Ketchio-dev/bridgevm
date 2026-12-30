@@ -74,6 +74,18 @@ fn main() -> ExitCode {
         ("export-saved", 4) => {
             export_saved_snapshot(Path::new(&args[1]), Path::new(&args[2]), &args[3])
         }
+        ("verify-memory", 2) => {
+            return match bridgevm_hvf::checkpoint::SavedVmFile::verify_memory(Path::new(&args[1])) {
+                Ok(checked) => {
+                    println!("memory_checked {checked}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("Couldn’t verify saved memory: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         ("verify", 2) => verify_snapshot(Path::new(&args[1])),
         ("restore", 4) => restore_snapshot(
             Path::new(&args[1]),

@@ -492,8 +492,10 @@ Use **Search snapshots** to find one by name or by part of its ID from `snapshot
 Choose **Verify** next to a snapshot to check its saved system disk and boot
 settings against the manifest before restoring. This reads the entire copy
 and can take several minutes. **Cancel Check** stops the check without changing
-the snapshot. Verification doesn’t check saved memory, TPM state or whether the
-VM will boot.
+the snapshot. For live snapshots made with this build, BridgeVM also checks
+saved memory and device state for damage. The result says if the copy has no
+saved session or if memory couldn’t be checked. Older sessions may lack
+checksums. The check excludes TPM state and doesn’t confirm the VM will boot.
 
 To back up the current system disk and boot settings without creating a local
 snapshot, shut down the VM and choose **Settings › Snapshots › Export Current

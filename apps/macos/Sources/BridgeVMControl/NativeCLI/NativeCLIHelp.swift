@@ -15,8 +15,9 @@ extension NativeCLI {
       data-disk-list ID    Configured data disk IDs and capacities, not live attachments.
       snapshot-list ID     Saved snapshots, newest first.
       snapshot-verify ID --snapshot SNAPSHOT_ID
-                           Check the saved system disk and boot settings against their
-                           manifest without restoring. Does not check saved memory or TPM state.
+                           Check the system disk and boot settings against the manifest
+                           without restoring. Also check saved memory and devices when
+                           checksums are available. Excludes TPM state and data disks.
 
     Run. BridgeVM must be open; no window opens.
       status ID            VM state and guest service startup, not a live guest check.

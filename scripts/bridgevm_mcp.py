@@ -160,7 +160,7 @@ TOOLS = {
     "get_file": (("get-file",), "Copy a file from the VM to the user's transfer folder on the Mac. Never overwrites.",
                  {"guestPath": text(1024, pattern=r"^([A-Za-z]:\\(.*\\)?|/(.*/)?)[^./\\][^/\\]*$", description="Full path")}, {}),
     "snapshot_verify": (("snapshot-verify",), "Check a saved disk and boot settings against their manifest without restoring. "
-                        "Can take minutes. Does not check memory, TPM state or bootability.",
+                        "Also checks memory and devices for sessions with checksums. Can take minutes. Excludes TPM state and bootability.",
                         {"snapshotId": text(24, pattern=r"^[0-9]{8}-[0-9]{6}\.snapshot$",
                                             description="Exact id from bridgevm_status with about: snapshots")}, {}),
     "snapshot_create": (("snapshot",), "Save the disk of a shut-down VM. Can take minutes. The optional name is a display label, "
@@ -465,9 +465,11 @@ async def native(options, command, vm=None, *settings):
         if (code or not isinstance(report, dict) or report.get("complete") is not True
                 or report.get("snapshotID") != settings[1] or report.get("command") != "verify"):
             return failure("Couldn’t verify that snapshot. Check its ID with bridgevm_status about: snapshots and its drive in BridgeVM.")
-        return result(dict(ok=True, complete=True, snapshotId=settings[1],
-                           checked=["systemDisk", "uefiVariables"],
-                           note="Only the saved disk and boot settings matched. This does not confirm the VM will boot."))
+        checked = ["systemDisk", "uefiVariables"]
+        if report.get("memoryChecked") is True:
+            checked.extend(["savedMemory", "deviceState"])
+        return result(dict(ok=True, complete=True, snapshotId=settings[1], checked=checked,
+                           note="TPM state wasn’t checked. This does not confirm the VM will boot."))
     # NativeCLIRuntimePause omits requested after losing the owner's reply. False is a refusal.
     if pause_action and report.get("requested") is None:
         message = f"The {command} request wasn't confirmed and may still take effect. Check bridgevm_status before repeating it."

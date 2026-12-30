@@ -252,7 +252,28 @@ pub struct SavedVmFile {
 
 impl SavedVmFile {
     pub fn open(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
+        Self::from_file(File::open(path)?)
+    }
+
+    /// Check an offline snapshot without allocating a guest. Older files have no checksums.
+    pub fn verify_memory(path: &Path) -> io::Result<bool> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(invalid("missing saved memory"));
+        }
+        let saved = Self::from_file(file)?;
+        #[cfg(target_os = "macos")]
+        if let Some(index) = &saved.packed {
+            return index.verify(&saved.file);
+        }
+        drop(saved);
+        Ok(false)
+    }
+
+    fn from_file(file: File) -> io::Result<Self> {
         let mut header = [0u8; 96];
         file.read_exact_at(&mut header, 0)?;
         let word = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap());

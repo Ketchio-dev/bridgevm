@@ -76,6 +76,13 @@ final class NativeCLISnapshotRuntimeOwnershipTests: XCTestCase {
         XCTAssertEqual(try NativeCLIOptions.parse(arguments: args + ["--snapshot", id]).command,
                        .snapshotVerify(f.id, snapshot: id))
         XCTAssertEqual(verify(id).snapshotID, id)
+        // A valid disk must not hide damage to a live snapshot's saved session.
+        let state = older.appendingPathExtension("state")
+        try Data([42]).write(to: state)
+        let damaged = verify(id)
+        XCTAssertFalse(damaged.complete)
+        XCTAssertTrue(damaged.text.contains("saved session"), damaged.text)
+        try FileManager.default.removeItem(at: state)
         // Same length, different bytes: a list or a size check would miss this.
         try Data(repeating: 1, count: 4).write(to: older.appendingPathComponent("vars.fd"))
         let failed = verify(id)

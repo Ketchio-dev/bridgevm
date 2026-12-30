@@ -478,9 +478,11 @@ vmctl snapshot-verify dev-vm --snapshot 20261112-120000.snapshot --json
 
 Use an exact ID from `snapshot-list`. This reads the entire saved system disk and UEFI
 variables and compares their sizes and hashes with the saved manifest. It can take
-several minutes. It does not check memory, TPM state, data disks, or whether the VM
-will boot. If the check fails, read `unavailableReason` and check another copy before
-restoring. A matching manifest is not proof of who created the backup.
+several minutes. With a live snapshot, `memoryChecked: true` means the saved
+memory and device checksums also matched. Older sessions may lack checksums.
+Read `warning` to see what was checked. TPM state, data disks and bootability
+are outside the check. If it fails, read `unavailableReason` and check another
+copy before restoring. A matching manifest cannot establish who created the backup.
 
 For an exported folder, run `vmctl backup-verify "/absolute/path/backup" --json`.
 This performs the same disk and UEFI checks without importing anything. You don’t

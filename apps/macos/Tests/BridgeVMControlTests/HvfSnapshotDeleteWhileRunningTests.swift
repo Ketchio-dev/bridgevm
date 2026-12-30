@@ -49,6 +49,12 @@ final class HvfSnapshotDeleteWhileRunningTests: XCTestCase {
         await canceled.value
         XCTAssertEqual(model.status, "Snapshot check canceled.")
         XCTAssertFalse(session.preparingSnapshot)
+        let saved = HvfLiveSnapshot.stateFile(snapshot.url)
+        try Data([42]).write(to: saved)
+        await model.verify(snapshot, session: session, configuration: config)?.value
+        XCTAssertTrue(model.failed)
+        XCTAssertTrue(model.status?.contains("saved session") == true, model.status ?? "")
+        try FileManager.default.removeItem(at: saved)
         try Data(repeating: 0, count: 128).write(to: snapshot.url.appendingPathComponent("disk.raw"))
         await model.verify(snapshot, session: session, configuration: config)?.value
         XCTAssertTrue(model.failed)
