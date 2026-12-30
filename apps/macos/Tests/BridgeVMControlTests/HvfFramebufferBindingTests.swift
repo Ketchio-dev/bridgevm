@@ -60,6 +60,15 @@ final class HvfFramebufferBindingTests: XCTestCase {
             view.step(link)
             XCTAssertEqual(view.frameSource.lastProcessedSeq, 6)
             XCTAssertEqual(try fixture.commands(), before, "A pointer move from the paused window must not play on resume")
+
+            // Pause and Resume may finish between two display ticks. Even in a running
+            // display link, a move offered while Resume is pending must not move the guest.
+            session.pauseReported("BVPAUSE paused")
+            session.pause = .resuming(sentAt: session.ownedStartNow())
+            view.mouseMoved(with: try HvfFramebufferAvailabilityFixture.mouse(.mouseMoved))
+            session.pauseReported("BVPAUSE resumed paused_ms=2 vtimer_offset=0x2c")
+            view.step(link)
+            XCTAssertEqual(try fixture.commands(), before)
         }
     }
 

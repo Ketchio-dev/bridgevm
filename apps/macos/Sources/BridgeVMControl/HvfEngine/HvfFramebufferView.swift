@@ -851,9 +851,14 @@ extension FBLayerView {
         }
     }
 
+    func guestDidResume() {
+        pointerMoves.reset() // The entire pause can fit between two ticks.
+        displayVisibilityChanged()
+    }
+
     // A view display link can keep firing through a fully opaque window. Keep the last frame on
     // the layer and resume when a viewer can see it on screen or via a window-sharing session.
-    @objc func displayVisibilityChanged(_ notification: Notification? = nil) {
+    @objc private func displayVisibilityChanged(_ notification: Notification? = nil) {
         guard let window else { return }
         setDisplayLinkPaused(!window.occlusionState.contains(.visible) && !window.hasActiveWindowSharingSession)
     }

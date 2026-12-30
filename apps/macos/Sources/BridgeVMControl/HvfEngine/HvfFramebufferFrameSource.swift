@@ -47,7 +47,7 @@ final class HvfFramebufferFrameSource {
     }
 
     func resumeDisplayLinks() {
-        for view in views.allObjects { view.displayVisibilityChanged() }
+        for view in views.allObjects { view.guestDidResume() }
     }
 
     /// A replacement helper starts with a fresh mouse. A pause keeps releases the HID mouse still needs.

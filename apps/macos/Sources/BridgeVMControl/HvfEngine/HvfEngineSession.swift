@@ -133,7 +133,7 @@ final class HvfEngineSession: ObservableObject {
             guestRunClock.hold(pause.holdsInput, host: hostNow())
             updateSleepPrevention()
             #if canImport(AppKit)
-            if oldValue == .paused, pause != .paused {
+            if oldValue.holdsInput, !pause.holdsInput {
                 frameSource.resumeDisplayLinks()
                 if config.usesSecondDisplay { secondDisplay.frameSource.resumeDisplayLinks() }
             }
