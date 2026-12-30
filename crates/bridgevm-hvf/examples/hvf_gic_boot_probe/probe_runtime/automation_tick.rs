@@ -21,7 +21,7 @@ impl BootGeneration {
         let input_prepared = live_input.prepare_tick(Instant::now(), input_wake);
         let mut sent_input = false;
         let needs_video;
-        let panicked = {
+        {
             let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
             let locked_platform = &mut *platform_guard;
             needs_video = automation.camera.is_some() && locked_platform.camera_needs_frame();
@@ -38,23 +38,18 @@ impl BootGeneration {
             {
                 println!("{line}");
             }
-            if serial_reached_linux_panic(
-                locked_platform.uart_output(),
-                &mut automation.serial_stop_scans,
-            ) {
-                true
-            } else {
-                for service in [&mut automation.agent_console, &mut automation.clipboard]
-                    .into_iter()
-                    .flatten()
-                {
-                    sent_input |= service.exchange(locked_platform, probe.guest_ram);
-                }
-                false
+            if let Some(reason) = automation
+                .serial_stop_scans
+                .probe_stop(locked_platform.uart_output(), probe.config.stop_on_linux)
+            {
+                return Some(reason.into());
             }
-        };
-        if panicked {
-            return Some("serial reached Linux kernel panic".into());
+            for service in [&mut automation.agent_console, &mut automation.clipboard]
+                .into_iter()
+                .flatten()
+            {
+                sent_input |= service.exchange(locked_platform, probe.guest_ram);
+            }
         }
         // Poll the local socket outside the lock, only on a guest USB read.
         let camera = automation.camera.as_mut().filter(|_| needs_video);
@@ -102,17 +97,6 @@ impl BootGeneration {
         }
         // On every tick: scripted input above also queues keys.
         let followup = live_input.followup(locked_platform);
-        let (serial, scans) = (
-            locked_platform.uart_output(),
-            &mut automation.serial_stop_scans,
-        );
-        let stop = if probe.config.stop_on_linux && serial_reached_linux_early_boot(serial, scans) {
-            Some("serial reached Linux early boot")
-        } else if serial_reached_shell(serial, scans) {
-            Some("serial reached UEFI shell")
-        } else {
-            None
-        };
         checkpoints.emit_after(
             platform_guard,
             &*probe.guest_ram,
@@ -127,6 +111,6 @@ impl BootGeneration {
         {
             wake.schedule_display(now, sent_input);
         }
-        stop.map(Into::into)
+        None
     }
 }

@@ -58,8 +58,12 @@ fn tools_never_replace_or_enable_writes_to_the_boot_disk() {
 }
 
 #[test]
-fn a_linux_guest_runs_past_its_first_serial_lines_on_one_display() {
+fn both_guests_run_past_serial_logs_and_linux_uses_one_display() {
     let mut surfaces = surfaces();
+    assert_eq!(
+        values(&surfaces, "BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX"),
+        ["0"]
+    );
     assert_eq!(values(&surfaces, "BRIDGEVM_RAMFB"), ["1"]);
     assert!(values(&surfaces, "BRIDGEVM_LINUX_KEYBOARD").is_empty());
     assert!(values(&surfaces, "BRIDGEVM_RTC_UTC").is_empty());

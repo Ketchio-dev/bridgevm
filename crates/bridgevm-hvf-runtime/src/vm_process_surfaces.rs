@@ -9,12 +9,12 @@ const RAMFB_DISPLAY_EXPORT_MS: u64 = 33;
 pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     let mut env = Vec::new();
     let evidence = |name: &str| surfaces.evidence_dir.join(name).display().to_string();
+    // Serial output is guest data. Only a diagnostic boot probe may stop on it.
+    env.push(("BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX", "0".to_string()));
     if surfaces.linux_guest {
         // Linux keeps ramfb as a second monitor the window can't show, so the
         // firmware uses the virtio-gpu too (as scripts/linux/run-desktop.py).
         env.push(("BRIDGEVM_LINUX_KEYBOARD", "1".to_string()));
-        // The probe otherwise ends the run at Linux's first serial lines.
-        env.push(("BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX", "0".to_string()));
         // Linux reads the hardware clock as UTC, Windows as local time.
         env.push(("BRIDGEVM_RTC_UTC", "1".to_string()));
     } else {

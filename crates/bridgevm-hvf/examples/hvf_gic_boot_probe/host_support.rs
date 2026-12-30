@@ -3,13 +3,6 @@
 use crate::*;
 use guest_ram_backing::{hv_vm_allocate, HV_ALLOCATE_DEFAULT};
 
-pub(crate) fn serial_reached_shell(serial: &[u8], scans: &mut SerialStopScans) -> bool {
-    scans
-        .shell_prompt
-        .contains_new(serial, b"UEFI Interactive Shell")
-        || scans.shell_short_prompt.contains_new(serial, b"Shell>")
-}
-
 /// The firmware found nothing to start: BdsDxe prints "No bootable option or device was found."
 /// and waits for a key, so the window shows only its lines (measured with a blank disk). One line
 /// tells the app; `loader=other-cpu` when it refused a boot loader as built for another processor
@@ -35,17 +28,6 @@ impl NoBootableDisk {
             "BVBOOT no-bootable-disk"
         })
     }
-}
-
-pub(crate) fn serial_reached_linux_early_boot(serial: &[u8], scans: &mut SerialStopScans) -> bool {
-    scans
-        .linux_boot_cpu
-        .contains_new(serial, b"Booting Linux on physical CPU")
-        || scans.linux_version.contains_new(serial, b"Linux version")
-}
-
-pub(crate) fn serial_reached_linux_panic(serial: &[u8], scans: &mut SerialStopScans) -> bool {
-    scans.linux_panic.contains_new(serial, b"Kernel panic")
 }
 
 pub(crate) fn map_file(path: &Path, ipa: u64, region_bytes: usize, flags: u64) {
