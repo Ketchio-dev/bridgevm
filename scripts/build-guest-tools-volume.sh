@@ -4,7 +4,10 @@
 set -euo pipefail
 assets="$1"; out="$2"; drivers="${3:-}"
 [[ ! -e "$out" ]]
-work=$(mktemp -d "${TMPDIR:-/private/tmp}/bridgevm-guest-tools.XXXXXX")
+# Disk Arbitration needs a mount point on a volume that honors ownership.
+# The caller can put TMPDIR and the VM on a drive that doesn't.
+host_temp=$(getconf DARWIN_USER_TEMP_DIR)
+work=$(mktemp -d "${host_temp%/}/bridgevm-guest-tools.XXXXXX")
 device=""; pending=""
 cleanup() {
   if [[ -n "$device" ]]; then hdiutil detach "$device" -quiet || true; fi
