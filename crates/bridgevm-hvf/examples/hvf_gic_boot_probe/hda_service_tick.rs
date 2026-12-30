@@ -14,9 +14,9 @@
 //!   so a guest without a running stream costs no wakeup and no lock attempt.
 //! - Asleep while the VM is paused: a paused guest cannot clear RUN, so the
 //!   flag stays up. It waits on the pause gate, which wakes it on resume.
-//! - A tick only `try_lock`s the platform. A busy platform skips the tick: the
-//!   holder is a vCPU, whose drain polls HDA itself, or a reset; the next poll
-//!   still plays all the elapsed host time, up to the controller's 100 ms cap.
+//! - A tick only `try_lock`s the platform. A vCPU can hold the lock just as
+//!   Windows needs an interrupt. Try once more after 250 µs without moving the
+//!   regular 5 ms deadline. There is no retry while the reset gate is held.
 //!   Under the lock it polls with the host time and takes only HDA's MSI
 //!   (`VirtPlatform::poll_hda_taking_msi`); it releases the lock and only then
 //!   sends that MSI, through the vCPU drains' `send_msix`.
@@ -113,21 +113,23 @@ impl<M: GuestMemoryMut> TickPort for ProbePort<M> {
 
 /// One tick at `now`. The gate, held through the send, is what `quiesce()`
 /// takes; the platform lock is held only inside `service`.
+/// Returns true if the platform was busy.
 pub(crate) fn tick_once(
     port: &mut impl TickPort,
     gate: &Mutex<()>,
     now: Instant,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let _gate = match gate.try_lock() {
         Ok(gate) => gate,
-        Err(TryLockError::WouldBlock) => return Ok(()),
+        Err(TryLockError::WouldBlock) => return Ok(false),
         Err(TryLockError::Poisoned(gate)) => gate.into_inner(),
     };
     match port.service(now) {
-        Service::Busy | Service::Polled(None) => Ok(()),
+        Service::Busy => Ok(true),
+        Service::Polled(None) => Ok(false),
         Service::Poisoned => Err("a poisoned platform lock".into()),
         Service::Polled(Some(message)) => match port.send(message) {
-            0 => Ok(()),
+            0 => Ok(false),
             status => Err(format!("MSI send error {status:#x}")),
         },
     }
@@ -273,8 +275,10 @@ fn run(
             thread::park();
         }
         let mut next = Instant::now() + interval;
+        let mut retry = None;
         loop {
-            timer.wake_by(next);
+            let due = retry.take().unwrap_or(next);
+            timer.wake_by(due);
             timer.wait();
             if pause.wait_while_paused(&shared.stop) {
                 // One tick now, then paced from here: the pause is not caught up.
@@ -286,11 +290,21 @@ fn run(
             if !activity.running() {
                 break;
             }
-            if let Err(halt) = tick_once(&mut port, &shared.gate, Instant::now()) {
-                eprintln!("hda service tick: ended by {halt}; HDA polls fall back to vCPU exits");
-                return;
+            let busy = match tick_once(&mut port, &shared.gate, Instant::now()) {
+                Ok(busy) => busy,
+                Err(halt) => {
+                    eprintln!("hda service tick: ended by {halt}; HDA polls fall back to vCPU exits");
+                    return;
+                }
+            };
+            let now = Instant::now();
+            if due == next || now >= next {
+                next = (next + interval).max(now);
+                let soon = now + Duration::from_micros(250);
+                if busy && soon < next {
+                    retry = Some(soon);
+                }
             }
-            next = (next + interval).max(Instant::now());
         }
     }
 }

@@ -118,12 +118,13 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
-fn hda_tick_skips_when_platform_is_locked() {
+fn hda_tick_reports_a_busy_platform_for_one_early_retry() {
     let start = Instant::now();
     let mut guest = Guest::new(start);
     guest.write(REG_SD_CTL, 1, RUN_IOCE);
     let gate = Mutex::new(());
     tick_once(&mut guest, &gate, start).unwrap();
+    tick_once(&mut guest, &gate, start + TICK_INTERVAL).unwrap();
     // A vCPU holds the platform while the next tick comes due.
     let (vcpu, (held_tx, held_rx)) = (Arc::clone(&guest.platform), mpsc::channel());
     let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -135,7 +136,7 @@ fn hda_tick_skips_when_platform_is_locked() {
     held_rx.recv().unwrap();
     let (done_tx, done_rx) = mpsc::channel();
     let ticker = thread::spawn(move || {
-        let result = tick_once(&mut guest, &gate, start + TICK_INTERVAL);
+        let result = tick_once(&mut guest, &gate, start + PERIOD);
         done_tx.send(()).unwrap();
         (guest, gate, result)
     });
@@ -144,12 +145,14 @@ fn hda_tick_skips_when_platform_is_locked() {
     holder.join().unwrap();
     returned.expect("the tick waited for the vCPU's lock");
     let (mut guest, gate, result) = ticker.join().unwrap();
-    assert_eq!(result, Ok(()));
-    assert_eq!(guest.played.load(SeqCst), 0);
-    // The next tick plays the whole 10 ms since the time base: nothing lost.
-    tick_once(&mut guest, &gate, start + TICK_INTERVAL * 2).unwrap();
-    assert_eq!(guest.played.load(SeqCst), 10 * BYTES_PER_MS);
-    assert_eq!(guest.msis.len(), 1, "the completed period raised its MSI");
+    assert_eq!(result, Ok(true));
+    assert_eq!(guest.played.load(SeqCst), 5 * BYTES_PER_MS);
+    let retry = start + PERIOD + Duration::from_micros(250);
+    assert!(!tick_once(&mut guest, &gate, retry).unwrap());
+    assert_eq!(guest.msis, [retry]);
+    tick_once(&mut guest, &gate, start + PERIOD + TICK_INTERVAL).unwrap();
+    assert_eq!(guest.played.load(SeqCst), 15 * BYTES_PER_MS);
+    assert_eq!(guest.msis, [retry], "the regular tick must not duplicate the MSI");
 }
 
 #[test]
@@ -315,7 +318,7 @@ fn a_quiesced_tick_neither_polls_nor_sends_and_loses_no_time() {
         let _reset = gate.lock().unwrap();
         for tick in 1..=4 {
             let now = start + TICK_INTERVAL * tick;
-            tick_once(&mut guest, &gate, now).unwrap();
+            assert!(!tick_once(&mut guest, &gate, now).unwrap(), "no retry during reset");
         }
     }
     assert_eq!((guest.played.load(SeqCst), guest.msis.len()), (0, 0));
