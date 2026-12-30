@@ -449,13 +449,33 @@ class SessionTests(Run):
                 self.assertIn(message, error)
                 self.assertIn("safe to wait again", error)
 
-    def test_only_a_wait_retries_status_and_only_while_the_app_is_busy(self):
+    def test_only_a_wait_retries_the_first_status_and_only_while_the_app_is_busy(self):
         for command, reason, retried in ((("wait-guest",), "ownerUnavailable", False), (("key", "enter"), "timedOut", False),
                                          (("wait-guest",), "timedOut", True)):
             with self.subTest(command=command, reason=reason), self.native_status(reason):
                 self.assertIn("BridgeVM status failed", self.result(*command, status=1)["error"])
                 self.assertEqual(self.statuses > 1, retried)
         self.assertEqual(self.ctl.read_text(), "")
+
+    def test_busy_status_before_dispatch_rechecks_the_same_run_and_sends_once(self):
+        self.answer = lambda command: (0, "once")
+        with self.native_status(self.session, "timedOut", self.session):
+            self.assertEqual(self.result("exec", stdin=b"1")["output"], "once")
+            self.assertEqual(self.statuses, 3)
+        self.assertEqual(len(self.ctl.read_text().splitlines()), 1)
+
+        other = dict(self.session, ownedProcess=dict(token="new", processID=os.getpid()))
+        with self.native_status(self.session, "transportFailure", other):
+            self.assertIn(vmctl.RUN_CHANGED, self.result("exec", status=1, stdin=b"1")["error"])
+        self.assertEqual(len(self.ctl.read_text().splitlines()), 1)
+
+    def test_a_later_running_report_is_not_the_reason_why_the_first_query_failed(self):
+        failed = SimpleNamespace(returncode=1, stdout='{"unavailableReason":"ownerUnavailable"}', stderr="")
+        running = SimpleNamespace(returncode=0, stdout="VM status: work\nState: Running\n", stderr="")
+        options = vmctl.parser().parse_args(["exec", "work"])
+        with patch.object(vmctl.subprocess, "run", side_effect=[failed, running]):
+            with self.assertRaisesRegex(vmctl.ControlError, "status failed"):
+                QUERY(options, "status", 5)
 
     def test_a_pending_start_does_not_suggest_starting_the_vm_again(self):
         self.session = dict(ownership="not-observed", configurationMatch="same", pendingStart=True)

@@ -32,7 +32,7 @@ class ControlError(Exception):
 
 
 class StatusBusy(ControlError):
-    """BridgeVM didn't answer a query in time. Only wait-guest asks again."""
+    """The app was too busy to answer a read-only query."""
 
 
 # Passed through as they are: the native CLI has its own options, checks and exit codes.
@@ -65,21 +65,23 @@ def native(options, command, *operands):
 
 def query(options, command, timeout):
     args = native(options, command, options.vm)
-    failure = ControlError
     try:
         result = subprocess.run([*args, "--json"], capture_output=True, text=True, timeout=timeout)
         if not result.returncode:
             return json.loads(result.stdout)
         # The native start and stop waiters ask again after these two as well.
         if re.search(r'"unavailableReason"\s*:\s*"(timedOut|transportFailure)"', result.stdout):
-            failure = StatusBusy
+            raise StatusBusy(f"BridgeVM {command} failed. The app didn’t answer. Check the VM in BridgeVM.")
+        message = f"BridgeVM {command} failed. Check the VM ID and that BridgeVM is open."
         if options.json:
-            raise failure(f"BridgeVM {command} failed. Check the VM ID and that BridgeVM is open.")
+            raise ControlError(message)
         # A failed --json query puts its sentence on stderr, or only JSON on stdout (status: the
         # whole report); the plain command says what happened in words.
         if not result.stderr.strip():
             result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        raise failure(result.stderr.strip() or result.stdout.strip() or f"bridgevm app {command} failed.")
+            if not result.returncode:  # A later "Running" report doesn't explain the failure.
+                raise ControlError(message)
+        raise ControlError(result.stderr.strip() or result.stdout.strip() or message)
     except subprocess.TimeoutExpired:
         raise StatusBusy("Timed out waiting for BridgeVM. Check the VM in the app before trying again.") from None
 
@@ -229,7 +231,13 @@ class Guest:
 
     def check(self):
         """The session, if this is still the same run. Allows a late check after the deadline."""
-        identity, session = owned_session(self.options, max(5, self.deadline - time.monotonic()))
+        try:
+            identity, session = owned_session(self.options, max(5, self.deadline - time.monotonic()))
+        except StatusBusy:
+            # Only repeat a read bound to a known run. Never repeat the guest action.
+            if self.identity is None or self.deadline <= time.monotonic():
+                raise
+            identity, session = owned_session(self.options, self.remaining())
         # Advanced Controls can change the live files without changing the saved registration.
         if session.get("standardAutomationPaths") is False:
             raise ControlError("This run uses custom paths. Use the VM window or start with the saved paths for automation.")
