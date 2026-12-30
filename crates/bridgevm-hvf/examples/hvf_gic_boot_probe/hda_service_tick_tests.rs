@@ -118,6 +118,27 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
+fn hda_tick_one_frame_before_the_interrupt_finishes_on_a_short_retry() {
+    let start = Instant::now();
+    let mut guest = Guest::new(start);
+    guest.write(REG_SD_CTL, 1, RUN_IOCE);
+    let gate = Mutex::new(());
+    assert!(!tick_once(&mut guest, &gate, start).unwrap());
+    assert!(!tick_once(&mut guest, &gate, start + TICK_INTERVAL).unwrap());
+    // One 48 kHz frame is still due. Do not advance guest time or signal early.
+    let early = start + PERIOD - Duration::from_micros(9);
+    assert!(tick_once(&mut guest, &gate, early).unwrap());
+    assert!(guest.msis.is_empty());
+    assert_eq!(guest.played.load(SeqCst), 10 * BYTES_PER_MS - 4);
+    let retry = early + Duration::from_micros(250);
+    assert!(!tick_once(&mut guest, &gate, retry).unwrap());
+    assert_eq!(guest.msis, [retry]);
+    assert!(!tick_once(&mut guest, &gate, start + PERIOD + TICK_INTERVAL).unwrap());
+    assert_eq!(guest.msis, [retry]);
+    assert_eq!(guest.played.load(SeqCst), 15 * BYTES_PER_MS);
+}
+
+#[test]
 fn hda_tick_reports_a_busy_platform_for_one_early_retry() {
     let start = Instant::now();
     let mut guest = Guest::new(start);
@@ -152,7 +173,11 @@ fn hda_tick_reports_a_busy_platform_for_one_early_retry() {
     assert_eq!(guest.msis, [retry]);
     tick_once(&mut guest, &gate, start + PERIOD + TICK_INTERVAL).unwrap();
     assert_eq!(guest.played.load(SeqCst), 15 * BYTES_PER_MS);
-    assert_eq!(guest.msis, [retry], "the regular tick must not duplicate the MSI");
+    assert_eq!(
+        guest.msis,
+        [retry],
+        "the regular tick must not duplicate the MSI"
+    );
 }
 
 #[test]
@@ -164,7 +189,10 @@ fn hda_tick_is_parked_without_running_stream() {
     run_stream(&platform, true);
     wait_for("ticks while the stream runs", || seen.attempts() >= 5);
     let ordinary = seen.ordinary_attempts.load(SeqCst);
-    assert_eq!(ordinary, 0, "a loaded or throttled Mac wakes an ordinary thread late");
+    assert_eq!(
+        ordinary, 0,
+        "a loaded or throttled Mac wakes an ordinary thread late"
+    );
     run_stream(&platform, false);
     let parked = seen.settled();
     thread::sleep(TICK_INTERVAL * 20);
@@ -318,7 +346,10 @@ fn a_quiesced_tick_neither_polls_nor_sends_and_loses_no_time() {
         let _reset = gate.lock().unwrap();
         for tick in 1..=4 {
             let now = start + TICK_INTERVAL * tick;
-            assert!(!tick_once(&mut guest, &gate, now).unwrap(), "no retry during reset");
+            assert!(
+                !tick_once(&mut guest, &gate, now).unwrap(),
+                "no retry during reset"
+            );
         }
     }
     assert_eq!((guest.played.load(SeqCst), guest.msis.len()), (0, 0));

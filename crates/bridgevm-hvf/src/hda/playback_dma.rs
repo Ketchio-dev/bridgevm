@@ -56,6 +56,25 @@ impl HdaController {
         }
     }
 
+    /// A timer can land one sample before an interrupt. Only a hint for the
+    /// next poll. DMA still reads and validates the descriptor at that time.
+    pub(crate) fn playback_ioc_near(&self, mem: &dyn GuestMemoryMut, within: Duration) -> bool {
+        let enabled = SDCTL_RUN | SDCTL_IOCE;
+        if self.stream.ctl & enabled != enabled || self.stream.bdl_offset == 0 {
+            return false;
+        }
+        let Some(raw) = self.read_playback_descriptor(mem) else {
+            return false;
+        };
+        let length = u32::from_le_bytes(raw[8..12].try_into().unwrap());
+        let flags = u32::from_le_bytes(raw[12..16].try_into().unwrap());
+        let left = length.saturating_sub(self.stream.bdl_offset);
+        let rate = stream_bytes_per_second(self.stream.fmt).unwrap_or(0);
+        flags & BDL_IOC != 0
+            && left != 0
+            && u128::from(left) * 1_000_000_000 <= u128::from(rate) * within.as_nanos()
+    }
+
     /// The saved descriptor index against the BDL base the guest set since.
     pub(crate) fn read_playback_descriptor(&self, mem: &dyn GuestMemoryMut) -> Option<[u8; 16]> {
         let offset = u64::from(self.stream.bdl_index) * 16;

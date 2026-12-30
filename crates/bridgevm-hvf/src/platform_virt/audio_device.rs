@@ -88,6 +88,17 @@ impl VirtPlatform {
         self.hda.as_ref().map(HdaController::stream_activity)
     }
 
+    /// A hint for the audio timer, without consuming data or raising an interrupt.
+    pub fn hda_playback_ioc_near(
+        &self,
+        mem: &dyn GuestMemoryMut,
+        within: std::time::Duration,
+    ) -> bool {
+        self.hda
+            .as_ref()
+            .is_some_and(|hda| hda.playback_ioc_near(mem, within))
+    }
+
     /// Set the host time to `now`, advance HDA playback DMA to it, and take
     /// HDA's MSI when one became due with MSI enabled. Other devices' pending
     /// messages and SPI levels stay where they are, for the vCPU drains.

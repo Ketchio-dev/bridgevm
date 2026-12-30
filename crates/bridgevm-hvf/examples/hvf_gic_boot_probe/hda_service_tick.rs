@@ -17,6 +17,8 @@
 //! - A tick only `try_lock`s the platform. A vCPU can hold the lock just as
 //!   Windows needs an interrupt. Try once more after 250 µs without moving the
 //!   regular 5 ms deadline. There is no retry while the reset gate is held.
+//!   The same short retry covers a tick up to 250 µs before a playback
+//!   interrupt. Waiting another 5 ms can cost Windows half its next period.
 //!   Under the lock it polls with the host time and takes only HDA's MSI
 //!   (`VirtPlatform::poll_hda_taking_msi`); it releases the lock and only then
 //!   sends that MSI, through the vCPU drains' `send_msix`.
@@ -55,12 +57,15 @@ use crate::{send_msix, HvReturn, MappedRam, VirtPlatform};
 
 /// Half the 10 ms period Windows programs, so each IOC gets its own MSI.
 pub(crate) const TICK_INTERVAL: Duration = Duration::from_millis(5);
+const RETRY_DELAY: Duration = Duration::from_micros(250);
 
 /// What one tick found on the platform.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Service {
     /// A vCPU or a reset held the platform: skipped, no host time lost.
     Busy,
+    /// Just short of a playback descriptor's interrupt.
+    NearCompletion,
     /// Polled, with HDA's MSI when one became due.
     Polled(Option<MsixMessage>),
     /// A thread panicked holding the platform.
@@ -84,6 +89,9 @@ pub(crate) fn service_once(
         Err(TryLockError::Poisoned(_)) => return Service::Poisoned,
     };
     let message = platform.poll_hda_taking_msi(mem, now);
+    if message.is_none() && platform.hda_playback_ioc_near(mem, RETRY_DELAY) {
+        return Service::NearCompletion;
+    }
     drop(platform);
     Service::Polled(message)
 }
@@ -113,7 +121,7 @@ impl<M: GuestMemoryMut> TickPort for ProbePort<M> {
 
 /// One tick at `now`. The gate, held through the send, is what `quiesce()`
 /// takes; the platform lock is held only inside `service`.
-/// Returns true if the platform was busy.
+/// Returns true for a busy platform or an imminent playback interrupt.
 pub(crate) fn tick_once(
     port: &mut impl TickPort,
     gate: &Mutex<()>,
@@ -125,7 +133,7 @@ pub(crate) fn tick_once(
         Err(TryLockError::Poisoned(gate)) => gate.into_inner(),
     };
     match port.service(now) {
-        Service::Busy => Ok(true),
+        Service::Busy | Service::NearCompletion => Ok(true),
         Service::Polled(None) => Ok(false),
         Service::Poisoned => Err("a poisoned platform lock".into()),
         Service::Polled(Some(message)) => match port.send(message) {
@@ -290,18 +298,20 @@ fn run(
             if !activity.running() {
                 break;
             }
-            let busy = match tick_once(&mut port, &shared.gate, Instant::now()) {
-                Ok(busy) => busy,
+            let follow_up = match tick_once(&mut port, &shared.gate, Instant::now()) {
+                Ok(follow_up) => follow_up,
                 Err(halt) => {
-                    eprintln!("hda service tick: ended by {halt}; HDA polls fall back to vCPU exits");
+                    eprintln!(
+                        "hda service tick: ended by {halt}; HDA polls fall back to vCPU exits"
+                    );
                     return;
                 }
             };
             let now = Instant::now();
             if due == next || now >= next {
                 next = (next + interval).max(now);
-                let soon = now + Duration::from_micros(250);
-                if busy && soon < next {
+                let soon = now + RETRY_DELAY;
+                if follow_up && soon < next {
                     retry = Some(soon);
                 }
             }
