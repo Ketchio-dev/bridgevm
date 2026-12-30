@@ -3,11 +3,12 @@ import Foundation
 
 @MainActor
 enum LibraryDashboardPrimaryAction {
-    static func perform(config: VMConfig, model: ControlModel, library: LibraryModel) {
+    @discardableResult
+    static func perform(config: VMConfig, model: ControlModel, library: LibraryModel) -> Bool {
         let saved = library.latestConfiguration(for: config)
         let launch = HvfEngineConfig.libraryVM(saved, rootURL: library.rootURL,
             e2eHostDiagnosticStopAdmitted: library.e2eHostDiagnosticStopAdmitted)
-        perform(observedRunning: model.running,
+        return perform(observedRunning: model.running,
             session: library.hvfRuntimeDetailSession(for: saved),
             requestStart: { session in
                 guard let launch else { return .refused(LibraryModel.unreadableSettings) }
@@ -41,27 +42,28 @@ extension LibraryDashboardPrimaryAction {
 extension LibraryDashboardPrimaryAction {
     /// A running VM's Open Display uses `open` (App Windows ends and is forgotten for it), a Start `present` (the VM's
     /// window comes back as it was left, App Windows included); without `open`, both use `present`.
+    @discardableResult
     static func perform(observedRunning: Bool, session: HvfEngineSession?,
                         requestStart: (HvfEngineSession) -> HvfGUIStartAdmission,
                         attach: (HvfEngineSession) -> Bool,
                         open: ((HvfEngineSession) -> Void)? = nil,
                         present: (HvfEngineSession) -> Void,
-                        report: (String) -> Void) {
-        guard let session else { report(LibraryModel.unreadableSettings); return }
+                        report: (String) -> Void) -> Bool {
+        guard let session else { report(LibraryModel.unreadableSettings); return false }
         func openDisplay() { if let open { open(session) } else { present(session) } }
-        if session.hasActiveRuntimeWork && !session.runnerDiedWithoutCleanup { openDisplay(); return }
+        if session.hasActiveRuntimeWork && !session.runnerDiedWithoutCleanup { openDisplay(); return true }
         if !observedRunning {
             switch requestStart(session) {
-            case .accepted: report("Starting VM…"); present(session)
-            case let .refused(reason): report(session.guestText(reason))
+            case .accepted: report("Starting VM…"); present(session); return true
+            case let .refused(reason): report(session.guestText(reason)); return false
             }
-            return
         }
         let attached = attach(session)
         guard attached || session.hasRetainedAttachment || session.process?.isRunning == true
                 || session.hasPendingRuntimeStart || session.mayHaveOwnedWork else {
-            report("Couldn’t open the display for the running VM."); return
+            report("Couldn’t open the display for the running VM."); return false
         }
         openDisplay()
+        return true
     }
 }

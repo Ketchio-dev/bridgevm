@@ -385,6 +385,11 @@ If there’s only one match, press **Return** directly. **Escape** clears the se
 In the library, open a VM’s actions menu and choose **Pin to Top**. Pinned VMs
 appear first, including in search results. Choose **Unpin** to return a VM to
 its usual place. Pinning doesn’t change which VMs start when BridgeVM opens.
+
+While BridgeVM is open, Control-click its Dock icon. Choose **Start** or
+**Resume** beside a pinned VM’s name, or **Open Display** if it’s running.
+This works for Windows and Linux, even with the library window closed.
+
 With a VM selected, press **Command-K** to pin, unpin or **Show in Finder**.
 To go straight to a section of that VM’s settings, type its name, such as
 **Snapshots** or **Sharing**, and choose **Settings › Snapshots** or
@@ -539,6 +544,18 @@ It checks the copy against the saved manifest and leaves earlier exports alone.
 **Cancel Export** stops the copy. This is not a complete VM backup: it excludes
 memory, TPM state, data disks and shared folders. Keep your BitLocker recovery key
 if the disk is encrypted.
+
+### Close a VM window and come back later
+
+To leave a download or build running, choose **Keep Running in the Background**
+when you close the VM window. Leave BridgeVM open. To return to the same
+desktop, choose **Open Display** in the library or use the Dock menu for
+a [pinned VM](#pin-a-vm).
+
+**Remember my choice** applies to all VMs. To get the question back,
+go to **Settings › All VMs › When the VM window closes** and select
+**Ask Each Time**. If a VM discards changes at shutdown, BridgeVM
+asks again before applying a remembered **Shut Down** choice.
 
 ### Pause on minimize
 

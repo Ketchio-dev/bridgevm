@@ -557,17 +557,19 @@ extension LibraryModel {
         return paletteRuntimeCommands(config, dismiss: dismiss)
     }
 
-    /// The dashboard's Start or Open Display, and Shut Down when the Virtual Machine menu enables it. Judged from
-    /// the session and model that already exist, so listing creates neither; running a command does.
+    /// The Dock and command palette list the dashboard action without creating a model or session.
+    func primaryRuntimeAction(for config: VMConfig) -> String? {
+        guard config.engineKind == .hvfEngine, config.installPending != true else { return nil }
+        let current = hvfRuntimeSessions.existingRecord(slug: config.slug)?.session
+        guard current?.hasPendingRuntimeMutation != true, fileOperationTitle(for: config.slug) == nil else { return nil }
+        if current?.runnerDiedWithoutCleanup != true,
+           current?.hasActiveRuntimeWork == true || cachedControlModels[config.slug]?.running == true { return "Open Display" }
+        return HvfSuspend.isSuspended(bundlePath: config.bundlePath) ? "Resume" : "Start"
+    }
+
     private func paletteRuntimeCommands(_ config: VMConfig, dismiss: @escaping () -> Void) -> [PaletteCommand] {
-        guard config.engineKind == .hvfEngine, config.installPending != true else { return [] }
+        guard let primary = primaryRuntimeAction(for: config) else { return [] }
         let session = hvfRuntimeSessions.existingRecord(slug: config.slug)?.session
-        func primaryAction() -> String {
-            let current = hvfRuntimeSessions.existingRecord(slug: config.slug)?.session
-            if current?.runnerDiedWithoutCleanup != true,
-               current?.hasActiveRuntimeWork == true || cachedControlModels[config.slug]?.running == true { return "Open Display" }
-            return HvfSuspend.isSuspended(bundlePath: config.bundlePath) ? "Resume" : "Start"
-        }
         // The command list may change while the palette is open or as it dismisses. Open Display
         // must not start a stopped VM, and a stale Shut Down must not reach another run.
         func perform(ifCurrent current: () -> Bool, _ action: (ControlModel) -> Void) {
@@ -580,12 +582,12 @@ extension LibraryModel {
         // Match “Go to” when more than one VM has this name.
         let ambiguous = vms.contains { $0.name == config.name && $0.slug != config.slug }
         let suffix = ambiguous ? " · \(config.slug)" : ""
-        let primary = primaryAction(), active = primary == "Open Display"
+        let active = primary == "Open Display"
         var commands = [PaletteCommand(id: "run.\(primary).\(config.slug)",
             title: active ? "Open Display for \(config.name)" : "\(primary) \(config.name)",
             subtitle: (active ? "Show this VM’s window" : "\(primary) this VM and open its window") + suffix,
             systemImage: active ? "macwindow" : "play.fill") {
-                perform(ifCurrent: { primaryAction() == primary }) {
+                perform(ifCurrent: { self.primaryRuntimeAction(for: config) == primary }) {
                     LibraryDashboardPrimaryAction.perform(config: config, model: $0, library: self)
                 }
             }]

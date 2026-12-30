@@ -11,6 +11,43 @@ final class HvfDockMenuTests: XCTestCase {
     private let calculator = HvfGuestStartApp(name: "Calculator", appID: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")
     private let notepad = HvfGuestStartApp(name: "Notepad", appID: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")
 
+    func testPinnedVMsOfferTheirCurrentDashboardActionWithoutStartingOnAStaleClick() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let suite = "dock-vms-" + UUID().uuidString
+        let library = f.library()
+        library.pinDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { library.pinDefaults.removePersistentDomain(forName: suite) }
+        let vm = f.config("work")
+        var other = f.config("lab"), pending = f.config("setup")
+        other.name = vm.name
+        other.bootMode = HvfLinuxGuest.bootMode
+        pending.installPending = true
+        library.vms = [vm, other, pending, f.config("unlisted")]
+        for pin in [vm, other, pending] { library.setPinned(true, for: pin) }
+        let state = HvfSuspend.stateURL(bundlePath: other.bundlePath)
+        try FileManager.default.createDirectory(at: state.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: state)
+        let active = HvfDockMenu.appIsActive
+        defer { HvfDockMenu.appIsActive = active }
+        HvfDockMenu.appIsActive = { true }
+        let menu = try XCTUnwrap(HvfDockMenu.make(displays: [], library: library))
+        XCTAssertEqual(menu.items.map(\.title), ["Start work (work)", "Resume work (lab)"])
+        XCTAssertTrue(f.runtimeConfigs.isEmpty)
+        XCTAssertTrue(library.cachedControlModels.isEmpty)
+        library.setPinned(false, for: other)
+        try XCTUnwrap(menu.items.last?.target as? HvfMenuAction).run()
+        let session = try XCTUnwrap(library.hvfRuntimeSession(for: vm))
+        session.connectionState = .booting
+        try XCTUnwrap(menu.items.first?.target as? HvfMenuAction).run()
+        let running = try XCTUnwrap(HvfDockMenu.make(displays: [], library: library))
+        XCTAssertEqual(running.items.map(\.title), ["Open Display for work (work)"])
+        session.connectionState = .stopped
+        try XCTUnwrap(running.items.first?.target as? HvfMenuAction).run()
+        XCTAssertTrue(library.cachedControlModels.isEmpty)
+        XCTAssertEqual(session.connectionState, .stopped)
+    }
+
     func testOnlyMatchingDockHeadersIncludeTheLibraryID() throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }

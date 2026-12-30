@@ -60,7 +60,8 @@ administrator rights.
   current disk first. Data disks can be exported
   and imported separately. Memory, the TPM and shared files aren't included.
 - **Organize the library.** Pin VMs, search by name or guest system, and see how
-  much space each VM uses. Expand **Mac resource use** to check CPU and
+  much space each VM uses. Start, resume or open a pinned VM from BridgeVM’s
+  Dock menu. Expand **Mac resource use** to check CPU and
   memory while a VM runs. Choose where a new VM or a duplicate goes, leave
   snapshots out of a duplicate, or cancel a long copy.
 - **Control a running VM.** The **Virtual Machine** menu can save a screenshot,

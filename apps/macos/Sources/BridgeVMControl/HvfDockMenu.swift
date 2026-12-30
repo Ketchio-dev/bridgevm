@@ -121,12 +121,30 @@ enum HvfDockMenu {
     /// AppKit takes a new menu on every click. Reading pins must not create a runtime or start a VM.
     private static func addLibraryPins(to menu: NSMenu, library: LibraryModel) {
         let counts = library.vmNameCounts
+        let pinned = library.pinnedSlugs
         var separate = !menu.items.isEmpty
         for vm in library.vms {
             let pins = library.pinnedWindowsApps(for: vm)
-            guard !pins.isEmpty else { continue }
+            let primary = pinned.contains(vm.slug) ? library.primaryRuntimeAction(for: vm) : nil
+            guard primary != nil || !pins.isEmpty else { continue }
             if separate { menu.addItem(.separator()); separate = false }
             let name = counts[vm.name] == 1 ? vm.name : "\(vm.name) (\(vm.slug))"
+            if let primary {
+                let title = primary == "Open Display" ? "Open Display for \(name)" : "\(primary) \(name)"
+                let item = menu.addItem(withTitle: title, action: #selector(HvfMenuAction.run), keyEquivalent: "")
+                let run = HvfMenuAction { [weak library] in
+                    whenActive {
+                        guard let library, library.vms.contains(vm), library.pinnedSlugs.contains(vm.slug),
+                              library.primaryRuntimeAction(for: vm) == primary else { return }
+                        if !LibraryDashboardPrimaryAction.perform(config: vm, model: library.model(for: vm), library: library) {
+                            ControlLibraryWindow.show(vm, in: library)
+                        }
+                    }
+                }
+                item.target = run
+                item.representedObject = run
+            }
+            guard !pins.isEmpty else { continue }
             let verb = HvfSuspend.isSuspended(bundlePath: vm.bundlePath) ? "Resume" : "Start"
             let title = "\(verb) \(name) and Open App"
             let submenu = NSMenu(title: title)

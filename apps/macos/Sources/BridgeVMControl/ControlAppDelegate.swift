@@ -60,7 +60,7 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
         }
         return true
     }
-    /// The VM windows and the apps pinned to stopped or suspended Windows VMs.
+    /// VM windows, pinned VMs and pinned Windows apps.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         HvfDockMenu.make(displays: HvfDisplayWindowController.openStates, library: NativeRuntimeAppOwner.retainedLibrary)
     }
