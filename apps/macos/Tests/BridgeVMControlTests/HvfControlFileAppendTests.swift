@@ -18,6 +18,20 @@ final class HvfControlFileAppendTests: XCTestCase {
                        "existing\nshutdown.exe /s /t 0\nKEYINPUT fixture enter\n")
     }
 
+    func testFirstWritersKeepEveryCommand() throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let control = root.appendingPathComponent("new/agent.ctl")
+        let commands = (1...8).map { "KEYINPUT test\($0) enter" }
+        DispatchQueue.concurrentPerform(iterations: commands.count) { i in
+            do { try HvfControlFileAppend.appendLine(commands[i], to: control.path) }
+            catch { XCTFail("Append failed \(error)") }
+        }
+        let contents = try String(contentsOf: control, encoding: .utf8)
+        XCTAssertEqual(contents.split(separator: "\n").map(String.init).sorted(), commands.sorted())
+        XCTAssertTrue(contents.hasSuffix("\n"))
+    }
+
     func testPartialOrFailedWriteIsRefusedWithoutRetry() throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
