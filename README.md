@@ -98,6 +98,10 @@ In a **source build**, choose a card in the empty library or open **New VM**:
   BridgeVM export, select the folder to verify and import both the disk and boot settings.
   Choose **Create**, then **Start**. [Linux setup and limitations](docs/install.md#install-or-import-linux-experimental).
 
+To reuse an existing setup, choose **From Snapshot…** in **New VM**.
+Pick a VM and a [snapshot](docs/install.md#snapshots) to start an independent
+copy with networking, clipboard and folder sharing off.
+
 Before **Create**, you can turn off **Share clipboard** and, for Windows,
 **Share a folder**. **Advanced settings** lets you choose a location, memory, CPUs and, for an ISO,
 disk size. The CLI also accepts [`--location`](docs/cli.md#choose-where-the-vm-files-go)

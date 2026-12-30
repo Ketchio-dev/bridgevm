@@ -9,6 +9,7 @@ struct CreateVMSheet: View {
     var captureHeight: CGFloat = min(640, (NSScreen.main?.visibleFrame.height ?? 700) - 60)
     @Environment(\.dismiss) private var dismiss
     @State private var showAdvanced = false
+    @State private var choosingSnapshot = false
     /// The driver download's percent while it runs.
     @State private var downloadPercent: Int?
     @State private var creation: Task<Void, Never>?
@@ -20,7 +21,21 @@ struct CreateVMSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("New Virtual Machine").font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(20)
+            HStack {
+                Text("New Virtual Machine").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                let machines = library.vms.filter { $0.engineKind == .hvfEngine && $0.installPending != true }
+                if !machines.isEmpty {
+                    Button("From Snapshot…") { choosingSnapshot = true }
+                        .disabled(working || !creationState.permitsCreation)
+                        .accessibilityIdentifier("bridgevm.create.choose-snapshot")
+                        .sheet(isPresented: $choosingSnapshot) {
+                            NewVMSnapshotPicker(machines: machines, root: library.rootURL,
+                                preferred: library.selectedID, draft: $draft)
+                        }
+                }
+            }
+            .padding(20)
             Divider()
             ScrollView { fields.padding(20).disabled(working || !creationState.permitsCreation) }
             Divider()
@@ -48,12 +63,20 @@ struct CreateVMSheet: View {
                        draft.vtpmPackagePath, draft.vtpmCodePath, draft.linuxVarsPath]) { clearInputError() }
     }
 
+    /// Opening another sheet writes back the field's current value even
+    /// without a keystroke. Let an untouched name follow the chosen source.
+    var nameField: Binding<String> {
+        Binding(get: { draft.name }, set: { value in
+            if value != draft.name { draft.name = value }
+        })
+    }
+
     private var fields: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) { ForEach(NewVMDraft.Kind.allCases, id: \.self, content: tile) }
             HStack {
                 Text("Name (required)").fixedSize()
-                TextField("e.g. Windows 11", text: $draft.name)
+                TextField("e.g. Windows 11", text: nameField)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Virtual machine name (required)")
                     .accessibilityIdentifier("bridgevm.create.name")

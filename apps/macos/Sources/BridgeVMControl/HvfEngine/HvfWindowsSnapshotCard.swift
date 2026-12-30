@@ -4,8 +4,7 @@ struct HvfWindowsSnapshotCard: View {
     let config: HvfEngineConfig
     @ObservedObject var session: HvfEngineSession
     var listEntries: @Sendable (URL) -> [HvfWindowsSnapshotStore.Entry]? = { bundle in
-        guard FileManager.default.isReadableFile(atPath: bundle.path) else { return nil }
-        return try? HvfWindowsSnapshotStore.inventory(bundle: bundle)
+        HvfWindowsSnapshotStore.availableEntries(bundle)
     }
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var snapshots = SnapshotList()

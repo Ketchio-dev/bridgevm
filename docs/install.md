@@ -456,6 +456,11 @@ import stage. Choose **Show Import Status** to return to the details.
 Live snapshots need APFS, 3D off, no data disks and no Guest Tools drive attached. Allow
 up to the VM's memory size in extra space. The saved memory can contain private data.
 
+To reuse a setup as a template, shut down the VM, make a snapshot and give
+it a name. In **File › New VM…**, choose **From Snapshot…**, pick the source
+VM and select the snapshot. BridgeVM keeps the name and location you entered
+for the new VM. You can use the same snapshot again for more copies.
+
 To open a past version without changing the original VM, choose **New VM…**
 beside the snapshot in a current source build. Review the name and options,
 then choose **Create**. BridgeVM checks and copies the system disk and boot

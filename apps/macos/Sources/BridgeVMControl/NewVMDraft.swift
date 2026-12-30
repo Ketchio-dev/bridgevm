@@ -201,6 +201,16 @@ struct NewVMDraft {
         return snapshot.entry
     }
 
+    /// Choosing a different source keeps the new VM's name and location,
+    /// and replaces the previous disk, boot files and sharing choices together.
+    mutating func useSnapshot(_ entry: HvfWindowsSnapshotStore.Entry, of vm: HvfEngineConfig) {
+        var copy = Self.fromSnapshot(entry, of: vm)
+        copy.usedSlugs = usedSlugs
+        copy.enteredName = enteredName
+        copy.storageDir = storageDir
+        self = copy
+    }
+
     /// An independent import of the saved disk and boot settings, using the
     /// same verified copy as an exported backup. Never copy active shares.
     static func fromSnapshot(_ entry: HvfWindowsSnapshotStore.Entry, of vm: HvfEngineConfig) -> Self {

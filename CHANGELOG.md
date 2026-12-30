@@ -52,7 +52,8 @@ administrator rights.
   snapshot before restoring it.
 - **Back up and check your VMs.** In **Settings › Snapshots**, export a snapshot
   or the current system disk to a folder you can import later. Choose **New VM…**
-  beside a snapshot to create a separate VM from it. A copy from a live
+  beside a snapshot or **From Snapshot…** in **New VM** to make an independent
+  copy. A copy from a live
   snapshot may miss recent writes. For a clean copy, shut the VM down
   before taking the snapshot. The app shows progress while checking a large
   system disk. You can verify a snapshot before restoring it or save the

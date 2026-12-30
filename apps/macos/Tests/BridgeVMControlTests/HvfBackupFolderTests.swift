@@ -4,6 +4,35 @@ import XCTest
 
 @MainActor
 final class HvfBackupFolderTests: XCTestCase {
+    func testChoosingASnapshotKeepsTheNewNameAndLocationAndDropsEarlierBootFiles() throws {
+        let assets = try LibraryMoveSelectionAssets()
+        let source = try assets.configuration("original", kind: "hvf-engine")
+        let machine = try XCTUnwrap(HvfEngineConfig.libraryVM(source, rootURL: assets.libraryRoot))
+        let disk = URL(fileURLWithPath: source.bundlePath).appendingPathComponent("metadata/snapshots/test.snapshot")
+        let entry = HvfWindowsSnapshotStore.Entry(url: disk, date: Date(), name: "설정 완료")
+        // The name field writes back its current value when the sheet opens.
+        var untouched = NewVMDraft()
+        let library = LibraryModel(rootURL: assets.libraryRoot, migrateLegacy: false, startsModelsAutomatically: false)
+        let sheet = CreateVMSheet(library: library, draft: Binding(get: { untouched }, set: { untouched = $0 }))
+        sheet.nameField.wrappedValue = untouched.name
+        untouched.useSnapshot(entry, of: machine)
+        XCTAssertEqual(untouched.name, source.name + " Copy")
+        var draft = NewVMDraft.new(.importDisk, file: nil)
+        draft.varsPath = "/previous/vars.fd"
+        draft.vtpmPath = "/previous/tpm"
+        draft.name = "개발 VM"
+        draft.storageDir = assets.libraryRoot
+        draft.useSnapshot(entry, of: machine)
+        let inputs = try XCTUnwrap(draft.importInputs)
+        XCTAssertEqual(inputs.displayName, "개발 VM")
+        XCTAssertEqual(inputs.storageDir, assets.libraryRoot)
+        XCTAssertEqual(inputs.diskPath, disk.path)
+        XCTAssertEqual(inputs.varsPath, "")
+        XCTAssertNil(inputs.vtpmStateDir)
+        XCTAssertFalse(inputs.shareFolder || inputs.shareClipboard || inputs.networkEnabled)
+        XCTAssertEqual(draft.selectedSnapshot?.name, "설정 완료")
+    }
+
     func testNewVMWaitsForSettingsThenImportsTheSnapshotWithoutSharingTheSource() throws {
         let assets = try LibraryMoveSelectionAssets()
         let source = try assets.configuration("original", kind: "hvf-engine")

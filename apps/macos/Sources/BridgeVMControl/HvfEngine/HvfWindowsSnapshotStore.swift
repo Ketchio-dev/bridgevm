@@ -26,6 +26,12 @@ enum HvfWindowsSnapshotStore {
         (try? inventory(bundle: bundle, fileManager: fileManager)) ?? []
     }
 
+    /// A disconnected drive needs a different message from a VM with no snapshots yet.
+    static func availableEntries(_ bundle: URL) -> [Entry]? {
+        guard FileManager.default.isReadableFile(atPath: bundle.path) else { return nil }
+        return try? inventory(bundle: bundle)
+    }
+
     /// The CLI must distinguish an absent snapshots folder from one it couldn't read.
     static func inventory(bundle: URL, fileManager: FileManager = .default) throws -> [Entry] {
         let directory = directory(bundle: bundle)
