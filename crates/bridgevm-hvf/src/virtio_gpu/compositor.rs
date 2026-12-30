@@ -51,6 +51,24 @@ fn copy_view(
     copied.then_some(damage)
 }
 
+/// Drop complete unchanged rows from the top and bottom of a flush.
+pub(super) fn trim_rows(mut changed: Rect, mut shows: impl FnMut(u32) -> bool) -> Rect {
+    while changed.height > 0 && shows(changed.y) {
+        changed.y += 1;
+        changed.height -= 1;
+    }
+    // From the bottom in blocks: reading memory backwards is slow.
+    while changed.height > 0 {
+        let block = changed.height.min(16);
+        let end = changed.y + changed.height;
+        if !(end - block..end).all(&mut shows) {
+            break;
+        }
+        changed.height -= block;
+    }
+    changed
+}
+
 pub(super) fn copy_resource_view(
     scanout: &mut [u8],
     width: u32,
@@ -60,6 +78,25 @@ pub(super) fn copy_resource_view(
 ) -> Option<Rect> {
     // A guest can create a bound resource again with another size.
     let rect = clip_to_view(rect, full_rect(resource.width, resource.height))?;
+    let mut rect = clip_to_view(rect, view)?;
+    // Windows often flushes the whole desktop for a change to a few lines.
+    // Keep full-width rows contiguous for both the scanout and the Mac view.
+    if rect.width == width {
+        let bytes = width as usize * 4;
+        rect = trim_rows(rect, |y| {
+            let from = (y as usize * resource.width as usize + rect.x as usize) * 4;
+            let to = (y - view.y) as usize * bytes;
+            row_shows(
+                &resource.host_pixels[from..from + bytes],
+                &scanout[to..to + bytes],
+                resource.format,
+            )
+        });
+        if rect.height == 0 {
+            // A resize or another writer may still require a full publication.
+            return Some(full_rect(0, 0));
+        }
+    }
     copy_view(scanout, width, view, rect, |x, y, target| {
         let at = (y as usize * resource.width as usize + x as usize) * 4;
         let source = &resource.host_pixels[at..at + target.len()];

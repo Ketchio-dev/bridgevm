@@ -135,3 +135,32 @@ fn empty_and_fully_clipped_rectangles_leave_scanout_unchanged() {
         assert_eq!(scanout, vec![0xa5; 3 * 2 * 4]);
     }
 }
+
+#[test]
+fn a_full_width_flush_trims_unchanged_rows_in_scanout_coordinates() {
+    let mut source = resource(FORMAT_B8G8R8X8_UNORM, 68, 104);
+    let view = Rect {
+        x: 3,
+        y: 2,
+        width: 64,
+        height: 100,
+    };
+    let mut image = vec![0; 64 * 100 * 4];
+    let all = full_rect(source.width, source.height);
+    copy_resource_view(&mut image, view.width, &source, view, all).unwrap();
+
+    // Windows changed a line in the middle and only the unused byte at the top.
+    source.host_pixels[4 * (2 * 68 + 3) + 3] ^= 0xff;
+    source.host_pixels[4 * (40 * 68 + 5)] ^= 0xff;
+    let damage = copy_resource_view(&mut image, view.width, &source, view, all).unwrap();
+    assert_eq!((damage.x, damage.y, damage.width), (0, 38, 64));
+    assert!((1..=16).contains(&damage.height));
+    assert_eq!(
+        image[4 * (38 * 64 + 2)],
+        source.host_pixels[4 * (40 * 68 + 5)]
+    );
+    assert_eq!(
+        copy_resource_view(&mut image, view.width, &source, view, all),
+        Some(full_rect(0, 0))
+    );
+}

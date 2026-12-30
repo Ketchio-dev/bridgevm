@@ -162,21 +162,9 @@ impl FbSink {
             // SAFETY: as for `fill` below; only this process writes the pixels,
             // under the shared lock.
             let frame = unsafe { std::slice::from_raw_parts(self.map.add(HEADER_LEN), frame_len) };
-            let mut shows =
+            let shows =
                 |y: u32| shows(&frame[y as usize * stride as usize..][..stride as usize], y);
-            while changed.height > 0 && shows(changed.y) {
-                changed.y += 1;
-                changed.height -= 1;
-            }
-            // From the bottom in blocks: reading memory backwards is slow.
-            while changed.height > 0 {
-                let block = changed.height.min(16);
-                let end = changed.y + changed.height;
-                if !(end - block..end).all(&mut shows) {
-                    break;
-                }
-                changed.height -= block;
-            }
+            changed = super::compositor::trim_rows(changed, shows);
             if changed.height == 0 {
                 shared.newest = Some((self.writer, Instant::now()));
                 crate::display_fb::activity::note_frame();
