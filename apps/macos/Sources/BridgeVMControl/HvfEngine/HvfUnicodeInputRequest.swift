@@ -8,7 +8,9 @@ struct HvfUnicodeInputRequest {
     enum Outcome: Equatable { case inserted, unsupported, failed(Failure) }
     private enum Phase { case header, marker, end, unsupported, rejected, finished }
 
-    let queuedTextDispatch: Bool
+    /// A allows Guest Tools to try SendInput only after a positive no-dispatch result.
+    enum TextMode: String { case plain = "", queued = " S", automatic = " A" }
+    private let mode: TextMode
     let command: String
     let insertedEventCount: Int
     private let dispatchPrefix: String?
@@ -21,14 +23,14 @@ struct HvfUnicodeInputRequest {
     private var phase = Phase.header
     private var envelope: HvfInputReceiptEnvelope
 
-    init?(event: HvfOrderedInputQueue.Event, now: Date, id: UUID = UUID(), queuedTextDispatch: Bool = false) {
+    init?(event: HvfOrderedInputQueue.Event, now: Date, id: UUID = UUID(), textMode: TextMode = .plain) {
         guard let encoding = HvfGuestInputEncoding(event) else { return nil }
-        if case .text = event { self.queuedTextDispatch = queuedTextDispatch } else { self.queuedTextDispatch = false }
-        command = "\(encoding.verb) \(id.uuidString) \(encoding.base64)" + (self.queuedTextDispatch ? " S" : "")
-        let prefix = self.queuedTextDispatch ? "BVTEXT_DISPATCHED \(id.uuidString) " : nil
+        if case .text = event { mode = textMode } else { mode = .plain }
+        command = "\(encoding.verb) \(id.uuidString) \(encoding.base64)" + mode.rawValue
+        let prefix = mode == .plain ? nil : "BVTEXT_DISPATCHED \(id.uuidString) "
         dispatchPrefix = prefix
         dispatchMarker = prefix.map { $0 + String(encoding.insertedEventCount / 2) }
-        unsupportedMarker = self.queuedTextDispatch ? "BVTEXT_UNSUPPORTED \(id.uuidString)" : nil
+        unsupportedMarker = mode == .queued ? "BVTEXT_UNSUPPORTED \(id.uuidString)" : nil
         envelope = HvfInputReceiptEnvelope(command: command)
         insertedEventCount = encoding.insertedEventCount
         markerPrefix = "BVINPUT_INSERTED \(id.uuidString) "
@@ -62,7 +64,7 @@ struct HvfUnicodeInputRequest {
                 guard phase == .marker, body == dispatchMarker else { return finish(.failed(.invalidReceipt)) }
                 phase = .end
             } else if body.hasPrefix(markerPrefix) {
-                guard !queuedTextDispatch, phase == .marker, body == marker else { return finish(.failed(.invalidReceipt)) }
+                guard mode != .queued, phase == .marker, body == marker else { return finish(.failed(.invalidReceipt)) }
                 phase = .end
             } else if envelope.isEnd(line) {
                 if phase == .unsupported, envelope.matchesEnd(line) { return finish(.unsupported) }

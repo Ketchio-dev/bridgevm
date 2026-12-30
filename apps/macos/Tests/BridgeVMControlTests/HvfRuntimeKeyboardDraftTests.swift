@@ -218,7 +218,7 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
         try fixture.withSession { session in
-            try fixture.negotiateOrderedInput(session, text: ["QUEUED_DISPATCH"])
+            try fixture.negotiateOrderedInput(session, text: ["QUEUED_DISPATCH", "FALLBACK"])
             // The draft fits ordered input, but its base64 fallback exceeds a general command.
             let original = String(repeating: "한", count: 16_372) + "첫째 줄\r\n둘째 줄 🙂"
             var draft = original

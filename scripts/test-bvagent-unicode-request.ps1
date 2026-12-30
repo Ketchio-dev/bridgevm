@@ -30,6 +30,10 @@ if ($result.Exit -eq 0 -or $null -ne $script:seen) { throw 'oversized request re
 $script:seen = $null
 $result = Invoke-UnicodeInput "$id $payload S" $sender
 if ($result.Exit -ne 0 -or $result.Out -cne "BVTEXT_UNSUPPORTED $id" -or $null -ne $script:seen) { throw 'queued text did not preserve the unsupported boundary' }
+$result = Invoke-UnicodeInput "$id $payload A" $sender
+if ($result.Exit -ne 0 -or $result.Out -cne "BVINPUT_INSERTED $id 6" -or $script:seen -cne $text) {
+    throw 'automatic text fallback did not preserve the insertion receipt'
+}
 foreach ($bad in @("$id $payload s", "$id $payload S extra")) {
     $result = Invoke-UnicodeInput $bad $sender
     if ($result.Exit -eq 0) { throw 'invalid queued extension accepted' }

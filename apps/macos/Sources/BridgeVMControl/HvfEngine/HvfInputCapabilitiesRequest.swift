@@ -27,6 +27,8 @@ enum HvfInputCapability: String {
     case caret = "BVINPUT_TEXT CARET"
     /// A text request may use the queued editor-dispatch extension.
     case queuedTextDispatch = "BVINPUT_TEXT QUEUED_DISPATCH"
+    /// Guest Tools can do the single-line fallback in the same request.
+    case textFallback = "BVINPUT_TEXT FALLBACK"
 }
 
 /// Negotiates encoding support only, not foreground access or text consumption. A restart ends the request with the

@@ -71,8 +71,9 @@ struct HvfOrderedInputQueue {
     }
 
     /// Reads the awaited receipt from `lines`, or sends the next request.
-    mutating func advance(lines: [String], now: Date, queuedTextDispatch: Bool = false, send: (String) -> Bool) -> Update {
-        guard var awaited = active else { return sendNext(now: now, queuedTextDispatch: queuedTextDispatch, send: send) }
+    mutating func advance(lines: [String], now: Date, textMode: HvfUnicodeInputRequest.TextMode = .plain,
+                          send: (String) -> Bool) -> Update {
+        guard var awaited = active else { return sendNext(now: now, textMode: textMode, send: send) }
         guard now < awaited.entry.deadline else { return cancel(.expired) }
         let outcome = awaited.request.consume(lines: lines, now: now)
         active = awaited
@@ -85,7 +86,6 @@ struct HvfOrderedInputQueue {
             byteCount -= event.byteCount
             return .inserted(awaited.id, draft: event.draft)
         case .unsupported:
-            guard awaited.request.queuedTextDispatch else { return cancel(.transportFailed) }
             if event.draft?.multiline == true { return cancel(.clipboardRequired) }
             // The guest positively dispatched no text: the same event goes again, with a fresh receipt ID.
             guard let plain = HvfUnicodeInputRequest(event: event, now: now) else { return cancel(.transportFailed) }
@@ -97,13 +97,14 @@ struct HvfOrderedInputQueue {
         }
     }
 
-    private mutating func sendNext(now: Date, queuedTextDispatch: Bool, send: (String) -> Bool) -> Update {
+    private mutating func sendNext(now: Date, textMode: HvfUnicodeInputRequest.TextMode, send: (String) -> Bool) -> Update {
         guard let next = entries.first else { return .idle }
         guard now < next.deadline else { return cancel(.expired) }
         // Older agents accept key packets but may lose multiline formatting in the target editor.
-        if !queuedTextDispatch, next.event.draft?.multiline == true { return cancel(.clipboardRequired) }
+        let multiline = next.event.draft?.multiline == true
+        if multiline && textMode == .plain { return cancel(.clipboardRequired) }
         let id = UUID()
-        guard let request = HvfUnicodeInputRequest(event: next.event, now: now, id: id, queuedTextDispatch: queuedTextDispatch)
+        guard let request = HvfUnicodeInputRequest(event: next.event, now: now, id: id, textMode: multiline ? .queued : textMode)
         else { return cancel(.transportFailed) }
         active = (entries.removeFirst(), id, request)
         // Lines collected before this send cannot acknowledge this new request.

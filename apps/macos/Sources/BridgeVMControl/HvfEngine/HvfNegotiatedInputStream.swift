@@ -90,7 +90,9 @@ struct HvfNegotiatedInputStream {
 
     private mutating func pollQueue(lines: [String], now: Date, send: (String) -> Bool) -> HvfOrderedInputQueue.Update {
         let before = queue.events
-        let update = queue.advance(lines: lines, now: now, queuedTextDispatch: takes(.queuedTextDispatch), send: send)
+        let mode: HvfUnicodeInputRequest.TextMode = takes(.queuedTextDispatch)
+            ? (takes(.textFallback) ? .automatic : .queued) : .plain
+        let update = queue.advance(lines: lines, now: now, textMode: mode, send: send)
         switch update {
         case .sent:
             heldBeforeSent = held

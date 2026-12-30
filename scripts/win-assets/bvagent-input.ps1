@@ -5,7 +5,7 @@ function Invoke-UnicodeInput([string]$Request, [scriptblock]$Sender = $null, [bo
     try {
         if ($Request.Length -gt 87423 -or ($KeyInput -and $PointerInput)) { throw 'unicode-request-length' }
         $parts = $Request.Split(' ')
-        $queued = $parts.Length -eq 3 -and $parts[2] -ceq 'S' -and -not $KeyInput -and -not $PointerInput
+        $queued = $parts.Length -eq 3 -and ($parts[2] -ceq 'S' -or $parts[2] -ceq 'A') -and -not $KeyInput -and -not $PointerInput
         if (($parts.Length -ne 2 -and -not $queued) -or $parts[0] -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z') {
             throw 'unicode-request-format'
         }
@@ -30,13 +30,15 @@ function Invoke-UnicodeInput([string]$Request, [scriptblock]$Sender = $null, [bo
         # Build validates UTF-16 before even a test sender can observe the text.
         $expected = if ($PointerInput) { [uint32]([BridgeVM.BvUnicodeInput]::BuildPointer($text).Length) } elseif ($KeyInput) { [uint32]([BridgeVM.BvUnicodeInput]::BuildKey($text).Length) } else { [uint32]([BridgeVM.BvUnicodeInput]::Build($text).Length) }
         if ($queued) {
-            # Unsupported is a positive no-text-dispatch result. The host may then
-            # choose the older input path; an unknown outcome is never replayed.
+            # A lets us fall through to SendInput when no text was dispatched.
+            # S leaves that decision to the host. An uncertain outcome throws.
             if ($null -eq $Sender -and ('BridgeVM.BvTextPackets' -as [type]) -and
                 [BridgeVM.BvTextPackets]::TryDispatch($text, $script:BvInputSourceRoot)) {
                 return @{ Exit = 0; Out = ('BVTEXT_DISPATCHED {0} {1}' -f $requestId, $text.Length) }
             }
-            return @{ Exit = 0; Out = ('BVTEXT_UNSUPPORTED {0}' -f $requestId) }
+            if ($parts[2] -ceq 'S') {
+                return @{ Exit = 0; Out = ('BVTEXT_UNSUPPORTED {0}' -f $requestId) }
+            }
         }
         $inserted = if ($null -ne $Sender) { & $Sender $text } elseif ($PointerInput) { [BridgeVM.BvUnicodeInput]::InsertPointer($text) } elseif ($KeyInput) { [BridgeVM.BvUnicodeInput]::InsertKey($text) } else { [BridgeVM.BvUnicodeInput]::Insert($text) }
         [BridgeVM.BvUnicodeInput]::RequireComplete([uint32]$inserted, $expected)

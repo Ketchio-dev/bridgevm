@@ -281,7 +281,7 @@ function Get-InputCapabilities([string]$Request) {
         try { if (Initialize-BvCaret) { $keySupport += "`nBVINPUT_TEXT $Request CARET" } } catch { }
         # Queued committed-text dispatch is optional; older hosts ignore the marker.
         if (('BridgeVM.BvTextPackets' -as [type]) -and (Test-Path -LiteralPath (Join-Path $script:BvInputSourceRoot 'bvagent-text-packets-arm64.dll'))) {
-            $keySupport += "`nBVINPUT_TEXT $Request QUEUED_DISPATCH"
+            $keySupport += "`nBVINPUT_TEXT $Request QUEUED_DISPATCH`nBVINPUT_TEXT $Request FALLBACK"
         }
         $keySupport += "`nBVINPUT_POINTER $Request DRAG"
         # What the host needs to type at the sign-in screen, where this agent cannot (DescribeKeyboard).

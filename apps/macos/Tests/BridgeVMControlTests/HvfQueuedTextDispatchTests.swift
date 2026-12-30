@@ -6,13 +6,14 @@ final class HvfQueuedTextDispatchTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 8_000)
     private let binding = ["owned", "run"]
 
-    private func ready(_ router: inout HvfSessionInputRouter) {
+    private func ready(_ router: inout HvfSessionInputRouter, automatic: Bool = false) {
         router.beginOwnedBoot(binding: binding)
         var command = ""
         _ = router.poll(binding: binding, serviceReady: true, lines: [], now: now) { command = $0; return true }
         let id = command.split(separator: " ")[1]
         _ = router.poll(binding: binding, serviceReady: true, lines: ["BVAGENT CMD \(command) exit=0",
             "BVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536", "BVINPUT_TEXT \(id) QUEUED_DISPATCH",
+            automatic ? "BVINPUT_TEXT \(id) FALLBACK" : "",
             "BVAGENT END \(command)"], now: now) { _ in false }
         _ = router.poll(binding: binding, serviceReady: true, lines: [], now: now) { _ in false }
     }
@@ -41,6 +42,24 @@ final class HvfQueuedTextDispatchTests: XCTestCase {
         XCTAssertFalse(router.failed)
     }
 
+    func testOneRoundTripWhenAnEditorNeedsSendInput() {
+        var router = HvfSessionInputRouter(); ready(&router, automatic: true)
+        _ = router.route(.text("한🙂"), binding: binding, now: now)
+        _ = router.route(.key("enter"), binding: binding, now: now)
+        var commands: [String] = []
+        let send: (String) -> Bool = { commands.append($0); return true }
+        _ = router.poll(binding: binding, serviceReady: true, lines: [], now: now, send: send)
+        let first = commands[0], id = first.split(separator: " ")[1]
+        XCTAssertTrue(first.hasSuffix(" A"))
+        let done = router.poll(binding: binding, serviceReady: true,
+            lines: reply(first, marker: "BVINPUT_INSERTED \(id) 6"), now: now, send: send)
+        guard case .inserted = done else { return XCTFail("The guest already inserted the whole text") }
+        _ = router.poll(binding: binding, serviceReady: true, lines: [], now: now, send: send)
+        XCTAssertEqual(commands.count, 2)
+        XCTAssertTrue(commands.last?.hasPrefix("KEYINPUT ") == true)
+        XCTAssertEqual(router.count, 1)
+    }
+
     func testExplicitUnsupportedFallsBackWithoutAdvancingTheRecoveryLedger() {
         var router = HvfSessionInputRouter(); ready(&router)
         _ = router.route(.text("한🙂"), binding: binding, now: now)
@@ -66,17 +85,18 @@ final class HvfQueuedTextDispatchTests: XCTestCase {
     }
 
     func testUnknownDispatchNeverFallsBackAndWrongUnitCountIsRejected() {
-        for unknown in [true, false] {
+        for (unknown, mode) in [(true, HvfUnicodeInputRequest.TextMode.queued), (false, .queued),
+                                (true, .automatic), (false, .automatic)] {
             var stream = HvfOrderedInputQueue()
             XCTAssertTrue(stream.enqueue(.text("한🙂"), now: now))
             var commands: [String] = []
             let send: (String) -> Bool = { commands.append($0); return true }
-            _ = stream.advance(lines: [], now: now, queuedTextDispatch: true, send: send)
+            _ = stream.advance(lines: [], now: now, textMode: mode, send: send)
             let command = commands[0], id = command.split(separator: " ")[1]
             let marker = unknown ? "BVINPUT_FAILED \(id) unicode-packet-outcome-unknown dispatched_units=1"
                                  : "BVTEXT_DISPATCHED \(id) 2"
             XCTAssertEqual(stream.advance(lines: reply(command, marker: marker, exit: unknown ? 1 : 0), now: now,
-                queuedTextDispatch: true, send: send), .cancelled(.transportFailed, discarded: 1))
+                textMode: mode, send: send), .cancelled(.transportFailed, discarded: 1))
             XCTAssertEqual(commands.count, 1)
         }
     }

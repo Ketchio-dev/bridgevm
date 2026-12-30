@@ -15,7 +15,7 @@ $result = Get-InputCapabilities $id
 $drag = "`nBVINPUT_POINTER $id DRAG`nBVINPUT_LAYOUT $id " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes([BridgeVM.BvUnicodeInput]::SignInKeyboard()))
 if (-not $result.Out.EndsWith($drag)) { throw 'drag support not advertised' }
 $result.Out = $result.Out.Substring(0, $result.Out.Length - $drag.Length)
-$queued = if ('BridgeVM.BvTextPackets' -as [type]) { "`nBVINPUT_TEXT $id QUEUED_DISPATCH" } else { '' }
+$queued = if ('BridgeVM.BvTextPackets' -as [type]) { "`nBVINPUT_TEXT $id QUEUED_DISPATCH`nBVINPUT_TEXT $id FALLBACK" } else { '' }
 if ($result.Exit -ne 0 -or $result.Out -cne ('BVINPUT_CAPS ' + $id + ' 3 TEXTINPUT KEYINPUT POINTERINPUT 65536' + "`nBVINPUT_KEYS $id SHIFT_ENTER_SPACE`nBVINPUT_CHORDS $id CTRL_SHIFT_CHORDS`nBVINPUT_CHORDS $id MODIFIER_CHORDS`nBVINPUT_KEYS $id PRINTSCREEN`nBVINPUT_KEYS $id HOLD`nBVINPUT_POINTER $id SCROLL_UNITS`nBVINPUT_POINTER $id MODIFIERS`nBVINPUT_POINTER $id MIDDLE`nBVINPUT_POINTER $id XBUTTONS`nBVINPUT_POINTER $id DOUBLECLICK`nBVINPUT_POINTER $id RELATIVE`nBVINPUT_KEYS $id PHYSICAL" + $queued)) {
     throw 'resident capability response mismatch'
 }
