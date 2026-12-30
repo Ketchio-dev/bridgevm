@@ -128,7 +128,16 @@ impl LockedPair {
     pub(super) fn restore_using(
         &mut self,
         snapshot: &Path,
+        copy: impl FnMut(&Path, &Path) -> io::Result<u64>,
+    ) -> Result<SnapshotManifest, SnapshotError> {
+        self.restore_after(snapshot, copy, None)
+    }
+
+    pub(super) fn restore_after(
+        &mut self,
+        snapshot: &Path,
         mut copy: impl FnMut(&Path, &Path) -> io::Result<u64>,
+        saved: Option<std::sync::mpsc::Receiver<()>>,
     ) -> Result<SnapshotManifest, SnapshotError> {
         let snapshot = fs::canonicalize(snapshot)?;
         if snapshot.starts_with(&self.root) {
@@ -147,8 +156,28 @@ impl LockedPair {
                 copy(&snapshot.join(name), &staged.join(name))?;
             }
             // The bytes that will boot are the ones hashed.
+            let state = || {
+                use super::files::SourceState;
+                Ok::<_, io::Error>([
+                    SourceState::at(&staged.join("disk.raw"))?,
+                    SourceState::at(&staged.join("vars.fd"))?,
+                    SourceState::at(&staged.join("manifest.json"))?,
+                ])
+            };
+            let before = saved.as_ref().map(|_| state()).transpose()?;
             if verify_snapshot(&staged)? != manifest {
                 return Err(io::Error::other("snapshot changed while staging restore").into());
+            }
+            if let Some(saved) = saved {
+                saved
+                    .recv()
+                    .map_err(|_| io::Error::other("the current VM was not saved"))?;
+                super::files::stop_requested()?;
+                if Some(state()?) != before {
+                    return Err(
+                        io::Error::other("snapshot changed while waiting for the save").into(),
+                    );
+                }
             }
             Ok::<_, SnapshotError>(sync_dir(&staged)?)
         })();

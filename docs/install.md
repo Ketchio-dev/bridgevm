@@ -430,8 +430,9 @@ and choose **Virtual Machine › Take Snapshot**. You can rename the snapshot
 later in **Settings › Snapshots**.
 
 When BridgeVM checks a large system disk, the percentage shows how much
-of the disk it has read. In **Save Current and Restore**, the first half
-of the progress is the current disk check and the second is the saved disk.
+of the disk it has read. **Save Current and Restore** can check both
+disks at once. Each contributes half the progress. BridgeVM finishes
+saving the current disk and boot settings before switching to the restored pair.
 The VM can keep running while BridgeVM checks a live snapshot. Wait for
 **Snapshot created** before using the snapshot.
 When creating a new VM from the snapshot, wait for the copy to appear

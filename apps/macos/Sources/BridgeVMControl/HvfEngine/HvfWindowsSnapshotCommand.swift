@@ -312,12 +312,11 @@ enum HvfWindowsSnapshotCommand {
     static func invoke(_ executable: URL, _ arguments: [String]) throws -> String {
         var report: ((Int) -> Void)?
         if arguments.first == "restore-saving", let progress = HvfHelperProcess.diskCheck {
-            // One invocation checks the current disk, then the selected snapshot.
-            // Give each check half the range, including when the disk grew between them.
-            var saved = false
-            report = { percent in
-                progress((saved ? 50 : 0) + percent / 2)
-                if percent == 100 { saved = true }
+            // Both checks advance on the same pipe. Each contributes half the work.
+            var checked = 0
+            report = { step in
+                checked += step
+                progress(checked / 2)
             }
         }
         let completion = try HvfHelperProcess.run(executable, arguments, progress: report)

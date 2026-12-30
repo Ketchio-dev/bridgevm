@@ -79,7 +79,9 @@ enum HvfHelperProcess {
         process.executableURL = executable
         process.arguments = arguments
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C"]
-        if diskCheck != nil { process.environment?["BRIDGEVM_SNAPSHOT_PROGRESS"] = "1" }
+        if diskCheck != nil {
+            process.environment?["BRIDGEVM_SNAPSHOT_PROGRESS"] = arguments.first == "restore-saving" ? "steps" : "1"
+        }
         if diskCopy != nil { process.environment?["BRIDGEVM_SNAPSHOT_PROGRESS"] = "import" }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe

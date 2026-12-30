@@ -64,6 +64,9 @@ pub(super) fn sha256_reader(
     let reporting = disk_bytes.filter(|&size| {
         size > HASH_CHUNK as u64 && std::env::var_os("BRIDGEVM_SNAPSHOT_PROGRESS").is_some()
     });
+    // The two checks in restore-saving can interleave. The app adds their
+    // increments so neither check can hide the other's progress.
+    let steps = std::env::var_os("BRIDGEVM_SNAPSHOT_PROGRESS").is_some_and(|mode| mode == "steps");
     let mut reported = 0;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; HASH_CHUNK];
@@ -78,7 +81,8 @@ pub(super) fn sha256_reader(
         if let Some(size) = reporting {
             let percent = (100 * u128::from(bytes) / u128::from(size)).min(99);
             if percent > reported {
-                let _ = writeln!(io::stderr().lock(), "progress {percent}");
+                let value = if steps { percent - reported } else { percent };
+                let _ = writeln!(io::stderr().lock(), "progress {value}");
                 reported = percent;
             }
         }
@@ -86,7 +90,8 @@ pub(super) fn sha256_reader(
     }
     let digest = hasher.finalize();
     if reporting == Some(bytes) {
-        let _ = writeln!(io::stderr().lock(), "progress 100");
+        let value = if steps { 100 - reported } else { 100 };
+        let _ = writeln!(io::stderr().lock(), "progress {value}");
     }
     let hash = digest.iter().map(|b| format!("{b:02x}")).collect();
     Ok((hash, bytes))

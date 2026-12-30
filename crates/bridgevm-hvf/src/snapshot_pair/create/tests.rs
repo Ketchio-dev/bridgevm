@@ -93,6 +93,28 @@ fn restore_saving_never_reuses_a_snapshot_or_restores_after_a_failed_save() {
 }
 
 #[test]
+fn a_completed_disk_check_cannot_switch_the_pair_before_the_save_is_published() {
+    let s = Scratch::new("restore-unpublished");
+    let (disk, vars) = (s.write("disk", b"old"), s.write("vars", b"old firmware"));
+    let source = s.path("metadata/snapshots/previous.snapshot");
+    create_snapshot(&disk, &vars, &source, "vm").unwrap();
+    fs::write(&disk, b"current").unwrap();
+    fs::write(&vars, b"current firmware").unwrap();
+    let mut pair = LockedPair::open(&disk, &vars).unwrap();
+    let (saved, wait) = std::sync::mpsc::channel();
+    drop(saved);
+    let failed = pair
+        .restore_after(&source, copy_and_sync, Some(wait))
+        .unwrap_err();
+    assert!(failed.to_string().contains("current VM was not saved"));
+    let (selected, boot) = pair.paths().unwrap();
+    assert_eq!(fs::read(selected).unwrap(), b"current");
+    assert_eq!(fs::read(boot).unwrap(), b"current firmware");
+    pair.restore(&source).unwrap();
+    assert_eq!(fs::read(pair.paths().unwrap().0).unwrap(), b"old");
+}
+
+#[test]
 fn restore_saving_keeps_a_verified_save_when_restore_fails() {
     let s = Scratch::new("restore-saving-corrupt");
     let (disk, vars) = (s.write("disk", b"then"), s.write("vars", b"boot"));

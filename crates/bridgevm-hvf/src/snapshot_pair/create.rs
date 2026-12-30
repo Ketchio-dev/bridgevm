@@ -50,11 +50,41 @@ pub fn restore_saving(
     let mut owner = powered_off(disk, vars, "restore")?;
     let (disk, vars) = owner.pair.paths()?;
     let source = fs::canonicalize(source)?;
-    save_reserved(&source, dest, |staging| {
-        fill([&disk, &vars], staging, vm_id, copy_and_sync)
-    })?;
-    stop_requested()?;
-    owner.pair.restore(&source)
+    let source = source.as_path();
+    let pair = &mut owner.pair;
+    // Give the save first use of the drive. Once both members are copied,
+    // check the other disk in parallel. A verified restore still needs the
+    // saved pair's durable publication before it can become current.
+    let (saved, restored) = std::thread::scope(|scope| {
+        let (publish, wait) = std::sync::mpsc::channel();
+        let mut job = None;
+        let saved = save_reserved(source, dest, |staging| {
+            let sizes = copy_members([&disk, &vars], staging, copy_and_sync)?;
+            job = std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    pair.restore_after(source, copy_and_sync, Some(wait))
+                })
+                .ok();
+            seal(staging, sizes, vm_id)
+        });
+        if saved.is_ok() {
+            let _ = publish.send(());
+        }
+        drop(publish); // A failed save wakes the other thread to discard its staging.
+        (
+            saved,
+            job.map(|handle| handle.join().expect("restore worker")),
+        )
+    });
+    saved?;
+    match restored {
+        Some(result) => result,
+        None => {
+            // No worker available: keep the serial path.
+            stop_requested()?;
+            owner.pair.restore(source)
+        }
+    }
 }
 
 fn save_reserved(
@@ -238,19 +268,37 @@ fn write_snapshot(
 }
 
 fn fill(
-    [disk, vars]: [&Path; 2],
+    pair: [&Path; 2],
     staging: &Path,
     vm_id: &str,
-    mut copy: impl FnMut(&Path, &Path) -> io::Result<u64>,
+    copy: impl FnMut(&Path, &Path) -> io::Result<u64>,
 ) -> Result<SnapshotManifest, SnapshotError> {
-    let (staged_disk, staged_vars) = (staging.join(DISK_NAME), staging.join(VARS_NAME));
+    seal(staging, copy_members(pair, staging, copy)?, vm_id)
+}
+
+fn copy_members(
+    [disk, vars]: [&Path; 2],
+    staging: &Path,
+    mut copy: impl FnMut(&Path, &Path) -> io::Result<u64>,
+) -> io::Result<[u64; 2]> {
+    Ok([
+        copy(disk, &staging.join(DISK_NAME))?,
+        copy(vars, &staging.join(VARS_NAME))?,
+    ])
+}
+
+fn seal(
+    staging: &Path,
+    [disk_bytes, vars_bytes]: [u64; 2],
+    vm_id: &str,
+) -> Result<SnapshotManifest, SnapshotError> {
     let manifest = SnapshotManifest {
         format_version: SNAPSHOT_FORMAT_VERSION,
         vm_id: vm_id.to_string(),
-        disk_bytes: copy(disk, &staged_disk)?,
-        vars_bytes: copy(vars, &staged_vars)?,
-        disk_sha256: sha256_file(&staged_disk)?,
-        vars_sha256: sha256_file(&staged_vars)?,
+        disk_bytes,
+        vars_bytes,
+        disk_sha256: sha256_file(&staging.join(DISK_NAME))?,
+        vars_sha256: sha256_file(&staging.join(VARS_NAME))?,
     };
     write_file_atomically(&staging.join(MANIFEST_NAME), manifest.to_json().as_bytes())?;
     Ok(manifest)
