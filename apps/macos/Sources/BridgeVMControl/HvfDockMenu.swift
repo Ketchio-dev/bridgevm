@@ -2,12 +2,11 @@
 import AppKit
 import SwiftUI
 
-/// The Dock icon's menu: Pause or Resume for each VM window, plus Windows' Start menu, apps, App Windows and taskbar.
-/// In App Windows the VM window is hidden, and the Dock is where a Mac user looks for them.
+/// Keep VM controls and Windows apps accessible from the Dock while the VM window is hidden.
 @MainActor
 enum HvfDockMenu {
     enum Action: Equatable {
-        case startMenu, startApp(HvfGuestStartApp), allApps, appWindows, taskbar, pause(resume: Bool)
+        case startMenu, windows, startApp(HvfGuestStartApp), allApps, appWindows, taskbar, pause(resume: Bool)
     }
 
     /// One menu line: `action` nil is a label.
@@ -23,6 +22,7 @@ enum HvfDockMenu {
     static func entries(state: HvfVirtualMachineMenuState, apps: [HvfGuestStartApp], appsStatus: String) -> [Entry] {
         var entries: [Entry] = []
         if state.sendsKeys && !state.linux { entries.append(Entry(title: startMenuTitle, action: .startMenu)) }
+        if state.listsWindows && !state.linux { entries.append(Entry(title: "Show Open Windows", action: .windows)) }
         if state.windowsAppsUnavailable == nil {
             if apps.isEmpty { entries.append(Entry(title: appsStatus, action: nil)) }
             entries += apps.map { Entry(title: $0.name, action: .startApp($0)) }
@@ -59,6 +59,7 @@ enum HvfDockMenu {
         case .startMenu:
             // The Windows key alone, pressed and released: Start opens, in App Windows as a window of its own.
             if !display.session.sendToolbarKey("win") { display.tell("Couldn’t open the Start menu. Try again in a moment.") }
+        case .windows: display.perform(.windows)
         case let .startApp(app): display.perform(.startApp(app))
         case .allApps: display.perform(.allApps)
         case .appWindows: display.perform(.appWindows)
@@ -90,6 +91,8 @@ enum HvfDockMenu {
                 }
                 menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
             }
+            var appCount = 0
+            var appMenu = menu
             for line in lines {
                 let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
                 if let action = line.action {
@@ -99,6 +102,12 @@ enum HvfDockMenu {
                     // The guest can restart while the menu is open or while BridgeVM comes forward.
                     let dispatch: @MainActor () -> Void = { [weak display] in
                         guard let display, display.session.guestBoot == boot else { return }
+                        // A sheet on a hidden VM window would leave the choice looking unresponsive.
+                        switch action {
+                        case .startMenu, .startApp, .allApps, .windows:
+                            if display.session.appWindows == nil { display.window?.makeKeyAndOrderFront(nil) }
+                        default: break
+                        }
                         perform(action, display: display)
                     }
                     let run = HvfMenuAction {
@@ -111,7 +120,17 @@ enum HvfDockMenu {
                 } else {
                     item.isEnabled = false
                 }
-                menu.addItem(item)
+                if case .startApp? = line.action {
+                    // Keep the controls within reach even when Windows supplies forty apps.
+                    if appCount == 8 {
+                        appMenu = NSMenu(title: "More Windows Apps")
+                        menu.addItem(withTitle: appMenu.title, action: nil, keyEquivalent: "").submenu = appMenu
+                    }
+                    appCount += 1
+                    appMenu.addItem(item)
+                } else {
+                    menu.addItem(item)
+                }
             }
         }
         if let library { addLibraryPins(to: menu, library: library) }

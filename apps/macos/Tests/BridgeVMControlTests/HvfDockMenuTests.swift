@@ -67,7 +67,7 @@ final class HvfDockMenuTests: XCTestCase {
         let items = menu.items.filter { !$0.isSeparatorItem }
         XCTAssertEqual(items.filter { !$0.isEnabled }.map(\.title), ["Windows (work)", "Windows (lab)", "Preview"])
         XCTAssertEqual(items.filter { $0.isEnabled }.map(\.title),
-                       [HvfDockMenu.startMenuTitle, "Pause", HvfDockMenu.startMenuTitle, "Pause", HvfDockMenu.startMenuTitle, "Pause"])
+                       Array(repeating: [HvfDockMenu.startMenuTitle, "Show Open Windows", "Pause"], count: 3).flatMap { $0 })
         XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 2)
         XCTAssertEqual(work.session.displayTitle, "Windows")
     }

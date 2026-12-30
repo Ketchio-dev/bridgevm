@@ -514,6 +514,36 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         XCTAssertEqual(controller.status, .loaded, "read during menu tracking, without a manual poll")
     }
 
+    func testDockKeepsTheWindowSwitcherAndRecentAppsCloseWithALongAppList() throws {
+        let display = HvfDisplayWindowState(session: makeSession(marker: true))
+        let apps = (1...HvfGuestStartApps.menuLimit).map {
+            HvfGuestStartApp(name: "App \($0)", appID: "Demo.App\($0)")
+        }
+        let current = try XCTUnwrap(apps.last)
+        XCTAssertTrue(display.startApps.refresh())
+        try answerApps(display, apps: apps)
+        XCTAssertTrue(display.startApps.launch(current))
+        try log(["BVAGENT CMD \(try XCTUnwrap(sent().last)) exit=0"], display.session)
+        display.startApps.poll()
+
+        let menu = try XCTUnwrap(HvfDockMenu.make(displays: [display]))
+        XCTAssertLessThan(menu.numberOfItems, 16)
+        XCTAssertNotNil(menu.item(withTitle: current.name))
+        XCTAssertNotNil(menu.item(withTitle: "All Apps…"))
+        let more = try XCTUnwrap(menu.item(withTitle: "More Windows Apps")?.submenu)
+        let shown = (menu.items + more.items).map(\.title).filter { $0.hasPrefix("App ") }
+        XCTAssertEqual(shown, display.startApps.menuApps.map(\.name))
+        let wasActive = HvfDockMenu.appIsActive
+        defer { HvfDockMenu.appIsActive = wasActive }
+        HvfDockMenu.appIsActive = { true }
+        try XCTUnwrap(menu.item(withTitle: "Show Open Windows")?.target as? HvfMenuAction).run()
+        XCTAssertEqual(display.sheet, .windows)
+        display.sheet = nil
+        let last = try XCTUnwrap(display.startApps.menuApps.last)
+        try XCTUnwrap(more.items.last?.target as? HvfMenuAction).run()
+        XCTAssertEqual(sent().last, HvfGuestStartApps.launchCommand(last.appID))
+    }
+
     func testDockChoiceWaitingForActivationDoesNotLaunchOnANewBoot() throws {
         let session = makeSession(marker: true)
         let display = HvfDisplayWindowState(session: session)

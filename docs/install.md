@@ -1002,11 +1002,13 @@ Running Windows needs a connection to Guest Tools. Resume a paused VM first.
 
 The menus show up to 40 apps. Pinned apps come first, then up to five
 recently opened apps and an alphabetical selection. Recent apps reset
-when Windows restarts. **All Apps…** stays alphabetical.
+when Windows restarts. In the Dock menu, the first eight appear directly.
+Choose **More Windows Apps** for the rest. **All Apps…** stays alphabetical.
 
 ### Switch to an open Windows window
 
-Choose **Virtual Machine › Show Open Windows**. Search by title or application.
+Choose **Show Open Windows** in the **Virtual Machine** menu or the Dock menu.
+Search by title or application.
 Press **Return** to switch to the only match. For several matches, select one
 with ↑ or ↓, then press **Return** or click **Bring to Front**.
 This can also restore a minimized window. If Windows keeps another window in
