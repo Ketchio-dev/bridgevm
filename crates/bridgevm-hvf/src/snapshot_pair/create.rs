@@ -4,7 +4,7 @@
 //! interrupted create leaves only that staging, which the next one clears.
 
 use super::files::{
-    copy_and_sync, copy_import, open_regular, sha256_file, stop_requested, SourceState, COPY_CHUNK,
+    copy_and_sync, copy_import, open_regular, sha256_file, stop_requested, SourceState,
     SOURCE_CHANGED,
 };
 use super::{
@@ -16,7 +16,7 @@ use crate::media_lease::MediaLease;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 /// The VM ID the app and `import_disk` give a pair captured for an import.
@@ -414,20 +414,7 @@ fn copy_data_disk(source: &fs::File, output: &Path) -> io::Result<()> {
 }
 
 fn stream_data_disk(source: &fs::File, file: &fs::File) -> io::Result<()> {
-    let size = source.metadata()?.len();
-    let mut buf = vec![0; COPY_CHUNK];
-    let mut offset = 0;
-    while offset < size {
-        stop_requested()?;
-        let chunk = &mut buf[..(size - offset).min(COPY_CHUNK as u64) as usize];
-        source.read_exact_at(chunk, offset)?;
-        if !crate::disk_import::is_zero(chunk) {
-            file.write_all_at(chunk, offset)?;
-        }
-        offset += chunk.len() as u64;
-    }
-    stop_requested()?;
-    file.set_len(size)?;
+    super::files::copy_contents(source, file, |_| Ok(()))?;
     file.sync_all()
 }
 

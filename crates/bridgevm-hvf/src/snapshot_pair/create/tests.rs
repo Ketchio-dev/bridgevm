@@ -1,8 +1,10 @@
 use super::*;
+use crate::snapshot_pair::files::COPY_CHUNK;
 use crate::snapshot_pair::files::{stop_for_test, stream_and_sync, stream_import, SOURCE_CHANGED};
 use crate::snapshot_pair::managed::LockedPair;
 use crate::snapshot_pair::tests::Scratch;
 use crate::snapshot_pair::{restore_snapshot, verify_snapshot};
+use std::os::unix::fs::FileExt;
 
 fn put(dir: &Path, files: &[&str]) {
     fs::create_dir_all(dir).unwrap();

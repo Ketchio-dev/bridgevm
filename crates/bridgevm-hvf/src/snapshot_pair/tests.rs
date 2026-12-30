@@ -246,6 +246,39 @@ fn incorrect_declared_sizes_do_not_verify_or_replace_the_live_pair() {
 /// Import, export and restore stream across volumes, where no clone is possible. That copy
 /// wrote every zero, so a 256 GiB disk holding 40 GB of data took 256 GiB on the other drive.
 #[test]
+fn streaming_a_sparse_disk_does_not_expand_each_small_write_to_a_whole_buffer() {
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    let s = Scratch::new("scattered");
+    let src = s.path("disk");
+    let file = fs::File::create(&src).unwrap();
+    let chunk = COPY_CHUNK as u64;
+    // APFS can fill gaps of 16 MiB or less on sync, even in the source.
+    // Compare two synced files with the same spacing as the cross-drive test.
+    let spacing = 24 * 1024 * 1024;
+    file.set_len(6 * spacing + 39).unwrap();
+    for i in 0..6 {
+        file.write_all_at(b"saved", i * spacing + 1_234).unwrap();
+    }
+    file.sync_all().unwrap();
+    let saved = file.metadata().unwrap();
+    let dst = s.path("copy");
+    files::stream_import(&src, &dst, |_| Ok(())).unwrap();
+    let copied = fs::metadata(&dst).unwrap();
+    assert_eq!(saved.len(), copied.len());
+    assert_eq!(saved.modified().unwrap(), copied.modified().unwrap());
+    assert_eq!(
+        files::sha256_file(&dst).unwrap(),
+        files::sha256_file(&src).unwrap()
+    );
+    if saved.blocks() * 512 < chunk {
+        assert!(
+            copied.blocks() * 512 < chunk,
+            "each short run became a full copy buffer"
+        );
+    }
+}
+
+#[test]
 fn a_streamed_copy_keeps_zero_chunks_as_holes_and_the_same_bytes() {
     use std::os::unix::fs::{FileExt, MetadataExt};
     let s = Scratch::new("sparse-stream");

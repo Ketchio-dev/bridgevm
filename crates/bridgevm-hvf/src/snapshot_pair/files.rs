@@ -2,8 +2,8 @@
 
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -197,36 +197,73 @@ fn stream(
     src: &Path,
     dst: &Path,
     importing: bool,
-    mut after_chunk: impl FnMut(u64) -> io::Result<()>,
+    after_chunk: impl FnMut(u64) -> io::Result<()>,
 ) -> io::Result<u64> {
-    let mut input = File::open(src)?;
+    let input = File::open(src)?;
     let opened = SourceState::of(&input)?;
-    let mut output = File::create(dst)?;
-    let mut buf = vec![0u8; COPY_CHUNK];
-    let mut total = 0u64;
-    loop {
-        let n = input.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        if crate::disk_import::is_zero(&buf[..n]) {
-            output.seek(SeekFrom::Current(n as i64))?;
-        } else {
-            output.write_all(&buf[..n])?;
-        }
-        total += n as u64;
-        after_chunk(total)?;
-        stop_requested()?;
-    }
+    let output = File::create(dst)?;
+    let total = copy_contents(&input, &output, after_chunk)?;
     if importing && SourceState::of(&input)? != opened {
         return Err(io::Error::other(SOURCE_CHANGED));
     }
-    // A seek alone does not extend the file: a trailing hole needs the length set.
-    output.set_len(total)?;
     // Like a clone: a saved VM state names its disk by length and this time.
     output.set_modified(input.metadata()?.modified()?)?;
     output.sync_all()?;
     Ok(total)
+}
+
+/// Copy to a new file. Pre-size it so small gaps can stay holes even on APFS.
+pub(super) fn copy_contents(
+    input: &File,
+    output: &File,
+    mut after_chunk: impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<u64> {
+    let source = input.metadata()?;
+    let size = source.len();
+    let sparse = source.blocks().saturating_mul(512) < size;
+    output.set_len(size)?;
+    let mut buf = vec![0; COPY_CHUNK.min(size as usize)];
+    let mut at = 0;
+    let mut end = if sparse { 0 } else { size };
+    while at < size {
+        stop_requested()?;
+        if at == end {
+            (at, end) = data_run(input, at, size);
+            if at == size {
+                break;
+            }
+        }
+        let chunk = &mut buf[..(end - at).min(COPY_CHUNK as u64) as usize];
+        input.read_exact_at(chunk, at)?;
+        if !crate::disk_import::is_zero(chunk) {
+            output.write_all_at(chunk, at)?;
+        }
+        at += chunk.len() as u64;
+        after_chunk(at)?;
+    }
+    stop_requested()?;
+    Ok(size)
+}
+
+/// Find the next stored run. On a filesystem without hole reporting, copy
+/// the rest normally. Every read uses its own offset.
+fn data_run(input: &File, at: u64, size: u64) -> (u64, u64) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: lseek borrows the source descriptor and only changes its offset.
+    let seek = |from, how| unsafe { libc::lseek(input.as_raw_fd(), from, how) };
+    let start = seek(at as libc::off_t, libc::SEEK_DATA);
+    if start < 0 {
+        return if io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO) {
+            (size, size)
+        } else {
+            (at, size)
+        };
+    }
+    let end = seek(start, libc::SEEK_HOLE);
+    if end <= start || (start as u64) < at {
+        return (at, size);
+    }
+    ((start as u64).min(size), (end as u64).min(size))
 }
 
 /// Clone `src` to `dst` with APFS copy-on-write, or None if that is not
