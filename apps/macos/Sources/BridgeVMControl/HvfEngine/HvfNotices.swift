@@ -174,8 +174,12 @@ struct HvfDisplayNoticeStrips: View {
             HvfTextStrip(id: "bridgevm.storage.data-disk", title: "data disk notice", text: session.dataDiskNotice) {
                 session.dataDiskNotice = nil
             }
-            HvfTextStrip(id: "bridgevm.storage.snapshot", title: "snapshot notice", text: session.quickSnapshotNotice,
-                         warning: session.snapshotModel.failed) { session.quickSnapshotNotice = nil }
+            HvfObserving(session.snapshotModel) { model in
+                let notice = session.quickSnapshotNotice
+                let text = notice == model.status ? model.diskStatus ?? notice : notice
+                HvfTextStrip(id: "bridgevm.storage.snapshot", title: "snapshot notice", text: text,
+                             warning: model.failed) { session.quickSnapshotNotice = nil }
+            }
                 // Not the text: a snapshot failing at once like the last one would leave it the same, unsaid.
                 .id(snapshotNotices)
                 .onReceive(session.$quickSnapshotNotice.dropFirst()) { _ in snapshotNotices += 1 }

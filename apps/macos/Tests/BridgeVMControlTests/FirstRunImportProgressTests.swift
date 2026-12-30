@@ -44,6 +44,66 @@ final class FirstRunImportProgressTests: XCTestCase {
         try fixture.assertPersisted()
     }
 
+    func testSaveCurrentAndRestoreCountsBothDiskChecks() throws {
+        let f = try FirstRunImportTransactionFixture()
+        defer { f.remove() }
+        let disk = try FileHandle(forWritingTo: f.disk)
+        try disk.truncate(atOffset: 16 * 1024 * 1024 + 1)
+        try disk.close()
+        let snapshots = f.root.appendingPathComponent("metadata/snapshots")
+        let previous = snapshots.appendingPathComponent("previous.snapshot")
+        let backup = snapshots.appendingPathComponent("backup.snapshot")
+        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+        let helper = HvfMediaImportTestSupport.helper
+        _ = try HvfWindowsSnapshotCommand.invoke(helper, ["create", f.disk.path, f.vars.path, previous.path, "example"])
+        let reports = Stages()
+        _ = try HvfHelperProcess.$diskCheck.withValue({ reports.append(.checkingDisk(percent: $0)) }) {
+            try HvfWindowsSnapshotCommand.invoke(helper, ["restore-saving", previous.path, f.disk.path, f.vars.path, backup.path, "example"])
+        }
+        let values = reports.snapshot.map { $0.order.1 }
+        XCTAssertEqual(values, values.sorted())
+        XCTAssertTrue(values.contains { (1..<50).contains($0) })
+        XCTAssertTrue(values.contains { (51..<100).contains($0) })
+        XCTAssertEqual(values.last, 100)
+    }
+
+    func testConversionCanStartAfterCheckingAFixedVHD() {
+        var state = FirstRunImportProgress()
+        let id = state.begin()
+        state.advance(.checkingDisk(percent: 100), operation: id)
+        XCTAssertTrue(state.stage?.canCancel == true)
+        state.advance(.converting(.vhd, percent: 0), operation: id)
+        state.advance(.checkingDisk(percent: 98), operation: id)
+        XCTAssertEqual(state.stage?.label, "Converting VHD disk…")
+        XCTAssertTrue(state.stage?.canCancel == true)
+    }
+
+    func testARealSnapshotImportReportsDiskProgressOnlyForTheSystemDisk() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        let disk = try FileHandle(forWritingTo: fixture.disk)
+        try disk.truncate(atOffset: 16 * 1024 * 1024 + 1)
+        try disk.close()
+        let saved = fixture.root.appendingPathComponent("before.snapshot")
+        let helper = HvfMediaImportTestSupport.helper
+        try HvfMediaImportHelper.invoke(helper, arguments: ["export", fixture.disk.path, fixture.vars.path, saved.path, "source"])
+        let inputs = FirstRunImport.Inputs(displayName: "copy", diskPath: saved.path, varsPath: "",
+            vtpmStateDir: nil, memMiB: 4096, cpuCount: 2)
+        let stages = Stages()
+        let result = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
+            snapshotHelper: helper, progress: { stages.append($0) })
+        guard case .committed = result else { return XCTFail("expected a copy") }
+        let percentages = stages.snapshot.compactMap { stage -> Int? in
+            if case let .checkingDisk(percent) = stage { return percent }
+            return nil
+        }
+        XCTAssertTrue(percentages.contains { (1...99).contains($0) })
+        XCTAssertEqual(percentages, Set(percentages).sorted())
+        XCTAssertEqual(percentages.last, 100)
+        XCTAssertEqual(stages.snapshot.last, .saving)
+        XCTAssertEqual(FirstRunImportStage.checkingDisk(percent: 40).conversionFraction, 0.4)
+    }
+
     func testLinuxInstallerNeedsAWritableLocationNotACopyOfTheISO() throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }

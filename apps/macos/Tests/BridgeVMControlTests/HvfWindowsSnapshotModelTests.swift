@@ -8,6 +8,29 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
     typealias Operation = HvfWindowsSnapshotCommand.Operation
     private let made = Date(timeIntervalSince1970: 1_794_000_000)
 
+    func testTheDiskCheckBelongsToTheCurrentSnapshotAndEndsWithIt() async throws {
+        let model = HvfWindowsSnapshotModel()
+        let first = model.diskReporter()
+        let work = try XCTUnwrap(model.create { _ in
+            first(40)
+            first(10)
+            for _ in 0..<100 where model.diskPercent == nil { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertEqual(model.diskStatus, "Checking the system disk… 40%")
+            return nil
+        })
+        await work.value
+        XCTAssertNil(model.diskStatus)
+        let next = try XCTUnwrap(model.create { _ in
+            first(95)
+            model.diskReporter()(20)
+            for _ in 0..<100 where model.diskPercent == nil { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertEqual(model.diskPercent, 20)
+            return nil
+        })
+        await next.value
+        XCTAssertEqual(model.status, "Snapshot created")
+    }
+
     func testRestoreRunsOnlyAfterTheDisplayedQuestionIsConfirmed() async throws {
         let model = HvfWindowsSnapshotModel()
         var ran: [Operation] = []

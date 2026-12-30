@@ -422,8 +422,16 @@ boot settings. While the VM runs, it also saves memory and open apps. The VM
 pauses during the save, then continues while BridgeVM finishes the snapshot.
 
 For a snapshot named by its date, bring the running VM’s display to the front
-and choose **Virtual Machine › Take Snapshot**. The display shows progress and
-the result. You can rename the snapshot later in **Settings › Snapshots**.
+and choose **Virtual Machine › Take Snapshot**. You can rename the snapshot
+later in **Settings › Snapshots**.
+
+When BridgeVM checks a large system disk, the percentage shows how much
+of the disk it has read. In **Save Current and Restore**, the first half
+of the progress is the current disk check and the second is the saved disk.
+The VM can keep running while BridgeVM checks a live snapshot. Wait for
+**Snapshot created** before using the snapshot.
+When creating a new VM from the snapshot, wait for the copy to appear
+in your library.
 
 Live snapshots need APFS, 3D off, no data disks and no Guest Tools drive attached. Allow
 up to the VM's memory size in extra space. The saved memory can contain private data.

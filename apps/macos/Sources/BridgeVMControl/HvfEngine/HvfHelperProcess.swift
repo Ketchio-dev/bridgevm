@@ -19,6 +19,8 @@ enum HvfHelperProcess {
 
     /// Helper runs in a task bound to a handle (the app's import) stop when the user cancels it.
     @TaskLocal static var cancelHandle: CancelHandle?
+    /// Scoped to a single snapshot, verification or import on its worker task.
+    @TaskLocal static var diskCheck: (@Sendable (Int) -> Void)?
 
     /// `cancel` sends the running helper SIGTERM, and a later run with this handle is stopped as it
     /// starts. A helper stopped this way removes its partial copy.
@@ -76,6 +78,7 @@ enum HvfHelperProcess {
         process.executableURL = executable
         process.arguments = arguments
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C"]
+        if diskCheck != nil { process.environment?["BRIDGEVM_SNAPSHOT_PROGRESS"] = "1" }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = pipe
@@ -89,7 +92,7 @@ enum HvfHelperProcess {
         var retained = Data()
         var total: UInt64 = 0
         var readFailure: Error?
-        var lines = ProgressLines(report: progress)
+        var lines = ProgressLines(report: progress ?? diskCheck)
         func retain(_ chunk: Data) {
             total += UInt64(chunk.count)
             retained.append(chunk)

@@ -230,9 +230,11 @@ extension HvfEngineSession {
             append(.unknown("live snapshot: " + reply))
             throw Command.failure(discSaveFailure(reply) ?? HvfLiveSnapshot.failedText(reply), .live)
         }
-        let notice = try await Task.detached {
+        let notice = try await Task.detached { [report = snapshotModel.diskReporter()] in
             try await self.checkSnapshotRegistration(configuration)
-            return try HvfLiveSnapshot.publish(plan: plan, hasTPM: configuration.vtpmStateDir != nil)
+            return try HvfHelperProcess.$diskCheck.withValue(report) {
+                try HvfLiveSnapshot.publish(plan: plan, hasTPM: configuration.vtpmStateDir != nil)
+            }
         }.value
         succeeded = true
         return notice

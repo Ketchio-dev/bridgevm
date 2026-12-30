@@ -57,7 +57,14 @@ pub(super) fn open_regular(path: &Path) -> io::Result<File> {
 
 /// Streaming SHA-256, so a disk image tens of gigabytes long is never read
 /// into memory. The digest and the reported size come from the same bytes.
-pub(super) fn sha256_reader(mut reader: impl Read) -> io::Result<(String, u64)> {
+pub(super) fn sha256_reader(
+    mut reader: impl Read,
+    disk_bytes: Option<u64>,
+) -> io::Result<(String, u64)> {
+    let reporting = disk_bytes.filter(|&size| {
+        size > HASH_CHUNK as u64 && std::env::var_os("BRIDGEVM_SNAPSHOT_PROGRESS").is_some()
+    });
+    let mut reported = 0;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; HASH_CHUNK];
     let mut bytes = 0;
@@ -68,15 +75,31 @@ pub(super) fn sha256_reader(mut reader: impl Read) -> io::Result<(String, u64)> 
         }
         hasher.update(&buf[..n]);
         bytes += n as u64;
+        if let Some(size) = reporting {
+            let percent = (100 * u128::from(bytes) / u128::from(size)).min(99);
+            if percent > reported {
+                let _ = writeln!(io::stderr().lock(), "progress {percent}");
+                reported = percent;
+            }
+        }
         stop_requested()?;
     }
     let digest = hasher.finalize();
+    if reporting == Some(bytes) {
+        let _ = writeln!(io::stderr().lock(), "progress 100");
+    }
     let hash = digest.iter().map(|b| format!("{b:02x}")).collect();
     Ok((hash, bytes))
 }
 
 pub(super) fn sha256_file_and_size(path: &Path) -> io::Result<(String, u64)> {
-    sha256_reader(open_regular(path)?)
+    let file = open_regular(path)?;
+    let disk_bytes = if path.ends_with(super::DISK_NAME) {
+        Some(file.metadata()?.len())
+    } else {
+        None
+    };
+    sha256_reader(file, disk_bytes)
 }
 
 pub(super) fn sha256_file(path: &Path) -> io::Result<String> {

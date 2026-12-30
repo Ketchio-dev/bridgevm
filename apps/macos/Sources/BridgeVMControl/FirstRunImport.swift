@@ -216,11 +216,18 @@ enum FirstRunImportWorker {
         let installing = inputs.expectsInstaller ?? (inputs.linux && VMLibrary.isInstallerISO(inputs.diskPath))
         do {
             if !installing {
-                progress(HvfImportedDiskFormat.detect(path: inputs.diskPath).map { .converting($0, percent: 0) } ?? .copying)
+                // A fixed VHD is copied and checked before conversion.
+                if let format = HvfImportedDiskFormat.detect(path: inputs.diskPath), format != .vhd {
+                    progress(.converting(format, percent: 0))
+                } else {
+                    progress(.copying)
+                }
             }
-            let prepared = try FirstRunImport.prepare(inputs, slug: VMLibrary.registrationSlug(for: inputs.displayName),
-                libraryRoot: libraryRoot, snapshotHelper: snapshotHelper,
-                converting: { progress(.converting($0, percent: $1)) })
+            let prepared = try HvfHelperProcess.$diskCheck.withValue({ progress(.checkingDisk(percent: $0)) }) {
+                try FirstRunImport.prepare(inputs, slug: VMLibrary.registrationSlug(for: inputs.displayName),
+                    libraryRoot: libraryRoot, snapshotHelper: snapshotHelper,
+                    converting: { progress(.converting($0, percent: $1)) })
+            }
             progress(.saving)
             return VMLibrary.windowsShareRegistrationLock.withLock {
                 prepared.assignNewShare(in: libraryRoot, inputs: inputs)

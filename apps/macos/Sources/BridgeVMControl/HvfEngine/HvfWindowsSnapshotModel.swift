@@ -33,7 +33,28 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         var action: String { operation == .restore ? "Restore" : "Delete" }
     }
 
-    @Published private(set) var busy = false
+    @Published private(set) var busy = false {
+        didSet { if !busy { diskPercent = nil; checkingBoth = false; operationID += 1 } }
+    }
+    @Published private(set) var diskPercent: Int?
+    private var operationID = 0
+    private var checkingBoth = false
+
+    var diskStatus: String? {
+        let title = checkingBoth ? "Checking the current and saved disks…" : "Checking the system disk…"
+        return diskPercent.map { "\(title) \($0)%" }
+    }
+
+    /// A late update can't overwrite the result or jump ahead on the next operation.
+    func diskReporter() -> @Sendable (Int) -> Void {
+        let id = operationID
+        return { [weak self] percent in
+            Task { @MainActor [weak self] in
+                guard let self, busy, id == operationID, percent > (diskPercent ?? 0) else { return }
+                diskPercent = percent
+            }
+        }
+    }
     @Published private(set) var checkHandle: HvfHelperProcess.CancelHandle?
     private(set) var exporting = false
 
@@ -137,10 +158,12 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                 return
             }
             do {
-                let output = try await Task.detached(priority: .utility) {
+                let output = try await Task.detached(priority: .utility) { [report = diskReporter()] in
                     let plan = try HvfWindowsSnapshotCommand.plan(config: configuration, repoRoot: repo, operation: .create)
                     return try HvfHelperProcess.$cancelHandle.withValue(handle) {
-                        try HvfSavedSnapshotExport.copyCurrent(plan, to: folder, context: context, reservation: reservation)
+                        try HvfHelperProcess.$diskCheck.withValue(report) {
+                            try HvfSavedSnapshotExport.copyCurrent(plan, to: folder, context: context, reservation: reservation)
+                        }
                     }
                 }.value
                 succeeded = true
@@ -186,7 +209,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                     status = "Wait for the library to finish working on this VM, then export again."
                     return
                 }
-                let output = try await Task.detached(priority: .utility) { () throws -> URL? in
+                let output = try await Task.detached(priority: .utility) { [report = diskReporter()] () throws -> URL? in
                     let target = try HvfWindowsSnapshotStore.validatedTarget(entry.url, bundle: bundle)
                     let helper = try HvfWindowsSnapshotCommand.helper(in: repo)
                     return try HvfHelperProcess.$cancelHandle.withValue(handle) {
@@ -196,9 +219,13 @@ final class HvfWindowsSnapshotModel: ObservableObject {
                                   !VMRelocationJournal.isPending(context.config, rootURL: context.rootURL) else {
                                 throw HvfWindowsSnapshotCommand.failure(HvfEngineSession.refreshStorage, .registrationChanged)
                             }
-                            return try HvfSavedSnapshotExport.copy(target, to: folder, context: context, helper: helper)
+                            return try HvfHelperProcess.$diskCheck.withValue(report) {
+                                try HvfSavedSnapshotExport.copy(target, to: folder, context: context, helper: helper)
+                            }
                         }
-                        _ = try HvfWindowsSnapshotCommand.invoke(helper, ["verify", target.path])
+                        _ = try HvfHelperProcess.$diskCheck.withValue(report) {
+                            try HvfWindowsSnapshotCommand.invoke(helper, ["verify", target.path])
+                        }
                         return nil
                     }
                 }.value
@@ -244,6 +271,7 @@ final class HvfWindowsSnapshotModel: ObservableObject {
     private func start(_ operation: Operation, _ run: @escaping Run, savingCurrent: Bool = false) -> Task<Void, Never>? {
         guard !busy else { return nil }
         busy = true; failed = false
+        checkingBoth = savingCurrent
         status = savingCurrent ? "Saving the current disk and boot settings, then restoring…"
             : operation == .create ? "Creating snapshot…" : operation == .restore ? "Restoring snapshot…" : "Deleting snapshot…"
         return Task {

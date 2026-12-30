@@ -448,10 +448,12 @@ Restore replaces the system disk and boot settings,
 undoing any later disk expansion. By default it restores the newest snapshot.
 
 For a VM running in BridgeVM, use `vmctl snapshot-live dev-vm --name "Open work" --json`.
-This [live snapshot](install.md#snapshots) includes memory. The VM pauses briefly
-while it saves, then continues running. The command waits for publication and reports
-the exact `snapshotID`. It never falls back to a powered-off save. If interrupted,
-BridgeVM can finish the save: check `snapshot-list` before trying again.
+This [live snapshot](install.md#snapshots) includes memory. BridgeVM asks a
+connected guest to write cached data to disk and waits up to ten seconds for
+a reply. The snapshot can proceed without one. The VM pauses while saving
+memory, then resumes while BridgeVM checks the disk. The command waits for
+publication and reports the exact `snapshotID`. It never falls back to a
+powered-off save. If you interrupt it, check `snapshot-list` before retrying.
 
 To give a new snapshot a display name, use
 `vmctl snapshot-create dev-vm --name "Before Windows Update" --json`. The returned
@@ -503,8 +505,10 @@ tries to resume the saved session. It can’t resume with added data disks attac
   To export an existing snapshot instead, use its exact listed ID:
   `vmctl snapshot-export dev-vm /absolute/path/backup --snapshot 20261112-120000.snapshot`.
   The VM can keep running or stay suspended. BridgeVM checks the exported disk and
-  boot settings against that snapshot’s manifest before publishing them. This is
-  **not** a resumable session: memory, TPM state and data disks aren’t exported.
+  boot settings against that snapshot’s manifest before publishing them.
+  The export leaves out memory, TPM state and data disks. **A disk export of
+  a live snapshot can miss recent writes.** For a clean disk copy, shut down
+  the VM before taking the snapshot.
   Both modes write `disk.raw`, `vars.fd` and `manifest.json`. Keep backups outside
   all VM folders and library entries so deleting a VM won’t delete them. Choose a new
   folder to keep an earlier backup. Export refuses a backup with a different VM ID,

@@ -109,7 +109,9 @@ enum HvfWindowsSnapshotCommand {
     }
 
     /// A successful operation may carry a non-fatal display-name notice.
-    static func run(_ operation: Operation, plan: Plan, savingCurrent: Bool = false, checkAdmission: @escaping @Sendable () async throws -> Void = {}) async throws -> String? {
+    static func run(_ operation: Operation, plan: Plan, savingCurrent: Bool = false,
+                    progress: (@Sendable (Int) -> Void)? = nil,
+                    checkAdmission: @escaping @Sendable () async throws -> Void = {}) async throws -> String? {
         try await Task.detached {
             try await checkAdmission()
             if operation == .delete {
@@ -119,12 +121,16 @@ enum HvfWindowsSnapshotCommand {
             let arguments = try plan.arguments(for: operation)
             try await checkAdmission()
             if operation == .create {
-                let created = try create(plan: plan, arguments: arguments)
+                let created = try HvfHelperProcess.$diskCheck.withValue(progress) {
+                    try create(plan: plan, arguments: arguments)
+                }
                 try await checkAdmission()
                 return nameCreated(created)
             }
-            if savingCurrent { return try restoreSavingCurrent(plan: plan) }
-            return try restore(plan: plan, arguments: arguments)
+            return try HvfHelperProcess.$diskCheck.withValue(progress) {
+                if savingCurrent { return try restoreSavingCurrent(plan: plan) }
+                return try restore(plan: plan, arguments: arguments)
+            }
         }.value
     }
 
@@ -252,7 +258,17 @@ enum HvfWindowsSnapshotCommand {
     }
 
     static func invoke(_ executable: URL, _ arguments: [String]) throws -> String {
-        let completion = try HvfHelperProcess.run(executable, arguments)
+        var report: ((Int) -> Void)?
+        if arguments.first == "restore-saving", let progress = HvfHelperProcess.diskCheck {
+            // One invocation checks the current disk, then the selected snapshot.
+            // Give each check half the range, including when the disk grew between them.
+            var saved = false
+            report = { percent in
+                progress((saved ? 50 : 0) + percent / 2)
+                if percent == 100 { saved = true }
+            }
+        }
+        let completion = try HvfHelperProcess.run(executable, arguments, progress: report)
         guard completion.succeeded else { throw failure(completion.diagnostic) }
         return completion.text
     }

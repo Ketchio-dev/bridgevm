@@ -80,7 +80,8 @@ extension HvfEngineSession {
         guard validateRuntimeMutation(reservation) else { throw Command.notStopped() }
         let plan = try Command.plan(config: reservation.configuration, repoRoot: repoRoot, operation: operation,
                                     target: target, name: name)
-        let notice = try await Command.run(operation, plan: plan, savingCurrent: savingCurrent) {
+        let notice = try await Command.run(operation, plan: plan, savingCurrent: savingCurrent,
+                                           progress: snapshotModel.diskReporter()) {
             guard await self.validateRuntimeMutation(reservation) else { throw Command.notStopped() }
             try await self.checkSnapshotRegistration(configuration)
             try reservation.checkEffect()

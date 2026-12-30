@@ -2,6 +2,8 @@ import Foundation
 
 enum FirstRunImportStage: Equatable, Sendable {
     case validating, copying
+    /// The selected system disk being hashed by the native snapshot helper.
+    case checkingDisk(percent: Int)
     /// A container disk becoming the bundle's RAW disk, with the percent converted.
     case converting(HvfImportedDiskFormat, percent: Int)
     case saving, readingLibrary, complete, cancelled
@@ -11,27 +13,30 @@ enum FirstRunImportStage: Equatable, Sendable {
         switch self {
         case .validating: return (0, 0)
         case .copying: return (1, 0)
-        case .converting(_, let percent): return (1, percent)
-        case .saving: return (2, 0)
-        case .readingLibrary: return (3, 0)
-        case .complete, .cancelled: return (4, 0)
+        case .checkingDisk(let percent): return (1, percent)
+        case .converting(_, let percent): return (2, percent)
+        case .saving: return (3, 0)
+        case .readingLibrary: return (4, 0)
+        case .complete, .cancelled: return (5, 0)
         }
     }
 
-    /// Cancel can stop the copy or conversion; once saving starts the import finishes.
-    var canCancel: Bool { order.0 == 1 }
+    /// Cancel can stop a copy, disk check or conversion until saving starts.
+    var canCancel: Bool { (1...2).contains(order.0) }
 
-    /// Nil (the spinner) until the converter reports its first percent: a fixed VHD's copy reports none, and
-    /// its bar sat at 0% with nothing moving for as long as the copy took.
+    /// Show the spinner until the first measured percent. An ordinary file copy reports none.
     var conversionFraction: Double? {
-        guard case let .converting(_, percent) = self, percent > 0 else { return nil }
-        return Double(percent) / 100
+        switch self {
+        case let .checkingDisk(percent), let .converting(_, percent): return percent > 0 ? Double(percent) / 100 : nil
+        default: return nil
+        }
     }
 
     var label: String {
         switch self {
         case .validating: return "Checking input files…"
         case .copying: return "Copying VM files…"
+        case .checkingDisk(let percent): return "Checking the system disk… \(percent)%"
         case .converting(let format, let percent): return format.conversionLabel(percent: percent)
         case .saving: return "Saving the VM to your library…"
         case .readingLibrary: return "Checking your library…"

@@ -402,7 +402,8 @@ fn verify_member(
     };
     // A growing member gets at most one byte beyond its declared size read;
     // a shrinking one is rejected by the byte count from the same descriptor.
-    let (hash, bytes) = files::sha256_reader(file.take(want_bytes.saturating_add(1)))?;
+    let disk_bytes = (name == DISK_NAME).then_some(want_bytes);
+    let (hash, bytes) = files::sha256_reader(file.take(want_bytes.saturating_add(1)), disk_bytes)?;
     if bytes != want_bytes {
         return Err(mismatch(bytes));
     }

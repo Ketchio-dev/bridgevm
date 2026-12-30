@@ -74,6 +74,7 @@ struct HvfWindowsSnapshotCard: View {
     }
 
     var statusText: String {
+        if let progress = model.diskStatus { return progress }
         if let status = model.status { return status }
         if session.isSuspended { return session.resumeFirstNotice }
         if session.liveSnapshotAvailable {
