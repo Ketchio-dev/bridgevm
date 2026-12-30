@@ -128,6 +128,73 @@ final class HvfRuntimePaletteTests: XCTestCase {
         XCTAssertEqual(fixture.creations, [0, 0, 0])
     }
 
+    func testPaletteKeepsPinnedAppsWhenWindowsIsRunningAndIgnoresAnEarlierBoot() throws {
+        let f = Fixture()
+        defer { f.clean() }
+        let vm = f.config()
+        f.save(vm)
+        let library = f.library()
+        let suite = "running-pins-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        library.pinDefaults = defaults
+        defer { defaults.removePersistentDomain(forName: suite) }
+        library.selectedID = vm.slug
+        defaults.set(["demo.notes": "메모장"], forKey: HvfGuestStartApps.pinsKey(root: f.root, slug: vm.slug))
+        let palette = CommandPaletteView(library: library, createAction: {})
+        func pin() -> PaletteCommand? {
+            palette.commands(dismiss: { XCTFail("Stale choice") }, reveal: { _ in })
+                .first { $0.title == "Open 메모장" }
+        }
+        let start = try XCTUnwrap(pin())
+        let session = try XCTUnwrap(library.hvfRuntimeSession(for: vm))
+        session.handle(.ready(host: "WIN startapps", tMs: 1))
+        session.handle(.serviceStart(tMs: 2))
+        start.action()
+        let running = try XCTUnwrap(pin())
+        XCTAssertEqual(running.subtitle, "In Windows")
+        session.pauseReported("BVPAUSE paused")
+        XCTAssertNil(pin())
+        session.pauseReported("BVPAUSE resumed")
+        session.guestBootChanged()
+        session.handle(.ready(host: "WIN startapps", tMs: 1))
+        session.handle(.serviceStart(tMs: 2))
+        running.action()
+        XCTAssertNotNil(pin())
+        XCTAssertEqual(f.creations, [0, 1, 0])
+    }
+
+    func testSearchFindsPinsInAnotherVMWithTheSameNameWithoutStartingIt() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let home = f.config("home")
+        var work = f.config("work")
+        work.name = home.name
+        f.save(home)
+        f.save(work)
+        let library = f.library()
+        let suite = "find-pins-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        library.pinDefaults = defaults
+        defer { defaults.removePersistentDomain(forName: suite) }
+        library.selectedID = home.slug
+        for vm in [home, work] {
+            defaults.set(["demo.cafe": "Café"], forKey: HvfGuestStartApps.pinsKey(root: f.root, slug: vm.slug))
+        }
+        let palette = CommandPaletteView(library: library, createAction: {})
+        func pins(_ search: String) -> [PaletteCommand] {
+            palette.commands(dismiss: { XCTFail("Stale choice") }, reveal: { _ in }, search: search)
+                .filter { $0.title == "Open Café" }
+        }
+        XCTAssertEqual(pins("").count, 1)
+        let found = pins("cafe")
+        XCTAssertEqual(found.map(\.subtitle), ["Start home · home", "Start home · work"])
+        XCTAssertEqual(Set(found.map(\.id)).count, 2)
+        let choice = try XCTUnwrap(found.last)
+        library.vms.removeAll { $0.slug == work.slug }
+        choice.action()
+        XCTAssertTrue(f.runtimeConfigs.isEmpty)
+    }
+
     func testPaletteListsPinsForTheSelectedVMWithoutStartingIt() throws {
         let fixture = Fixture(); defer { fixture.clean() }
         let vm = fixture.config()

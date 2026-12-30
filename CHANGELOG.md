@@ -78,7 +78,9 @@ administrator rights.
   **App Windows**. Pin an app in **All Apps…** to keep it at the top of
   the Dock and Windows Apps menus for that VM. To start or resume Windows
   and open a pinned app, Control-click the VM in the library and choose
-  **Start and Open App** or **Resume and Open App**. With the display driver
+  **Start and Open App** or **Resume and Open App**. In the library, press
+  **⌘K** to find a pinned app across VMs, including running Windows VMs.
+  With the display driver
   installed, **Settings › Display › Second display** adds a second Windows
   monitor in its own window. Both features are experimental.
 - **Capture Mouse** (experimental, ⌃⌘M) sends relative mouse movement to

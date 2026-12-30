@@ -987,13 +987,18 @@ that VM on this Mac.
 
 When the VM is off or suspended, Control-click it in the library and choose
 **Start and Open App** or **Resume and Open App**, then choose a pinned app.
-Or select the VM, press **⌘K** and type the app’s name. While BridgeVM is
-open, you can also Control-click its Dock icon and choose the VM’s **Start**
-or **Resume** submenu, even if none of the VM windows are open.
+While BridgeVM is open, you can also Control-click its Dock icon and use
+the VM’s **Start** or **Resume** submenu ending in **and Open App**.
+This works even when all VM windows are closed.
 BridgeVM waits for Windows to list the app before opening it. Click **Cancel**
 in the VM window while you wait to leave Windows running without opening
 the app. If you’ve removed the app in Windows, use **Unpin** in the same
 library submenu to remove the shortcut.
+
+To search pins across VMs, press **⌘K** in the library and type an app name.
+The line below each match names the VM and says **Start**, **Resume** or **In**
+for a running VM. Choose the result with the arrow keys and press Return.
+Running Windows needs a connection to Guest Tools. Resume a paused VM first.
 
 The menus show up to 40 apps. Pinned apps come first, then up to five
 recently opened apps and an alphabetical selection. Recent apps reset

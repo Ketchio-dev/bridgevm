@@ -5,6 +5,7 @@ struct PaletteCommand: Identifiable {
     let title: String
     let subtitle: String
     let systemImage: String
+    var announceSubtitle = false
     let action: () -> Void
 }
 
@@ -27,7 +28,8 @@ struct CommandPaletteView: View {
         self.createAction = createAction
     }
 
-    func commands(dismiss: @escaping () -> Void, reveal: @escaping ([URL]) -> Void) -> [PaletteCommand] {
+    func commands(dismiss: @escaping () -> Void, reveal: @escaping ([URL]) -> Void,
+                  search: String = "") -> [PaletteCommand] {
         // The selected VM's commands (Start, Open Display, Shut Down) leave a compact library list too, as Go to does.
         var c = library.selectedPaletteCommands { showDashboard(); dismiss() }
         c.append(.init(id: "create", title: "New VM", subtitle: "Install Windows, import a disk or try Linux", systemImage: "plus", action: createAction))
@@ -44,18 +46,7 @@ struct CommandPaletteView: View {
             let target = vm.name + suffix(vm)
             let pinned = pins.contains(vm.slug)
             let stillSelected = { library.selectedID == vm.slug && library.vms.contains(vm) }
-            let apps = library.pinnedWindowsApps(for: vm)
-            if !apps.isEmpty {
-                let verb = HvfSuspend.isSuspended(bundlePath: vm.bundlePath) ? "Resume" : "Start"
-                for app in apps {
-                    c.append(.init(id: "app.\(verb).\(vm.slug).\(app.id)", title: "Open \(app.name)",
-                                   subtitle: "\(verb) \(target)", systemImage: "app") {
-                        guard stillSelected(), library.pinnedWindowsApps(for: vm).contains(app) else { return }
-                        dismiss()
-                        Task { if stillSelected() { await library.openPinnedApp(app, in: vm) } }
-                    })
-                }
-            }
+            c += appCommands(vm, target: target, dismiss: dismiss)
             c.append(.init(id: pinned ? "unpin.\(vm.slug)" : "pin.\(vm.slug)", title: pinned ? "Unpin" : "Pin to Top",
                            subtitle: target, systemImage: pinned ? "pin.slash" : "pin") {
                 guard stillSelected(), library.pinnedSlugs.contains(vm.slug) == pinned else { return }
@@ -80,6 +71,9 @@ struct CommandPaletteView: View {
         }
         let workspace = LibraryWorkspaceList(library: library, query: .constant(""))
         for vm in workspace.matchingVMs(pinned: pins) {
+            if !search.isEmpty, vm.slug != library.selectedID {
+                c += appCommands(vm, target: vm.name + suffix(vm), matching: search, dismiss: dismiss)
+            }
             c.append(.init(id: "navigate.\(vm.slug)", title: "Go to \(vm.name)", subtitle: "Select this VM" + suffix(vm), systemImage: "desktopcomputer") {
                 guard library.vms.contains(vm) else { return }
                 library.selectedID = vm.slug
@@ -90,8 +84,45 @@ struct CommandPaletteView: View {
         return c
     }
 
+    /// Show the selected VM's pins up front. Search the others by app name without starting any VMs.
+    private func appCommands(_ vm: VMConfig, target: String, matching: String = "",
+                             dismiss: @escaping () -> Void) -> [PaletteCommand] {
+        let apps = library.savedWindowsApps(for: vm).filter {
+            matching.isEmpty || "Open \($0.name)".localizedStandardContains(matching)
+        }
+        guard !apps.isEmpty, let primary = library.primaryRuntimeAction(for: vm) else { return [] }
+        let selection = library.selectedID
+        let running = primary == "Open Display"
+        let session = running ? library.hvfRuntimeSessions.existingSession(for: vm) : nil
+        let boot = session?.guestBoot
+        if running, HvfGuestStartApps.unavailableReason(session) != nil { return [] }
+        let verb = running ? "In" : primary
+        return apps.map { app in
+            PaletteCommand(id: "app.\(verb).\(vm.slug).\(app.id)", title: "Open \(app.name)",
+                           subtitle: "\(verb) \(target)", systemImage: "app", announceSubtitle: true) { [weak session] in
+                guard !ControlDisplayClose.quitting, library.selectedID == selection, library.vms.contains(vm),
+                      library.primaryRuntimeAction(for: vm) == primary,
+                      library.savedWindowsApps(for: vm).contains(app) else { return }
+                if running {
+                    guard let session, library.hvfRuntimeSessions.owns(session, for: vm), session.guestBoot == boot,
+                          session.catchUpForAppLaunch(), HvfGuestStartApps.unavailableReason(session) == nil else { return }
+                    dismiss()
+                    // Presenting the desktop would end App Windows.
+                    let display = session.appWindows != nil
+                        ? HvfDisplayWindowController.openStates.first { $0.session === session }
+                        : HvfDisplayWindowController.present(session: session, title: session.displayTitle)
+                    display?.startApps.openAfterStart(app)
+                } else {
+                    dismiss()
+                    Task { if library.selectedID == selection { await library.openPinnedApp(app, in: vm) } }
+                }
+            }
+        }
+    }
+
     private var filtered: [PaletteCommand] {
-        let commands = commands(dismiss: { dismiss() }, reveal: { NSWorkspace.shared.activateFileViewerSelecting($0) })
+        let commands = commands(dismiss: { dismiss() }, reveal: { NSWorkspace.shared.activateFileViewerSelecting($0) },
+                                search: query)
         return query.isEmpty ? commands
             // Case and accents ignored, as the library search does: “cafe” finds Go to Café.
             : commands.filter { $0.title.localizedStandardContains(query) || $0.subtitle.localizedStandardContains(query) }
@@ -112,8 +143,10 @@ struct CommandPaletteView: View {
         let current = matches.firstIndex { $0.id == selectedID }
         let last = matches.count - 1
         let next = down ? min((current ?? -1) + 1, last) : max((current ?? matches.count) - 1, 0)
-        selectedID = matches[next].id
-        HvfNoticeAnnouncement.post(matches[next].title) // the focus stays in the search field
+        let command = matches[next]
+        selectedID = command.id
+        // Focus stays in the search field. Read the VM as well for cross-VM actions.
+        HvfNoticeAnnouncement.post(command.announceSubtitle ? "\(command.title), \(command.subtitle)" : command.title)
     }
 
     var body: some View {

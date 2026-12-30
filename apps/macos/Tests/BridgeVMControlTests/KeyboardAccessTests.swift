@@ -27,6 +27,25 @@ final class KeyboardAccessTests: XCTestCase {
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
         _ = field.delegate?.control?(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:)))
         XCTAssertEqual(spoken, ["New VM"])
+
+        // The same pinned title can start a different VM on each row.
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let library = fixture.library
+        let suite = "spoken-pins-" + UUID().uuidString
+        library.pinDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { library.pinDefaults.removePersistentDomain(forName: suite) }
+        for vm in [f.config("home"), f.config("work")] {
+            library.pinDefaults.set(["demo.notes": "Notes"], forKey: HvfGuestStartApps.pinsKey(root: fixture.root, slug: vm.slug))
+            library.vms.append(vm)
+        }
+        field.stringValue = "notes"
+        field.delegate?.controlTextDidChange?(.init(name: NSControl.textDidChangeNotification, object: field))
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        for _ in 0..<2 {
+            _ = field.delegate?.control?(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:)))
+        }
+        XCTAssertEqual(spoken.suffix(2), ["Open Notes, Start home", "Open Notes, Start work"])
     }
 
     /// With the library in front, Duplicate, Move and Delete were only in menus a mouse opens.

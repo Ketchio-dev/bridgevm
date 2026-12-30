@@ -18,8 +18,12 @@ extension LibraryModel {
     }
 
     func pinnedWindowsApps(for config: VMConfig) -> [HvfGuestStartApp] {
-        guard config.engineKind == .hvfEngine, !config.isLinux, !shouldShowWindowsInstall(for: config),
-              !hvfRuntimeSessions.isActive(slug: config.slug), cachedControlModels[config.slug]?.running != true else { return [] }
+        guard !hvfRuntimeSessions.isActive(slug: config.slug), cachedControlModels[config.slug]?.running != true else { return [] }
+        return savedWindowsApps(for: config)
+    }
+
+    func savedWindowsApps(for config: VMConfig) -> [HvfGuestStartApp] {
+        guard config.engineKind == .hvfEngine, !config.isLinux, !shouldShowWindowsInstall(for: config) else { return [] }
         let key = HvfGuestStartApps.pinsKey(root: rootURL, slug: config.slug)
         return HvfGuestStartApps.sorted(HvfGuestStartApps.pins(in: pinDefaults, key: key).compactMap { id, name in
             name.isEmpty ? nil : HvfGuestStartApp(name: name, appID: id)
