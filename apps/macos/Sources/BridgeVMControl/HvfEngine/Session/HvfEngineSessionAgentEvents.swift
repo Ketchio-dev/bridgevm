@@ -41,6 +41,11 @@ extension HvfEngineSession {
             connectionState = .connected(host: "BRIDGEVM")
         }
         noteAgentServiceStarted()
+        // The user chose a pinned app to start this VM, but the installed
+        // Guest Tools don't support it yet. Let the updater go first.
+        if !guestStartApps, pinnedAppsWaiting?.opening != nil, !attachedToExistingProcess {
+            sendCtl("BVUPDATE STARTAPPS")
+        }
         // A guest reboot recreates the helper, whose display device starts at its default size
         // and reads input.ctl from its end: poll() sends the window size again.
         displayResize.deviceRestarted()

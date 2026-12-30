@@ -542,6 +542,11 @@ impl AgentConsoleHarness {
             let command = line.trim();
             if let Some(request) = command.strip_prefix("BVDROP ") {
                 self.drops.submit(request);
+            } else if command == "BVUPDATE STARTAPPS" {
+                // Local startup hint only. Never forward a launch to the old agent.
+                if let Some(update) = self.agent_update.as_mut() {
+                    update.app_waiting = true;
+                }
             } else if let Some(request) = command.strip_prefix("BVDRAGOUT ") {
                 file_outs.push(request.to_owned());
             } else if let Some(on) = super::clip_switch::clip_switch(command) {

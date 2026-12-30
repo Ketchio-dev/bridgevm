@@ -256,6 +256,7 @@ pub(super) struct AgentUpdate {
     /// The last READY's agent ID (None for an older agent).
     pub(super) guest: Option<Option<String>>,
     opens_files: bool,
+    pub(super) app_waiting: bool,
     /// The agent being replaced, for the log and the marker.
     pub(super) from: String,
     pub(super) service_since: Option<Instant>,
@@ -293,6 +294,7 @@ impl AgentUpdate {
             phase: UpdatePhase::Idle,
             guest: None,
             opens_files: false,
+            app_waiting: false,
             from: String::new(),
             service_since: None,
             stop_requested: false,
@@ -577,10 +579,11 @@ impl AgentConsoleHarness {
         };
         let since = *update.service_since.get_or_insert(now);
         match update.phase {
-            // A file opened from Finder can start this VM. If only new
-            // tools can open it, the update itself is startup work.
+            // Finder openings and pinned apps can start this VM. If they
+            // need newer Guest Tools, the update itself is startup work.
             UpdatePhase::Idle
                 if now.duration_since(since) >= SETTLE
+                    || update.app_waiting
                     || (!update.opens_files && self.drops.waiting_to_open()) =>
             {
                 // No READY (a PONG-only handshake): the agent is unknown.

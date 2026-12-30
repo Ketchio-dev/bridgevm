@@ -370,8 +370,11 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         session.connectionState = .booting
         apps.openAfterStart(pin)
         session.handle(.ready(host: "WIN v3-share2", tMs: 1))
-        session.serviceStarted = true
+        XCTAssertFalse(sent().contains("BVUPDATE STARTAPPS"))
+        session.agentServiceStarted()
         session.poll()
+        session.poll()
+        XCTAssertEqual(sent().filter { $0 == "BVUPDATE STARTAPPS" }.count, 1)
         XCTAssertEqual(apps.opening, pin)
         XCTAssertEqual(apps.status, .idle, "wait for the updated agent")
         session.handle(.ready(host: "WIN startapps", tMs: 2))

@@ -598,6 +598,19 @@ fn app_command(h: &mut AgentConsoleHarness, command: &str) {
 }
 
 #[test]
+fn a_pinned_app_waiting_for_guest_tools_can_start_the_update_at_once() {
+    let bundle = Bundle::new("app");
+    let mut h = resident(&bundle, "pin");
+    let mut guest = Guest::default();
+    let now = h.start;
+    h.note_agent_ready(OLD_READY, now);
+    app_command(&mut h, "BVUPDATE STARTAPPS");
+    assert!(h.queue.is_empty(), "the hint must stay on the Mac");
+    run(&mut h, &mut guest, now);
+    assert!(matches!(phase(&h), UpdatePhase::Armed { .. }));
+}
+
+#[test]
 fn a_shutdown_before_the_arm_stops_the_update_and_goes_first() {
     let bundle = Bundle::new("stop");
     let mut h = resident(&bundle, "session-1");
