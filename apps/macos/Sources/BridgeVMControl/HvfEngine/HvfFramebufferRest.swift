@@ -3,14 +3,39 @@ import AppKit
 import QuartzCore
 
 extension FBLayerView {
-    // Rest only the ordinary background desktop. Windows with keyboard
-    // focus, captured input, controllers or shared views stay on vsync.
-    private var canRest: Bool {
+    private var canWaitForFrame: Bool {
         guard let session, case .connected = session.connectionState else { return false }
         return display == .first && crop == nil && session.appWindows == nil && !session.isLinuxGuest
             && session.config.virtioGpu2d && !session.config.virtioGpu3d && !session.config.usesSecondDisplay
-            && !session.config.gamepadEnabled && !session.mouseCaptured && !canDragOut
-            && session.pause == .running && !windowIsKey() && drivesFrames
+            && !session.config.gamepadEnabled && !session.mouseCaptured
+            && session.pause == .running && drivesFrames
+    }
+
+    private var canRest: Bool { canWaitForFrame && !canDragOut && !windowIsKey() }
+
+    // A cursor move or caret blink can wake us before Windows draws a key or
+    // click. Watch the next few updates for 80 ms. The normal display link
+    // keeps running, including its input sampling and cursor updates.
+    func awaitInputFrame() {
+        wakeForInput()
+        if inputFrame == nil { awaitUpdates(until: CACurrentMediaTime() + 0.08, remaining: 8) }
+    }
+
+    private func awaitUpdates(until deadline: TimeInterval, remaining: Int) {
+        let left = deadline - CACurrentMediaTime()
+        guard left > 0, remaining > 0, canWaitForFrame, displayLinkRuns,
+              let mapping = frameSource.framebufferMapping, !frameSource.frameRequester.answers(mapping),
+              let wait = HvfFrameWait(mapping, shown: frameSource.lastProcessedSeq) else { return }
+        inputFrame = wait
+        wait.sleep(timeoutNS: UInt64(left * 1e9)) { [weak self] wait, timedOut in
+            guard let self, self.inputFrame === wait else { return }
+            self.inputFrame = nil
+            guard !timedOut, self.displayLinkRuns, self.canWaitForFrame else { return }
+            if !wait.isCurrent(self.frameSource) {
+                _ = self.frameSource.refresh(for: self, at: CACurrentMediaTime(), target: 0)
+            }
+            self.awaitUpdates(until: deadline, remaining: remaining - 1)
+        }
     }
 
     func restAfterRepeatedFrames(_ tick: HvfDisplayTick, at timestamp: TimeInterval) {
@@ -75,10 +100,10 @@ final class HvfFrameWait: @unchecked Sendable {
             && HvfFramebufferFrameReader.acquireSequence(mapping.pointer) == shown && !source.frameRequester.answers(mapping)
     }
 
-    func sleep(_ done: @escaping @MainActor @Sendable (HvfFrameWait, Bool) -> Void) {
+    func sleep(timeoutNS: UInt64 = 120_000_000, _ done: @escaping @MainActor @Sendable (HvfFrameWait, Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let shared: UInt32 = 1, machAbsoluteTime: UInt32 = 32
-            let status = wait(mapping.pointer.advanced(by: 24), shown, 8, shared, machAbsoluteTime, 120_000_000)
+            let status = wait(mapping.pointer.advanced(by: 24), shown, 8, shared, machAbsoluteTime, timeoutNS)
             let timeout = status < 0 && errno == ETIMEDOUT
             DispatchQueue.main.async { done(self, timeout) }
         }

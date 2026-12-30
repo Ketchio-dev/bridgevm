@@ -71,6 +71,31 @@ final class HvfFramebufferBindingTests: XCTestCase {
         }
     }
 
+    func testRapidEditsShareOneFrameWaitAndCoveringTheWindowCancelsIt() throws {
+        guard #available(macOS 14.4, *) else { throw XCTSkip("Shared frame wait needs macOS 14.4") }
+        final class Window: NSWindow {
+            override var occlusionState: NSWindow.OcclusionState { [.visible] }
+        }
+        try HvfFramebufferAvailabilityFixture.run { _, session, view, _ in
+            session.config.virtioGpu2d = true
+            session.config.virtioGpu3d = false
+            let window = Window(contentRect: view.bounds, styleMask: [], backing: .buffered, defer: true)
+            window.contentView = view
+            defer { window.contentView = nil }
+            XCTAssertTrue(view.sendGuestText("a"))
+            let wait = try XCTUnwrap(view.inputFrame)
+            XCTAssertTrue(view.sendGuestText("b"))
+            XCTAssertTrue(view.inputFrame === wait)
+            XCTAssertTrue(view.displayLinkRuns)
+
+            view.setDisplayLinkPaused(true)
+            XCTAssertNil(view.inputFrame)
+            XCTAssertTrue(view.sendGuestText("c"))
+            XCTAssertNil(view.inputFrame)
+            XCTAssertFalse(view.displayLinkRuns)
+        }
+    }
+
     func testPausedWindowTakesOneFinalFrameAndResumesOnTheSameLink() throws {
         final class Window: NSWindow {
             override var occlusionState: NSWindow.OcclusionState { [.visible] }

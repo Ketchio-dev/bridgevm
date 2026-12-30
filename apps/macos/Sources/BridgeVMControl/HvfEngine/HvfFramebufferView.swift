@@ -85,6 +85,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     var frameDisplayLink: CADisplayLink?
     var repeatedSince: TimeInterval?
     var resting: HvfFrameWait?
+    var inputFrame: HvfFrameWait?
     private var windowSharingObservation: NSKeyValueObservation?
     private var pointerTrackingArea: NSTrackingArea?
 
@@ -425,6 +426,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     private func armRelease(after outcome: String, at location: CGPoint, button: Int) {
         guard HvfEngineSession.pressAdmitted(outcome), let release = pointerRelease(at: location, button: button) else { return }
         pointerCapture.arm(button: button, release: release)
+        awaitInputFrame()
     }
 
     private func notePress(_ outcome: String) {
@@ -671,9 +673,15 @@ final class FBLayerView: HvfFramebufferTextInput {
     override var guestInputAvailable: Bool { session != nil && hasGuestSize }
     override var guestInputIdentity: HvfTextInputTargetIdentity? { session?.textInputTarget }
     override func sendGuestKeyEvent(_ event: NSEvent) -> Bool {
-        session.map { HvfFramebufferKeyInput.send(event, to: $0) } ?? false
+        guard let session, HvfFramebufferKeyInput.send(event, to: session) else { return false }
+        if event.type == .keyDown, !event.isARepeat { awaitInputFrame() }
+        return true
     }
-    override func sendGuestText(_ text: String) -> Bool { session?.sendDisplayInput(.text(text)) ?? false }
+    override func sendGuestText(_ text: String) -> Bool {
+        guard session?.sendDisplayInput(.text(text)) == true else { return false }
+        awaitInputFrame()
+        return true
+    }
     /// The agent's caret is in guest pixels; it is mapped as the frame is shown when the answer comes.
     override func askGuestCaret(_ found: @escaping (NSRect?) -> Void) -> Bool {
         // The caret comes in the pixels of Windows' whole desktop.
@@ -874,6 +882,7 @@ extension FBLayerView {
     }
 
     func setDisplayLinkPaused(_ paused: Bool) {
+        inputFrame = nil
         resting = nil
         repeatedSince = nil
         guard let link = frameDisplayLink, link.isPaused != paused else { return }
@@ -890,6 +899,7 @@ extension FBLayerView {
     }
 
     func stopDisplayLink() {
+        inputFrame = nil
         resting = nil
         repeatedSince = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
