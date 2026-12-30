@@ -183,6 +183,10 @@ impl FbSink {
             self.set_frame_request_marker(self.accepts_frame_requests);
         }
         self.finish_frame(&mut shared.seq);
+        // Signal a completed frame. Even frequent flushes can leave the
+        // sequence unchanged long enough for a background window to rest.
+        #[cfg(target_os = "macos")]
+        self.wake_display();
         self.damage_base_valid = true;
         shared.newest = Some((self.writer, Instant::now()));
         crate::display_fb::activity::note_frame();
@@ -284,6 +288,29 @@ impl FbSink {
         }
         unsafe {
             std::ptr::copy_nonoverlapping(header.as_ptr(), self.map, header.len());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn wake_display(&self) {
+        if self.map.is_null() {
+            return;
+        }
+        use std::sync::OnceLock;
+        // <os/os_sync_wait_on_address.h> on macOS 14.4+. Older tools keep polling.
+        type Wake = unsafe extern "C" fn(*const u64, usize, u32) -> i32;
+        static WAKE: OnceLock<Option<Wake>> = OnceLock::new();
+        let wake = WAKE.get_or_init(|| {
+            // SAFETY: The public symbol has the C signature declared above.
+            unsafe {
+                let addr = libc::dlsym(libc::RTLD_DEFAULT, c"os_sync_wake_by_address_all".as_ptr());
+                (!addr.is_null()).then(|| std::mem::transmute::<*mut libc::c_void, Wake>(addr))
+            }
+        });
+        if let Some(wake) = wake {
+            // SAFETY: The aligned sequence word is mapped for the lifetime of this sink.
+            const SHARED: u32 = 1;
+            unsafe { wake(self.sequence().as_ptr(), 8, SHARED) };
         }
     }
 

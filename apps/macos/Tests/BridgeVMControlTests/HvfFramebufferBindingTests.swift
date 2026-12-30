@@ -35,6 +35,42 @@ final class HvfFramebufferBindingTests: XCTestCase {
         XCTAssertNil(view.session)
     }
 
+    func testStillBackgroundDisplayWakesForTheFirstMoveAndNeverRestsWhileKey() throws {
+        guard #available(macOS 14.4, *) else { throw XCTSkip("Shared frame wait needs macOS 14.4") }
+        final class Window: NSWindow {
+            override var occlusionState: NSWindow.OcclusionState { [.visible] }
+        }
+        try HvfFramebufferAvailabilityFixture.run { fixture, session, view, path in
+            session.config.virtioGpu2d = true
+            session.config.virtioGpu3d = false
+            let window = Window(contentRect: view.bounds, styleMask: [], backing: .buffered, defer: true)
+            window.contentView = view
+            defer { window.contentView = nil }
+            let link = try XCTUnwrap(view.frameDisplayLink)
+            view.windowIsKey = { false }
+            view.restAfterRepeatedFrames(.repeated, at: 0)
+            view.restAfterRepeatedFrames(.repeated, at: 2)
+            XCTAssertTrue(link.isPaused)
+            let waiting = try XCTUnwrap(view.resting)
+            XCTAssertTrue(waiting.isCurrent(view.frameSource))
+            let before = try fixture.commands()
+            view.mouseMoved(with: try HvfFramebufferAvailabilityFixture.mouse(.mouseMoved))
+            XCTAssertFalse(link.isPaused)
+            XCTAssertNil(view.resting)
+            view.step(link)
+            XCTAssertNotEqual(try fixture.commands(), before)
+            try HvfFramebufferAvailabilityFixture.update(UInt64(4), offset: 24, path: path)
+            XCTAssertFalse(waiting.isCurrent(view.frameSource))
+            view.step(link)
+            XCTAssertEqual(view.frameSource.lastProcessedSeq, 4)
+
+            view.windowIsKey = { true }
+            view.restAfterRepeatedFrames(.repeated, at: 3)
+            view.restAfterRepeatedFrames(.repeated, at: 5)
+            XCTAssertFalse(link.isPaused)
+        }
+    }
+
     func testPausedWindowTakesOneFinalFrameAndResumesOnTheSameLink() throws {
         final class Window: NSWindow {
             override var occlusionState: NSWindow.OcclusionState { [.visible] }

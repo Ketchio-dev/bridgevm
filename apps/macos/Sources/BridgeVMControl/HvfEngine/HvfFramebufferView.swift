@@ -83,6 +83,8 @@ final class FBLayerView: HvfFramebufferTextInput {
         return self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
     }
     var frameDisplayLink: CADisplayLink?
+    var repeatedSince: TimeInterval?
+    var resting: HvfFrameWait?
     private var windowSharingObservation: NSKeyValueObservation?
     private var pointerTrackingArea: NSTrackingArea?
 
@@ -335,6 +337,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        wakeForInput()
         if looked(event) { return }
         updateGuestCursor(pointer: point(event))
         guard hasGuestSize else { return }
@@ -360,6 +363,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        wakeForInput()
         cancelModifierTap() // a modifier pressed during a drag modifies the drop, as during a click
         if looked(event) { return }
         updateGuestCursor(pointer: point(event))
@@ -843,12 +847,18 @@ extension FBLayerView {
             frameDisplayLink = link
             NotificationCenter.default.addObserver(self, selector: #selector(displayVisibilityChanged(_:)),
                 name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(wakeForInput(_:)),
+                name: NSWindow.didBecomeKeyNotification, object: window)
             windowSharingObservation = window.observe(\.hasActiveWindowSharingSession) { [weak self] _, _ in
                 Task { @MainActor in self?.displayVisibilityChanged() }
             }
             displayVisibilityChanged()
             link.add(to: .main, forMode: .common)
         }
+    }
+
+    @objc func wakeForInput(_ notification: Notification? = nil) {
+        if resting != nil { displayVisibilityChanged() }
     }
 
     func guestDidResume() {
@@ -864,6 +874,8 @@ extension FBLayerView {
     }
 
     func setDisplayLinkPaused(_ paused: Bool) {
+        resting = nil
+        repeatedSince = nil
         guard let link = frameDisplayLink, link.isPaused != paused else { return }
         pointerMoves.reset()
         if paused, drivesFrames {
@@ -878,6 +890,9 @@ extension FBLayerView {
     }
 
     func stopDisplayLink() {
+        resting = nil
+        repeatedSince = nil
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         windowSharingObservation = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         if #available(macOS 14.0, *), let link = frameDisplayLink {

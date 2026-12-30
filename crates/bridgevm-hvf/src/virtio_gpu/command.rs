@@ -10,6 +10,11 @@ impl VirtioGpu {
         match hdr.map(|h| h.typ) {
             Some(typ @ (VIRTIO_GPU_CMD_UPDATE_CURSOR | VIRTIO_GPU_CMD_MOVE_CURSOR)) => {
                 self.cursor.command(typ, request, &self.resources);
+                // The guest can move the cursor without painting another frame.
+                #[cfg(target_os = "macos")]
+                if let Some(sink) = &self.fb_sink {
+                    sink.wake_display();
+                }
                 response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
             }
             _ => response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr),

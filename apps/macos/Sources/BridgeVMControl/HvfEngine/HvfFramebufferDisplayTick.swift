@@ -20,6 +20,7 @@ extension FBLayerView {
         if session?.connectionState == .stopped { stopDisplayLink() }
         // A newly opened or uncovered window also gets the last paused frame before resting.
         else if session?.pause == .paused, tick != .busy { setDisplayLinkPaused(true) }
+        else { restAfterRepeatedFrames(tick, at: timestamp) }
     }
 }
 
