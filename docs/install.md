@@ -189,6 +189,10 @@ position. Choose **New VM…** to use a different installer or edition.
 3. To keep the VM on another drive, open **Advanced settings** and choose a
    **Location**. Choose **Create**. Select the saved VM in the library and choose **Start** to
    boot it.
+   Large RAW copies between drives show an estimate of how much data has
+   been copied. Empty space that BridgeVM can skip doesn’t count towards
+   the total. If BridgeVM checks the disk afterwards, the check has its own
+   percentage. You can cancel either step before the VM is saved.
 4. After the first start, choose **Install Guest Tools** when BridgeVM offers
    it. Shut down Windows and start it again, then run **install.cmd** from the
    **BVTOOLS** drive in Windows and approve the administrator prompt. This installs the

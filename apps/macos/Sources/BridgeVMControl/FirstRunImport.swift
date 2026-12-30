@@ -223,10 +223,12 @@ enum FirstRunImportWorker {
                     progress(.copying)
                 }
             }
-            let prepared = try HvfHelperProcess.$diskCheck.withValue({ progress(.checkingDisk(percent: $0)) }) {
-                try FirstRunImport.prepare(inputs, slug: VMLibrary.registrationSlug(for: inputs.displayName),
-                    libraryRoot: libraryRoot, snapshotHelper: snapshotHelper,
-                    converting: { progress(.converting($0, percent: $1)) })
+            let prepared = try HvfHelperProcess.$diskCopy.withValue({ progress(.copyingDisk(percent: $0)) }) {
+                try HvfHelperProcess.$diskCheck.withValue({ progress(.checkingDisk(percent: $0)) }) {
+                    try FirstRunImport.prepare(inputs, slug: VMLibrary.registrationSlug(for: inputs.displayName),
+                        libraryRoot: libraryRoot, snapshotHelper: snapshotHelper,
+                        converting: { progress(.converting($0, percent: $1)) })
+                }
             }
             progress(.saving)
             return VMLibrary.windowsShareRegistrationLock.withLock {

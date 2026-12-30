@@ -414,7 +414,7 @@ fn copy_data_disk(source: &fs::File, output: &Path) -> io::Result<()> {
 }
 
 fn stream_data_disk(source: &fs::File, file: &fs::File) -> io::Result<()> {
-    super::files::copy_contents(source, file, |_| Ok(()))?;
+    super::files::copy_contents(source, file, |_, _| Ok(()))?;
     file.sync_all()
 }
 

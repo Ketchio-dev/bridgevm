@@ -67,6 +67,47 @@ final class FirstRunImportProgressTests: XCTestCase {
         XCTAssertEqual(values.last, 100)
     }
 
+    func testImportFromAnotherDriveShowsTheCopyBeforeTheDiskCheck() throws {
+        let f = try FirstRunImportTransactionFixture()
+        defer { f.remove() }
+        let env = ProcessInfo.processInfo.environment
+        let volume = env["BRIDGEVM_TEST_SECOND_VOLUME"] ?? env["BRIDGEVM_TEST_EXFAT_VOLUME"]
+        let source = volume.map { URL(fileURLWithPath: $0) } ?? f.root
+        let disk = source.appendingPathComponent("test-\(UUID().uuidString).raw")
+        defer { try? FileManager.default.removeItem(at: disk) }
+        var bytes = Data(count: 24 * 1024 * 1024 + 123)
+        bytes[1000] = 1
+        bytes[12 * 1024 * 1024] = 2
+        try bytes.write(to: disk, options: .withoutOverwriting)
+        // Like a 64 GiB Windows disk occupied only near the start. Skipping
+        // the empty tail should not make progress jump from 19% to complete.
+        let image = try FileHandle(forWritingTo: disk)
+        try image.truncate(atOffset: 128 * 1024 * 1024)
+        try image.synchronize()
+        try image.close()
+        let inputs = FirstRunImport.Inputs(displayName: "test", diskPath: disk.path, varsPath: f.vars.path,
+            vtpmStateDir: nil, memMiB: 4096, cpuCount: 2)
+        let stages = Stages()
+        let result = FirstRunImportWorker.run(inputs, libraryRoot: f.library,
+            snapshotHelper: HvfMediaImportTestSupport.helper, progress: { stages.append($0) })
+        guard case .committed(let config) = result else { return XCTFail("expected imported disk") }
+        let labels = stages.snapshot.map(\.label)
+        let check = try XCTUnwrap(labels.firstIndex { $0.hasPrefix("Checking the system disk") })
+        if volume != nil {
+            let copy = labels[..<check].filter { $0.hasPrefix("Copying the system disk") }
+            XCTAssertGreaterThan(copy.count, 1)
+            XCTAssertEqual(copy.last, "Copying the system disk… 100%")
+            XCTAssertTrue(stages.snapshot[..<check].contains {
+                if case .copyingDisk(let percent) = $0 { return (40...85).contains(percent) }
+                return false
+            }, "No progress through the middle of the stored data")
+        }
+        XCTAssertEqual(stages.snapshot.last, .saving)
+        XCTAssertEqual(try disk.resourceValues(forKeys: [.fileSizeKey]).fileSize, 128 * 1024 * 1024)
+        XCTAssertTrue(FileManager.default.contentsEqual(atPath: disk.path, andPath: try XCTUnwrap(config.diskPath)))
+        XCTAssertEqual(try Data(contentsOf: disk, options: .mappedIfSafe).prefix(bytes.count), bytes)
+    }
+
     func testConversionCanStartAfterCheckingAFixedVHD() {
         var state = FirstRunImportProgress()
         let id = state.begin()

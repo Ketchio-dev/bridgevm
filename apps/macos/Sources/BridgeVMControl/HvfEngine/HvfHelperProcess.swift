@@ -21,6 +21,7 @@ enum HvfHelperProcess {
     @TaskLocal static var cancelHandle: CancelHandle?
     /// Scoped to a single snapshot, verification or import on its worker task.
     @TaskLocal static var diskCheck: (@Sendable (Int) -> Void)?
+    @TaskLocal static var diskCopy: (@Sendable (Int) -> Void)?
 
     /// `cancel` sends the running helper SIGTERM, and a later run with this handle is stopped as it
     /// starts. A helper stopped this way removes its partial copy.
@@ -79,6 +80,7 @@ enum HvfHelperProcess {
         process.arguments = arguments
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C"]
         if diskCheck != nil { process.environment?["BRIDGEVM_SNAPSHOT_PROGRESS"] = "1" }
+        if diskCopy != nil { process.environment?["BRIDGEVM_SNAPSHOT_PROGRESS"] = "import" }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = pipe
@@ -174,6 +176,9 @@ enum HvfHelperProcess {
                 let text = String(decoding: line, as: UTF8.self)
                 if text.hasPrefix("progress "), let percent = Int(text.dropFirst(9)), (0...100).contains(percent) {
                     report(percent)
+                } else if let copy = HvfHelperProcess.diskCopy, text.hasPrefix("copied "),
+                          let percent = Int(text.dropFirst(7)), (0...100).contains(percent) {
+                    copy(percent)
                 } else {
                     kept.append(line)
                     kept.append(0x0a)

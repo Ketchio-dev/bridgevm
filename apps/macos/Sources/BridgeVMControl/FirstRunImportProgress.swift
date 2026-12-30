@@ -2,32 +2,35 @@ import Foundation
 
 enum FirstRunImportStage: Equatable, Sendable {
     case validating, copying
+    case copyingDisk(percent: Int)
     /// The selected system disk being hashed by the native snapshot helper.
     case checkingDisk(percent: Int)
     /// A container disk becoming the bundle's RAW disk, with the percent converted.
     case converting(HvfImportedDiskFormat, percent: Int)
     case saving, readingLibrary, complete, cancelled
 
-    /// Stages only move forward, and a conversion's percent only rises.
+    /// Stages only move forward, even when a new stage starts at a lower percentage.
     var order: (Int, Int) {
         switch self {
         case .validating: return (0, 0)
         case .copying: return (1, 0)
-        case .checkingDisk(let percent): return (1, percent)
-        case .converting(_, let percent): return (2, percent)
-        case .saving: return (3, 0)
-        case .readingLibrary: return (4, 0)
-        case .complete, .cancelled: return (5, 0)
+        case .copyingDisk(let percent): return (1, percent)
+        case .checkingDisk(let percent): return (2, percent)
+        case .converting(_, let percent): return (3, percent)
+        case .saving: return (4, 0)
+        case .readingLibrary: return (5, 0)
+        case .complete, .cancelled: return (6, 0)
         }
     }
 
     /// Cancel can stop a copy, disk check or conversion until saving starts.
-    var canCancel: Bool { (1...2).contains(order.0) }
+    var canCancel: Bool { (1...3).contains(order.0) }
 
-    /// Show the spinner until the first measured percent. An ordinary file copy reports none.
+    /// Show the spinner until the helper reports a percentage.
     var conversionFraction: Double? {
         switch self {
-        case let .checkingDisk(percent), let .converting(_, percent): return percent > 0 ? Double(percent) / 100 : nil
+        case let .copyingDisk(percent), let .checkingDisk(percent), let .converting(_, percent):
+            return percent > 0 ? Double(percent) / 100 : nil
         default: return nil
         }
     }
@@ -36,6 +39,7 @@ enum FirstRunImportStage: Equatable, Sendable {
         switch self {
         case .validating: return "Checking input files…"
         case .copying: return "Copying VM files…"
+        case .copyingDisk(let percent): return "Copying the system disk… \(percent)%"
         case .checkingDisk(let percent): return "Checking the system disk… \(percent)%"
         case .converting(let format, let percent): return format.conversionLabel(percent: percent)
         case .saving: return "Saving the VM to your library…"
