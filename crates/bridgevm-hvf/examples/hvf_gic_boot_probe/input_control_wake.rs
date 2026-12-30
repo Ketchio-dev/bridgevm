@@ -27,6 +27,7 @@ pub struct InputControlWake {
     fired: Arc<AtomicBool>,
     followup: Option<Arc<FollowupTimer>>,
     retry: Retry<Backlog>,
+    input_until: Option<Instant>,
     /// Keyed by the pointer reports sent so far.
     pointer_retry: Retry<u64>,
 }
@@ -37,6 +38,7 @@ impl InputControlWake {
             fired: Arc::new(AtomicBool::new(false)),
             followup: None,
             retry: Retry::default(),
+            input_until: None,
             pointer_retry: Retry::default(),
         }
     }
@@ -113,6 +115,21 @@ impl InputControlWake {
             _ => now + XHCI_POINTER_REPORT_INTERVAL,
         };
         self.wake_by(deadline);
+    }
+
+    /// The first frame after input can take 125 ms on a throttled host.
+    /// Wake at half-frame intervals for the first two desktop ticks.
+    /// Reuse the stream timer so earlier input deadlines still win.
+    pub fn schedule_display(&mut self, now: Instant, sent_input: bool) {
+        if sent_input {
+            self.input_until = Some(now + Duration::from_secs(1) / 30);
+        }
+        if self.input_until.is_some_and(|until| now < until) {
+            self.wake_by(now + Duration::from_secs(1) / 120);
+        } else if bridgevm_hvf::display_fb::activity::streaming() {
+            // Just past Windows' 15.625 ms desktop timer.
+            self.wake_by(now + Duration::from_secs(1) / 60);
+        }
     }
 
     pub fn wake_by(&self, deadline: Instant) {

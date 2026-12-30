@@ -19,6 +19,7 @@ impl BootGeneration {
         automation.gate.note_checked();
         // The input file is read without the platform lock.
         let input_prepared = live_input.prepare_tick(Instant::now(), input_wake);
+        let mut sent_input = false;
         let needs_video;
         let panicked = {
             let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
@@ -47,7 +48,7 @@ impl BootGeneration {
                     .into_iter()
                     .flatten()
                 {
-                    service.exchange(locked_platform, probe.guest_ram);
+                    sent_input |= service.exchange(locked_platform, probe.guest_ram);
                 }
                 false
             }
@@ -120,15 +121,11 @@ impl BootGeneration {
         let wake = &mut probe.services.input_control_wake;
         let now = Instant::now();
         wake.schedule_followup(followup, now);
-        // Even at latency tier 0 a throttled VMM saw 125 ms gaps in
-        // Windows' 2D stream. Give vCPU0 a wake just past the desktop's
-        // 15.625 ms timer. The shared timer keeps earlier input deadlines.
         if probe.config.platform_cfg.devices.virtio_gpu_present
             && !probe.config.virtio_gpu_3d
             && !probe.config.qemu_guest_agent
-            && bridgevm_hvf::display_fb::activity::streaming()
         {
-            wake.wake_by(now + Duration::from_secs(1) / 60);
+            wake.schedule_display(now, sent_input);
         }
         stop.map(Into::into)
     }

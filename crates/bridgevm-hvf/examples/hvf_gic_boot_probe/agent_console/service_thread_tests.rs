@@ -272,8 +272,10 @@ fn a_ctl_append_wakes_the_service_not_vcpu0() {
     // The service read the command and woke vCPU0 to send it, with no exchange before.
     wakes.recv_timeout(WAIT).expect("the ctl append did not reach the service");
     let mut wire = Wire::default();
-    service.exchange_with(&mut wire);
+    assert!(!service.exchange_with(&mut wire));
     assert_eq!(wire.sent, b"PING\n");
+    lock(&service.shared.tx).extend_from_slice(b"TEXTINPUT id YQ== A\n");
+    assert!(service.exchange_with(&mut wire));
     drop(service);
     assert!(lock(&slot.0).is_none(), "the slot outlived its boot's service thread");
     std::fs::remove_file(path).unwrap();

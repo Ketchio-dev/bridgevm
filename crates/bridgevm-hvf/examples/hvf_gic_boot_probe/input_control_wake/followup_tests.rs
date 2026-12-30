@@ -3,6 +3,28 @@ use bridgevm_hvf::xhci::SetupInputAction;
 use std::sync::mpsc;
 
 #[test]
+fn a_still_windows_desktop_gets_early_wakes_for_the_first_frame_after_input() {
+    let mut sim = SimulatedWake::new();
+    let start = sim.now;
+    // An earlier keyboard deadline must stay first.
+    let key = start + Duration::from_millis(2);
+    sim.wake.wake_by(key);
+    sim.wake.schedule_display(start, true);
+    assert_eq!(sim.due(), Some(key));
+    sim.sleep(None);
+    sim.wake.schedule_display(sim.now, false);
+    assert!(sim.due().unwrap() < sim.now + Duration::from_millis(10));
+    while sim.now < start + Duration::from_secs(1) / 30 {
+        sim.sleep(None);
+        sim.wake.schedule_display(sim.now, false);
+    }
+    // A continuing display stream can still request its ordinary 60 Hz wake.
+    assert!(sim
+        .due()
+        .is_none_or(|due| due >= sim.now + Duration::from_millis(16)));
+}
+
+#[test]
 fn linux_tap_retry_after_rearm() {
     use crate::live_input::LiveInputController;
     use crate::xhci_hid_input::test_support::*;

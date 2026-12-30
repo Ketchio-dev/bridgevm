@@ -172,11 +172,12 @@ impl ServiceThread {
 
     /// Under the platform guard: hand the guest's bytes to the service, poll
     /// the ring a full device left, and send what the service queued.
-    pub fn exchange(&mut self, platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMut) {
-        self.exchange_with(&mut (platform, mem, self.port));
+    /// Return true when Windows just received ordered input and may repaint.
+    pub fn exchange(&mut self, platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMut) -> bool {
+        self.exchange_with(&mut (platform, mem, self.port))
     }
 
-    fn exchange_with(&mut self, wire: &mut impl AgentWire) {
+    fn exchange_with(&mut self, wire: &mut impl AgentWire) -> bool {
         let drained = drain(&self.shared.rx, |out| wire.drain_inbound_into(out));
         // A full device stopped taking the guest's chains, found here or by the
         // service's drain; take those left in the ring.
@@ -205,6 +206,9 @@ impl ServiceThread {
         if drained > 0 || !sending.is_empty() || dns_switched || desktop_requested {
             self.unpark();
         }
+        sending.starts_with(b"TEXTINPUT ")
+            || sending.starts_with(b"POINTERINPUT ")
+            || sending.starts_with(b"KEYINPUT ")
     }
 
     /// Called only at the observed PSCI SYSTEM_OFF boundary, never reset or host teardown.
