@@ -33,9 +33,7 @@ final class HvfRuntimeKeyboardDraftFixture {
 
     func remove() { try? FileManager.default.removeItem(at: root) }
 
-    // This synchronous scope never pumps the run loop. Release the actual
-    // Session and its input-driver timer before the caller removes its files.
-    func withSession(_ body: (HvfEngineSession) throws -> Void) throws {
+    func makeSession() -> HvfEngineSession {
         let config = HvfEngineConfig(
             targetDiskPath: root.appendingPathComponent("absent-disk.raw").path,
             uefiVarsPath: root.appendingPathComponent("absent-vars.fd").path,
@@ -45,13 +43,19 @@ final class HvfRuntimeKeyboardDraftFixture {
             virtioGpu3d: false, nvmeBufferedIO: true, ctlFilePath: control.path,
             vtpmStateDir: root.appendingPathComponent("absent-vtpm").path,
             vtpmKeyID: "keyboard-draft-fixture")
-        var session: HvfEngineSession? = HvfEngineSession(
+        return HvfEngineSession(
             config: config, repoRoot: root.appendingPathComponent("absent-repo"),
             processIsRunning: { [access] _ in
                 access.processLookups += 1
                 XCTFail("Keyboard draft tests must not inspect or attach a process")
                 return false
             }, vtpmKeyProvider: access)
+    }
+
+    // This synchronous scope never pumps the run loop. Release the actual
+    // session and its input-driver timer before the caller removes its files.
+    func withSession(_ body: (HvfEngineSession) throws -> Void) throws {
+        var session: HvfEngineSession? = makeSession()
         let releasedSession = WeakReference(session)
         defer {
             session?.beginOwnedInputBoot() // Invalidates the input pump without I/O.

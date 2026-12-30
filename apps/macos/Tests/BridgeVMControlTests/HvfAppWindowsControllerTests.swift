@@ -162,7 +162,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         settle { rig.controller.notices != nil }
         let panel = try XCTUnwrap(rig.controller.notices?.panel)
         try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
-        rig.session.lowSpaceNotice.refresh(now: 1_000_000, running: true, disk: { rig.root }, available: { _ in 1_000_000_000 })
+        rig.session.lowSpaceNotice.update(free: 1_000_000_000, drive: nil, running: true)
         settle { panel.isVisible }
         XCTAssertTrue(panel.isVisible, "the low-space notice shows")
 

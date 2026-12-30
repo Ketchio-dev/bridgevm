@@ -40,11 +40,12 @@ extension HvfEngineSession {
         if linux, let linuxDropRefusal { fileDrops.refuse(linuxDropRefusal, itemName: itemName); return nil }
         if guestToolsMissing { fileDrops.refuse(HvfFileDropQueue.noGuestToolsText, itemName: itemName); return nil }
         fileDrops.linux = linux
-        let root = dropsFolder, free = freeSpace(root.deletingLastPathComponent())
+        let root = dropsFolder, available = freeSpace
         let (id, staging) = fileDrops.begin(in: root, open: open, itemName: itemName, at: at)
         return Task { [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) {
                 Result(catching: {
+                    let free = available(root.deletingLastPathComponent())
                     guard linux else { return try HvfFileDropStaging.stage(items, into: staging, free: free) }
                     let files = staging.appendingPathComponent("files")
                     let summary = try HvfFileDropStaging.stage(items, into: files, linux: true, free: free)

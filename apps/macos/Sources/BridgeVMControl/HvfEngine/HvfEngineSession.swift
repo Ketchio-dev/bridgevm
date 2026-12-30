@@ -33,7 +33,7 @@ final class HvfEngineSession: ObservableObject {
     let shareRootNotice = HvfShareRootNotice()
     let diskSyncNotice = HvfDiskSyncNotice()
     let lowSpaceNotice = HvfLowSpaceNotice() // the drive with the VM's disk is nearly full
-    var freeSpace: (URL) -> Int64? = HvfImportSpace.available // what lowSpaceNotice reads; tests inject it
+    var freeSpace: @Sendable (URL) -> Int64? = { HvfImportSpace.available($0) }
     let bootFailureNotice = HvfBootFailureNotice()
     let snapshotModel = HvfWindowsSnapshotModel()
     @Published var quickSnapshotNotice: String?

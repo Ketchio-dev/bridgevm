@@ -46,8 +46,7 @@ final class HvfAppWindowsNoticePanelTests: XCTestCase {
             while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         }
         func showLowSpace() {
-            session.lowSpaceNotice.refresh(now: HvfLowSpaceNotice.interval, running: true, disk: { root },
-                                           available: { _ in 1_000_000_000 })
+            session.lowSpaceNotice.update(free: 1_000_000_000, drive: nil, running: true)
         }
 
         XCTAssertTrue(controller.enter())
