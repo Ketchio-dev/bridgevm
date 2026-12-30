@@ -431,7 +431,8 @@ of the progress is the current disk check and the second is the saved disk.
 The VM can keep running while BridgeVM checks a live snapshot. Wait for
 **Snapshot created** before using the snapshot.
 When creating a new VM from the snapshot, wait for the copy to appear
-in your library.
+in your library. If you select another VM, the VM list still shows the
+import stage. Choose **Show Import Status** to return to the details.
 
 Live snapshots need APFS, 3D off, no data disks and no Guest Tools drive attached. Allow
 up to the VM's memory size in extra space. The saved memory can contain private data.

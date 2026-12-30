@@ -77,8 +77,8 @@ struct LibraryWorkspaceList: View {
                 let pinned = library.pinnedSlugs
                 let results = matchingVMs(pinned: pinned)
                 let nameCounts = library.vmNameCounts
-                let previewIndex = searchID.flatMap { id in results.firstIndex { $0.slug == id } }
                 ScrollViewReader { reader in
+                    let previewIndex = searchID.flatMap { id in results.firstIndex { $0.slug == id } }
                     ScrollView {
                         LazyVStack(spacing: 12) {
                             ForEach(results, id: \.slug) { config in
@@ -127,8 +127,16 @@ struct LibraryWorkspaceList: View {
             }
             let progress = library.firstRunImport
             if progress.isBusy || progress.error != nil || progress.cancelledDraft != nil || progress.publishedConfig != nil {
-                Button("Show Import Status", action: showImportStatus)
-                    .accessibilityIdentifier("bridgevm.library.overview.import-status")
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Button("Show Import Status", action: showImportStatus)
+                        .accessibilityIdentifier("bridgevm.library.overview.import-status")
+                        .fixedSize()
+                    if progress.isBusy, let stage = progress.stage,
+                       didSelect != nil || library.selectedID != LibraryModel.firstRunImportSelectionID {
+                        Text(stage.label).font(.caption).monospacedDigit()
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             if !library.libraryIssues.isEmpty {
                 LibraryIssuesSection(issues: library.libraryIssues)

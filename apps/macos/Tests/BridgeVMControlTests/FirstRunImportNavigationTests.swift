@@ -118,7 +118,16 @@ final class FirstRunImportNavigationTests: XCTestCase {
         let handle = try XCTUnwrap(library.firstRunImport.cancelHandle)
         library.selectedID = other.slug
         XCTAssertTrue(hasImportButton(compact), "Return to the active copy even with no search results")
+        library.firstRunImport.advance(.checkingDisk(percent: 67), operation: operation)
+        func showsProgress(_ list: LibraryWorkspaceList) -> Bool {
+            var body = ""
+            dump(list.body, to: &body)
+            return body.contains("Checking the system disk… 67%")
+        }
+        XCTAssertTrue(showsProgress(list))
+        XCTAssertTrue(showsProgress(compact))
         compact.showImportStatus()
+        XCTAssertFalse(showsProgress(list), "The detail pane already shows progress")
         XCTAssertFalse(showingList)
         XCTAssertEqual(library.selectedID, importSelection)
         XCTAssertEqual(library.firstRunImport.operationID, operation)
@@ -134,6 +143,7 @@ final class FirstRunImportNavigationTests: XCTestCase {
             XCTAssertFalse(library.firstRunImportBusy)
         }
         returnAfter(.cancelled)
+        XCTAssertFalse(showsProgress(compact))
         XCTAssertEqual(library.firstRunImport.cancelledDraft?.importInputs, draft.importInputs)
         _ = library.firstRunImport.begin(draft: draft)
         returnAfter(.failed("Copy interrupted"))
