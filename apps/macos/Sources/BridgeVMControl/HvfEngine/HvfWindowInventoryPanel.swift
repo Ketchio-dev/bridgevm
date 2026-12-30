@@ -36,8 +36,13 @@ struct HvfWindowInventoryPanel: View {
         HvfNoticeAnnouncement.post("\(shown[next].title), \(detail(shown[next]))")
     }
 
+    private func choice(in shown: [GuestWindowRecord]) -> GuestWindowRecord? {
+        if let selection { return shown.first { $0.windowTarget == selection } }
+        return shown.count == 1 && !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? shown.first : nil
+    }
+
     private func submit() {
-        guard let record = matches.first(where: { $0.windowTarget == selection }) else { return }
+        guard let record = choice(in: matches) else { return }
         if model.bringToFront(record) { selection = nil }
     }
 
@@ -56,7 +61,7 @@ struct HvfWindowInventoryPanel: View {
 
     var body: some View {
         let shown = matches
-        let selected = shown.first { $0.windowTarget == selection }
+        let selected = choice(in: shown)
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Open Windows").font(.headline)

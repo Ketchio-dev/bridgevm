@@ -14,7 +14,9 @@ extension GuestWindowRecord {
 final class HvfWindowInventoryController: ObservableObject {
     @Published private(set) var records: [GuestWindowRecord] = []
     @Published private(set) var status = "Choose Refresh to list open windows."
-    @Published private(set) var isLoading = false
+    @Published private(set) var isLoading = false {
+        didSet { if !isLoading { replies = nil } }
+    }
     private(set) var didFocus = false
     private weak var session: HvfEngineSession?
     private let binding: [String]
@@ -24,6 +26,16 @@ final class HvfWindowInventoryController: ObservableObject {
     private var pending: HvfWindowInventoryRequest?
     private var focus: Focus?
     private var timer: Timer?
+    private var replies: HvfRunLogWatch?
+
+    // Watch just the outstanding request. The half-second timer still handles timeouts,
+    // session changes and a log that can't be watched.
+    private func observeReply() {
+        guard timer != nil else { return }
+        replies = HvfRunLogWatch(path: logURL.path) { [weak self] in
+            if let self, self.replies != nil { self.poll() }
+        }
+    }
 
     private struct Focus {
         let target: String
@@ -58,6 +70,7 @@ final class HvfWindowInventoryController: ObservableObject {
     @discardableResult
     func refresh() -> Bool {
         guard !isLoading, let (session, _) = read() else { return false }
+        observeReply()
         guard requestList(session) else { return false }
         didFocus = false
         isLoading = true
@@ -89,6 +102,7 @@ final class HvfWindowInventoryController: ObservableObject {
             return false
         }
         let command = "WINRESTORE focus:\(record.windowTarget):\(UUID().uuidString.lowercased())"
+        observeReply()
         guard session.sendCtlAfterInput(command) else {
             invalidate("Couldn’t send the request to Windows. Choose Refresh to try again.")
             return false
@@ -169,6 +183,7 @@ final class HvfWindowInventoryController: ObservableObject {
                     status = "The window is in front."
                 } else if windows.contains(where: { $0.windowTarget == focus.target }) {
                     // SW_RESTORE is asynchronous. Repeat only the read, never the mutation.
+                    replies = nil // Let the timer pace retries while Windows is still switching.
                     _ = requestList(session)
                     return
                 } else {

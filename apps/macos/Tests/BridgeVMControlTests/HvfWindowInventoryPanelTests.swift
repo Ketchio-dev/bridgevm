@@ -5,6 +5,31 @@ import XCTest
 
 final class HvfWindowInventoryPanelTests: XCTestCase {
     @MainActor
+    func testReturnRestoresTheOnlyWindowMatchingTheQuery() async throws {
+        let rig = try HvfAppWindowsRig.Rig(); defer { rig.clean() }
+        let model = HvfWindowInventoryController(session: rig.session)
+        let host = NSHostingView(rootView: HvfWindowInventoryPanel(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 320), styleMask: [], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil; model.stop() }
+        model.start()
+        try rig.answer([("42", -32000, -32000, 160, 28, "Café 한글")], tokens: ["42": "min=1"])
+        model.poll()
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        let field = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first { $0.isEditable })
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        func submit(_ value: String) {
+            editor.string = value
+            _ = field.delegate?.control?(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        }
+        submit("   ")
+        XCTAssertEqual(rig.agent, rig.lists)
+        submit("CAFE")
+        XCTAssertTrue(rig.agent.last?.hasPrefix("WINRESTORE focus:42:7:") == true)
+    }
+
+    @MainActor
     func testSearchSelectAndRestoreByKeyboard() async throws {
         let rig = try HvfAppWindowsRig.Rig(); defer { rig.clean() }
         let model = HvfWindowInventoryController(session: rig.session)
