@@ -123,8 +123,7 @@ impl ShareState {
             // A full listing of a busy tree can occupy the guest for
             // hundreds of milliseconds. Space extra listings by their
             // measured cost without delaying the normal poll.
-            let tick = crate::agent_console::service_thread::SERVICE_TICK;
-            self.interval.min(tick.max(self.last_listing_cost.saturating_mul(16)))
+            self.interval.min(CHANGE_DEBOUNCE.max(self.last_listing_cost.saturating_mul(16)))
         } else {
             self.interval
         };

@@ -144,6 +144,28 @@ fn a_windows_save_prompts_one_fresh_listing_only_for_a_supporting_agent() {
 }
 
 #[test]
+fn coalesce_rapid_changes_without_waiting_a_full_idle_tick() {
+    let (mut rig, changes) = idle_rig("rapid-saves");
+    rig.h.note_agent_ready("WIN v3-share2 lssame lswake", rig.now);
+    rig.run(4);
+    let share = rig.h.share.as_mut().unwrap();
+    let start = rig.now;
+    share.interval = Duration::from_secs(2);
+    share.last_poll = Some(start);
+    let count = share.begin_host_walk();
+    share.host_actions_scanned = std::time::SystemTime::now();
+    share.keep_host_walk(count, &[], start);
+    changes.fetch_add(1, Ordering::Release);
+    assert!(!share.mac_changed(start + Duration::from_millis(20)));
+    assert!(share.mac_changed(start + Duration::from_millis(150)));
+    share.begin_host_walk();
+    share.guest_changed = true;
+    share.last_listing_cost = Duration::from_millis(3);
+    assert!(!share.poll_due(start + Duration::from_millis(20)));
+    assert!(share.poll_due(start + Duration::from_millis(150)));
+}
+
+#[test]
 fn changing_a_slow_windows_tree_does_not_issue_back_to_back_listings() {
     let (mut rig, _) = idle_rig("windows-busy");
     rig.h.note_agent_ready("WIN v3-share2 lssame lswake", rig.now);

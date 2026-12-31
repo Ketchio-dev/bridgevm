@@ -58,7 +58,8 @@ pub(in crate::agent_console) struct HostWalk {
 }
 
 impl ShareState {
-    /// A save wakes the service. Limit early walks to one per tick at most.
+    /// A save wakes the service. Coalesce rapid notifications without
+    /// making a small active folder wait for the next 250 ms idle tick.
     pub(in crate::agent_console) fn mac_changed(&self, now: Instant) -> bool {
         self.host_walk.as_ref().is_some_and(|walk| {
             self.host_watch.changes().is_some_and(|n| n != walk.changes)
@@ -124,7 +125,7 @@ impl ShareState {
                     .elapsed()
                     .unwrap_or_default()
                     .saturating_mul(64)
-                    .max(crate::agent_console::service_thread::SERVICE_TICK),
+                    .max(CHANGE_DEBOUNCE),
                 wall: self.host_actions_scanned,
             });
         }

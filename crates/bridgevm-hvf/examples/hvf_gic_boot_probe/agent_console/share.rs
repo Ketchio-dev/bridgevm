@@ -3,6 +3,10 @@
 use super::*;
 use crate::env_u64;
 
+/// Batch nearby saves without waiting a full idle tick. Expensive walks
+/// and listings are still spaced by their measured cost.
+pub(super) const CHANGE_DEBOUNCE: Duration = Duration::from_millis(80);
+
 #[path = "share/copy_folders.rs"]
 mod copy_folders;
 pub(super) use copy_folders::{copy_folders, load_copy_versions};
