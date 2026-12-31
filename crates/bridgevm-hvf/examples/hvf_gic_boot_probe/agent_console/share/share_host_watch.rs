@@ -53,6 +53,7 @@ pub(in crate::agent_console) struct HostWalk {
     changes: u64,
     at: Instant,
     early_after: Duration,
+    reusable: bool,
     wall: std::time::SystemTime,
 }
 
@@ -69,7 +70,8 @@ impl ShareState {
     pub(in crate::agent_console) fn kept_host_walk(&self, now: Instant) -> Option<u64> {
         let current = self.host_watch.changes()?;
         let walk = self.host_walk.as_ref()?;
-        (walk.changes == current && now.duration_since(walk.at) < HOST_WALK_MAX_AGE).then_some(walk.serial)
+        (walk.reusable && walk.changes == current && now.duration_since(walk.at) < HOST_WALK_MAX_AGE)
+            .then_some(walk.serial)
     }
 
     /// The kept walk's files in `host_scan_work`, and its unreadable names (kept_host_walk).
@@ -113,6 +115,7 @@ impl ShareState {
                 unseen: unseen.to_vec(),
                 changes,
                 at: now,
+                reusable: true,
                 // Rewalking 30,000 entries every tick used a third of the
                 // service thread. Space early walks by 64 times the last
                 // walk's cost. The normal Windows poll still goes on time.
@@ -127,9 +130,12 @@ impl ShareState {
         }
     }
 
-    /// The service writes or deletes a Mac file: the next poll walks.
+    /// A write invalidates the file list. Keep the event count and timing
+    /// so a Mac edit after a Windows save can still prompt an early walk.
     pub(in crate::agent_console) fn forget_host_walk(&mut self) {
-        self.host_walk = None;
+        if let Some(walk) = &mut self.host_walk {
+            walk.reusable = false;
+        }
     }
 }
 

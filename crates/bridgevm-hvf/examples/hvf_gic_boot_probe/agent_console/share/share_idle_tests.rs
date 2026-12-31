@@ -60,6 +60,24 @@ fn an_idle_share_is_not_planned_again_and_edits_either_way_still_land() {
 }
 
 #[test]
+fn a_mac_edit_after_a_windows_write_keeps_the_early_wakeup() {
+    let (mut rig, changes) = idle_rig("mac-reply");
+    rig.run(4);
+    rig.guest.write("doc.txt", b"Windows");
+    rig.h.share.as_mut().unwrap().interval = Duration::from_secs(15);
+    rig.h.share.as_mut().unwrap().last_poll = None;
+    rig.run(3);
+    assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Windows"[..]));
+    let listed = rig.h.share.as_ref().unwrap().last_poll;
+    std::fs::write(rig.dir.join("doc.txt"), b"Mac reply").unwrap();
+    changes.fetch_add(1, Ordering::Release);
+    rig.run(3);
+    assert_eq!(rig.guest.content("doc.txt"), Some(&b"Mac reply"[..]));
+    assert_eq!(rig.h.share.as_ref().unwrap().last_poll, listed);
+    rig.assert_settled();
+}
+
+#[test]
 fn a_mac_save_sends_the_whole_batch_before_the_next_windows_listing() {
     let (mut rig, changes) = idle_rig("mac-save");
     rig.run(5);
