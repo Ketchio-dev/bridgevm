@@ -111,6 +111,14 @@ pub(in crate::agent_console) fn copy_folders(
 
 impl ShareState {
     pub(in crate::agent_console) fn poll_due(&self, now: Instant) -> bool {
+        // A walk triggered by a Mac save can yield several files. Drain
+        // its plan even after that walk has consumed the notification.
+        self.listing_due(now)
+            || (!self.root_blocked() && !self.listing_held()
+                && (!self.host_actions.is_empty() || self.mac_changed(now)))
+    }
+
+    fn listing_due(&self, now: Instant) -> bool {
         self.last_poll
             .is_none_or(|at| now.duration_since(at) >= self.interval)
     }
@@ -162,6 +170,10 @@ impl AgentConsoleHarness {
         let Some(share) = self.share.as_mut() else {
             return;
         };
+        // A Mac notification never reschedules the periodic Windows poll.
+        if !share.listing_due(now) {
+            return;
+        }
         // The initial listing lets Explorer open the Windows folder. Then
         // let other folders through while the source is unplugged or idle.
         if share.copy_number.is_some()

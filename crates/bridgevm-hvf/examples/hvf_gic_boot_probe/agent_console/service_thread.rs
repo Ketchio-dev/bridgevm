@@ -31,7 +31,7 @@ use std::thread::{JoinHandle, Thread};
 
 /// The service's own cadence: its host-driven work (clipboard and share polls,
 /// heartbeats, timeouts) runs at least this often.
-const SERVICE_TICK: Duration = Duration::from_millis(250);
+pub(super) const SERVICE_TICK: Duration = Duration::from_millis(250);
 
 /// Bytes waiting for vCPU0 to send at which the service stops making more.
 const MAX_WAITING_TX: usize = 16 * 1024 * 1024;

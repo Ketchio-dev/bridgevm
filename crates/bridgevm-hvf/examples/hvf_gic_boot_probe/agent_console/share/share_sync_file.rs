@@ -39,8 +39,9 @@ const FLUSH_EVERY: Duration = Duration::from_secs(1);
 
 enum ToWriter {
     Flush { changes: Vec<(String, Option<SyncedFile>)>, marks: Vec<String>, seq: u64 },
-    /// The PUT marks asked for so far, to be written.
-    Marks,
+    /// A PUT is waiting for these marks. Wake its service when the
+    /// write finishes so it need not wait for the next 250 ms tick.
+    Marks(std::thread::Thread),
 }
 
 /// The marks asked for, their number and the names (less those settled since).
@@ -329,7 +330,9 @@ impl SyncStateFile {
         if self.marks.durable(seq) == Some(true) {
             return None;
         }
-        let sent = self.writer().is_some_and(|writer| writer.send(ToWriter::Marks).is_ok());
+        let sent = self
+            .writer()
+            .is_some_and(|writer| writer.send(ToWriter::Marks(std::thread::current())).is_ok());
         if !sent {
             self.marks.failed.store(true, Ordering::Release);
         }
@@ -480,11 +483,12 @@ fn run(versions: &Path, marks: &MarksFile, root: &str, mut files: HashMap<String
     while let Ok(message) = inbox.recv() {
         let (changes, marked, seq) = match message {
             ToWriter::Flush { changes, marks, seq } => (changes, marks, seq),
-            ToWriter::Marks => {
+            ToWriter::Marks(service) => {
                 #[cfg(test)]
                 test_hold(marks);
                 // A failure sets `failed`; the service thread then turns the state off.
                 let _ = marks.write_through();
+                service.unpark();
                 continue;
             }
         };

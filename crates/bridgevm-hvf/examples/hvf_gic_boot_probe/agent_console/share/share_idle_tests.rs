@@ -60,6 +60,36 @@ fn an_idle_share_is_not_planned_again_and_edits_either_way_still_land() {
 }
 
 #[test]
+fn a_mac_save_sends_the_whole_batch_before_the_next_windows_listing() {
+    let (mut rig, changes) = idle_rig("mac-save");
+    rig.run(5);
+    let start = rig.now;
+    let share = rig.h.share.as_mut().unwrap();
+    share.last_poll = Some(start);
+    share.interval = Duration::from_secs(6);
+    for name in ["one.txt", "two.txt"] {
+        std::fs::write(rig.dir.join(name), name).unwrap();
+    }
+    rig.run(1);
+    assert!(rig.guest.content("one.txt").is_none());
+
+    changes.fetch_add(1, Ordering::Release);
+    rig.run(2);
+    for name in ["one.txt", "two.txt"] {
+        assert_eq!(rig.guest.content(name), Some(name.as_bytes()));
+    }
+
+    // A notification without another edit must not move the Windows poll.
+    changes.fetch_add(1, Ordering::Release);
+    rig.guest.write("back.txt", b"Windows");
+    rig.run(2);
+    assert_eq!(rig.h.share.as_ref().unwrap().last_poll, Some(start));
+    assert!(rig.host("back.txt").is_none());
+    rig.run(2);
+    assert_eq!(rig.host("back.txt").as_deref(), Some(&b"Windows"[..]));
+}
+
+#[test]
 fn a_failed_write_keeps_the_kept_listing_planned_until_it_lands() {
     // As before: an LSSAME plans the GET whose write failed, on every poll.
     use std::os::unix::fs::PermissionsExt;

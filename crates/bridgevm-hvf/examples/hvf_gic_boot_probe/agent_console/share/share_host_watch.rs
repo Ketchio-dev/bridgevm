@@ -1,7 +1,7 @@
 //! FSEvents on the Mac folder, so an idle share is not walked every poll.
 //!
-//! A walk of 10,000 files cost vCPU 0's thread, which runs this service,
-//! about 24 ms every 2 s poll. A complete walk's file list is planned from
+//! A walk of 10,000 files cost the service about 24 ms on every two-second
+//! poll. A complete walk's file list is planned from
 //! again while FSEvents has reported nothing below the root since the walk
 //! began, the service has not written or deleted a file there itself, and the
 //! list is under a minute old. FSEvents names the path a change was made
@@ -52,10 +52,19 @@ pub(in crate::agent_console) struct HostWalk {
     unseen: Vec<String>,
     changes: u64,
     at: Instant,
+    early_after: Duration,
     wall: std::time::SystemTime,
 }
 
 impl ShareState {
+    /// A save wakes the service. Limit early walks to one per tick at most.
+    pub(in crate::agent_console) fn mac_changed(&self, now: Instant) -> bool {
+        self.host_walk.as_ref().is_some_and(|walk| {
+            self.host_watch.changes().is_some_and(|n| n != walk.changes)
+                && now.duration_since(walk.at) >= walk.early_after
+        })
+    }
+
     /// The last walk's serial, when nothing can have changed since it began.
     pub(in crate::agent_console) fn kept_host_walk(&self, now: Instant) -> Option<u64> {
         let current = self.host_watch.changes()?;
@@ -104,6 +113,15 @@ impl ShareState {
                 unseen: unseen.to_vec(),
                 changes,
                 at: now,
+                // Rewalking 30,000 entries every tick used a third of the
+                // service thread. Space early walks by 64 times the last
+                // walk's cost. The normal Windows poll still goes on time.
+                early_after: self
+                    .host_actions_scanned
+                    .elapsed()
+                    .unwrap_or_default()
+                    .saturating_mul(64)
+                    .max(crate::agent_console::service_thread::SERVICE_TICK),
                 wall: self.host_actions_scanned,
             });
         }
@@ -115,15 +133,20 @@ impl ShareState {
     }
 }
 
-/// A started FSEvents stream on its own dispatch queue; each delivery adds
-/// its event count to the shared counter.
+struct WatchEvents {
+    changes: Arc<AtomicU64>,
+    service: std::thread::Thread,
+}
+
+/// On its dispatch queue, each FSEvents delivery notifies the service that
+/// started the watch. Only the service decides when to scan the folder.
 pub(in crate::agent_console) struct FsEventStream {
     stream: *mut c_void,
     queue: *mut c_void,
 }
 
 // SAFETY: the stream is only stopped, invalidated and released (FSEvents
-// allows that from any thread); its callback touches only the atomic counter.
+// allows that from any thread); the callback's WatchEvents is thread-safe.
 unsafe impl Send for FsEventStream {}
 
 impl FsEventStream {
@@ -134,15 +157,19 @@ impl FsEventStream {
         }
         let path = CString::new(root.as_os_str().as_bytes()).ok()?;
         let changes = Arc::new(AtomicU64::new(0));
+        let events = Arc::new(WatchEvents {
+            changes: Arc::clone(&changes),
+            service: std::thread::current(),
+        });
         let context = FsEventStreamContext {
             version: 0,
-            info: Arc::as_ptr(&changes) as *mut c_void,
+            info: Arc::as_ptr(&events) as *mut c_void,
             retain: Some(retain_changes),
             release: Some(release_changes),
             copy_description: std::ptr::null(),
         };
         // SAFETY: every CF object is checked and released once; the stream
-        // retains the counter through the context callbacks, so the callback's
+        // retains WatchEvents through the context callbacks, so the callback's
         // pointer outlives any delivery; stop, invalidate and release happen
         // once, in Drop or on a failed start.
         unsafe {
@@ -218,20 +245,21 @@ extern "C" fn on_events(
     _flags: *const u32,
     _ids: *const u64,
 ) {
-    // SAFETY: `info` is the counter the stream retained (`retain_changes`).
-    let changes = unsafe { &*(info as *const AtomicU64) };
-    changes.fetch_add(count.max(1) as u64, Ordering::Release);
+    // SAFETY: the stream retained this WatchEvents through retain_changes.
+    let events = unsafe { &*(info as *const WatchEvents) };
+    events.changes.fetch_add(count.max(1) as u64, Ordering::Release);
+    events.service.unpark();
 }
 
 extern "C" fn retain_changes(info: *const c_void) -> *const c_void {
-    // SAFETY: `info` came from Arc::as_ptr on a live counter.
-    unsafe { Arc::increment_strong_count(info as *const AtomicU64) };
+    // SAFETY: info came from Arc::as_ptr on a live WatchEvents.
+    unsafe { Arc::increment_strong_count(info as *const WatchEvents) };
     info
 }
 
 extern "C" fn release_changes(info: *const c_void) {
     // SAFETY: balances one retain_changes.
-    unsafe { Arc::decrement_strong_count(info as *const AtomicU64) };
+    unsafe { Arc::decrement_strong_count(info as *const WatchEvents) };
 }
 
 const UTF8: u32 = 0x0800_0100;
@@ -306,17 +334,22 @@ mod tests {
         std::fs::write(dir.join("sub/a.txt"), b"one").unwrap();
         let (stream, changes) = FsEventStream::start(&dir).expect("FSEvents on a local temp folder");
         std::thread::sleep(Duration::from_millis(500));
+        std::thread::park_timeout(Duration::ZERO); // consume an earlier wake
         let before = changes.load(Ordering::Acquire);
         // The same size and the same folder entries: only the content changes.
         let mut file = std::fs::OpenOptions::new().write(true).open(dir.join("sub/a.txt")).unwrap();
         file.write_all(b"two").unwrap();
         drop(file);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while changes.load(Ordering::Acquire) == before && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
+        loop {
+            std::thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+            if changes.load(Ordering::Acquire) != before || Instant::now() >= deadline {
+                break;
+            }
         }
         assert!(changes.load(Ordering::Acquire) > before, "no FSEvents delivery for a content edit");
         drop(stream);
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(Instant::now() < deadline, "the service did not wake for the edit");
     }
 }
