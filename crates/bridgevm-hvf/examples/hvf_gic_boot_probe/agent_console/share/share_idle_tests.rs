@@ -108,6 +108,20 @@ fn a_mac_save_sends_the_whole_batch_before_the_next_windows_listing() {
 }
 
 #[test]
+fn a_resumed_share_can_receive_windows_notices_without_a_new_ready() {
+    let mut rig = Rig::new("share-resume");
+    rig.run(4);
+    assert!(rig.guest.same_replies > 0);
+    let listed = rig.h.share.as_ref().unwrap().last_poll;
+    rig.h.share.as_mut().unwrap().interval = Duration::from_secs(15);
+    rig.guest.write("resumed.txt", b"new");
+    rig.h.handle_service_reply("SHARECHANGED", None, None, rig.now);
+    rig.run(3);
+    assert_eq!(rig.host("resumed.txt").as_deref(), Some(&b"new"[..]));
+    assert!(rig.h.share.as_ref().unwrap().last_poll > listed);
+}
+
+#[test]
 fn a_windows_save_prompts_one_fresh_listing_only_for_a_supporting_agent() {
     let (mut rig, _) = idle_rig("windows-save");
     rig.h.note_agent_ready("WIN v3-share2 lssame lswake", rig.now);

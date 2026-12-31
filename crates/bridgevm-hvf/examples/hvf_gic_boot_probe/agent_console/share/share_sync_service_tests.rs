@@ -163,7 +163,7 @@ impl NtfsGuest {
             }
             "LSR" => {
                 let keep = !self.old_agent && arg.ends_with(" keepcopy");
-                let arg = arg.strip_suffix(" keepcopy").unwrap_or(arg);
+                let arg = arg.strip_suffix(" keepcopy").or_else(|| arg.strip_suffix(" notify")).unwrap_or(arg);
                 let mut listing: String =
                     self.files.iter().map(|(n, b, m)| format!("{n}|{}|0|{}\n", b.len(), self.listed_time(n, *m))).collect();
                 // As the agent: each folder is listed too.

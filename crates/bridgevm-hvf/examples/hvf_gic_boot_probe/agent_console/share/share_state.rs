@@ -110,13 +110,15 @@ impl ShareState {
     ) -> Self {
         let root = root::ShareRoot::new(&host_dir);
         let mut share = Self {
+            // On resume the agent usually answers PING without a new READY.
+            // Older tools ignore the extra LSR argument. A READY overrides this.
+            guest_notices: copy_number.is_none() && !engine.to_windows_only(),
             engine: engine.into(),
             host_dir,
             guest_dir,
             copy_number,
             interval,
             last_poll: None,
-            guest_notices: false,
             guest_changed: false,
             last_listing_cost: Duration::ZERO,
             host_skip_seen: HashSet::new(),
