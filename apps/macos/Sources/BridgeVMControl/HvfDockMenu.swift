@@ -133,19 +133,21 @@ enum HvfDockMenu {
                 }
             }
         }
-        if let library { addLibraryPins(to: menu, library: library) }
+        if let library { addLibraryPins(to: menu, library: library, displays: displays) }
         return menu.items.isEmpty ? nil : menu
     }
 
     /// AppKit takes a new menu on every click. Reading pins must not create a runtime or start a VM.
-    private static func addLibraryPins(to menu: NSMenu, library: LibraryModel) {
+    private static func addLibraryPins(to menu: NSMenu, library: LibraryModel, displays: [HvfDisplayWindowState]) {
         let counts = library.vmNameCounts
         let pinned = library.pinnedSlugs
         var separate = !menu.items.isEmpty
         for vm in library.vms {
-            let pins = library.pinnedWindowsApps(for: vm)
+            let session = library.hvfRuntimeSessions.existingSession(for: vm)
+            let shown = displays.contains { $0.session === session && $0.startApps.unavailableReason == nil }
+            let pins = shown ? nil : library.pinnedAppMenu(for: vm)
             let primary = pinned.contains(vm.slug) ? library.primaryRuntimeAction(for: vm) : nil
-            guard primary != nil || !pins.isEmpty else { continue }
+            guard primary != nil || pins != nil else { continue }
             if separate { menu.addItem(.separator()); separate = false }
             let name = counts[vm.name] == 1 ? vm.name : "\(vm.name) (\(vm.slug))"
             if let primary {
@@ -163,17 +165,13 @@ enum HvfDockMenu {
                 item.target = run
                 item.representedObject = run
             }
-            guard !pins.isEmpty else { continue }
-            let verb = HvfSuspend.isSuspended(bundlePath: vm.bundlePath) ? "Resume" : "Start"
-            let title = "\(verb) \(name) and Open App"
+            guard let pins else { continue }
+            let title = pins.running ? "Open App in \(name)" : "\(pins.primary) \(name) and Open App"
             let submenu = NSMenu(title: title)
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = submenu
-            for app in pins {
+            for app in pins.apps {
                 let item = submenu.addItem(withTitle: app.name, action: #selector(HvfMenuAction.run), keyEquivalent: "")
-                let run = HvfMenuAction { [weak library] in
-                    guard let library, library.vms.contains(vm), library.pinnedWindowsApps(for: vm).contains(app) else { return }
-                    whenActive { Task { await library.openPinnedApp(app, in: vm) } }
-                }
+                let run = HvfMenuAction { whenActive { pins.choose(app, {}) } }
                 item.target = run
                 item.representedObject = run
             }

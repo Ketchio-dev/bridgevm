@@ -30,12 +30,59 @@ extension LibraryModel {
         })
     }
 
+    /// One launch choice for the Dock, library and command palette. Recheck the run a menu showed.
+    struct PinnedAppMenu {
+        let apps: [HvfGuestStartApp]
+        let primary: String
+        let choose: (HvfGuestStartApp, () -> Void) -> Void
+
+        var running: Bool { primary == "Open Display" }
+    }
+
+    func pinnedAppMenu(for vm: VMConfig, matching search: String = "") -> PinnedAppMenu? {
+        let apps = savedWindowsApps(for: vm).filter {
+            search.isEmpty || "Open \($0.name)".localizedStandardContains(search)
+        }
+        guard !apps.isEmpty, let primary = primaryRuntimeAction(for: vm) else { return nil }
+        let running = primary == "Open Display"
+        let session = running ? hvfRuntimeSessions.existingSession(for: vm) : nil
+        let boot = session?.guestBoot
+        if running, HvfGuestStartApps.unavailableReason(session) != nil { return nil }
+        return PinnedAppMenu(apps: apps, primary: primary) { [weak self, weak session] app, dismiss in
+            guard let self, !ControlDisplayClose.quitting, self.vms.contains(vm),
+                  self.primaryRuntimeAction(for: vm) == primary,
+                  self.savedWindowsApps(for: vm).contains(app) else { return }
+            if running {
+                guard let session, self.hvfRuntimeSessions.owns(session, for: vm), session.guestBoot == boot,
+                      session.catchUpForAppLaunch(), HvfGuestStartApps.unavailableReason(session) == nil else { return }
+                dismiss()
+                // Presenting the desktop would end App Windows.
+                let display = session.appWindows != nil
+                    ? HvfDisplayWindowController.openStates.first { $0.session === session }
+                    : HvfDisplayWindowController.present(session: session, title: session.displayTitle)
+                display?.startApps.openAfterStart(app)
+            } else {
+                dismiss()
+                Task {
+                    guard self.vms.contains(vm), self.primaryRuntimeAction(for: vm) == primary else { return }
+                    await self.openPinnedApp(app, in: vm)
+                }
+            }
+        }
+    }
+
     /// The app may have been uninstalled and no longer have a button in All Apps.
-    func unpinWindowsApp(_ app: HvfGuestStartApp, for config: VMConfig) {
+    func unpinWindowsApp(_ app: HvfGuestStartApp, for config: VMConfig,
+                         displays: [HvfDisplayWindowState]? = nil) {
         let key = HvfGuestStartApps.pinsKey(root: rootURL, slug: config.slug)
         var pins = HvfGuestStartApps.pins(in: pinDefaults, key: key)
         pins.removeValue(forKey: app.appID.lowercased())
         HvfGuestStartApps.savePins(pins, in: pinDefaults, key: key)
+        // Otherwise the next pin in the running VM writes this one back too.
+        if let session = hvfRuntimeSessions.existingSession(for: config) {
+            let windows = displays ?? HvfDisplayWindowController.openStates
+            windows.first { $0.session === session }?.startApps.loadPins()
+        }
         objectWillChange.send()
     }
 

@@ -50,7 +50,7 @@ final class HvfGuestStartAppsController: ObservableObject {
     deinit { timer?.invalidate() }
 
     /// A VM window can stay open through shutdown and an Unpin in the library.
-    private func loadPins() {
+    func loadPins() {
         guard let pinsKey else { return }
         pinned = HvfGuestStartApps.pins(in: pinDefaults, key: pinsKey)
         if !pinned.isEmpty { session?.pinnedAppsWaiting = self }

@@ -995,6 +995,9 @@ When the VM is off or suspended, Control-click it in the library and choose
 While BridgeVM is open, you can also Control-click its Dock icon and use
 the VM’s **Start** or **Resume** submenu ending in **and Open App**.
 This works even when all VM windows are closed.
+If you leave Windows running in the background with its display closed,
+choose **Open App in** followed by the VM’s name in the Dock menu.
+In the library, Control-click a running VM and choose **Open App**.
 BridgeVM waits for Windows to list the app before opening it. Click **Cancel**
 in the VM window while you wait to leave Windows running without opening
 the app. If you’ve removed the app in Windows, use **Unpin** in the same

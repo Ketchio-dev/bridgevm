@@ -456,6 +456,33 @@ final class HvfGuestStartAppsMenuTests: XCTestCase {
         target.run()
         XCTAssertTrue(library.hvfRuntimeSessions.sessions.isEmpty)
         XCTAssertTrue(library.cachedControlModels.isEmpty)
+
+        // Closing the display with Keep Running must not take its pins out of the Dock.
+        defaults.set(["demo.notes": "Notepad"], forKey: key)
+        let session = try XCTUnwrap(library.hvfRuntimeSession(for: vm))
+        session.handle(.ready(host: "WIN startapps", tMs: 1))
+        session.handle(.serviceStart(tMs: 2))
+        let title = "Open App in work (work)"
+        let background = try XCTUnwrap(HvfDockMenu.make(displays: [], library: library))
+        let app = try XCTUnwrap(background.item(withTitle: title)?.submenu?.items.first)
+        XCTAssertEqual(app.title, "Notepad")
+        let display = HvfDisplayWindowState(session: session, pinDefaults: defaults)
+        XCTAssertNil(HvfDockMenu.make(displays: [display], library: library)?.item(withTitle: title))
+        let note = try XCTUnwrap(library.savedWindowsApps(for: vm).first)
+        XCTAssertTrue(display.startApps.isPinned(note))
+        library.unpinWindowsApp(note, for: vm, displays: [display])
+        XCTAssertFalse(display.startApps.isPinned(note))
+        XCTAssertTrue(library.savedWindowsApps(for: vm).isEmpty)
+        defaults.set(["demo.notes": "Notepad"], forKey: key)
+        let active = HvfDockMenu.appIsActive
+        defer { HvfDockMenu.appIsActive = active }
+        HvfDockMenu.appIsActive = { true }
+        session.connectionState = .stopped
+        try XCTUnwrap(app.target as? HvfMenuAction).run()
+        XCTAssertEqual(session.connectionState, .stopped)
+        XCTAssertTrue(library.cachedControlModels.isEmpty)
+        let stopped = HvfDockMenu.make(displays: [display], library: library)
+        XCTAssertNotNil(stopped?.item(withTitle: "Start work (work) and Open App"), "A stopped display has no app list of its own")
     }
 
     func testPinnedAppsUseThisVMsCurrentListEvenAfterReopening() throws {

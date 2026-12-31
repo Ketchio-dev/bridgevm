@@ -87,35 +87,14 @@ struct CommandPaletteView: View {
     /// Show the selected VM's pins up front. Search the others by app name without starting any VMs.
     private func appCommands(_ vm: VMConfig, target: String, matching: String = "",
                              dismiss: @escaping () -> Void) -> [PaletteCommand] {
-        let apps = library.savedWindowsApps(for: vm).filter {
-            matching.isEmpty || "Open \($0.name)".localizedStandardContains(matching)
-        }
-        guard !apps.isEmpty, let primary = library.primaryRuntimeAction(for: vm) else { return [] }
+        guard let menu = library.pinnedAppMenu(for: vm, matching: matching) else { return [] }
         let selection = library.selectedID
-        let running = primary == "Open Display"
-        let session = running ? library.hvfRuntimeSessions.existingSession(for: vm) : nil
-        let boot = session?.guestBoot
-        if running, HvfGuestStartApps.unavailableReason(session) != nil { return [] }
-        let verb = running ? "In" : primary
-        return apps.map { app in
+        let verb = menu.running ? "In" : menu.primary
+        return menu.apps.map { app in
             PaletteCommand(id: "app.\(verb).\(vm.slug).\(app.id)", title: "Open \(app.name)",
-                           subtitle: "\(verb) \(target)", systemImage: "app", announceSubtitle: true) { [weak session] in
-                guard !ControlDisplayClose.quitting, library.selectedID == selection, library.vms.contains(vm),
-                      library.primaryRuntimeAction(for: vm) == primary,
-                      library.savedWindowsApps(for: vm).contains(app) else { return }
-                if running {
-                    guard let session, library.hvfRuntimeSessions.owns(session, for: vm), session.guestBoot == boot,
-                          session.catchUpForAppLaunch(), HvfGuestStartApps.unavailableReason(session) == nil else { return }
-                    dismiss()
-                    // Presenting the desktop would end App Windows.
-                    let display = session.appWindows != nil
-                        ? HvfDisplayWindowController.openStates.first { $0.session === session }
-                        : HvfDisplayWindowController.present(session: session, title: session.displayTitle)
-                    display?.startApps.openAfterStart(app)
-                } else {
-                    dismiss()
-                    Task { if library.selectedID == selection { await library.openPinnedApp(app, in: vm) } }
-                }
+                           subtitle: "\(verb) \(target)", systemImage: "app", announceSubtitle: true) {
+                guard library.selectedID == selection else { return }
+                menu.choose(app, dismiss)
             }
         }
     }
