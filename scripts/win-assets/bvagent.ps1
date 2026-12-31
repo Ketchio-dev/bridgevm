@@ -1720,6 +1720,7 @@ function Invoke-BvDragOut([string]$Arg = '') {
 # the link file alone, without the clipboard: see "link watch" below. PRINTWATCH has
 # it watch the printer's port file: see "print" below.
 $script:BvClipPush = $false
+$script:BvShareNotice = $null
 $script:BvLinkWatch = $false
 $script:BvClipWatchReady = $null
 $script:BvClipWatchSource = @'
@@ -1889,7 +1890,7 @@ namespace BridgeVM {
         static int printRetry;
         static readonly Dictionary<string, bool> printSent = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         // The window watch (BvWinWatch) saw a change since the last WINCHANGED.
-        static bool winPending;
+        static bool winPending, sharePending;
         // Whether Windows shows a pointer, looked at each time this thread wakes for the above: the host cannot see
         // one that Windows draws into the picture itself (too large for the display's hardware pointer, or inverting
         // what is under it). -1: tell the host at the next look.
@@ -2045,6 +2046,7 @@ namespace BridgeVM {
             lock (Gate) {
                 // -4: the windows changed (WindowsChanged) while no read waited; nothing is read.
                 if (winPending) { winPending = false; return -4; }
+                if (sharePending) { sharePending = false; return -6; }
                 uint id = GetCurrentThreadId();
                 if (id != readerId || reader == IntPtr.Zero) {
                     if (reader != IntPtr.Zero) { CloseHandle(reader); }
@@ -2074,6 +2076,10 @@ namespace BridgeVM {
                 if (!ok && error == OperationAborted && winPending) {
                     winPending = false;
                     return -4;
+                }
+                if (!ok && error == OperationAborted && sharePending) {
+                    sharePending = false;
+                    return -6;
                 }
                 if (!ok && error == OperationAborted && pointerPending) {
                     pointerPending = false;
@@ -2251,6 +2257,15 @@ namespace BridgeVM {
         public static void WindowsChanged() {
             lock (Gate) {
                 winPending = true;
+                if (inRead) { CancelSynchronousIo(reader); }
+            }
+        }
+
+        // The two-way share changed since LSR. Wake the port reader without
+        // starting the clipboard monitor or reading the clipboard.
+        public static void ShareChanged() {
+            lock (Gate) {
+                sharePending = true;
                 if (inRead) { CancelSynchronousIo(reader); }
             }
         }
@@ -2572,7 +2587,7 @@ namespace BridgeVM {
     }
 }
 '@
-function Initialize-ClipWatch {
+function Initialize-ClipWatch([switch]$ReaderOnly) {
     if ($null -eq $script:BvClipWatchReady) {
         try {
             # LINKWATCH may have compiled it already.
@@ -2583,7 +2598,7 @@ function Initialize-ClipWatch {
             $script:BvClipWatchReady = $false
         }
     }
-    if ($script:BvClipWatchReady) { [BridgeVM.BvClipWatch]::Start() }
+    if ($script:BvClipWatchReady -and -not $ReaderOnly) { [BridgeVM.BvClipWatch]::Start() }
     return $script:BvClipWatchReady
 }
 # <<< clipboard watch
@@ -2753,9 +2768,9 @@ namespace BridgeVM {
             next.Changed += Bump;
             next.Created += Bump;
             next.Deleted += Bump;
-            next.Renamed += delegate (object sender, RenamedEventArgs e) { Interlocked.Increment(ref changes); };
+            next.Renamed += Bump;
             // A lost event (buffer overflow) or a dead watcher (root removed): list again, rewatch.
-            next.Error += delegate (object sender, ErrorEventArgs e) { broken = true; Interlocked.Increment(ref changes); };
+            next.Error += delegate (object sender, ErrorEventArgs e) { broken = true; Changed(); };
             broken = false;
             next.EnableRaisingEvents = true;
             watcher = next;
@@ -2786,7 +2801,14 @@ namespace BridgeVM {
             }
         }
 
-        static void Bump(object sender, FileSystemEventArgs e) { Interlocked.Increment(ref changes); }
+        // One wake per requested listing, even during a whole folder copy.
+        public static Action Notice;
+        static void Bump(object sender, FileSystemEventArgs e) { Changed(); }
+        static void Changed() {
+            Interlocked.Increment(ref changes);
+            Action notify = Interlocked.Exchange(ref Notice, null);
+            if (notify != null) notify();
+        }
 
         public static long Changes { get { return Interlocked.Read(ref changes); } }
 
@@ -2996,8 +3018,12 @@ function Read-Line($handle) {
     while ($true) {
         if (Is-BadHandle $handle) { return $null }
         $read = 0
-        if ($script:BvClipPush -or $script:BvLinkWatch -or $script:BvPrintWatch -or $script:BvWinWatch) {
+        if ($script:BvClipPush -or $script:BvLinkWatch -or $script:BvPrintWatch -or $script:BvWinWatch -or $script:BvShareNotice) {
             $read = [BridgeVM.BvClipWatch]::Read($handle, $script:BvReadBuffer)
+            if ($read -eq -6) {
+                if ($script:BvShareNotice) { Write-Line $handle 'SHARECHANGED' 'SHARECHANGED' }
+                continue
+            }
             if ($read -eq -4) {
                 if ($script:BvWinWatch) {
                     $notice = [BridgeVM.BvWinWatch]::TakeNotice()
@@ -3682,7 +3708,7 @@ function Get-BvAgentId([string]$Dir) {
 # Until an agent says so, the host shows Windows the Mac on AC power, since
 # Task Scheduler would not start an older agent's task on battery.
 function Get-BvReady([string]$Dir, [string]$Id) {
-    $ready = 'READY ' + $env:COMPUTERNAME + ' v3-share2 putdata bigfile lssame startapps openfile onbattery print putmtime delcheck dragout display2 appwindows openshare'
+    $ready = 'READY ' + $env:COMPUTERNAME + ' v3-share2 putdata bigfile lssame lswake startapps openfile onbattery print putmtime delcheck dragout display2 appwindows openshare'
     if (-not $Id) { return $ready }
     $ready += ' agent=' + $Id
     $root = Split-Path -Parent $Dir
@@ -4055,6 +4081,17 @@ while ($true) {
                         Pin-ShareQuickAccess $rootFull
                         # Unchanged since the last listing (share watch): the same reply again.
                         $watched = Watch-ShareRoot $rootFull
+                        # LSR <root> <gen> notify opts into one SHARECHANGED between replies.
+                        # The ordinary listing interval still covers a missing or failed watcher.
+                        if ($watched -and $lsrArgs.Count -gt 2 -and $lsrArgs[2] -ceq 'notify') {
+                            if (-not $script:BvShareNotice -and (Initialize-ClipWatch -ReaderOnly)) {
+                                try {
+                                    $method = [BridgeVM.BvClipWatch].GetMethod('ShareChanged')
+                                    $script:BvShareNotice = [Delegate]::CreateDelegate([Action], $method)
+                                } catch { Log ('SHARE WATCH notification unavailable: ' + $_.Exception.Message) }
+                            }
+                        } else { $script:BvShareNotice = $null }
+                        if ($script:BvShareWatchReady) { [BridgeVM.BvShareWatch]::Notice = $script:BvShareNotice }
                         # Renamed, moved or deleted, and maybe another folder made in its place: the watcher
                         # went with the old one. One failed listing tells the host, which then takes no
                         # file the next one lacks for deleted.

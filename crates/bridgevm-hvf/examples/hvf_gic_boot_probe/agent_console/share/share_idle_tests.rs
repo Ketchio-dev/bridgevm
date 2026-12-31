@@ -90,6 +90,47 @@ fn a_mac_save_sends_the_whole_batch_before_the_next_windows_listing() {
 }
 
 #[test]
+fn a_windows_save_prompts_one_fresh_listing_only_for_a_supporting_agent() {
+    let (mut rig, _) = idle_rig("windows-save");
+    rig.h.note_agent_ready("WIN v3-share2 lssame lswake", rig.now);
+    rig.run(4);
+    let sent = rig.h.service_req_line(&ServiceReq::ShareLs, rig.now).unwrap();
+    assert!(sent.ends_with(" notify\n"));
+    rig.h.share.as_mut().unwrap().interval = Duration::from_secs(15);
+    rig.guest.write("back.txt", b"Windows");
+    for _ in 0..3 {
+        rig.h.handle_service_reply("SHARECHANGED", None, None, rig.now);
+    }
+    rig.run(3);
+    assert_eq!(rig.host("back.txt").as_deref(), Some(&b"Windows"[..]));
+    let last = rig.h.share.as_ref().unwrap().last_poll;
+    rig.run(3);
+    assert_eq!(rig.h.share.as_ref().unwrap().last_poll, last);
+    rig.h.note_agent_ready("WIN v3-share2 lssame", rig.now);
+    let sent = rig.h.service_req_line(&ServiceReq::ShareLs, rig.now).unwrap();
+    assert!(!sent.contains(" notify"));
+}
+
+#[test]
+fn changing_a_slow_windows_tree_does_not_issue_back_to_back_listings() {
+    let (mut rig, _) = idle_rig("windows-busy");
+    rig.h.note_agent_ready("WIN v3-share2 lssame lswake", rig.now);
+    rig.run(3);
+    let start = rig.now;
+    rig.h.share.as_mut().unwrap().interval = Duration::from_secs(2);
+    let line = rig.h.service_req_line(&ServiceReq::ShareLs, start).unwrap().to_owned();
+    rig.h.in_flight = Some((ServiceReq::ShareLs, start));
+    for reply in rig.guest.reply(&line) {
+        rig.h.handle_service_reply(&reply, None, None, start + Duration::from_millis(350));
+    }
+    rig.h.handle_service_reply("SHARECHANGED", None, None, start + Duration::from_millis(400));
+    rig.run(1);
+    assert_eq!(rig.h.share.as_ref().unwrap().last_poll, Some(start));
+    rig.run(1);
+    assert_eq!(rig.h.share.as_ref().unwrap().last_poll, Some(rig.now));
+}
+
+#[test]
 fn a_failed_write_keeps_the_kept_listing_planned_until_it_lands() {
     // As before: an LSSAME plans the GET whose write failed, on every poll.
     use std::os::unix::fs::PermissionsExt;

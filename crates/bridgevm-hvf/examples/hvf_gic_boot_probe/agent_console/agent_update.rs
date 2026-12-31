@@ -469,6 +469,10 @@ impl AgentConsoleHarness {
         for share in self.share.iter_mut().chain(&mut self.waiting_shares) {
             // A new agent process knows no listing.
             share.listing_same.forget();
+            share.guest_changed = false;
+            share.guest_notices = share.copy_number.is_none()
+                && !share.engine.to_windows_only()
+                && rest.split_whitespace().skip(1).any(|token| token == "lswake");
         }
         let t = self.t_ms(now);
         let Some(update) = self.agent_update.as_mut() else {

@@ -119,8 +119,16 @@ impl ShareState {
     }
 
     fn listing_due(&self, now: Instant) -> bool {
-        self.last_poll
-            .is_none_or(|at| now.duration_since(at) >= self.interval)
+        let interval = if self.guest_changed && !self.root_blocked() && !self.listing_held() {
+            // A full listing of a busy tree can occupy the guest for
+            // hundreds of milliseconds. Space extra listings by their
+            // measured cost without delaying the normal poll.
+            let tick = crate::agent_console::service_thread::SERVICE_TICK;
+            self.interval.min(tick.max(self.last_listing_cost.saturating_mul(16)))
+        } else {
+            self.interval
+        };
+        self.last_poll.is_none_or(|at| now.duration_since(at) >= interval)
     }
 }
 

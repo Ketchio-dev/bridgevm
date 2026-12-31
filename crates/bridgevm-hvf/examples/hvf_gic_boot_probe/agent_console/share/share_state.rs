@@ -25,6 +25,10 @@ pub(in crate::agent_console) struct ShareState {
     pub(in crate::agent_console) copy_number: Option<usize>,
     pub(in crate::agent_console) interval: Duration,
     pub(in crate::agent_console) last_poll: Option<Instant>,
+    /// The two-way folder can ask Windows for one notice between listings.
+    pub(in crate::agent_console) guest_notices: bool,
+    pub(in crate::agent_console) guest_changed: bool,
+    pub(in crate::agent_console) last_listing_cost: Duration,
     pub(in crate::agent_console) host_skip_seen: HashSet<(String, u128, HostSkipKind)>,
     pub(in crate::agent_console) guest_ls_scratch: Vec<LsEntry>,
     /// Expected Mac version at GET (None for a new name), retained through publish retries.
@@ -112,6 +116,9 @@ impl ShareState {
             copy_number,
             interval,
             last_poll: None,
+            guest_notices: false,
+            guest_changed: false,
+            last_listing_cost: Duration::ZERO,
             host_skip_seen: HashSet::new(),
             guest_ls_scratch: Vec::new(),
             fetch_mac: std::collections::HashMap::new(),

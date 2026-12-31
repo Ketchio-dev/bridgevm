@@ -145,7 +145,7 @@ try {
     Assert-True (-not (Get-BvReady $readyDir '0123456789abcdef').Contains('update=pending')) 'READY says pending without pending.txt'
     [IO.File]::WriteAllText((Join-Path $readyRoot 'update/pending.txt'), "0123456789abcdef`r`n")
     $ready = Get-BvReady $readyDir '0123456789abcdef'
-    $features = ' v3-share2 putdata bigfile lssame startapps openfile onbattery print putmtime delcheck dragout display2 appwindows openshare'
+    $features = ' v3-share2 putdata bigfile lssame lswake startapps openfile onbattery print putmtime delcheck dragout display2 appwindows openshare'
     Assert-True ($ready.EndsWith($features + ' agent=0123456789abcdef update=pending')) ('READY with its update pending: ' + $ready)
     [IO.File]::WriteAllText((Join-Path $readyRoot 'update/pending.txt'), 'fedcba9876543210')
     Assert-True (-not (Get-BvReady $readyDir '0123456789abcdef').Contains('update=pending')) 'READY says pending for another version'

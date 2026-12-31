@@ -386,6 +386,9 @@ impl AgentConsoleHarness {
                 share.listing_same.write_lsr_gen(&mut self.service_line_scratch);
                 if share.engine.to_windows_only() {
                     self.service_line_scratch.push_str(" keepcopy");
+                } else if share.guest_notices {
+                    self.service_line_scratch.push_str(" notify");
+                    share.guest_changed = false;
                 }
                 self.service_line_scratch.push('\n');
                 true
@@ -593,6 +596,16 @@ impl AgentConsoleHarness {
             self.resync_after_agent_restart(hostname, now);
             return;
         }
+        // A notice can arrive between replies while a different folder is
+        // active. Ask for the usual listing, including its conflict checks.
+        if line == "SHARECHANGED" {
+            for share in self.share.iter_mut().chain(&mut self.waiting_shares) {
+                if share.guest_notices {
+                    share.guest_changed = true;
+                }
+            }
+            return;
+        }
         // The guest clipboard changed (CLIPCAPS PUSH). The agent writes this only
         // between replies, before it reads our next request, so a poll already
         // queued or on the wire sees the change.
@@ -639,7 +652,7 @@ impl AgentConsoleHarness {
             return;
         }
 
-        let Some((req, _)) = self.in_flight.as_ref() else {
+        let Some((req, sent)) = self.in_flight.as_ref() else {
             return;
         };
         // Windows kept an unsynced edit beside the original. This is not a PUT acknowledgement.
@@ -685,7 +698,12 @@ impl AgentConsoleHarness {
                     self.complete_in_flight();
                 }
             }
-            ServiceReq::ShareLs => self.handle_share_listing_reply(line),
+            ServiceReq::ShareLs => {
+                if let Some(share) = self.share.as_mut().filter(|s| s.guest_notices) {
+                    share.last_listing_cost = now.duration_since(*sent);
+                }
+                self.handle_share_listing_reply(line);
+            }
             ServiceReq::ShareGet { name } | ServiceReq::ShareRange { name, .. } => {
                 let name = name.clone();
                 self.handle_share_get_reply(&name, line, now);
