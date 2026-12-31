@@ -150,7 +150,6 @@ impl AgentConsoleHarness {
 
     pub(in crate::agent_console) fn select_due_share(&mut self, now: Instant) {
         if self.waiting_shares.is_empty()
-            || self.share_pending()
             || self
                 .share
                 .as_ref()

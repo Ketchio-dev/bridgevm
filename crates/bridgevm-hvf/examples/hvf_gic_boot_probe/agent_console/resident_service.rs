@@ -101,29 +101,31 @@ impl AgentConsoleHarness {
         // range (share_big.rs).
         self.release_held_share_put(now);
         self.advance_big_share(now);
-        self.select_due_share(now);
-        let share_due = self.share.as_ref().is_some_and(|share| share.poll_due(now));
-        // A Mac file that keeps changing (a log being written, a long copy) is found changed by
-        // every new scan, so a listing never got its turn and changes from Windows stopped. Once
-        // listings are overdue, one goes when a plan made since the last one is done, before the
-        // next scan: where it goes when the Mac side is quiet.
-        let listing_overdue = self.share.as_ref().is_some_and(|share| {
-            share.last_poll.is_some_and(|listed| {
+        // An unchanged copy folder needs no request, so no reply will
+        // wake us to serve the next one. Keep going until there is work
+        // on the wire or every folder has had its turn.
+        for _ in 0..=self.waiting_shares.len() {
+            if self.share_pending() {
+                break;
+            }
+            self.select_due_share(now);
+            let Some(share) = self.share.as_ref().filter(|s| s.poll_due(now)) else {
+                break;
+            };
+            // A constantly changing Mac file must not starve Windows
+            // edits. Once overdue, list after finishing the current plan.
+            let overdue = share.last_poll.is_some_and(|listed| {
                 now.duration_since(listed) >= share.interval * LISTING_OVERDUE_INTERVALS
                     && share.host_actions.is_empty()
                     && share.host_actions_at.is_some_and(|scanned| scanned > listed)
-            })
-        });
-        if share_due && !self.share_pending() {
-            // A new folder first scans the Mac so existing names are held back from
-            // the first GETs. After a Guest Tools restart a previously scanned
-            // folder instead needs to tell the new agent its root before a PUT.
-            let restarted = self.share.as_ref().is_some_and(|s| {
-                s.last_poll.is_none() && s.host_actions_at.is_some()
             });
-            if restarted || listing_overdue || !self.enqueue_one_share_host_change(now) {
-                self.request_share_listing(now);
+            // Scan a new Mac folder before fetching anything. After a
+            // restart the agent needs to learn its root before a PUT.
+            let restarted = share.last_poll.is_none() && share.host_actions_at.is_some();
+            if !restarted && !overdue && self.enqueue_one_share_host_change(now) {
+                break;
             }
+            self.request_share_listing(now);
         }
 
         // 6. A guest tools update, after the boot traffic and before any stop.

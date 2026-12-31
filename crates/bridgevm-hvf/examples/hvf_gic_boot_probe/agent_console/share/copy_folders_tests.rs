@@ -123,6 +123,34 @@ fn reboot_keeps_an_edit_in_windows_even_after_the_folder_changes_position() {
 }
 
 #[test]
+fn idle_copy_folders_do_not_delay_a_ready_file_by_a_tick_each() {
+    let mut rig = Rig::new("folders-batch");
+    let first = Rig::new("folders-first");
+    let second = Rig::new("folders-second");
+    rig.run(4);
+    let pairs = serde_json::json!([
+        [first.dir, EXTRA],
+        [second.dir, r"C:\BridgeVM Copies\second"],
+    ]);
+    let main = rig.h.share.as_ref().unwrap();
+    rig.h.waiting_shares = copy_folders(main, &pairs.to_string(), false);
+    assert_eq!(rig.h.waiting_shares.len(), 2);
+    for extra in &mut rig.h.waiting_shares {
+        extra.last_poll = Some(rig.now);
+        extra.host_watch = HostWatch::manual(Default::default());
+        // Each copy has finished its initial listings and can skip an idle poll.
+        for _ in 0..2 {
+            assert!(extra.engine.on_guest_listing(Vec::new()).is_empty());
+        }
+    }
+
+    std::fs::write(rig.dir.join("ready.txt"), b"ready").unwrap();
+    rig.run(1);
+    assert_eq!(rig.guest.content("ready.txt"), Some(&b"ready"[..]));
+    assert!(rig.h.waiting_shares.iter().all(|s| !s.poll_due(rig.now)));
+}
+
+#[test]
 fn disconnected_sources_leave_the_wire_for_other_folders() {
     let mut rig = Rig::new("copy-disconnected");
     let h = &mut rig.h;
