@@ -24,8 +24,12 @@ pub(super) const IDLE_PAUSE: Duration = Duration::from_secs(1);
 const START_GRACE: Duration = Duration::from_millis(500);
 /// A playing queue calls back every 10 ms.
 const STALL: Duration = Duration::from_secs(2);
-/// Supervisor lines kept for the producer; later ones are dropped.
+/// Supervisor lines kept for the producer; the oldest go first, but never the
+/// latest output status.
 const MAX_NOTICES: usize = 8;
+/// How hda_coreaudio_output.rs starts OUTPUT_MOVED and OUTPUT_NOT_OPEN. The app
+/// shows the last one it read, and a failure that lasts is said only once.
+const STATUS_PREFIX: &str = "HDA CoreAudio output: ";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Step {
@@ -176,9 +180,12 @@ impl OutputControl {
     /// teardown is dropped.
     pub(super) fn notice(&self, line: String) {
         let mut notices = self.notices.lock().unwrap_or_else(PoisonError::into_inner);
-        if notices.len() < MAX_NOTICES {
-            notices.push(line);
+        if notices.len() == MAX_NOTICES {
+            let is_status = |line: &String| line.starts_with(STATUS_PREFIX);
+            let keep_first = !is_status(&line) && notices.iter().rposition(is_status) == Some(0);
+            notices.remove(usize::from(keep_first));
         }
+        notices.push(line);
         self.has_notices.store(true, Release);
     }
 

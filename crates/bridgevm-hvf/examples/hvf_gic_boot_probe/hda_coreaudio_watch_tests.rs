@@ -71,5 +71,51 @@ fn supervisor_lines_reach_the_producer_once_in_order_and_bounded() {
     for n in 0..2 * MAX_NOTICES {
         control.notice(n.to_string());
     }
-    assert_eq!(control.take_notices().len(), MAX_NOTICES);
+    let newest: Vec<_> = (MAX_NOTICES..2 * MAX_NOTICES)
+        .map(|n| n.to_string())
+        .collect();
+    assert_eq!(control.take_notices(), newest, "the oldest lines go");
+    assert!(control.take_notices().is_empty(), "each line once");
+}
+
+#[test]
+fn the_latest_output_status_survives_an_overflow_while_the_guest_is_silent() {
+    // The supervisor's lines (hda_coreaudio_output.rs).
+    let moved = |n| {
+        format!("HDA CoreAudio output: sound now plays on the Mac's current default output ({n})")
+    };
+    let not_open =
+        "HDA CoreAudio output: the Mac's current default output did not open after a change";
+    let enqueue = |n| format!("hda CoreAudio callback enqueue: osstatus={n}");
+    let control = OutputControl::default();
+
+    // The output moved more often than lines are kept, and then did not open.
+    for n in 0..MAX_NOTICES {
+        control.notice(moved(n));
+    }
+    control.notice(not_open.into());
+    let lines = control.take_notices();
+    assert_eq!(lines.last().unwrap(), not_open);
+    assert_eq!(lines.len(), MAX_NOTICES);
+    assert_eq!(lines[0], moved(1));
+
+    // It opened again after as many failures.
+    for _ in 0..MAX_NOTICES {
+        control.notice(not_open.into());
+    }
+    control.notice(moved(0));
+    let lines = control.take_notices();
+    assert_eq!(lines.len(), MAX_NOTICES);
+    assert_eq!(*lines.last().unwrap(), moved(0));
+
+    // NOT_OPEN is said once, so later enqueue failures must not push it out.
+    control.notice(moved(0));
+    control.notice(not_open.into());
+    for n in 0..2 * MAX_NOTICES {
+        control.notice(enqueue(n));
+    }
+    let mut expected = vec![not_open.to_string()];
+    expected.extend((MAX_NOTICES + 1..2 * MAX_NOTICES).map(enqueue));
+    assert_eq!(control.take_notices(), expected);
+    assert!(control.take_notices().is_empty(), "each line once");
 }
