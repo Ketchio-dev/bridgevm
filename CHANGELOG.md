@@ -111,6 +111,13 @@ administrator rights.
 
 ### What's fixed
 
+- The terminal installer leaves the existing app in place if the new version
+  needs a newer macOS.
+- With several Windows VMs running, Finder’s **Open With** now recognizes
+  a Windows app window or second display in front of another VM’s desktop.
+- An unavailable shared drive no longer holds up independent Finder drops.
+  A Windows save that takes a free filename just before a Mac upload finishes
+  is no longer overwritten by that upload.
 - Printing a boot log containing “Kernel panic” or “Shell>” on the serial
   console could stop a running VM without shutting down.
 - In **v0.1.1 and v0.1.2**, typing while BridgeVM was still pasting into
@@ -126,7 +133,8 @@ administrator rights.
   A successful installation removes the temporary disk and ISO copy.
 - Windows setup missing its ISO? Restore a copy of the original where BridgeVM
   asks and choose **Try Again**. For missing setup drivers, choose **New VM…**
-  on the setup screen to reuse the ISO.
+  on the setup screen to reuse the ISO. If you need a different ISO, **New VM…**
+  also keeps your chosen disk size. Setup warns about low space before **Create**.
 - When you drop files into Windows, BridgeVM now names the first item your Mac
   couldn’t read. If Windows restarts before confirming a copy, check for the
   files in Windows before trying again.

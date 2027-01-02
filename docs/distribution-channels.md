@@ -2,7 +2,7 @@
 
 Document status: **Current**
 
-Last reviewed: 2026-09-16
+Last reviewed: 2027-01-02
 
 BridgeVM separates the app that ordinary technical users can try from the
 Windows driver work that still requires a development security posture. The two
@@ -129,11 +129,9 @@ Before publishing a General Preview draft:
    `BridgeVM-release.json`, `SHA256SUMS`, the DMG, and the tarball;
 5. confirm the app bundle contains no `.sys`, `.cat`, `.inf`, `.cer`, `.pfx`,
    or `.p12` files;
-6. test the installer against the dry-run artifacts with
-   `BRIDGEVM_INSTALL_ASSET_DIR` and `--dry-run` (as
-   `tests/integration/install-verify-smoke.sh` does); the installer skips draft
-   releases, so run the real `install.sh` right after publishing and return the
-   release to draft if it fails;
+6. [test the installer against the dry-run artifacts](#test-a-dry-run-download);
+   the installer skips draft releases, so run the real `install.sh` right after
+   publishing and return the release to draft if it fails;
 7. exercise Windows install from a user-supplied ISO and sealed signed ARM64
    storage/serial/network payload with 3D injection absent;
 8. review release notes against `capabilities/windows-hvf.json` and publish only
@@ -142,3 +140,25 @@ Before publishing a General Preview draft:
 
 Building a draft is not permission to publish it. Any failed step leaves the
 draft unpublished.
+
+### Test a dry-run download
+
+A manual Release run builds artifacts without creating a tag or publishing a
+release. Download its **BridgeVM-release-dry-run** artifact, extract it to a
+new directory, and compare its SHA-256 values with the run log. The installer
+also expects GitHub release and commit metadata, which don’t exist for a dry
+run. Generate those two fixture files only in the local test directory.
+From the repository root, set `assets` to that directory, `tag` to the version
+including the leading `v` and `commit` to the run’s full source SHA:
+
+```sh
+(cd "$assets" && shasum -a 256 -c SHA256SUMS) &&
+python3 tests/integration/make-install-release-metadata.py "$assets" "$tag" \
+  "BridgeVM-$tag.tar.gz" BridgeVM-release.json "$commit" &&
+BRIDGEVM_INSTALL_ASSET_DIR="$assets" bash scripts/install-bridgevm.sh \
+  --version "$tag" --dry-run
+```
+
+This checks the downloaded app against the specified commit. It does not
+verify a real tag, install the app, or prove that Gatekeeper accepts it.
+Never include the generated `github-*.json` files in release assets.

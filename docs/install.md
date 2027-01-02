@@ -175,7 +175,9 @@ If only the ISO is missing, put a **copy of the original ISO** at `disks/install
 in the VM bundle, then choose **Try Again**. BridgeVM deletes that copy after
 installation. For new VMs with a named edition, setup checks that the edition
 is still at the same position on the ISO. Older VMs may have saved only the
-position. Choose **New VM…** to use a different installer or edition.
+position. Choose **New VM…** to use a different installer or edition. Replacing
+an unreadable ISO keeps the disk size if it’s still offered. Choose the edition
+again for the new ISO.
 
 ### Import an installed Windows disk
 
@@ -850,8 +852,9 @@ to open files, the transfer waits for the update.
 
 If Windows is off, choose a VM and confirm **Start and Open**. This also
 resumes a suspended VM. If several Windows VMs are running, the frontmost
-Windows display gets the files. If none of their display windows is open,
-BridgeVM asks which VM to use.
+Windows display gets the files. In a current source build, this includes a
+second display or an individual window in App Windows. If no Windows VM has
+a window open, BridgeVM asks which VM to use.
 
 ### Copy files from Windows
 
