@@ -48,6 +48,15 @@ extension HvfEngineSession {
             append(.unknown("control command write failed: \(error.localizedDescription)"))
             return false
         }
+        // Held commands can become due just as earlier text falls back to a paste.
+        // Don't send its delayed Ctrl+V or held keys to a different foreground window.
+        if legacyPaste.pending != nil {
+            switch cleaned.prefix(while: { !$0.isWhitespace }) {
+            case "WINFOCUS", "WINRESTORE", "WINMIN", "WINCLOSE", "STARTAPP", "OPENSHARE":
+                cancelPendingPaste("window focus changed")
+            default: break
+            }
+        }
         return true
     }
 

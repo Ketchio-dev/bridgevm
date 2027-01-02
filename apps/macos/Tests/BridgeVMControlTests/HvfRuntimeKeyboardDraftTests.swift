@@ -287,6 +287,91 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
         }
     }
 
+    func testWindowFocusCancelsAPendingPasteButOtherCommandsKeepIt() throws {
+        for (line, cancels) in [("WINFOCUS 43", true), ("WINRESTORE 43", true), ("WINMIN 43", true),
+                                ("WINCLOSE 43", true), ("STARTAPP YXBw", true), ("OPENSHARE 5", true),
+                                ("WINLIST", false), ("WINBOUNDS 43 0 0 500 400", false), ("STARTAPPS 5", false)] {
+            let fixture = try HvfRuntimeKeyboardDraftFixture()
+            defer { fixture.remove() }
+            try fixture.withSession { session in
+                try fixture.connect(session)
+                let draft = session.keyboardDraft
+                draft.text = "첫 번째 창"
+                draft.submit(to: session)
+                let marker = try XCTUnwrap(session.legacyPaste.pending?.marker)
+                XCTAssertTrue(session.sendDisplayInput(.key("enter")))
+
+                XCTAssertTrue(session.sendCtlAfterInput(line))
+                XCTAssertEqual(try fixture.commands().last, line)
+                try fixture.appendLog("BVAGENT CMD \(marker) exit=0\n\(marker)\nBVAGENT END \(marker)\n")
+                session.poll()
+
+                XCTAssertEqual(try fixture.bytes(fixture.input),
+                               cancels ? nil : Data("KEY ctrl+v\nKEY enter\n".utf8), line)
+                XCTAssertEqual(draft.text, cancels ? "첫 번째 창" : "", line)
+                XCTAssertEqual(draft.unconfirmed != nil, cancels, line)
+                XCTAssertNil(session.submittedKeyboardDraft, line)
+            }
+        }
+    }
+
+    /// The held WINFOCUS goes out in the same poll that turns the declined draft into a clipboard paste.
+    func testWindowFocusHeldBehindADeclinedDraftCancelsItsPaste() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session, text: ["QUEUED_DISPATCH", "FALLBACK"])
+            let draft = session.keyboardDraft
+            draft.text = "첫 줄\n둘째 줄"
+            draft.submit(to: session)
+            let id = try XCTUnwrap(fixture.commands().last?.split(separator: " ").dropFirst().first)
+            XCTAssertTrue(session.sendKey("enter"))
+            XCTAssertTrue(session.sendCtlAfterInput("WINFOCUS 43"))
+            XCTAssertEqual(try fixture.commands().count, 2, "The focus waits for the draft's receipt")
+
+            let label = "TEXTINPUT \(id)"
+            try fixture.appendLog("BVAGENT CMD \(label) exit=0\nBVTEXT_UNSUPPORTED \(id)\nBVAGENT END \(label)\n")
+            session.poll()
+            let commands = try fixture.commands()
+            XCTAssertEqual(commands.count, 4)
+            XCTAssertEqual(commands.last, "WINFOCUS 43")
+            let paste = commands[2].split(separator: " ")
+            XCTAssertEqual(paste.first, "CLIPPASTE")
+            let marker = "BVPASTE_READY \(paste[1])"
+            try fixture.appendLog("BVAGENT CMD \(marker) exit=0\n\(marker)\nBVAGENT END \(marker)\n")
+            session.poll()
+
+            XCTAssertNil(try fixture.bytes(fixture.input))
+            XCTAssertEqual(draft.text, "첫 줄\n둘째 줄")
+            XCTAssertNotNil(draft.unconfirmed)
+        }
+    }
+
+    func testDraftSentAfterAHeldWindowFocusStillPastes() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            try fixture.negotiateOrderedInput(session)
+            XCTAssertTrue(session.sendKey("enter"))
+            let id = try XCTUnwrap(fixture.commands().last?.split(separator: " ").dropFirst().first)
+            XCTAssertTrue(session.sendCtlAfterInput("WINFOCUS 43"))
+            let draft = session.keyboardDraft
+            draft.text = "다음 창\n둘째 줄"
+            draft.submit(to: session)
+
+            let label = "KEYINPUT \(id)"
+            try fixture.appendLog("BVAGENT CMD \(label) exit=0\nBVINPUT_INSERTED \(id) 2\nBVAGENT END \(label)\n")
+            session.poll()
+            let request = try XCTUnwrap(session.legacyPaste.pending)
+            XCTAssertEqual(Array(try fixture.commands().suffix(2)), ["WINFOCUS 43", request.command])
+            try fixture.appendLog("BVAGENT CMD \(request.marker) exit=0\n\(request.marker)\nBVAGENT END \(request.marker)\n")
+            session.poll()
+
+            XCTAssertEqual(try fixture.bytes(fixture.input), Data("KEY ctrl+v\n".utf8))
+            XCTAssertEqual(draft.text, "")
+        }
+    }
+
     func testFullOrderedQueuePreservesRefusedDraftAndExistingCommandBytes() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
