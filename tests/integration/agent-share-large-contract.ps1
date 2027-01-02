@@ -185,6 +185,22 @@ try {
     Assert ($reply -ceq ('SHARECOPY ' + (B64 ($stem + ' (Windows copy).mov')) + "`nPUTOK " + (B64 $changed) + ' 3')) "conflicting LPUTEND: $reply"
     $cases++
 
+    # An editor saves again between keeping the conflict copy and publishing the staged file.
+    $publish = ${function:Move-Replace}
+    function Move-Replace {
+        [IO.File]::WriteAllText($args[1], 'last-minute edit')
+        & $publish @args
+    }
+    [IO.File]::WriteAllText($changed, 'another edit')
+    Assert ((Put 'LPUTBEG' ((B64 $changed) + ' 3 1794096312123 0 -') $null) -ceq 'OK LPUTBEG') 'retry LPUTBEG'
+    Assert ((Put 'LPUTDATA' '0 4' $tail) -ceq 'OK LPUTDATA 0') 'retry LPUTDATA'
+    $reply = Put 'LPUTEND' '1' $null
+    ${function:Move-Replace} = $publish
+    Assert ([IO.File]::ReadAllText($changed) -ceq 'last-minute edit') 'LPUTEND overwrote a save during publication'
+    Assert ($reply -clike 'ERR LPUTEND *') "failed publish acknowledged: $reply"
+    Assert ((Parts ([IO.Path]::GetDirectoryName($target))).Count -eq 0) 'staging file left after a failed rename'
+    $cases++
+
     # Abort, a wrong sequence number, a short end, more than announced: the target as it was, no temporary.
     $dir = [IO.Path]::GetDirectoryName($target)
     foreach ($bad in @(

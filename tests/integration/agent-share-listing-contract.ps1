@@ -360,6 +360,33 @@ try {
     Assert ([IO.File]::ReadAllBytes($report).Length -eq 1 -and @([IO.Directory]::GetFiles($root, 'report*')).Count -eq 4) 'the version the host saw was kept as a copy'
     $cases++
 
+    # An editor saves into the free name just before the staged Mac file is renamed.
+    $publish = ${function:Move-Replace}
+    function Move-Replace {
+        [IO.File]::WriteAllText($args[1], 'new Windows save')
+        & $publish @args
+    }
+    foreach ($verb in 'PUT', 'PUTEND') {
+        $race = Join-Path $root "race-$verb.txt"
+        if ($verb -eq 'PUT') {
+            $arg = (& $b64 $race) + ' AQ== 1794096312123 0 -'
+        } else {
+            [IO.File]::WriteAllText($race, 'first Windows save')
+            $arg = (& $b64 $race) + ' 1 1 1794096312123 0 -'
+            & $verbs['PUTBEG']; $arg = '0 AQ=='; & $verbs['PUTCHUNK']; $arg = '1'
+        }
+        & $verbs[$verb]
+        Assert ([IO.File]::ReadAllText($race) -ceq 'new Windows save') "$verb replaced a save during publication"
+        Assert ($script:sent -clike "ERR $verb *") "failed publish acknowledged: $script:sent"
+    }
+    ${function:Move-Replace} = $publish
+    $arg = (& $b64 $race) + ' AQ== 1794096312123 0 -'
+    & $verbs['PUT']
+    Assert ($script:sent -clike "SHARECOPY *`nPUTOK *" -and [IO.File]::ReadAllBytes($race)[0] -eq 1) "retry: $script:sent"
+    Assert ([IO.File]::ReadAllText((Join-Path $root 'race-PUTEND (Windows copy).txt')) -ceq 'first Windows save') 'retry lost the first save'
+    Assert ([IO.File]::ReadAllText((Join-Path $root 'race-PUTEND (Windows copy 2).txt')) -ceq 'new Windows save') 'retry lost the second save'
+    $cases++
+
     # The host expects this name to be free. Even a new empty file must survive.
     $fresh = Join-Path $root 'fresh.txt'
     [IO.File]::WriteAllBytes($fresh, [byte[]]@())

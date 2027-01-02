@@ -841,7 +841,7 @@ function Save-WindowsCopy([string]$io, [string[]]$seen, [string]$new) {
     # synced at that name, when it knows it (as DEL). A file there that is not that version is a
     # Windows save the Mac has not seen: it is kept as "<stem> (Windows copy)<ext>" before the Mac
     # file takes the name, and the next listing takes it to the Mac. One that holds what $new does is not.
-    if ($seen.Count -lt 2 -or -not [System.IO.File]::Exists($io)) { return }
+    if ($seen.Count -lt 2) { return }
     $file = New-Object System.IO.FileInfo($io)
     if ($file.Length -eq [int64]$seen[0] -and $file.LastWriteTimeUtc.ToString('o') -ceq $seen[1]) { return }
     if ($file.Length -eq (New-Object System.IO.FileInfo($new)).Length) {
@@ -874,11 +874,18 @@ function Write-PutOK($handle, [string]$path, [long]$count, [string]$copy) {
     Write-Line $handle $reply 'PUTOK'
 }
 
-function Move-Replace([string]$from, [string]$to) {
-    # MoveFileEx with REPLACE_EXISTING and WRITE_THROUGH: one rename. .NET Framework's File.Move
-    # cannot replace a file.
-    if ([System.IO.Path]::DirectorySeparatorChar -eq '\' -and (Test-DropReader)) { [BridgeVM.BvDropReader]::Replace($from, $to); return }
-    if ([System.IO.File]::Exists($to)) { [System.IO.File]::Replace($from, $to, [NullString]::Value) } else { [System.IO.File]::Move($from, $to) }
+function Publish-Put([string]$from, [string]$to, [string[]]$seen) {
+    # If the name was free or we just freed it, a new Windows save must win
+    # the rename. The host can retry and preserve that save on its next PUT.
+    $exists = [System.IO.File]::Exists($to)
+    $copy = if ($exists) { Save-WindowsCopy $to $seen $from }
+    Move-Replace $from $to ($exists -and -not $copy)
+    return $copy
+}
+
+function Move-Replace([string]$from, [string]$to, [bool]$replace) {
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '\' -and (Test-DropReader)) { [BridgeVM.BvDropReader]::Publish($from, $to, $replace); return }
+    if ($replace -and [System.IO.File]::Exists($to)) { [System.IO.File]::Replace($from, $to, [NullString]::Value) } else { [System.IO.File]::Move($from, $to) }
 }
 # <<< large put
 
@@ -922,9 +929,9 @@ namespace BridgeVM {
         static extern bool MoveFileEx(string from, string to, uint flags);
         static readonly byte[] Scratch = new byte[65536];
 
-        // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH: `to` is the old file or `from`, whole.
-        public static void Replace(string from, string to) {
-            if (!MoveFileEx(from, to, 9)) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+        // Always WRITE_THROUGH, with REPLACE_EXISTING only for a known destination.
+        public static void Publish(string from, string to, bool replace) {
+            if (!MoveFileEx(from, to, replace ? 9u : 8u)) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
         }
         public static long ReadTicks;
         public static long DecodeTicks;
@@ -4217,8 +4224,7 @@ while ($true) {
                             $stage.Stream.Write($data, 0, $data.Length)
                             $stage.Stream.Close()
                             if ($parts.Length -ge 3) { Set-PutTime $stage.Temp $parts[2] }
-                            $savedCopy = Save-WindowsCopy $io $parts[3..4] $stage.Temp
-                            Move-Replace $stage.Temp $io
+                            $savedCopy = Publish-Put $stage.Temp $io $parts[3..4]
                         } finally {
                             $stage.Stream.Close()
                             try { [System.IO.File]::Delete($stage.Temp) } catch { }
@@ -4311,8 +4317,7 @@ while ($true) {
                             Write-Line $h 'ERR PUTEND short' 'ERR'
                         } else {
                             Set-PutTime $script:BvPutTemp $time
-                            $savedCopy = Save-WindowsCopy (Get-IoPath $path) $script:BvPutSeen $script:BvPutTemp
-                            Move-Replace $script:BvPutTemp (Get-IoPath $path)
+                            $savedCopy = Publish-Put $script:BvPutTemp (Get-IoPath $path) $script:BvPutSeen
                             Write-PutOK $h $path $written $savedCopy
                         }
                     } catch {
@@ -4380,8 +4385,7 @@ while ($true) {
                         $put.Stream.Flush($true)
                         $put.Stream.Close()
                         Set-PutTime $put.Temp $put.Time
-                        $savedCopy = Save-WindowsCopy $put.Io $put.Seen $put.Temp
-                        Move-Replace $put.Temp $put.Io
+                        $savedCopy = Publish-Put $put.Temp $put.Io $put.Seen
                         $script:BvLPut = $null
                         Write-PutOK $h $put.Path $put.Written $savedCopy
                     } catch {
