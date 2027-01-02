@@ -6,19 +6,19 @@ struct HvfWindowsInstallStatusCard: View {
     @Environment(\.libraryWindowPresentation) private var presentation
 
     // v0.1.2 create-windows without --fetch-drivers saved the ISO but no setup drivers.
-    private var installerWithoutDrivers: HvfWindowsInstallRequest? {
-        guard session.stage == .idle else { return nil }
+    private var installerWithoutDrivers: Bool {
+        guard session.stage == .idle else { return false }
         let files = session.plan.files, fm = FileManager.default
         guard session.plan.request.isoPath == files.iso.path,
               !fm.fileExists(atPath: files.earlierTransaction.path),
               !fm.fileExists(atPath: files.drivers.path), !fm.fileExists(atPath: files.driverManifest.path),
-              VMLibrary.isReadableRegularFile(files.iso.path) else { return nil }
-        return session.plan.request
+              VMLibrary.isReadableRegularFile(files.iso.path) else { return false }
+        return true
     }
 
     var body: some View {
         let needsSave = session.stage == .idle && session.plan.files.isInterrupted
-        let driverlessInstaller = needsSave ? nil : installerWithoutDrivers
+        let driverlessInstaller = !needsSave && installerWithoutDrivers
         let stageLabel = needsSave ? "Windows is installed" : session.stage.label
         let controls = installControls(needsSave ? HvfWindowsInstallStage.finishSaving : session.stage.primaryActionTitle)
         VStack(alignment: .leading, spacing: 14) {
@@ -27,7 +27,7 @@ struct HvfWindowsInstallStatusCard: View {
                     // The stage beside it says what is running.
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                 }
-                Text(driverlessInstaller == nil ? stageLabel : "Windows setup drivers required").font(.headline)
+                Text(driverlessInstaller ? "Windows setup drivers required" : stageLabel).font(.headline)
                     .accessibilityIdentifier("bridgevm.windows.install.stage")
                 Spacer(minLength: 4)
                 if let startedAt = session.startedAt, session.isRunning {
@@ -84,14 +84,14 @@ struct HvfWindowsInstallStatusCard: View {
                 Text("Windows setup was interrupted in an earlier version of BridgeVM. Choosing Start Installation starts setup over.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            if let installer = driverlessInstaller {
+            if driverlessInstaller {
                 Text("This VM has no setup drivers. Choose New VM to reuse this ISO and let BridgeVM download the drivers.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
-                newVM(installer: installer)
+                newVM(reuseISO: true)
             } else if case let .failed(failure) = session.stage, let replacement = session.replacement {
                 HStack(spacing: 16) {
                     if !HvfWindowsInstallSession.retryIsUseless(failure) { controls.controlSize(.large) }
-                    newVM(installer: replacement == .drivers ? session.plan.request : nil)
+                    newVM(reuseISO: replacement == .drivers)
                     if replacement == .installer {
                         Link("Download from Microsoft", destination: CreateWindowsInstallFields.windowsISODownload)
                     }
@@ -117,8 +117,8 @@ struct HvfWindowsInstallStatusCard: View {
         }
     }
 
-    private func newVM(installer: HvfWindowsInstallRequest?) -> some View {
-        Button("New VM…") { presentation?.wrappedValue.replaceWindowsSetup(config, installer: installer) }
+    private func newVM(reuseISO: Bool) -> some View {
+        Button("New VM…") { presentation?.wrappedValue.replaceWindowsSetup(config, installer: session.plan.request, reuseISO: reuseISO) }
             .buttonStyle(.borderedProminent).controlSize(.large)
             .accessibilityIdentifier("bridgevm.windows.install.new-vm")
     }

@@ -33,14 +33,15 @@ struct LibraryWindowPresentation {
     }
 
     /// Carry over the choices still offered on this Mac, never an old storage or shared folder.
-    mutating func replaceWindowsSetup(_ config: VMConfig, installer: HvfWindowsInstallRequest?) {
+    mutating func replaceWindowsSetup(_ config: VMConfig, installer request: HvfWindowsInstallRequest, reuseISO: Bool = true) {
+        let installer = reuseISO ? request : nil
         newVM(file: installer.map { URL(fileURLWithPath: $0.isoPath) })
         if let index = installer?.edition, let name = installer?.editionName {
             newVMDraft.previousEdition = HvfWindowsEdition(index: index, name: name)
         }
         if let cpus = config.cpuCount, (1...NewVMDraft.maximumCPUs).contains(cpus) { newVMDraft.cpuCount = cpus }
         if let memory = config.memMiB, CreateVMMemoryOptions.current.choicesMiB.contains(memory) { newVMDraft.memMiB = memory }
-        if let disk = installer?.diskGiB, NewVMDraft.windowsDiskSizes.contains(disk) { newVMDraft.diskGiB = disk }
+        if NewVMDraft.windowsDiskSizes.contains(request.diskGiB) { newVMDraft.diskGiB = request.diskGiB }
         newVMDraft.network = config.networkEnabled ?? true
         newVMDraft.shareClipboard = config.sharesClipboard
         newVMDraft.shareFolder = config.sharedFolder != nil

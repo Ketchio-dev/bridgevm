@@ -11,10 +11,13 @@ import XCTest
             vm.setSharesClipboard(!reuseISO)
             vm.networkEnabled = false
             if reuseISO { vm.enableNewWindowsShare(otherRegistrations: [], home: fixture.root, toWindowsOnly: true) }
-            let iso = reuseISO ? fixture.root.appendingPathComponent("setup.iso") : nil
-            window.replaceWindowsSetup(vm, installer: iso.map { .init(isoPath: $0.path, diskGiB: 64) })
+            let iso = fixture.root.appendingPathComponent("setup.iso")
+            let request = HvfWindowsInstallRequest(isoPath: iso.path, diskGiB: 256, edition: 2, editionName: "Pro")
+            window.replaceWindowsSetup(vm, installer: request, reuseISO: reuseISO)
             XCTAssertEqual(window.sheet, .create)
-            XCTAssertEqual(window.newVMDraft.isoPath, iso?.path ?? "")
+            XCTAssertEqual(window.newVMDraft.isoPath, reuseISO ? iso.path : "")
+            XCTAssertEqual(window.newVMDraft.previousEdition?.index, reuseISO ? 2 : nil)
+            XCTAssertEqual(window.newVMDraft.diskGiB, 256, "Changing the ISO should not shrink the disk")
             XCTAssertEqual(window.newVMDraft.shareClipboard, !reuseISO)
             XCTAssertEqual(window.newVMDraft.shareFolder, reuseISO)
             XCTAssertEqual(window.newVMDraft.shareToWindowsOnly, reuseISO)
