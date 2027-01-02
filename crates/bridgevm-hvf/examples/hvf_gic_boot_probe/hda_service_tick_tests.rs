@@ -212,29 +212,45 @@ fn hda_tick_sleeps_while_the_vm_is_paused() {
     static PAUSE: PauseGate = PauseGate::new();
     let pause = || assert!(matches!(PAUSE.pause(|| {}, &Host), PauseOutcome::Paused));
     let (platform, _) = hda_platform();
-    let (_tick, seen) = watched_tick_on(&platform, &PAUSE);
+    // Count regular wakes only. Real DMA can request a short retry just before
+    // each interrupt, so counting its service calls would look like catch-up.
+    struct Clock(Arc<AtomicU64>);
+    impl TickPort for Clock {
+        fn service(&mut self, _: Instant) -> Service {
+            self.0.fetch_add(1, SeqCst);
+            Service::Polled(None)
+        }
+
+        fn send(&mut self, _: MsixMessage) -> HvReturn {
+            unreachable!()
+        }
+    }
+    let count = Arc::new(AtomicU64::new(0));
+    let clock = Clock(Arc::clone(&count));
+    let _tick = HdaServiceTick::start_with(&platform, TICK_INTERVAL, &PAUSE, move || clock);
+    let attempts = || count.load(SeqCst);
     run_stream(&platform, true);
-    wait_for("ticks while the stream runs", || seen.attempts() >= 5);
+    wait_for("ticks while the stream runs", || attempts() >= 5);
     pause();
     // A tick already past its check finishes.
     thread::sleep(TICK_INTERVAL * 10);
-    let before = seen.attempts();
+    let before = attempts();
     thread::sleep(TICK_INTERVAL * 100);
-    let wakes = seen.attempts() - before;
+    let wakes = attempts() - before;
     println!("wakes in a 500 ms pause: {wakes}");
     assert_eq!(wakes, 0, "the paused tick kept waking");
 
     let resumed = Instant::now();
     PAUSE.resume(&Host).unwrap();
     // Without a sleep, which would hide how soon the tick came.
-    while seen.attempts() == before {
+    while attempts() == before {
         let waited = resumed.elapsed();
         assert!(waited < Duration::from_secs(10), "no tick after resume");
         thread::yield_now();
     }
     println!("first tick seen {:?} after resume", resumed.elapsed());
     thread::sleep(TICK_INTERVAL * 10);
-    let ticks = seen.attempts() - before;
+    let ticks = attempts() - before;
     let due = (resumed.elapsed().as_micros() / TICK_INTERVAL.as_micros()) as u64;
     println!("{ticks} ticks since resume, {due} intervals");
     assert!(
