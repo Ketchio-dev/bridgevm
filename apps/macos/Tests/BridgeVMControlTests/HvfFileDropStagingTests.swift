@@ -68,6 +68,25 @@ final class HvfFileDropStagingTests: XCTestCase {
         XCTAssertEqual(entries.map { Array($0.utf8) }, [Array(hidden.utf8)])
     }
 
+    func testFinderLockedFileDoesNotLeaveAnUndeletableDrop() throws {
+        let base = try scratch(), files = FileManager.default
+        let source = base.appendingPathComponent("locked.txt"), staging = base.appendingPathComponent("stage")
+        let copy = staging.appendingPathComponent(source.lastPathComponent)
+        defer {
+            _ = chflags(source.path, 0)
+            _ = chflags(copy.path, 0)
+            try? files.removeItem(at: base)
+        }
+        try Data("locked".utf8).write(to: source)
+        XCTAssertEqual(chflags(source.path, UInt32(UF_IMMUTABLE)), 0)
+        let summary = try HvfFileDropStaging.stage([source], into: staging)
+        XCTAssertEqual(summary.files, 1)
+        XCTAssertEqual(try Data(contentsOf: copy), Data("locked".utf8))
+        try files.removeItem(at: staging)
+        XCTAssertEqual(try files.attributesOfItem(atPath: source.path)[.immutable] as? Bool, true)
+        XCTAssertEqual(try Data(contentsOf: source), Data("locked".utf8))
+    }
+
     func testAPlainCopyStandsInWhenTheVolumeCannotClone() throws {
         let base = try scratch()
         defer { try? FileManager.default.removeItem(at: base) }

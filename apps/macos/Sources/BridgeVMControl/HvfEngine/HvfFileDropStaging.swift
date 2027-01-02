@@ -151,7 +151,8 @@ enum HvfFileDropStaging {
             }
             return
         }
-        if walk.clone(source, target) {
+        // Cloning a Finder-locked file would make the staging copy impossible to discard.
+        if info.st_flags & UInt32(UF_IMMUTABLE) == 0, walk.clone(source, target) {
             walk.summary.cloned += 1
             walk.summary.files += 1
             walk.summary.bytes += Int64(info.st_size)
