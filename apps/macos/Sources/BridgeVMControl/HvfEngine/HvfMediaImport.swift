@@ -89,7 +89,10 @@ enum HvfMediaImport {
                 let file = variables.resolvingSymlinksInPath()
                 guard let before, before.size == VMLibrary.windowsHVFVarsBytes,
                       HvfMediaFileVersion(file.path) == before else { throw changed }
-                try fileManager.copyItem(at: file, to: copiedVars)
+                // Copy the firmware bytes, not Finder’s Locked flag. Even a canceled import
+                // needs to be able to remove its private copy.
+                let flags = copyfile_flags_t(COPYFILE_DATA | COPYFILE_DATA_SPARSE | COPYFILE_EXCL | COPYFILE_NOFOLLOW_SRC)
+                guard copyfile(file.path, copiedVars.path, nil, flags) == 0 else { throw DurableFile.posixError() }
                 guard HvfMediaFileVersion(variables.resolvingSymlinksInPath().path) == before,
                       HvfMediaFileVersion(copiedVars.path)?.size == before.size else { throw changed }
             }

@@ -48,6 +48,34 @@ final class HvfDataDiskImportTests: XCTestCase {
         XCTAssertNil(session.importDataDisk(backup, for: vm), "An old picker cannot overwrite the new disk list")
     }
 
+    func testFinderLockedBackupStaysLockedButItsPrivateCopyIsWritable() async throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let vm = f.config(); f.save(vm)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: vm))
+        let folder = try prepare(session, vm: vm)
+        let source = f.root.appendingPathComponent("saved.raw")
+        let bytes = Data(repeating: 7, count: 4096)
+        try bytes.write(to: source)
+        XCTAssertEqual(chflags(source.path, UInt32(UF_IMMUTABLE)), 0)
+        defer {
+            // Also clean up an inherited lock if the regression leaves a hidden staging copy.
+            _ = chflags(source.path, 0)
+            for name in (try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? [] {
+                _ = chflags(folder.appendingPathComponent(name).path, 0)
+            }
+        }
+        await session.importDataDisk(source, for: vm)?.value
+        XCTAssertEqual(library.latestConfiguration(for: vm).dataDisks, ["data-1.raw"], session.dataDiskTransferStatus ?? "")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["data-1.raw"])
+        let copy = folder.appendingPathComponent("data-1.raw")
+        XCTAssertEqual(try Data(contentsOf: copy), bytes)
+        let handle = try FileHandle(forWritingTo: copy)
+        try handle.write(contentsOf: Data([9])); try handle.close()
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: source.path)[.immutable] as? Bool, true)
+    }
+
     func testSparseImportCannotTriggerWindowsBlankDiskFormatting() async throws {
         let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
         let vm = f.config(); f.save(vm)

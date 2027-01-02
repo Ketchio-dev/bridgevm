@@ -198,7 +198,12 @@ pub fn export_saved_snapshot(
     let _source = MediaLease::acquire([disk.as_path(), vars.as_path()])?;
     let original = super::inspect_snapshot(source, false)?;
     write_snapshot(dest, Some(vm_id), |staging| {
-        let copy = fill([&disk, &vars], staging, vm_id, copy_and_sync)?;
+        let copy_member = if vm_id == IMPORT_ID {
+            copy_import
+        } else {
+            copy_and_sync
+        };
+        let copy = fill([&disk, &vars], staging, vm_id, copy_member)?;
         if copy.disk_bytes != original.disk_bytes || copy.disk_sha256 != original.disk_sha256 {
             return Err(SnapshotError::HashMismatch {
                 file: DISK_NAME.into(),

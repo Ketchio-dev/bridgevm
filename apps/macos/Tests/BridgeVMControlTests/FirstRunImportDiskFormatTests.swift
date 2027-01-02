@@ -17,6 +17,8 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
         // Some VM apps keep efi_vars.fd beside the disk as a link; a linked vars path must still give an independent copy.
         let linkedVars = fixture.root.appendingPathComponent("efi_vars.fd")
         try FileManager.default.createSymbolicLink(at: linkedVars, withDestinationURL: fixture.vars)
+        XCTAssertEqual(chflags(fixture.vars.path, UInt32(UF_IMMUTABLE)), 0)
+        defer { _ = chflags(fixture.vars.path, 0) }
         let sourceMode = try FileManager.default.attributesOfItem(atPath: fixture.vars.path)[.posixPermissions] as? NSNumber
         var inputs = fixture.inputs()
         inputs.varsPath = linkedVars.path
@@ -33,6 +35,8 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
                        .typeRegular)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: fixture.vars.path)[.posixPermissions] as? NSNumber,
                        sourceMode)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: fixture.vars.path)[.immutable] as? Bool, true)
+        XCTAssertTrue(FileManager.default.isWritableFile(atPath: layout.varsURL.path))
         let mode = try FileManager.default.attributesOfItem(atPath: XCTUnwrap(config.diskPath))[.posixPermissions]
         XCTAssertEqual((mode as? NSNumber)?.intValue, 0o600)
         XCTAssertEqual(try Data(contentsOf: fixture.disk), image, "the source is not modified")

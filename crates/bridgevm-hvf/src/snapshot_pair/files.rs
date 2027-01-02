@@ -159,7 +159,21 @@ fn copy_or(src: &Path, dst: &Path, importing: bool) -> io::Result<u64> {
     // That is what lets a restore run on a volume with less free space than
     // the image.
     if clone_file(src, dst).is_some() {
-        let cloned = File::open(dst)?;
+        let cloned = open_regular(dst)?;
+        // APFS also clones Finder's Locked flag. Clear it only on the new import so the
+        // app can make the copy writable, or remove it if verification or a later step fails.
+        #[cfg(target_os = "macos")]
+        if importing {
+            use std::os::fd::AsRawFd;
+            use std::os::macos::fs::MetadataExt;
+            let flags = cloned.metadata()?.st_flags();
+            if flags & libc::UF_IMMUTABLE != 0 {
+                // SAFETY: the open descriptor belongs to the new clone, not the source.
+                if unsafe { libc::fchflags(cloned.as_raw_fd(), flags & !libc::UF_IMMUTABLE) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+        }
         // Still fsync: the clone is metadata, and the manifest is about to
         // claim these bytes are durable.
         cloned.sync_all()?;
