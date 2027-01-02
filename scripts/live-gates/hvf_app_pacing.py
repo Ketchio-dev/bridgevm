@@ -6,7 +6,8 @@ replaces app-pacing.log in that session's evidence directory with two lines, `ap
 decimals without leading zeros. The display record counts display-link ticks by outcome, the display's frame period,
 skipped vsyncs, each new frame's hold in vsyncs and its content age from the BVFB publish time to the display link's
 target vsync (actual presentation and missed Core Animation deadlines are unobserved), frames that
-never reached the layer, the longest tick and the main thread's stalls over 50 ms. The input record counts
+never reached the layer, the longest tick and the main thread's stalls over 50 ms. Newer logs also count layer
+assignments between ticks, which don't have a target vsync and interrupt the hold estimate. The input record counts
 admissions, queue depth, coalesced pointer moves and send-to-receipt round trips. Buckets hold a value at most their
 bound in the unit printed. app_pacing_diagnostics.py summarises the file. Nothing
 requires the records or reads their values to decide anything.
@@ -22,15 +23,16 @@ DISPLAY_FIELDS = ("ticks", "presented", "repeated", "busy", "unmapped", "first_f
                   "period_min_us", "period_max_us", "missed_vsyncs", "max_tick_gap_ms",
                   "hold_1", "hold_2", "hold_3", "hold_4", "hold_5", "hold_6", "hold_gt_6",
                   "age_le_8ms", "age_le_17ms", "age_le_33ms", "age_le_50ms", "age_le_100ms", "age_gt_100ms",
-                  "age_unknown", "max_age_us", "max_work_us", "stalls_gt_50ms", "max_stall_ms")
+                  "age_unknown", "max_age_us", "max_work_us", "stalls_gt_50ms", "max_stall_ms", "between_ticks")
 INPUT_PREFIX = "app ordered input:"
 INPUT_FIELDS = ("queued", "coalesced", "legacy", "refused", "sent", "inserted", "discarded",
                 "depth_1", "depth_2", "depth_le_4", "depth_le_16", "depth_gt_16", "max_depth",
                 "rtt_le_10ms", "rtt_le_20ms", "rtt_le_50ms", "rtt_le_100ms", "rtt_le_250ms", "rtt_gt_250ms",
                 "max_rtt_ms")
 RECORDS = {DISPLAY_PREFIX: DISPLAY_FIELDS, INPUT_PREFIX: INPUT_FIELDS}
-GRAMMARS = {prefix: re.compile(re.escape(prefix) + "".join(f" {field}={VALUE}" for field in fields))
-            for prefix, fields in RECORDS.items()}
+GRAMMARS = {prefix: re.compile(re.escape(prefix) + "".join(
+    f"(?: {field}={VALUE})?" if field == "between_ticks" else f" {field}={VALUE}" for field in fields))
+    for prefix, fields in RECORDS.items()}
 # Bucket bounds as the app counts them: a value at most its bound, the last bucket takes the rest.
 AGE_BOUNDS_US = (8_000, 17_000, 33_000, 50_000, 100_000)
 DEPTH_BOUNDS = (1, 2, 4, 16)
@@ -82,13 +84,16 @@ def checks(prefix: str, v: dict) -> tuple[tuple[bool, str], ...]:
 
 def reconcile(prefix: str, v: object) -> dict:
     """`v` when every field is an unsigned 64-bit integer and every counter agrees, else PacingError."""
-    if (not isinstance(v, dict) or set(v) != set(RECORDS[prefix])
+    fields = RECORDS[prefix]
+    if prefix == DISPLAY_PREFIX and isinstance(v, dict) and "between_ticks" not in v:
+        fields = fields[:-1]  # A pre-counter log cannot tell us that no frames arrived between ticks.
+    if (not isinstance(v, dict) or set(v) != set(fields)
             or not all(type(value) is int and 0 <= value < 1 << 64 for value in v.values())):
         raise PacingError(f"{prefix} record is malformed")
     for holds, reason in checks(prefix, v):
         if not holds:
             raise PacingError(f"{prefix} {reason}")
-    return {field: v[field] for field in RECORDS[prefix]}
+    return {field: v[field] for field in fields}
 
 
 def parse(prefix: str, line: str) -> dict:
@@ -96,7 +101,7 @@ def parse(prefix: str, line: str) -> dict:
     if GRAMMARS[prefix].fullmatch(line) is None:
         raise PacingError(f"{prefix} record is malformed")
     raw = dict(token.split("=") for token in line[len(prefix) + 1:].split(" "))
-    return reconcile(prefix, {field: int(raw[field]) for field in RECORDS[prefix]})
+    return reconcile(prefix, {field: int(value) for field, value in raw.items()})
 
 
 def read_file(raw: bytes) -> dict[str, dict]:
@@ -112,4 +117,4 @@ def read_file(raw: bytes) -> dict[str, dict]:
 
 
 def record(prefix: str, values: dict) -> str:
-    return prefix + "".join(f" {field}={values[field]}" for field in RECORDS[prefix])
+    return prefix + "".join(f" {field}={values[field]}" for field in RECORDS[prefix] if field in values)

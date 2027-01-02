@@ -38,7 +38,7 @@ struct HvfDisplayPacingRecordTests {
         + "first_frames=1 skipped=0 period_min_us=15625 period_max_us=15625 missed_vsyncs=0 max_tick_gap_ms=15 "
         + "hold_1=0 hold_2=5 hold_3=0 hold_4=0 hold_5=0 hold_6=0 hold_gt_6=0 age_le_8ms=0 age_le_17ms=0 "
         + "age_le_33ms=5 age_le_50ms=0 age_le_100ms=0 age_gt_100ms=0 age_unknown=0 max_age_us=23437 "
-        + "max_work_us=0 stalls_gt_50ms=0 max_stall_ms=0"
+        + "max_work_us=0 stalls_gt_50ms=0 max_stall_ms=0 between_ticks=0"
 
     @Test("even content holds every frame the same number of vsyncs, and the line names every field once")
     func evenHolds() {
@@ -68,6 +68,20 @@ struct HvfDisplayPacingRecordTests {
         #expect(record.maxTickGap == 125_000)
         // Published 1/256 s before the tick's vsync and shown one period later: 19.53125 ms old.
         #expect(record.ages == [0, 0, 4, 0, 0, 0] && record.maxAge == 19_531)
+    }
+
+    @Test("input wakes split a hold, but keep the clock and sequence gaps between assignments")
+    func inputWakes() {
+        var record = halfRate(ticks: 2)
+        record.noteBetweenTicks(.repeated)
+        record.noteBetweenTicks(.presented(sequence: 6, previous: 2, published: 0))
+        record.noteBetweenTicks(.presented(sequence: 10, previous: 6, published: 0))
+        tick(&record, 4, .presented(sequence: 14, previous: 10, published: 0))
+        record.noteBetweenTicks(.busy)
+        tick(&record, 5, .presented(sequence: 16, previous: 14, published: 0))
+        #expect([record.ticks, record.presented, record.betweenTicks, record.skipped] == [4, 3, 2, 3])
+        #expect(record.firstFrames == 2 && record.missedVsyncs == 2)
+        #expect(record.holds == [1, 0, 0, 0, 0, 0, 0] && record.ageUnknown == 1)
     }
 
     @Test("a rate change neither misses a contiguous tick nor re-times earlier holds")
@@ -159,7 +173,7 @@ struct HvfDisplayPacingRecordTests {
         #expect(spans.stalls == 1 && spans.longest == 70 * ms)
         var record = HvfDisplayPacingRecord()
         tick(&record, 0, .repeated)
-        #expect(record.line(stalls: spans).hasSuffix(" stalls_gt_50ms=1 max_stall_ms=70"))
+        #expect(record.line(stalls: spans).contains(" stalls_gt_50ms=1 max_stall_ms=70 "))
     }
 
     @Test("the stall observer starts once on the main run loop and stops")

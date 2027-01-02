@@ -32,7 +32,8 @@ extension FBLayerView {
             self.inputFrame = nil
             guard !timedOut, self.displayLinkRuns, self.canWaitForFrame else { return }
             if !wait.isCurrent(self.frameSource) {
-                _ = self.frameSource.refresh(for: self, at: CACurrentMediaTime(), target: 0)
+                let outcome = self.frameSource.refresh(for: self, at: CACurrentMediaTime(), target: 0)
+                self.session?.appPacing.betweenTicks(outcome)
             }
             self.awaitUpdates(until: deadline, remaining: remaining - 1)
         }
@@ -60,7 +61,8 @@ extension FBLayerView {
                 // The first display-link tick can be a whole refresh away.
                 // Present once now without counting a tick or waiting for a vsync.
                 if self.displayLinkRuns {
-                    self.refreshFrame(at: CACurrentMediaTime(), target: 0)
+                    let outcome = self.refreshFrame(at: CACurrentMediaTime(), target: 0)
+                    self.session?.appPacing.betweenTicks(outcome)
                 }
             }
         }

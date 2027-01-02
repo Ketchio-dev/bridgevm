@@ -71,6 +71,46 @@ final class HvfFramebufferBindingTests: XCTestCase {
         }
     }
 
+    func testInputWakeAssignsAFrameWithoutInventingADisplayTick() throws {
+        final class Window: NSWindow {
+            override var occlusionState: NSWindow.OcclusionState { [.visible] }
+        }
+        try HvfFramebufferAvailabilityFixture.run { _, session, view, path in
+            session.config.virtioGpu2d = true
+            session.config.virtioGpu3d = false
+            let window = Window(contentRect: view.bounds, styleMask: [], backing: .buffered, defer: true)
+            window.contentView = view
+            defer { window.contentView = nil }
+            // Only the wait callback can advance the layer. A new sequence before sleep
+            // makes the kernel return immediately, without needing the writer's wake.
+            let link = try XCTUnwrap(view.frameDisplayLink)
+            link.remove(from: .main, forMode: .common)
+            session.appPacing.begin()
+            defer { _ = session.appPacing.end(evidenceDir: "") }
+            let id = ObjectIdentifier(link)
+            session.appPacing.display(.presented(sequence: 2, previous: .max, published: 0),
+                                      timestamp: 1, target: 1.016, link: id, work: 0)
+            let old = try HvfFramebufferAvailabilityFixture.contents(view)
+            try HvfFramebufferAvailabilityFixture.update(UInt64(6), offset: 24, path: path)
+            view.awaitInputFrame()
+            XCTAssertNotNil(view.inputFrame)
+            let deadline = Date().addingTimeInterval(2)
+            while view.frameSource.lastProcessedSeq != 6, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+            XCTAssertEqual(view.frameSource.lastProcessedSeq, 6)
+            XCTAssertFalse(try HvfFramebufferAvailabilityFixture.contents(view) === old)
+            XCTAssertEqual(view.refreshFrame(at: 1.016), .repeated)
+            session.appPacing.display(.presented(sequence: 8, previous: 6, published: 0),
+                                      timestamp: 1.032, target: 1.048, link: id, work: 0)
+            let record = session.appPacing.display
+            XCTAssertEqual(record.ticks, 2)
+            XCTAssertEqual(record.skipped, 1, "sequence 4 never reached the layer")
+            XCTAssertEqual(record.holds.reduce(0, +), 0, "sequence 2 did not stay on the layer for both ticks")
+            XCTAssertTrue(session.appPacing.lines[0].contains(" between_ticks=1"))
+        }
+    }
+
     func testRapidEditsShareOneFrameWaitAndCoveringTheWindowCancelsIt() throws {
         guard #available(macOS 14.4, *) else { throw XCTSkip("Shared frame wait needs macOS 14.4") }
         final class Window: NSWindow {

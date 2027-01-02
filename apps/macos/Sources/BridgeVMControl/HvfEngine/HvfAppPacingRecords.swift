@@ -31,6 +31,10 @@ final class HvfAppPacingRecords {
         display.note(tick, timestamp: timestamp, target: target, link: link, work: work)
     }
 
+    func betweenTicks(_ outcome: HvfDisplayTick) {
+        if open { display.noteBetweenTicks(outcome) }
+    }
+
     func displayWasCovered() { display.breakContinuity() }
 
     /// Counts `driver`'s admissions and stream updates while a session is open.
@@ -53,7 +57,7 @@ final class HvfAppPacingRecords {
         guard open else { return false }
         open = false
         stalls.stop()
-        guard display.ticks > 0 || input.recorded else { return false }
+        guard display.ticks > 0 || display.betweenTicks > 0 || input.recorded else { return false }
         return HvfAppPacingFile.write(lines, evidenceDir: evidenceDir)
     }
 }

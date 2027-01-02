@@ -22,9 +22,10 @@ enum HvfDisplayTick: Equatable {
 ///   skipped vsyncs estimated at the period preceding each gap, plus the longest gap. A tick whose
 ///   period is outside 1 ms to 1 s, which no display has, is untimed: it counts only by its outcome.
 /// - each new frame's hold: the whole vsyncs since the previous new frame, 1 to 6 or longer. A frame
-///   that starts a run (the first after the mapping or the display link started, or after an untimed new
-///   frame) or is untimed has no hold, no age and no skip count; `first_frames` counts those.
-/// - frames the writer published that never reached the layer (BVFB sequence gaps between new frames).
+///   that starts a run (after a mapping change, a new link or a frame without a target vsync)
+///   or is untimed has no hold or age; `first_frames` counts those.
+/// - frames assigned between ticks (input and idle wakes), without a target vsync. They interrupt
+///   the hold estimate, not the display-link clock. Sequence gaps count across these assignments too.
 /// - each new frame's content age: from its BVFB publish time to its target vsync (not actual presentation), on the shared
 ///   CLOCK_UPTIME_RAW timebase; unknown when the writer left no time or it is not before that vsync.
 /// - the longest tick (the app's own copy, image and layer work) and, from HvfMainThreadStalls, the main
@@ -39,7 +40,7 @@ struct HvfDisplayPacingRecord: Equatable {
         "period_min_us", "period_max_us", "missed_vsyncs", "max_tick_gap_ms",
         "hold_1", "hold_2", "hold_3", "hold_4", "hold_5", "hold_6", "hold_gt_6",
         "age_le_8ms", "age_le_17ms", "age_le_33ms", "age_le_50ms", "age_le_100ms", "age_gt_100ms",
-        "age_unknown", "max_age_us", "max_work_us", "stalls_gt_50ms", "max_stall_ms",
+        "age_unknown", "max_age_us", "max_work_us", "stalls_gt_50ms", "max_stall_ms", "between_ticks",
     ]
     /// Upper bounds of the content-age buckets in microseconds; an older frame is age_gt_100ms.
     static let ageBounds: [UInt64] = [8_000, 17_000, 33_000, 50_000, 100_000]
@@ -52,6 +53,8 @@ struct HvfDisplayPacingRecord: Equatable {
     private(set) var holds = [UInt64](repeating: 0, count: longestHold + 1)
     private(set) var ages = [UInt64](repeating: 0, count: ageBounds.count + 1)
     private(set) var ageUnknown: UInt64 = 0, maxAge: UInt64 = 0, maxWork: UInt64 = 0
+    private(set) var betweenTicks: UInt64 = 0
+    private var lastSequence: UInt64?
     private var link: ObjectIdentifier?
     private var lastTick: Double?, lastPresent: Double?
     private var lastPeriod: Double = 0
@@ -61,6 +64,21 @@ struct HvfDisplayPacingRecord: Equatable {
     mutating func breakContinuity() {
         lastTick = nil
         lastPresent = nil
+        lastSequence = nil
+    }
+
+    private mutating func assignment(sequence: UInt64, previous: UInt64) {
+        if previous == lastSequence, sequence > previous, (sequence - previous) % 2 == 0 {
+            skipped &+= (sequence - previous) / 2 - 1
+        }
+        lastSequence = sequence
+    }
+
+    mutating func noteBetweenTicks(_ outcome: HvfDisplayTick) {
+        guard case let .presented(sequence, previous, _) = outcome else { return }
+        betweenTicks &+= 1
+        assignment(sequence: sequence, previous: previous)
+        lastPresent = nil
     }
 
     /// One tick of display link `link` at vsync `timestamp`, whose content shows at `target` (seconds on
@@ -68,7 +86,8 @@ struct HvfDisplayPacingRecord: Equatable {
     mutating func note(_ tick: HvfDisplayTick, timestamp: Double, target: Double, link: ObjectIdentifier, work: UInt64) {
         ticks &+= 1
         maxWork = max(maxWork, work)
-        if link != self.link { (self.link, lastTick, lastPresent) = (link, nil, nil) }
+        if let prior = self.link, prior != link { breakContinuity() }
+        self.link = link
         let period = target - timestamp, micros = Self.micros(period)
         let timed = timestamp.isFinite && target.isFinite && micros >= 1000 && period < 1
         if timed {
@@ -93,6 +112,7 @@ struct HvfDisplayPacingRecord: Equatable {
         case .busy: busy &+= 1
         case let .presented(sequence, previous, published):
             presented &+= 1
+            assignment(sequence: sequence, previous: previous)
             defer {
                 lastPresent = timed ? timestamp : nil
                 holdVsyncs = 0
@@ -104,7 +124,6 @@ struct HvfDisplayPacingRecord: Equatable {
             // An untimed intervening tick broke the sum; keep the frame-to-frame estimate then.
             let hold = holdVsyncs ?? Self.vsyncs(timestamp - lastPresent, period)
             holds[Int(min(hold, UInt64(Self.longestHold + 1))) - 1] &+= 1
-            if sequence > previous, (sequence - previous) % 2 == 0 { skipped &+= (sequence - previous) / 2 - 1 }
             noteAge(published: published, target: target)
         }
     }
@@ -112,7 +131,7 @@ struct HvfDisplayPacingRecord: Equatable {
     func line(stalls: HvfMainThreadSpans) -> String {
         let values = [ticks, presented, repeated, busy, unmapped, firstFrames, skipped,
                       periodMin, periodMax, missedVsyncs, maxTickGap / 1000] + holds + ages
-            + [ageUnknown, maxAge, maxWork / 1000, stalls.stalls, stalls.longest / 1_000_000]
+            + [ageUnknown, maxAge, maxWork / 1000, stalls.stalls, stalls.longest / 1_000_000, betweenTicks]
         return Self.prefix + zip(Self.fields, values).map { " \($0)=\($1)" }.joined()
     }
 

@@ -25,7 +25,7 @@ ENGINE = ROOT / "apps/macos/Sources/BridgeVMControl/HvfEngine"
 DISPLAY = ("app display pacing: ticks=12 presented=6 repeated=6 busy=0 unmapped=0 first_frames=1 skipped=0 "
            "period_min_us=15625 period_max_us=15625 missed_vsyncs=0 max_tick_gap_ms=15 hold_1=0 hold_2=5 hold_3=0 "
            "hold_4=0 hold_5=0 hold_6=0 hold_gt_6=0 age_le_8ms=0 age_le_17ms=0 age_le_33ms=5 age_le_50ms=0 "
-           "age_le_100ms=0 age_gt_100ms=0 age_unknown=0 max_age_us=23437 max_work_us=0 stalls_gt_50ms=0 max_stall_ms=0")
+           "age_le_100ms=0 age_gt_100ms=0 age_unknown=0 max_age_us=23437 max_work_us=0 stalls_gt_50ms=0 max_stall_ms=0 between_ticks=0")
 INPUT = ("app ordered input: queued=3 coalesced=1 legacy=0 refused=0 sent=2 inserted=2 discarded=0 depth_1=1 depth_2=2 "
          "depth_le_4=0 depth_le_16=0 depth_gt_16=0 max_depth=2 rtt_le_10ms=0 rtt_le_20ms=1 rtt_le_50ms=1 "
          "rtt_le_100ms=0 rtt_le_250ms=0 rtt_gt_250ms=0 max_rtt_ms=40")
@@ -35,7 +35,7 @@ BUSY = ("app display pacing: ticks=1000 presented=400 repeated=567 busy=3 unmapp
         "skipped=5 period_min_us=8333 period_max_us=16666 missed_vsyncs=9 max_tick_gap_ms=120 hold_1=40 hold_2=300 "
         "hold_3=50 hold_4=5 hold_5=1 hold_6=0 hold_gt_6=2 age_le_8ms=100 age_le_17ms=200 age_le_33ms=80 "
         "age_le_50ms=10 age_le_100ms=4 age_gt_100ms=1 age_unknown=3 max_age_us=180000 max_work_us=900 "
-        "stalls_gt_50ms=2 max_stall_ms=120")
+        "stalls_gt_50ms=2 max_stall_ms=120 between_ticks=17")
 BUSY_INPUT = ("app ordered input: queued=50 coalesced=20 legacy=1 refused=2 sent=30 inserted=29 discarded=1 depth_1=10 "
               "depth_2=39 depth_le_4=1 depth_le_16=0 depth_gt_16=0 max_depth=3 rtt_le_10ms=0 rtt_le_20ms=9 "
               "rtt_le_50ms=15 rtt_le_100ms=4 rtt_le_250ms=0 rtt_gt_250ms=1 max_rtt_ms=400")
@@ -142,6 +142,18 @@ class AppPacingReader(unittest.TestCase):
         fields = json.loads(run("--json", self.write("json.log", FILE)).stdout)
         self.assertEqual({prefix: list(values) for prefix, values in fields.items()},
                          {prefix: list(names) for prefix, names in APP.RECORDS.items()})
+
+    def test_between_tick_assignments_are_distinct_from_ticks_and_unknown_in_older_logs(self):
+        log = BUSY + "\n" + BUSY_INPUT + "\n"
+        report = run(self.write("current.log", log))
+        self.assertIn("layer assignments: 417 (400 on ticks, 17 between ticks)", report.stdout)
+        old = log.replace(" between_ticks=17", "")
+        legacy = self.write("legacy.log", old)
+        report = run(legacy)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertTrue(report.stdout.startswith(old))
+        self.assertIn("between ticks not recorded", report.stdout)
+        self.assertNotIn("between_ticks", json.loads(run("--json", legacy).stdout)[APP.DISPLAY_PREFIX])
 
     def test_nothing_else_reads_as_records(self):
         good = self.write("good.log", FILE)
