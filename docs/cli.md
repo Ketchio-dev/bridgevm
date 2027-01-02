@@ -39,6 +39,9 @@ recording or Accessibility.
 `--library` doesn’t switch the library open in BridgeVM. The app opens the default
 library, so use that library for `status`, `start` and guest automation. If you
 moved a VM to another folder in the app, keep using its ID from `bridgevm app list`.
+VM IDs are unique only within a library. Keep the `--library` option in the
+installation and shutdown commands BridgeVM prints, even if another library
+has a VM with the same ID.
 
 ### Choose where the VM files go
 

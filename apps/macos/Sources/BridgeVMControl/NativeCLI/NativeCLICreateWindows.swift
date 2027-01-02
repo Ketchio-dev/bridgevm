@@ -21,7 +21,7 @@ extension NativeCLI {
         write("Copying the ISO into the new VM.\n", to: .standardError)
         let result = try NativeCLICreateWindows.create(request, edition: edition, drivers: drivers,
                                                        inspectedISO: inspected, libraryRoot: cli.libraryRoot)
-        try output(result, json: cli.json, text: result.text)
+        try output(result, json: cli.json, text: result.text(libraryRoot: cli.libraryRoot))
         return 0
     }
 }
@@ -104,9 +104,9 @@ struct NativeCLICreateWindowsOutput: Encodable, Equatable {
     let resolution: String
     let networkEnabled: Bool
 
-    var text: String {
+    func text(libraryRoot: URL) -> String {
         "Created \(displayName) (\(id)): \(cpuCount) CPUs, \(memoryMiB) MiB memory, \(diskGiB) GiB disk, \(resolution).\n"
-            + "Next, with BridgeVM open: bridgevm app install \(id)\n"
+            + "Next, with BridgeVM open for this library: bridgevm app install \(NativeCLITextValue.target(id, libraryPath: libraryRoot.path))\n"
     }
 }
 

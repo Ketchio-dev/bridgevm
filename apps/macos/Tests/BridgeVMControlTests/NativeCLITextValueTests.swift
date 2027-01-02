@@ -9,6 +9,27 @@ final class NativeCLITextValueTests: XCTestCase {
         XCTAssertEqual(NativeCLITextValue.quoted("개발 Windows 👩‍💻"), "\"개발 Windows 👩‍💻\"")
     }
 
+    func testFollowUpCommandsRoundTripTheLibraryInMacShells() throws {
+        for path in ["/Volumes/Dev's $Lab & 테스트", "/Volumes/VMs\nnew", #"/Volumes/VMs\nnew"#] {
+            let target = NativeCLITextValue.target("dev-vm", libraryPath: path)
+            XCTAssertFalse(target.contains("\n"))
+            for shell in ["/bin/zsh", "/bin/bash"] {
+                let task = Process(), input = Pipe(), output = Pipe()
+                task.executableURL = URL(fileURLWithPath: shell)
+                task.arguments = ["-f"]
+                task.standardInput = input
+                task.standardOutput = output
+                try task.run()
+                // Process normalizes Unicode in arguments; feed the displayed command as UTF-8.
+                input.fileHandleForWriting.write(Data("set -- \(target); printf '%s\\n' \"$@\"\n".utf8))
+                input.fileHandleForWriting.closeFile()
+                task.waitUntilExit()
+                XCTAssertEqual(task.terminationStatus, 0)
+                XCTAssertEqual(output.fileHandleForReading.readDataToEndOfFile(), Data("dev-vm\n--library\n\(path)\n".utf8))
+            }
+        }
+    }
+
     func testExactEscapesForEveryUnsafeControlScalar() {
         let values = Array(UInt32(0x00)...0x1f) + Array(UInt32(0x7f)...0x9f)
             + [0x061c, 0x200e, 0x200f] + Array(UInt32(0x2028)...0x202e)

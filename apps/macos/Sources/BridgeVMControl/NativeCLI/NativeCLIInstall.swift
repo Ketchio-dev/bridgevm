@@ -61,30 +61,31 @@ struct NativeCLIInstallResult: Encodable {
             }
             if let failure = observation.failure { lines.append(failure) }
             if !observation.logTail.isEmpty { lines.append("Recent log:\n" + observation.logTail.joined(separator: "\n")) }
-            lines.append(observation.cliNextAction(vmID: vmID))
-            if observation.canCancel { lines.append("To cancel, run `bridgevm app install-cancel \(vmID)`.") }
+            let target = NativeCLITextValue.target(vmID, libraryPath: libraryPath)
+            lines.append(observation.cliNextAction(target: target))
+            if observation.canCancel { lines.append("To cancel, run `bridgevm app install-cancel \(target)`.") }
         }
         if let unavailableReason {
-            lines.append(NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: "installing"))
+            lines.append(NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: "installing", libraryPath: libraryPath))
         }
         return lines.joined(separator: "\n") + "\n" }
 }
 
 extension NativeInstallObservation {
-    func cliNextAction(vmID: String) -> String {
+    func cliNextAction(target: String) -> String {
         switch phase {
         case .done,
              .failed where failure == HvfWindowsInstallFinalization.PublishedButUnconfirmed.message:
-            return "Next: run `bridgevm app readiness \(vmID)`, and start the VM only if it’s ready."
+            return "Next: run `bridgevm app readiness \(target)`, and start the VM only if it’s ready."
         case .failed where failure == HvfWindowsInstallPlan.invalidDiskSize:
             return "In BridgeVM, select this VM and choose New VM… to choose a disk size."
         case .failed where failure.map(HvfWindowsInstallSession.retryIsUseless) == true:
             return "In BridgeVM, select this VM and choose New VM… to reuse its ISO with new drivers."
         case .failed, .cancelled:
-            return "To try again, run `bridgevm app install \(vmID)`."
+            return "To try again, run `bridgevm app install \(target)`."
         case .validating, .preparingSource, .installing, .finalizing,
              .recovering, .cancelling:
-            return "To follow progress, run `bridgevm app install-status \(vmID)`."
+            return "To follow progress, run `bridgevm app install-status \(target)`."
         }
     }
 }

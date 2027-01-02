@@ -44,7 +44,7 @@ extension NativeCLIRuntimeStart {
                              : "Couldn’t confirm that \(vmID) started."]
         if !started, let status = observation?.phase.cliStatus { lines.append("Status: \(status)") }
         if let unavailableReason {
-            lines.append(NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: "starting"))
+            lines.append(NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: "starting", libraryPath: libraryPath))
         }
         return lines.joined(separator: "\n") + "\n"
     }

@@ -27,7 +27,7 @@ enum NativeCLIError: LocalizedError {
 /// Text output turns failure codes into a sentence; --json keeps the codes. App sentences pass through,
 /// and a code without its own sentence (a future one, say) still gets a readable one.
 enum NativeCLIReason {
-    static func sentence(_ reason: String, vmID: String, action: String) -> String {
+    static func sentence(_ reason: String, vmID: String, action: String, libraryPath: String = VMLibrary.root.path) -> String {
         switch reason {
         case "ownerUnavailable": return "BridgeVM isn’t open for this library. Open BridgeVM, then try again."
         case "ownerBusy": return "BridgeVM is busy with another request. Try again in a moment."
@@ -36,7 +36,7 @@ enum NativeCLIReason {
             return "BridgeVM didn’t answer correctly. Quit and reopen BridgeVM, then try again."
         case "libraryChanged", "configurationChanged": return "The VM library changed meanwhile. Try again."
         case "deadlineExceeded":
-            return "BridgeVM is still \(action) the VM. Run `bridgevm app status \(vmID)` to follow it."
+            return "BridgeVM is still \(action) the VM. Run `bridgevm app status \(NativeCLITextValue.target(vmID, libraryPath: libraryPath))` to follow it."
         case "modelUnavailable": return "BridgeVM is still opening this library. Try again in a moment."
         case "busy": return "Another operation is using this VM. Try again when it finishes."
         case "unsupportedTarget": return "This VM isn’t waiting to be installed."
@@ -204,6 +204,22 @@ extension NativeCLI {
 
 /// Escape values, not the renderer's own line and column separators. JSON stays lossless.
 enum NativeCLITextValue {
+    /// A VM ID is only unique within its library. Keep follow-up commands on the same target,
+    /// including paths with spaces, apostrophes or shell metacharacters.
+    static func target(_ id: String, libraryPath: String) -> String {
+        id + libraryOption(libraryPath)
+    }
+
+    static func libraryOption(_ path: String) -> String {
+        guard path != VMLibrary.root.path else { return "" }
+        // Keep ordinary names readable. Text escapes like a literal \n would select a
+        // different directory; use bash/zsh byte escapes for unusual names instead.
+        if escaped(path) != path || path.utf8.contains(0x60) {
+            return " --library $'" + path.utf8.map { String(format: "\\x%02x", $0) }.joined() + "'"
+        }
+        return " --library '" + path.replacingOccurrences(of: "'", with: "'\\''", options: .literal) + "'"
+    }
+
     static func escaped(_ text: String) -> String {
         var result = ""
         for scalar in text.unicodeScalars {

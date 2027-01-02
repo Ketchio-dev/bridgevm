@@ -19,11 +19,18 @@ final class NativeCLIStopTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
 
+    func testWaitAgainDoesNotSuggestStoppingTheDefaultLibraryVM() {
+        let result = NativeCLIRuntimeStop(vmID: "vm", libraryPath: "/Volumes/Dev Lab/VMs", target: Fixture.target,
+            operationID: Fixture.operationID, complete: false, observation: Fixture.observation(.guestGrace, exit: true),
+            unavailableReason: NativeCLIRuntimeStop.stillShuttingDown)
+        XCTAssertTrue(result.text.contains("stop vm --library '/Volumes/Dev Lab/VMs'"), result.text)
+    }
+
     /// Text names the result in plain words; the run token, PID, operation and scope stay in JSON.
     /// Every stop failure the app reports, its own missed deadline included, ends unconfirmed.
     func testStopTextIsPlainAndEveryUnconfirmedStopPointsToForceStop() throws {
         func stop(_ phase: NativeRuntimeStopObservation.Phase, _ reason: String?) -> NativeCLIRuntimeStop {
-            NativeCLIRuntimeStop(vmID: "vm", libraryPath: "/l", target: Fixture.target, operationID: Fixture.operationID,
+            NativeCLIRuntimeStop(vmID: "vm", libraryPath: VMLibrary.root.path, target: Fixture.target, operationID: Fixture.operationID,
                 complete: reason == nil, observation: Fixture.observation(phase, exit: true),
                 unavailableReason: reason)
         }

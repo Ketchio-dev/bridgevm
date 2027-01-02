@@ -12,6 +12,14 @@ final class NativeCLIInstallGuidanceTests: XCTestCase {
         XCTAssertFalse(active.text.contains("Request: completed"))
     }
 
+    func testInstallCommandsKeepTheLibraryWhenTwoVMsHaveTheSameID() {
+        let active = result(.installing, library: "/library")
+        XCTAssertTrue(active.text.contains("install-status 개발-vm --library '/library'"), active.text)
+        XCTAssertTrue(active.text.contains("install-cancel 개발-vm --library '/library'"), active.text)
+        XCTAssertTrue(result(.cancelled, library: "/library").text.contains("install 개발-vm --library '/library'"))
+        XCTAssertTrue(result(.done, library: "/library").text.contains("readiness 개발-vm --library '/library'"))
+    }
+
     func testBadDriversKeepTheBundledISOAvailableForNewVM() throws {
         let failure = try XCTUnwrap(HvfWindowsInstallSession.unusableDrivers(["BLOCKER[guest-payload-manifest]: missing"]))
         let text = result(.failed, failure: failure).text
@@ -79,12 +87,12 @@ final class NativeCLIInstallGuidanceTests: XCTestCase {
     }
 
     private func result(_ phase: NativeInstallObservation.Phase,
-                        failure: String? = nil) -> NativeCLIInstallResult {
+                        failure: String? = nil, library: String = VMLibrary.root.path) -> NativeCLIInstallResult {
         let observation = NativeInstallObservation(operationID: UUID().uuidString,
             phase: phase, sessionRunning: phase == .installing,
             canCancel: phase == .installing, logTail: [], failure: failure)
         return NativeCLIInstallResult(command: "installStatus", vmID: "개발-vm",
-            libraryPath: "/library", appInstanceID: UUID().uuidString,
+            libraryPath: library, appInstanceID: UUID().uuidString,
             disposition: .status, observation: observation,
             unavailableReason: nil, complete: true)
     }

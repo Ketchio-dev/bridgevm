@@ -238,7 +238,7 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
         XCTAssertEqual(status.phase, .failed)
         XCTAssertEqual(status.failure, library.operationError)
         XCTAssertFalse(try XCTUnwrap(status.failure).contains("Try Again"))
-        XCTAssertTrue(status.cliNextAction(vmID: f.plan.slug).contains("readiness"))
+        XCTAssertTrue(status.cliNextAction(target: f.plan.slug).contains("readiness"))
         XCTAssertThrowsError(try library.requestOwnedInstall(vmID: f.plan.slug, .install)) {
             XCTAssertEqual($0 as? NativeInstallRefusal, .unsupportedTarget)
         }

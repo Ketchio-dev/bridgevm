@@ -28,7 +28,9 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         let encoded = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
         XCTAssertFalse(encoded.contains(fixture.iso.path))
         XCTAssertFalse(encoded.lowercased().contains("isopath"))
-        XCTAssertTrue(result.text.contains("bridgevm app install \(result.id)"))
+        XCTAssertTrue(result.text(libraryRoot: fixture.library).contains("bridgevm app install \(result.id) --library '\(fixture.library.path)'"))
+        XCTAssertFalse(result.text(libraryRoot: VMLibrary.root).contains("--library"))
+        XCTAssertFalse(encoded.contains(fixture.library.path))
     }
 
     func testReplacementDuringDriverDownloadRequiresCheckingTheNewISO() throws {

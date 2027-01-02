@@ -67,7 +67,7 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
         let files = HvfWindowsInstallFiles(bundlePath: try NativeLibraryReader.readConfig(rootURL: library, id: result.id).bundlePath)
         XCTAssertEqual(try Data(contentsOf: files.driverManifest), try Data(contentsOf: URL(fileURLWithPath: drivers.manifestPath)))
         XCTAssertTrue(FileManager.default.fileExists(atPath: files.drivers.appendingPathComponent("network/netkvm.sys").path))
-        XCTAssertTrue(result.text.contains("bridgevm app install \(result.id)"))
+        XCTAssertTrue(result.text(libraryRoot: library).contains("bridgevm app install \(result.id)"))
     }
 
     func testRefusesAnArchiveThatDoesNotMatchThePinnedSHA256() throws {

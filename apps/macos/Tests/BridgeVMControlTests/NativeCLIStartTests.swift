@@ -82,7 +82,7 @@ final class NativeCLIStartTests: XCTestCase {
         XCTAssertEqual(pending.text, """
         Couldn’t confirm that vm started.
         Status: Starting
-        BridgeVM is still starting the VM. Run `bridgevm app status vm` to follow it.
+        BridgeVM is still starting the VM. Run `bridgevm app status vm --library '/l'` to follow it.
 
         """)
     }
