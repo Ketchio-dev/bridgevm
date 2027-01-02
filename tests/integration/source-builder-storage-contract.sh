@@ -148,15 +148,21 @@ commands=[json.loads(line) for line in open(sys.argv[1])]; assert sum(c[0]=="att
 PY
 python3 "$ROOT/tests/integration/source-builder-mount-layout.py" "$TMP"
 # Cancel (SIGTERM to the builder) stops the copy it waits on and still detaches both disks.
-BRIDGEVM_SLOW_COPY="$TMP/copy.pids" build_source cancel 0 & job=$!
+# A brief hold by another process must not leave either volume hidden and block Try Again.
+BRIDGEVM_BUSY_ONCE=1 BRIDGEVM_SLOW_COPY="$TMP/copy.pids" build_source cancel 0 & job=$!
 for _ in {1..100}; do [[ -s "$TMP/copy.pids" ]] && break; sleep 0.1; done
 read -r builder copy < "$TMP/copy.pids"
 kill -TERM "$builder"; wait "$job" 2>/dev/null || true
 if kill -0 "$copy" 2>/dev/null; then kill "$copy"; echo "the copy outlived the cancelled builder" >&2; exit 1; fi
 python3 - "$TMP/cancel.log" <<'PY'
 import json,sys
+from pathlib import Path
 commands=[json.loads(line) for line in open(sys.argv[1])]
-assert sorted(c[1] for c in commands if c[0]=="detach")[-3:]==["/dev/disk-destination","/dev/disk-destination","/dev/disk-iso"], commands
+for n in ("0", "1"):
+    assert Path(sys.argv[1]+".busy"+n).exists(), "missed the busy detach"
+    assert not Path(sys.argv[1]+"."+n).exists(), "cancel left a busy volume attached"
+iso = next(c for c in commands if "-mountpoint" in c)
+assert not Path(iso[iso.index("-mountpoint") + 1]).parent.exists(), "cancel left the mount directory"
 PY
 # The app crashing or being force-quit signals nothing: the builder notices its parent is gone and stops the same way.
 BRIDGEVM_SLOW_COPY="$TMP/orphan.pids" build_source orphan 0 & app=$!

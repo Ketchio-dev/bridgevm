@@ -27,8 +27,15 @@ cleanup() {
   local child
   for child in $(jobs -pr); do kill -TERM "$child" || true; done
   wait || true
-  [[ -n "${ISO_DEV:-}" ]] && bridgevm_detach_image "$ISO_DEV" 2>/dev/null || true
-  [[ -n "${DST_DEV:-}" ]] && bridgevm_detach_image "$DST_DEV" 2>/dev/null || true
+  # A transient hold during Cancel can otherwise leave the hidden ISO busy on Try Again.
+  local device
+  for device in "$ISO_DEV" "$DST_DEV"; do
+    [[ -n "$device" ]] || continue
+    bridgevm_detach_image "$device" && continue
+    [[ $? == 16 ]] || continue  # EBUSY, not a timeout or missing device
+    sleep 2
+    bridgevm_detach_image "$device" || true
+  done
   [[ -n "$WORK_ROOT" ]] && rm -rf "$WORK_ROOT" || true
   [[ -n "${MOUNT_ROOT:-}" ]] && rmdir "$MOUNT_ROOT/iso" "$MOUNT_ROOT/dst/"* "$MOUNT_ROOT/dst" "$MOUNT_ROOT" 2>/dev/null || true
 }
