@@ -2,7 +2,7 @@
   "schema_version": 1,
   "capability_id": "windows-hvf",
   "reviewed": "2027-01-02",
-  "tested_commit": "c81a3d577f4e07ccc3102d7d0ff80ff59876a3b8",
+  "tested_commit": "283dd203aa027e266a24ae1c2173871937b0f0e7",
   "product_state": "ENGINEERING_PREVIEW",
   "wording": {
     "product_state_label": "Engineering Preview",

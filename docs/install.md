@@ -23,10 +23,10 @@ first. The installer refuses to replace an app that is running.
 
 The bootstrap verifies the installer against a pinned SHA-256. The installer
 checks the General Preview release description, archive checksums and paths,
-app identity, ad-hoc signature and minimum macOS version before replacing the
-app. If the release needs a newer macOS than yours, the installer stops and
-leaves your current app in place. Otherwise it verifies the new app in place
-and restores the previous copy if that fails.
+app identity and ad-hoc signature. It verifies the new app in place and
+restores the previous copy if that fails. The installer in this checkout
+also checks the minimum macOS version before replacing the app. If the
+release needs a newer macOS, it leaves your current app in place.
 
 Install and update replace only the app bundle. Your VMs (disks, UEFI
 variables and vTPM state, by default under
@@ -38,8 +38,7 @@ Useful options (forwarded through the one-liner with `bash -s --`):
 ```text
 --version <tag>   install an exact release carrying the required contract
 --latest          latest verified General Preview (default)
---dry-run         verify the download and your macOS version without checking or
-                  replacing an installed app
+--dry-run         verify the download without replacing an installed app
 --dest <dir>      install in an existing writable folder (default: /Applications)
 --keep-backup     keep the previous app as a .backup bundle
 --launch          open the app after installing
@@ -371,7 +370,10 @@ In Windows, click where you want to type, then choose **Virtual Machine ›
 Send Text…** in the Mac menu bar. Type or paste a draft. Press Return for a
 new line, then **⌘Return** or **Send** to send it to the active Windows
 field. This can replace the Windows clipboard even if sharing is off.
-Check the result in Windows before sending again.
+Wait for the text to appear before switching windows. In current source
+builds, switching windows in App Windows cancels a pending clipboard paste
+and any keys waiting behind it. Check the result in Windows before sending
+an unconfirmed draft again.
 
 **Close** keeps unsent text in memory for that VM. You can also edit the
 same draft under **Advanced Controls › Windows keyboard** in the library.

@@ -117,12 +117,15 @@ administrator rights.
   a Windows app window or second display in front of another VM’s desktop.
 - An unavailable shared drive no longer holds up independent Finder drops.
   A Windows save that takes a free filename just before a Mac upload finishes
-  is no longer overwritten by that upload.
+  is no longer overwritten by that upload. Updated Guest Tools keep Windows
+  recovery copies of files like `.settings` in the same folder as the original.
 - Printing a boot log containing “Kernel panic” or “Shell>” on the serial
   console could stop a running VM without shutting down.
 - In **v0.1.1 and v0.1.2**, typing while BridgeVM was still pasting into
   Windows could lose keystrokes or crash the app. That is fixed, along with
   dropped text when Windows is busy and split Korean letters in pasted text.
+- Switching windows in App Windows cancels a pending clipboard paste and
+  the keys waiting behind it. **Send Text…** keeps the unconfirmed draft.
 - Leaving a text or Guest Tools command field in **Advanced Controls** no
   longer sends it. Press Return or choose **Send**.
 - `status` distinguishes Linux sleep from Pause and Suspend. Wake Linux
