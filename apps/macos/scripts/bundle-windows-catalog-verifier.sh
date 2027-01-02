@@ -25,6 +25,10 @@ FRAMEWORKS="$APP/Contents/Frameworks"
 RUNTIME="$APP/Contents/Resources/catalog-verifier"
 MANIFEST="$RUNTIME/manifest.txt"
 
+dependencies() {
+  otool -L "$1" | awk 'NR > 1 { sub(/^[[:space:]]+/, ""); sub(/ \(compatibility version .*/, ""); print }'
+}
+
 verify_runtime() {
   [[ -f "$HELPER" && -x "$HELPER" && ! -L "$HELPER" ]] || {
     echo 'bundled catalog verifier is missing, non-executable, or a symlink' >&2
@@ -41,12 +45,12 @@ verify_runtime() {
     echo 'catalog verifier app-local libcrypto is missing' >&2
     exit 1
   }
-  dependency="$(otool -L "$HELPER" | awk 'NR > 1 { print $1 }' | grep 'libcrypto\.3\.dylib$' || true)"
+  dependency="$(dependencies "$HELPER" | grep 'libcrypto\.3\.dylib$' || true)"
   [[ "$dependency" == '@executable_path/../../Frameworks/libcrypto.3.dylib' ]] || {
     echo 'catalog verifier retains a non-app-local libcrypto dependency' >&2
     exit 1
   }
-  if otool -L "$HELPER" | awk 'NR > 1 { print $1 }' | grep -E '/Users/|/opt/homebrew/|/usr/local/' >/dev/null; then
+  if dependencies "$HELPER" | grep -E '/Users/|/opt/homebrew/|/usr/local/' >/dev/null; then
     echo 'catalog verifier retains a development-host dependency path' >&2
     exit 1
   fi
@@ -78,9 +82,9 @@ fi
   exit 2
 }
 [[ ! -e "$HELPER" ]] || { echo 'refusing to overwrite a bundled catalog verifier' >&2; exit 1; }
-source_crypto="$(otool -L "$SOURCE" | awk 'NR > 1 { print $1 }' | grep '/libcrypto\.3\.dylib$' || true)"
+source_crypto="$(dependencies "$SOURCE" | grep '/libcrypto\.3\.dylib$' || true)"
 [[ -n "$source_crypto" ]] || { echo 'catalog verifier source has no libcrypto dependency' >&2; exit 1; }
-other_non_system="$(otool -L "$SOURCE" | awk 'NR > 1 { print $1 }' | grep -Ev '^(/usr/lib/|/System/Library/)' | grep -v '/libcrypto\.3\.dylib$' || true)"
+other_non_system="$(dependencies "$SOURCE" | grep -Ev '^(/usr/lib/|/System/Library/)' | grep -v '/libcrypto\.3\.dylib$' || true)"
 [[ -z "$other_non_system" ]] || { echo 'catalog verifier has an unexpected non-system dependency' >&2; exit 1; }
 [[ -f "$FRAMEWORKS/libcrypto.3.dylib" ]] || {
   echo 'bundle libtpms and its libcrypto before the catalog verifier' >&2

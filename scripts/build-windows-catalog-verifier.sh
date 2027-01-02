@@ -35,7 +35,7 @@ mkdir -p "$(dirname "$OUTPUT")"
   -I"$OPENSSL_PREFIX/include" "$SOURCE" "$ROOT/apps/macos/Helpers/bridgevm-catalog-content-digest.c" \
   -L"$OPENSSL_PREFIX/lib" -lcrypto -o "$OUTPUT"
 [[ -x "$OUTPUT" && ! -L "$OUTPUT" ]] || { echo 'catalog verifier build failed' >&2; exit 1; }
-otool -L "$OUTPUT" | awk 'NR > 1 { print $1 }' | grep -F '/libcrypto.3.dylib' >/dev/null || {
+otool -L "$OUTPUT" | awk 'NR > 1 { sub(/^[[:space:]]+/, ""); sub(/ \(compatibility version .*/, ""); print }' | grep -F '/libcrypto.3.dylib' >/dev/null || {
   echo 'catalog verifier is not linked to libcrypto.3.dylib' >&2
   exit 1
 }

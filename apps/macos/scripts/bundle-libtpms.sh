@@ -8,11 +8,18 @@ IDENTITY="${BRIDGEVM_CODESIGN_IDENTITY:--}"
 VERSION=0.10.2
 FRAMEWORKS="$APP/Contents/Frameworks"
 LICENSES="$APP/Contents/Resources/licenses"
-tpms="$(realpath /opt/homebrew/opt/libtpms/lib/libtpms.0.dylib)"
-[[ "$tpms" == */Cellar/libtpms/$VERSION/* ]] || { echo "packaging needs Homebrew libtpms $VERSION, found $tpms" >&2; exit 1; }
+if [[ -n "${BRIDGEVM_PREVIEW_DEPS:-}" ]]; then
+  tpms="$BRIDGEVM_PREVIEW_DEPS/lib/libtpms.0.dylib"
+else
+  tpms="$(realpath /opt/homebrew/opt/libtpms/lib/libtpms.0.dylib)"
+  [[ "$tpms" == */Cellar/libtpms/$VERSION/* ]] || { echo "packaging needs Homebrew libtpms $VERSION, found $tpms" >&2; exit 1; }
+fi
 
-outside() { otool -L "$1" | awk 'NR > 1 { print $1 }' | grep -Ev '^(/usr/lib/|/System/Library/|@)' | grep -v "/$(basename "$1")\$" || true; }
+outside() { otool -L "$1" | awk 'NR > 1 { sub(/^[[:space:]]+/, ""); sub(/ \(compatibility version .*/, ""); print }' | grep -Ev '^(/usr/lib/|/System/Library/|@)' | grep -v "/$(basename "$1")\$" || true; }
 crypto="$(outside "$tpms")"
+if [[ -n "${BRIDGEVM_PREVIEW_DEPS:-}" && "$crypto" != "$BRIDGEVM_PREVIEW_DEPS/lib/libcrypto.3.dylib" ]]; then
+  echo "libtpms is not linked to the prepared preview runtime" >&2; exit 1
+fi
 [[ "$crypto" == */libcrypto.3.dylib && -z "$(outside "$(realpath "$crypto")")" ]] || {
   echo "libtpms needs more than libcrypto: $crypto" >&2
   exit 1

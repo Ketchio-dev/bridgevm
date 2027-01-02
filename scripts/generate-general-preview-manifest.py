@@ -31,16 +31,22 @@ def inspect_app(app: pathlib.Path, version: str) -> dict:
             info.get("CFBundleShortVersionString") != version[1:]):
         raise ValueError(f"expected the BridgeVM app for {version}")
 
-    # Homebrew binaries retain their build host's deployment target even when
-    # the app linking them targets an older macOS.
+    # Helpers in Resources and nested apps have their own deployment targets.
+    # Ignore shell scripts, Windows binaries and other non-Mach-O resources.
     minimum = info["LSMinimumSystemVersion"]
-    for library in sorted((contents / "Frameworks").glob("*.dylib")):
-        commands = subprocess.check_output(["otool", "-arch", "arm64", "-l", library], text=True)
+    for binary in sorted(contents.rglob("*")):
+        if not binary.is_file() or binary.is_symlink():
+            continue
+        if binary.suffix != ".dylib":
+            with binary.open("rb") as handle:
+                if handle.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                    continue
+        commands = subprocess.check_output(["otool", "-arch", "arm64", "-l", binary], text=True)
         target = re.search(r"^\s*minos\s+([\d.]+)", commands, re.MULTILINE)
         if not target:
-            raise ValueError(f"cannot read minimum macOS for {library.name}")
+            raise ValueError(f"cannot read minimum macOS for {binary.name}")
         if macos_version(target[1]) > macos_version(minimum):
-            raise ValueError(f"{library.name} targets macOS {target[1]}; rebuild for macOS {minimum}")
+            raise ValueError(f"{binary.name} targets macOS {target[1]}; rebuild for macOS {minimum}")
 
     kind = subprocess.check_output(
         ["bash", ROOT / "scripts/live-gates/classify-product-e2e-signing.sh", app],

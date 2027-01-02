@@ -16,6 +16,7 @@ usage: scripts/build-3d-host-stack.sh [--renderer-only]
 Environment:
   BRIDGEVM_3D_DIR        sources, build trees and toolchains (default ~/BridgeVM/3d)
   BRIDGEVM_VENUS_PREFIX  install prefix (default $BRIDGEVM_3D_DIR/prefix)
+  BRIDGEVM_PREVIEW_DEPS  runtime prepared by scripts/prepare-preview-runtime.sh
 EOF
 }
 
@@ -80,6 +81,10 @@ for tool in git meson ninja pkg-config python3; do
   command -v "$tool" >/dev/null || missing+=("$tool")
 done
 ((${#missing[@]} == 0)) || die "missing tools: ${missing[*]} (brew install meson ninja pkgconf)"
+if [[ -n "${BRIDGEVM_PREVIEW_DEPS:-}" ]]; then
+  [[ -f "$BRIDGEVM_PREVIEW_DEPS/lib/pkgconfig/epoxy.pc" ]] || die "run scripts/prepare-preview-runtime.sh first"
+  export PKG_CONFIG_PATH="$BRIDGEVM_PREVIEW_DEPS/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
 pkg-config --exists epoxy || die "libepoxy is missing (brew install libepoxy)"
 python3 -c 'import yaml' 2>/dev/null ||
   die "python3 cannot import yaml (python3 -m pip install --break-system-packages pyyaml)"
@@ -97,7 +102,8 @@ fi
 mkdir -p "$SRC" "$BUILD" "$PREFIX"
 
 build_virglrenderer() {
-  local key="$VIRGL_COMMIT ${VIRGL_OPTIONS[*]} $MACOSX_DEPLOYMENT_TARGET"
+  local key
+  key="$VIRGL_COMMIT ${VIRGL_OPTIONS[*]} $MACOSX_DEPLOYMENT_TARGET $(pkg-config --modversion epoxy) ${BRIDGEVM_PREVIEW_DEPS:-}"
   done_already virglrenderer "$key" "$PREFIX/libexec/virgl_render_server" && return
   checkout virglrenderer "$VIRGL_URL" "$VIRGL_COMMIT"
   rm -rf "$BUILD/virglrenderer"

@@ -1193,19 +1193,15 @@ first.
 
 ### Prepare the native dependencies
 
-- Install the Homebrew packages `meson`, `ninja`, `pkgconf`, `libepoxy`,
-  `molten-vk`, `vulkan-loader`, `vulkan-headers` and `openssl@3`. Ensure
-  the `python3` on your PATH can import PyYAML (`python3 -c 'import yaml'`). The
-  [3D host stack build script](../scripts/build-3d-host-stack.sh) checks its
-  inputs before fetching and building its pinned renderer.
-- The [TPM bundler](../apps/macos/scripts/bundle-libtpms.sh) requires **libtpms
-  0.10.2** from Homebrew at `/opt/homebrew`. Run
-  `realpath /opt/homebrew/opt/libtpms/lib/libtpms.0.dylib` and check that the
-  path includes `/Cellar/libtpms/0.10.2/`. Installing the latest package does not
-  guarantee this version; if it is unavailable, packaging is blocked. The release
-  workflow records the pinned Homebrew recipe used on disposable hosted runners;
-  do not copy its runner-only Homebrew checkout replacement onto your development
-  Mac.
+- Install the Homebrew build tools `meson`, `ninja`, `pkgconf` and `vulkan-headers`.
+  Ensure the `python3` on your PATH can import PyYAML (`python3 -c 'import yaml'`).
+- The [preview runtime script](../scripts/prepare-preview-runtime.sh) downloads
+  checksum-pinned Apple silicon macOS 15 Homebrew bottles for libepoxy 1.5.10,
+  libtpms 0.10.2 and OpenSSL 3.5.10. It extracts them into a **new** directory
+  without installing or replacing system packages. Keep that directory in place
+  for the renderer and packaging steps. On a repeat build, reuse the prepared
+  directory and skip the preparation command, or choose a new directory to
+  refresh the dependencies.
 
 ### Build and package the app
 
@@ -1219,6 +1215,8 @@ git clone https://github.com/Ketchio-dev/bridgevm.git
 cd bridgevm
 export BRIDGEVM_3D_DIR="$PWD/target/native-host"
 export BRIDGEVM_VENUS_PREFIX="$BRIDGEVM_3D_DIR/prefix"
+export BRIDGEVM_PREVIEW_DEPS="$BRIDGEVM_3D_DIR/runtime"
+scripts/prepare-preview-runtime.sh
 scripts/build-3d-host-stack.sh --renderer-only
 scripts/verify-venus-native-artifacts.sh
 apps/macos/scripts/package-hvf-control-app.sh --output target/BridgeVM.app &&
@@ -1229,8 +1227,9 @@ By default a local build reports version `0.1.0` (build `1`), not the source
 revision. For a problem report, include the commit or archive tag you built.
 `install.sh` installs a published release, not the code in your checkout.
 
-To run a local build on an older Mac, build it there. Bundled Homebrew libraries
-can require a newer macOS than the app itself.
+Without `BRIDGEVM_PREVIEW_DEPS`, development builds use local Homebrew libraries
+(`libepoxy`, `openssl@3`, `libtpms` 0.10.2). Those builds can require a newer
+macOS than the preview.
 
 The builder keeps its sources and build trees below `BRIDGEVM_3D_DIR` and
 installs into `BRIDGEVM_VENUS_PREFIX`, which the Rust linker reads. The

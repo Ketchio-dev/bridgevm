@@ -9,7 +9,9 @@ WORK="${2:-}"
   echo 'usage: install-windows-catalog-verifier.sh ABSOLUTE_APP ABSOLUTE_WORK_DIR' >&2
   exit 2
 }
-if [[ -d /opt/homebrew/opt/openssl@3 ]]; then
+if [[ -n "${BRIDGEVM_PREVIEW_DEPS:-}" ]]; then
+  openssl_prefix="$BRIDGEVM_PREVIEW_DEPS"
+elif [[ -d /opt/homebrew/opt/openssl@3 ]]; then
   openssl_prefix=/opt/homebrew/opt/openssl@3
 else
   openssl_prefix=/usr/local/opt/openssl@3

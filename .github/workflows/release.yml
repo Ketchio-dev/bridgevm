@@ -31,8 +31,11 @@ jobs:
 
       - name: Configure packaging paths
         run: |
-          echo "BRIDGEVM_3D_DIR=$RUNNER_TEMP/bridgevm-3d" >> "$GITHUB_ENV"
-          echo "BRIDGEVM_VENUS_PREFIX=$RUNNER_TEMP/bridgevm-3d/prefix" >> "$GITHUB_ENV"
+          {
+            echo "BRIDGEVM_3D_DIR=$RUNNER_TEMP/bridgevm-3d"
+            echo "BRIDGEVM_PREVIEW_DEPS=$RUNNER_TEMP/bridgevm-runtime"
+            echo "BRIDGEVM_VENUS_PREFIX=$RUNNER_TEMP/bridgevm-3d/prefix"
+          } >> "$GITHUB_ENV"
 
       - name: Configure release version
         env:
@@ -58,50 +61,31 @@ jobs:
 
       - name: Install packaging dependencies
         run: |
-          brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers openssl@3
+          brew install meson ninja pkgconf vulkan-headers
           python3 -m pip install --break-system-packages pyyaml==6.0.5
-
-      - name: Install the pinned TPM packaging runtime
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_FROM_API: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = arm64
-          test "$(brew --prefix)" = /opt/homebrew
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
-          if [[ -L "$core" || ( -e "$core" && ! -d "$core/.git" ) ]]; then
-            echo "unexpected Homebrew core path" >&2; exit 1
-          fi
-          saved_core="$(mktemp -d "$RUNNER_TEMP/bridgevm-core.XXXXXX")"
-          # Preserve the runner's existing checkout without resetting it.
-          if [[ -d "$core" ]]; then mv "$core" "$saved_core/original"; fi
-          restore_core() {
-            if [[ -d "$core" ]]; then mv "$core" "$saved_core/pinned"; fi
-            if [[ -d "$saved_core/original" ]]; then mv "$saved_core/original" "$core"; fi
-          }
-          trap restore_core EXIT
-          core_sha=918b0d7fd69f045c93f45ce5caa3940735c52476
-          git init "$core"
-          git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
-          git -C "$core" fetch --depth=1 origin "$core_sha"
-          git -C "$core" checkout --detach FETCH_HEAD
-          test "$(git -C "$core" rev-parse HEAD)" = "$core_sha"
-          brew install libtpms
-          test "$(realpath /opt/homebrew/opt/libtpms)" = /opt/homebrew/Cellar/libtpms/0.10.2
+          scripts/prepare-preview-runtime.sh
 
       # The public artifact carries the renderer only: no render server, DXMT
       # or MoltenVK (BRIDGEVM_BUNDLE_3D_STACK stays unset).
       - name: Build the pinned renderer
-        run: scripts/build-3d-host-stack.sh --renderer-only
+        run: |
+          scripts/build-3d-host-stack.sh --renderer-only
+          scripts/verify-venus-native-artifacts.sh
 
       - name: Build and package the app
         run: |
           BRIDGEVM_BUNDLE_SHORT_VERSION="$BRIDGEVM_RELEASE_VERSION" \
             bash apps/macos/scripts/package-hvf-control-app.sh \
               --output "$RUNNER_TEMP/BridgeVM.app"
+
+      - name: Load the bundled TPM on macOS 15
+        run: |
+          python3 - "$RUNNER_TEMP/BridgeVM.app/Contents/Frameworks/libtpms.0.dylib" <<'PY'
+          import ctypes, sys
+          version = ctypes.CDLL(sys.argv[1]).TPMLIB_GetVersion()
+          if version != 0x000a02:
+              raise SystemExit(f"Expected libtpms 0.10.2, found {version:#x}")
+          PY
 
       - name: Verify third-party notices
         run: bash scripts/verify-app-third-party-notices.sh "$RUNNER_TEMP/BridgeVM.app"

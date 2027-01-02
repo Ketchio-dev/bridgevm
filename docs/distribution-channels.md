@@ -100,11 +100,11 @@ Apple Developer Program does not change that job. For an operator-signed
 build, use a **Developer ID Application** identity, not Apple Development.
 Keep the certificate, private key and notary credentials outside the repo.
 
-1. Build on macOS 15 with the [source build dependencies](install.md#build-the-current-source).
-   Set `BRIDGEVM_BUNDLE_SHORT_VERSION` and `BRIDGEVM_CODESIGN_IDENTITY` for
-   `apps/macos/scripts/package-hvf-control-app.sh`. Newer Homebrew libraries
-   can require a newer macOS than the app advertises; check the actual
-   binaries, not just the deployment target.
+1. Follow the [source build instructions](install.md#build-the-current-source),
+   including `scripts/prepare-preview-runtime.sh`. Keep `BRIDGEVM_PREVIEW_DEPS`
+   set for both the renderer and the app build. Set `BRIDGEVM_BUNDLE_SHORT_VERSION`
+   and `BRIDGEVM_CODESIGN_IDENTITY` for `apps/macos/scripts/package-hvf-control-app.sh`.
+   Confirm the actual binaries run on macOS 15, not just the deployment target.
 2. With a configured Keychain profile, submit a ZIP made with
    `ditto -c -k --keepParent BridgeVM.app BridgeVM.zip` using
    `xcrun notarytool submit BridgeVM.zip --keychain-profile PROFILE --wait`.

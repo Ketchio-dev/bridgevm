@@ -50,7 +50,12 @@ with tempfile.TemporaryDirectory(prefix="bridgevm-signing-class-") as directory:
         "CFBundleIdentifier": "dev.bridgevm.control", "CFBundleShortVersionString": "0.1.2",
         "LSMinimumSystemVersion": "15.0"}))
     otool = root / "otool"
-    otool.write_text('#!/bin/sh\necho "    minos $MOCK_MINOS"\n')
+    otool.write_text('#!/bin/sh\ncase "$4" in\n  */hvf-runner) echo "    minos $MOCK_RUNNER_MINOS" ;;\n'
+                     '  *) echo "    minos $MOCK_MINOS" ;;\nesac\n')
+    runner = app / "Contents/Resources/target/release/hvf-runner"
+    runner.parent.mkdir(parents=True)
+    runner.write_bytes(b"\xcf\xfa\xed\xfe")  # Mach-O 64 header, not a script or Windows payload.
+    runner.chmod(0o755)
     stapler = root / "xcrun"
     stapler.write_text('#!/bin/sh\n[ "$1 $2" = "stapler validate" ] || exit 2\nexit "$MOCK_TICKET"\n')
     for tool in (signer, assessor, otool, stapler):
@@ -68,13 +73,15 @@ with tempfile.TemporaryDirectory(prefix="bridgevm-signing-class-") as directory:
         command = ["python3", str(ROOT / "scripts/generate-general-preview-manifest.py"),
                    "--app", str(app), "--version", "v0.1.2", "--commit", "a" * 40, "--output", str(output)]
         signed = expected == "developer-id-notarized"
-        env.update(MOCK_MINOS="15.0.0", MOCK_TICKET="0")
+        env.update(MOCK_MINOS="15.0.0", MOCK_RUNNER_MINOS="14.0", MOCK_TICKET="0")
         result = subprocess.run(command, env=env, capture_output=True)
         assert (result.returncode == 0) == (signed or expected == "development-ad-hoc"), result.stderr
         if result.returncode == 0:
             assert json.loads(output.read_text())["macos"] == {"developer_id_signed": signed, "notarized": signed}
-        if signed:
-            for override in ({"MOCK_TICKET": "1"}, {"MOCK_MINOS": "26.0"}):
+            overrides = [{"MOCK_MINOS": "26.0"}, {"MOCK_RUNNER_MINOS": "15.1"}]
+            if signed:
+                overrides.append({"MOCK_TICKET": "1"})
+            for override in overrides:
                 output.unlink(missing_ok=True)
                 result = subprocess.run(command, env={**env, **override}, capture_output=True)
                 assert result.returncode != 0 and not output.exists(), override
