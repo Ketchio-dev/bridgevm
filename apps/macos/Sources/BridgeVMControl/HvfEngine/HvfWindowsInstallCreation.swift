@@ -3,6 +3,7 @@ import Foundation
 /// What a failed Create says when the user can do something about it.
 enum CreateFailure {
     static let isoUnreadable = "BridgeVM can’t read the Windows ISO. Reconnect its drive, or choose the ISO again."
+    static let isoChanged = "The Windows ISO changed during setup. Choose the ISO again and check the edition before creating the VM."
     static let isoCopy = "BridgeVM couldn’t copy the Windows ISO into the VM’s folder. Check that both drives are still connected and that there’s enough free space."
 
     static func folder(_ base: URL) -> String {
@@ -32,6 +33,7 @@ extension VMLibrary {
     /// Cancelling `job` before the VM is saved removes its folder and returns an empty refusal.
     static func createWindowsHVFInstall(name: String, isoPath: String, edition: HvfWindowsEdition? = nil, diskGiB: Int,
                                         drivers: HvfWindowsDriverPayloadFetch.Prepared,
+                                        inspectedISO: HvfMediaFileVersion? = nil,
                                         e2eUnattendedPath: String? = nil,
                                         storageDir: URL? = nil,
                                         width: Int = 1280, height: Int = 800,
@@ -51,7 +53,10 @@ extension VMLibrary {
         if let problem = HvfWindowsOwnDrivers.problem(drivers) { return .refused(problem) }
         guard let name = normalizedVMName(name) else { return nil }
         // Each failure the user can act on says what to do, not the general sentence.
-        guard isReadableRegularFile(isoPath) else { return .refused(CreateFailure.isoUnreadable) }
+        guard isReadableRegularFile(isoPath), let source = HvfMediaFileVersion(resolving: isoPath) else {
+            return .refused(CreateFailure.isoUnreadable)
+        }
+        if let inspectedISO, inspectedISO != source { return .refused(CreateFailure.isoChanged) }
         let storageBase = storageDir ?? libraryRoot
         guard let reserved = reserveDestination(name, storageBase: storageBase, libraryRoot: libraryRoot) else {
             return .refused(CreateFailure.folder(storageBase))
@@ -83,6 +88,10 @@ extension VMLibrary {
         isoProgress?(0)
         guard cloneOrCopyFile(from: URL(fileURLWithPath: isoPath).resolvingSymlinksInPath().path, to: iso, job: job, progress: isoProgress) else {
             return .refused(job.isCancelled ? "" : CreateFailure.isoCopy)
+        }
+        // An incomplete download can keep growing while copyfile streams it to another drive.
+        guard HvfMediaFileVersion(resolving: isoPath) == source, HvfMediaFileVersion(iso)?.size == source.size else {
+            return .refused(CreateFailure.isoChanged)
         }
         isoProgress?(100)
         guard cloneOrCopyFile(from: drivers.payloadDirectory, to: files.drivers.path, job: job),

@@ -303,9 +303,14 @@ extension CreateVMSheet {
         let e2eUnattendedPath = library.e2eUnattendedPath
         let libraryRoot = library.rootURL
         creation = Task.detached {
+            let inspected = HvfMediaFileVersion(resolving: draft.isoPath)
             let current = HvfWindowsInstallISOCheck.inspect(isoPath: draft.isoPath)
             if let problem = await MainActor.run(body: { job.isCancelled ? "" : self.draft.confirmWindowsISO(current) }) {
                 await completeCreation(.refused(problem))
+                return
+            }
+            guard let inspected else {
+                await completeCreation(.refused(CreateFailure.isoChanged))
                 return
             }
             let outcome: HVFCreationOutcome?
@@ -316,7 +321,7 @@ extension CreateVMSheet {
                 outcome = VMLibrary.createWindowsHVFInstall(
                     name: name, isoPath: draft.isoPath, edition: current.editions.first { $0.index == draft.edition },
                     diskGiB: draft.diskGiB,
-                    drivers: drivers,
+                    drivers: drivers, inspectedISO: inspected,
                     e2eUnattendedPath: e2eUnattendedPath,
                     storageDir: draft.storageDir, width: 1440, height: 900,
                     memMiB: draft.memMiB, cpuCount: draft.cpuCount, networkEnabled: draft.network,

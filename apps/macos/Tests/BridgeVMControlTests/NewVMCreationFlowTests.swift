@@ -162,6 +162,35 @@ final class NewVMCreationFlowTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: iso), Data("ISO".utf8))
     }
 
+    func testReplacingTheInstallerAsCopyStartsLeavesNoVM() throws {
+        let iso = try writeISO()
+        let library = root.appendingPathComponent("library")
+        var progress: [Int] = []
+        let result = VMLibrary.createWindowsHVFInstall(name: "Changed", isoPath: iso.path, diskGiB: 64,
+            drivers: .synthetic, shareFolder: false, libraryRoot: library, isoProgress: { percent in
+                if progress.isEmpty {
+                    do { try Data("new".utf8).write(to: iso, options: .atomic) }
+                    catch { XCTFail("Could not replace the installer: \(error)") }
+                }
+                progress.append(percent)
+            })
+        guard case .refused(let message)? = result else { return XCTFail("saved the replacement as the inspected ISO") }
+        XCTAssertTrue(message.contains("ISO changed"), message)
+        XCTAssertFalse(progress.contains(100))
+        XCTAssertEqual(try contents(library), [])
+        XCTAssertEqual(try Data(contentsOf: iso), Data("new".utf8))
+
+        // After choosing the replacement, even through a stable symlink, copy the new file.
+        let link = root.appendingPathComponent("installer.iso")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: iso)
+        let checked = try XCTUnwrap(HvfMediaFileVersion(resolving: link.path))
+        let retry = VMLibrary.createWindowsHVFInstall(name: "Changed", isoPath: link.path, diskGiB: 64,
+            drivers: .synthetic, inspectedISO: checked, shareFolder: false, libraryRoot: library)
+        guard case let .created(vm)? = retry else { return XCTFail("stable replacement refused") }
+        try FileManager.default.removeItem(at: iso)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: vm.bundlePath + "/disks/installer.iso")), Data("new".utf8))
+    }
+
     func testISOCopyReportsOnlyTheBytesCopiedBeforeCancellation() throws {
         let iso = root.appendingPathComponent("source.iso")
         let destination = root.appendingPathComponent("copy.iso")

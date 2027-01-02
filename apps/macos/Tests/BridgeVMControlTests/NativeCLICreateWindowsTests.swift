@@ -31,6 +31,18 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         XCTAssertTrue(result.text.contains("bridgevm app install \(result.id)"))
     }
 
+    func testReplacementDuringDriverDownloadRequiresCheckingTheNewISO() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let inspected = try XCTUnwrap(HvfMediaFileVersion(resolving: fixture.iso.path))
+        try fixture.isoBytes.write(to: fixture.iso, options: .atomic)
+        XCTAssertThrowsError(try NativeCLICreateWindows.create(fixture.request(name: "Changed"), drivers: .synthetic,
+            inspectedISO: inspected, libraryRoot: fixture.library)) {
+            XCTAssertEqual($0.localizedDescription, CreateFailure.isoChanged)
+        }
+        XCTAssertTrue(VMLibrary.list(rootURL: fixture.library).isEmpty)
+    }
+
     func testLocationKeepsTheLibraryAndExistingMediaIndependent() throws {
         let f = try Fixture(); defer { f.remove() }
         let files = FileManager.default

@@ -6,6 +6,10 @@ struct HvfMediaFileVersion: Codable, Equatable, Sendable {
     let device: dev_t, inode: ino_t, size: off_t
     let modifiedSeconds: Int, modifiedNanoseconds: Int
 
+    init?(resolving path: String) {
+        self.init(URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
+    }
+
     init?(_ path: String) {
         var info = stat()
         guard path.hasPrefix("/"), !path.utf8.contains(0), !(path as NSString).pathComponents.contains(".."),

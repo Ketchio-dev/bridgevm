@@ -5,6 +5,9 @@ extension NativeCLI {
     static func executeCreateWindows(_ request: NativeCLICreateWindowsOptions, _ cli: NativeCLIOptions) throws -> Int32 {
         // Before the driver download and the copy, not at install time.
         // Wrong or unreadable media is invalid input (exit 2): nothing was created.
+        guard let inspected = HvfMediaFileVersion(resolving: request.isoPath) else {
+            throw NativeCLIError.invalid(CreateFailure.isoUnreadable)
+        }
         let editions = try NativeCLICreateWindows.editions(in: request.isoPath)
         let edition = try NativeCLICreateWindows.edition(request.edition, index: request.editionIndex, in: editions)
         let drivers: HvfWindowsDriverPayloadFetch.Prepared
@@ -16,7 +19,8 @@ extension NativeCLI {
             throw NativeCLIError.unavailable((error as? HvfWindowsDriverPayloadFetch.Failure)?.message ?? error.localizedDescription)
         }
         write("Copying the ISO into the new VM.\n", to: .standardError)
-        let result = try NativeCLICreateWindows.create(request, edition: edition, drivers: drivers, libraryRoot: cli.libraryRoot)
+        let result = try NativeCLICreateWindows.create(request, edition: edition, drivers: drivers,
+                                                       inspectedISO: inspected, libraryRoot: cli.libraryRoot)
         try output(result, json: cli.json, text: result.text)
         return 0
     }
@@ -58,12 +62,13 @@ enum NativeCLICreateWindows {
     }
 
     static func create(_ request: NativeCLICreateWindowsOptions, edition: HvfWindowsEdition? = nil, drivers: HvfWindowsDriverPayloadFetch.Prepared,
-                       libraryRoot: URL) throws -> NativeCLICreateWindowsOutput {
+                       inspectedISO: HvfMediaFileVersion? = nil, libraryRoot: URL) throws -> NativeCLICreateWindowsOutput {
         if let refusal = VMLibrary.storageLocationRefusal(request.storageDir, libraryRoot: libraryRoot) {
             throw NativeCLIError.unavailable(refusal)
         }
         let saved = try requireCreated(VMLibrary.createWindowsHVFInstall(name: request.name, isoPath: request.isoPath, edition: edition,
-            diskGiB: request.diskGiB, drivers: drivers, storageDir: request.storageDir, width: request.resolution.width, height: request.resolution.height,
+            diskGiB: request.diskGiB, drivers: drivers, inspectedISO: inspectedISO, storageDir: request.storageDir,
+            width: request.resolution.width, height: request.resolution.height,
             guestResolution: request.resolution.text, memMiB: request.memoryMiB, cpuCount: request.cpuCount,
             networkEnabled: request.networkEnabled, shareClipboard: request.shareClipboard,
             shareFolder: request.shareFolder, shareToWindowsOnly: request.shareToWindowsOnly, libraryRoot: libraryRoot))
