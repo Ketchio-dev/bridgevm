@@ -384,6 +384,85 @@ final class HvfSecondDisplayTests: XCTestCase {
         }
     }
 
+    /// Windows first draws on the second display while the VM window is off screen (a minimized one is not visible either).
+    private func withFirstFrameWhileHidden(_ body: @MainActor (HvfEngineSession, NSWindow, URL) throws -> Void) throws {
+        _ = NSApplication.shared
+        try withSession(negotiated: false) { session, _, root in
+            let state = try XCTUnwrap(HvfDisplayWindowController.present(session: session, title: Self.windowName))
+            let vmWindow = try XCTUnwrap(state.window)
+            defer { vmWindow.close() }
+            vmWindow.orderOut(nil)
+            XCTAssertFalse(HvfDisplayWindowController.hasVisibleDisplay(for: session))
+            try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(HvfGuestDisplay.second.framebuffer))
+            session.poll()
+            XCTAssertTrue(session.secondDisplay.drawn)
+            XCTAssertNil(session.secondDisplay.window, "not on its own while the VM window is hidden")
+            try body(session, vmWindow, root)
+        }
+    }
+
+    /// The sign-in screen can be on the second display: missed while the VM window was hidden, it stayed out of sight.
+    func testAFirstFrameWhileTheVMWindowIsHiddenOpensItsWindowOnceTheVMWindowIsBack() throws {
+        try withFirstFrameWhileHidden { session, vmWindow, _ in
+            vmWindow.orderFront(nil)
+            session.poll()
+            let window = try XCTUnwrap(session.secondDisplay.window)
+            XCTAssertTrue(window.isVisible)
+            window.close()
+            session.poll()
+            vmWindow.orderOut(nil)
+            session.poll()
+            vmWindow.orderFront(nil)
+            session.poll()
+            XCTAssertNil(session.secondDisplay.window, "closed by the user, it stays closed")
+        }
+    }
+
+    func testShownFromTheMenuWhileTheVMWindowIsHiddenItDoesNotOpenAgainByItself() throws {
+        try withFirstFrameWhileHidden { session, vmWindow, _ in
+            session.secondDisplay.show() // Show Second Display
+            let window = try XCTUnwrap(session.secondDisplay.window)
+            XCTAssertTrue(window.isVisible)
+            window.close()
+            vmWindow.orderFront(nil)
+            session.poll()
+            XCTAssertNil(session.secondDisplay.window)
+        }
+    }
+
+    func testAMissedFirstFrameWaitsForAppWindowsToEnd() throws {
+        try withFirstFrameWhileHidden { session, vmWindow, root in
+            let controller = try makeController(session, root, factory: FakeFactory(), second: nil)
+            XCTAssertTrue(controller.enter())
+            defer { controller.leave() }
+            vmWindow.orderFront(nil)
+            session.poll()
+            XCTAssertNil(session.secondDisplay.window, "App Windows shows its windows on their own")
+            controller.leave()
+            session.poll()
+            XCTAssertEqual(session.secondDisplay.window?.isVisible, true)
+        }
+    }
+
+    func testAMissedFirstFrameIsForgottenWhenWindowsStops() throws {
+        try withFirstFrameWhileHidden { session, vmWindow, root in
+            session.markStopped()
+            vmWindow.orderFront(nil)
+            session.secondDisplay.poll()
+            XCTAssertNil(session.secondDisplay.window)
+
+            try HvfRuntimePreparation.prepare(config: session.config)
+            try "BVAGENT READY host=test display2 t=3\nBVAGENT SERVICE start t=4\n"
+                .write(to: root.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
+            XCTAssertTrue(session.attachToRunningVM())
+            session.poll()
+            XCTAssertNil(session.secondDisplay.window, "the next run has not drawn yet")
+            try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(HvfGuestDisplay.second.framebuffer))
+            session.poll()
+            XCTAssertEqual(session.secondDisplay.window?.isVisible, true)
+        }
+    }
+
     func testADragGoesOnInTheOtherDisplaysWindowAndEndsThere() throws {
         try withSession { session, sent, root in
             for display in [HvfGuestDisplay.first, .second] {

@@ -39,8 +39,11 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     }
     /// Where it is on Windows' desktop, in guest pixels, while App Windows lists the windows.
     var place: CGRect?
-    /// Windows has drawn on the display in this run. Once is enough: a window the user closed stays closed.
+    /// Windows has drawn on the display in this run.
     private(set) var drawn = false
+    /// The window has yet to open by itself in this run: it waits while the VM window is hidden or minimized, or App
+    /// Windows is on. Opened once, by itself or from the menu, a window the user closed stays closed.
+    private var opensWithVMWindow = false
     /// The VM window's capture notice, while this display has the mouse.
     private var captureNotice: NSView?
     private var captureObservation: AnyCancellable?
@@ -60,8 +63,9 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     func poll() {
         if !drawn, session.connectionState != .stopped, hasFrame {
             drawn = true
-            if HvfDisplayWindowController.hasVisibleDisplay(for: session) { show() }
+            opensWithVMWindow = true
         }
+        if opensWithVMWindow, HvfDisplayWindowController.hasVisibleDisplay(for: session) { show() }
         flushResize()
     }
 
@@ -80,6 +84,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     /// The open window, or a new one from `makeWindow` around the display's view; tests pass one that never shows.
     func windowToShow(makeWindow: (FBLayerView) -> NSWindow) -> NSWindow? {
         guard drawn, session.appWindows == nil else { return nil } // App Windows shows its windows on their own
+        opensWithVMWindow = false
         if let window { return window }
         let view = FBLayerView(session: session, display: .second)
         let window = makeWindow(view)
@@ -145,6 +150,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
 
     func windowsStopped() {
         drawn = false
+        opensWithVMWindow = false
         close()
     }
 
