@@ -16,6 +16,18 @@ struct HvfWindowsInstallStatusCard: View {
         return true
     }
 
+    /// Why Start Installation begins again. Each attempt creates the evidence folder, and it outlives the
+    /// media a cancelled or failed one drops; a VM that never reached setup has neither folder.
+    private var restartNotice: String? {
+        let files = session.plan.files, fm = FileManager.default
+        guard session.stage == .idle, !files.isInterrupted, !installerWithoutDrivers else { return nil }
+        if fm.fileExists(atPath: files.earlierTransaction.path) {
+            return "Windows setup was interrupted in an earlier version of BridgeVM. Choosing Start Installation starts setup over."
+        }
+        return fm.fileExists(atPath: files.evidence.path)
+            ? "An earlier Windows setup didn’t finish. Choosing Start Installation starts setup over." : nil
+    }
+
     var body: some View {
         let needsSave = session.stage == .idle && session.plan.files.isInterrupted
         let driverlessInstaller = !needsSave && installerWithoutDrivers
@@ -79,9 +91,8 @@ struct HvfWindowsInstallStatusCard: View {
                      : "Choose Try Again to start Setup over.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            if session.stage == .idle, !needsSave,
-               FileManager.default.fileExists(atPath: session.plan.files.earlierTransaction.path) {
-                Text("Windows setup was interrupted in an earlier version of BridgeVM. Choosing Start Installation starts setup over.")
+            if let restartNotice {
+                Text(restartNotice)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if driverlessInstaller {

@@ -158,6 +158,71 @@ import XCTest
         XCTAssertFalse(failed.contains("Finish Saving"))
     }
 
+    func testReopenAfterSystemQuitExplainsThatSetupStartsOver() async throws {
+        let notice = "An earlier Windows setup didn’t finish. Choosing Start Installation starts setup over."
+        let fixture = HvfWindowsInstallStoreFixture()
+        let gate = HvfWindowsInstallCancellationGate(), queue = HvfWindowsInstallPipelineQueue()
+        defer { gate.release(); queue.discard(); fixture.clean() }
+        try fixture.save(fixture.config(), diskGiB: 1)
+        // Real staging and cleanup; only the setup commands are fake, and the install is held open.
+        let process = HvfWindowsInstallCancellationProcess(gate: gate, heldRequest: 2)
+        let library = LibraryModel(rootURL: fixture.root, migrateLegacy: false, installSessionFactory: { plan in
+            let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
+                                                   execution: .init(process: process))
+            session.sleepPrevention = ControlAppPower(api: ControlAppPowerTests.API())
+            return session
+        })
+        let vm = try XCTUnwrap(library.vms.first)
+        let session = library.windowsInstallSession(for: vm), files = session.plan.files
+        let fresh = statusCard(session, vm)
+        XCTAssertTrue(fresh.contains("Start Installation"))
+        XCTAssertFalse(fresh.contains("starts setup over"), "A new VM has no earlier setup")
+
+        await (try XCTUnwrap(session.start())).value
+        let work = Task { await queue.runNext() }
+        let entered = await gate.waitForEntry()
+        XCTAssertTrue(entered, "Setup was not reached: \(session.stage)")
+        XCTAssertFalse(statusCard(session, vm).contains(notice))
+        let termination = ControlAppTermination(sessions: { library.appTerminationSessions() },
+            presenter: .init(confirmQuit: { _ in XCTFail("System quit must not ask"); return .cancel },
+                decideAtDeadline: { _, _, _ in .keepWaiting }), reply: { _ in })
+        XCTAssertEqual(termination.shouldTerminate(reason: .logoutRestartOrShutdown), .terminateLater)
+        gate.release()
+        await work.value
+        termination.poll()
+        XCTAssertEqual(session.stage, .cancelled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.stagedDisk.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: files.evidence.path))
+
+        let reopened = fixture.library()
+        let saved = try XCTUnwrap(reopened.vms.first)
+        let next = reopened.windowsInstallSession(for: saved)
+        XCTAssertEqual(next.stage, .idle)
+        let card = statusCard(next, saved)
+        XCTAssertTrue(card.contains(notice))
+        XCTAssertTrue(card.contains("bridgevm.install.start"))
+
+        // States that need another action, or already explain themselves, keep their own message.
+        try FileManager.default.createDirectory(at: files.earlierTransaction, withIntermediateDirectories: true)
+        let older = statusCard(next, saved)
+        XCTAssertTrue(older.contains("earlier version of BridgeVM"))
+        XCTAssertFalse(older.contains(notice))
+        try FileManager.default.removeItem(at: files.earlierTransaction)
+
+        try Data().write(to: files.installed)
+        let needsSave = statusCard(next, saved)
+        XCTAssertTrue(needsSave.contains("Finish Saving"))
+        XCTAssertFalse(needsSave.contains(notice))
+        try FileManager.default.removeItem(at: files.installed)
+
+        try FileManager.default.createDirectory(at: files.iso.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("fixture ISO".utf8).write(to: files.iso)
+        XCTAssertTrue(HvfWindowsInstallRequest(isoPath: files.iso.path, diskGiB: 1).save(bundlePath: saved.bundlePath))
+        let driverless = statusCard(reopened.windowsInstallSession(for: saved), saved)
+        XCTAssertTrue(driverless.contains("Windows setup drivers required"))
+        XCTAssertFalse(driverless.contains(notice))
+    }
+
     private func checkEarlierTransaction(_ library: LibraryModel, _ session: HvfWindowsInstallSession,
                                          _ vm: VMConfig) throws {
         let files = session.plan.files, manager = FileManager.default
