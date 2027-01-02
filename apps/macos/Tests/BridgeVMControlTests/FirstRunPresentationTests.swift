@@ -19,6 +19,17 @@ final class FirstRunPresentationTests: XCTestCase {
         for file in [installer, disk] { XCTAssertEqual(NewVMDraft.Kind.linux.droppedFile([file]), file) }
         XCTAssertNil(NewVMDraft.Kind.importDisk.droppedFile([root]))
         XCTAssertNil(NewVMDraft.Kind.importDisk.droppedFile([disk, disk]))
+
+        let install = try XCTUnwrap(NewVMDraft.Kind.importDisk.welcomeDrop([installer]))
+        XCTAssertEqual(install.kind, .installWindows)
+        XCTAssertEqual(install.file, installer)
+        XCTAssertNil(NewVMDraft.Kind.installWindows.welcomeDrop([disk]), "not every file is a disk")
+        try Data("vhdxfile".utf8).write(to: disk)
+        let imported = try XCTUnwrap(NewVMDraft.Kind.installWindows.welcomeDrop([disk]))
+        XCTAssertEqual(imported.kind, .importDisk)
+        XCTAssertEqual(imported.file, disk)
+        XCTAssertNil(NewVMDraft.Kind.importDisk.welcomeDrop([installer, disk]))
+        XCTAssertEqual(NewVMDraft.Kind.linux.welcomeDrop([installer])?.kind, .linux)
     }
 
     /// An installer image not named .iso (the Create sheet also takes .img) goes to Install Windows, as

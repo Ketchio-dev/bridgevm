@@ -112,7 +112,10 @@ on Mac** are not in v0.1.2.
 
 **Current source build** (for the download, use the [v0.1.2 steps](#what-you-need-after-installing)):
 
-1. Drop the ISO on **Install Windows**, or choose that card and click **Choose or Drop File…**.
+1. Drop the ISO on either Windows card, or open **Install Windows** and click **Choose or Drop File…**.
+   If you already selected it under **Import a Disk** or **Linux**, choose
+   **Use This ISO for Windows** when prompted. After reconnecting an unavailable
+   drive, choose **Retry ISO Check** to check the same file again.
    If **Edition** appears, choose the edition you have a license for. Otherwise
    BridgeVM installs the first image.
 2. Name the VM. Under **Advanced settings**, adjust its location, memory, CPUs,

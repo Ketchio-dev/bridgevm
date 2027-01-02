@@ -87,7 +87,8 @@ The declared host matrix covers M4 and M5; M1–M3 are not covered. On the
 In a **source build**, choose a card in the empty library or open **New VM**:
 
 - **Install Windows**: select a licensed [Windows 11 Arm ISO](https://www.microsoft.com/en-us/software-download/windows11arm64),
-  not x64. Choose your edition if prompted, then **Create**. Keep the Mac awake. When setup
+  not x64. You can drop the ISO on either Windows card. Choose your edition
+  if prompted, then **Create**. Keep the Mac awake. When setup
   finishes, choose **Start** and sign in. Guest Tools install at first sign-in.
 - **Import a Disk**: select an [installed Windows disk](docs/install.md#import-an-installed-windows-disk),
   choose **Create**, then **Start**. Have the recovery key ready if the disk uses

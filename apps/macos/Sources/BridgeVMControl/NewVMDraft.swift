@@ -313,6 +313,23 @@ extension NewVMDraft.Kind {
         }
     }
 
+    /// The two Windows cards open forms, never start a VM. Route a misplaced ISO
+    /// or a recognized disk without guessing that an arbitrary file is a RAW disk.
+    @MainActor
+    func welcomeDrop(_ urls: [URL]) -> (kind: Self, file: URL)? {
+        if let file = droppedFile(urls) { return (self, file) }
+        switch self {
+        case .importDisk:
+            if let file = Self.installWindows.droppedFile(urls) { return (.installWindows, file) }
+        case .installWindows:
+            if let file = Self.importDisk.droppedFile(urls),
+               HvfBackupFolder(file.path) != nil || HvfParallelsDisk.isNamed(by: file.path)
+                || HvfImportedDiskFormat.detect(path: file.path) != nil { return (.importDisk, file) }
+        case .linux: break
+        }
+        return nil
+    }
+
     /// The one file dropped on this choice, if it takes that kind of file.
     @MainActor
     func droppedFile(_ urls: [URL]) -> URL? {

@@ -41,6 +41,9 @@ struct CreateVMSheet: View {
             Divider()
             resourceSummary.padding(.horizontal, 20).padding(.top, 12)
             VMPreparationQuitStatus(library: library).padding(.horizontal, 20)
+            if !working, creationState.permitsCreation, !importWaits {
+                installerRecovery
+            }
             CreateVMCreationFooter(working: working, downloadPercent: downloadPercent,
                 canCancel: !working || creationJob?.canCancel == true, cancelling: working && creationJob?.isCancelled == true,
                 error: error, failureCode: creationFailureCode,
@@ -214,6 +217,28 @@ extension LibraryModel {
 
 extension CreateVMSheet {
     private var importWaits: Bool { draft.kind != .installWindows && library.firstRunImportBusy }
+
+    /// Keep the user's settings and require a fresh ISO check before enabling Create.
+    @ViewBuilder private var installerRecovery: some View {
+        if (draft.kind == .importDisk && error == VMLibrary.installerISORefusal)
+            || (draft.kind == .linux && draft.linuxISO?.problem == HvfWindowsInstallISOCheck.windowsInLinux) {
+            Button("Use This ISO for Windows") {
+                draft.isoPath = draft.diskPath
+                draft.kind = .installWindows
+                clearInputError()
+            }
+            .accessibilityIdentifier("bridgevm.create.use-windows-iso")
+            .padding(.horizontal, 20).padding(.top, 8)
+        } else if draft.kind == .installWindows, let problem = draft.iso?.problem,
+                  problem == CreateFailure.isoUnreadable || problem == HvfWindowsInstallISOCheck.notDiskImage {
+            Button("Retry ISO Check") {
+                draft.iso = nil
+                clearInputError()
+            }
+            .accessibilityIdentifier("bridgevm.create.retry-iso")
+            .padding(.horizontal, 20).padding(.top, 8)
+        }
+    }
 
     /// Create was greyed out with no reason until drivers were chosen.
     var footerHint: String? {

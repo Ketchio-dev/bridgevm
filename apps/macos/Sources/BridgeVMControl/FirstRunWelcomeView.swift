@@ -98,10 +98,10 @@ private struct FirstRunChoiceCard: View {
         .focused($focused)
         .onHover { hovered = $0 }
         .dropDestination(for: URL.self) { urls, _ in
-            let file = choice.droppedFile(urls)
-            rejected = file == nil
-            if let file { choose(choice, file) }
-            return file != nil
+            let drop = choice.welcomeDrop(urls)
+            rejected = drop == nil
+            if let drop { choose(drop.kind, drop.file) }
+            return drop != nil
         } isTargeted: { targeted = $0 }
         .accessibilityLabel(choice.title)
         .accessibilityHint(rejected ? choice.rejection : "\(choice.summary) \(choice.formats).")

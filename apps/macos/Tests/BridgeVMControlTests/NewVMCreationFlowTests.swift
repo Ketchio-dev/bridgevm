@@ -53,6 +53,63 @@ final class NewVMCreationFlowTests: XCTestCase {
         }
     }
 
+    func testInstallerChosenAsADiskOrLinuxCanContinueWithoutChoosingItAgain() async throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let library = fixture.library()
+        let iso = try bootableImage()
+        for kind in [NewVMDraft.Kind.importDisk, .linux] {
+            var draft = NewVMDraft.new(kind, file: iso)
+            draft.name = "업무용 Windows"
+            draft.shareFolder = false
+            draft.network = false
+            draft.storageDir = root
+            draft.diskGiB = 128
+            if kind == .linux { draft.linuxISO = HvfWindowsInstallISOCheck.inspect(isoPath: iso.path, linux: true) }
+            try await withSheet(library, draft, height: 480) { host, form, closed in
+                if kind == .importDisk {
+                    XCTAssertTrue(try FirstRunOptionalRecoveryFixture.pressReturn(host))
+                    await FirstRunOptionalRecoveryFixture.settle(host)
+                }
+                let action = try XCTUnwrap(element("bridgevm.create.use-windows-iso", in: host))
+                _ = action.perform(NSSelectorFromString("accessibilityPerformPress"))
+                await FirstRunOptionalRecoveryFixture.settle(host)
+                XCTAssertEqual(form.draft.kind, .installWindows)
+                XCTAssertEqual(form.draft.isoPath, iso.path)
+                XCTAssertEqual(form.draft.name, "업무용 Windows")
+                XCTAssertEqual(form.draft.storageDir, root)
+                XCTAssertEqual(form.draft.diskGiB, 128)
+                XCTAssertFalse(form.draft.shareFolder || form.draft.network)
+                XCTAssertNil(form.draft.importInputs)
+                XCTAssertNil(element("bridgevm.create.use-windows-iso", in: host))
+                XCTAssertNil(element("bridgevm.create.error.hvf-import-invalid", in: host))
+                for _ in 0..<500 where form.draft.installerToRead != nil { try await Task.sleep(nanoseconds: 10_000_000) }
+                XCTAssertTrue(form.draft.ready, form.draft.hint ?? "")
+                XCTAssertFalse(closed() || library.vmPreparationInProgress)
+                XCTAssertTrue(library.vms.isEmpty, "switching forms is not consent to start installation")
+            }
+        }
+    }
+
+    func testRetryAnUnavailableISOWithoutReenteringItsPath() async throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let iso = root.appendingPathComponent("Windows.iso")
+        var draft = NewVMDraft.new(.installWindows, file: iso)
+        draft.iso = HvfWindowsInstallISOCheck.inspect(isoPath: iso.path)
+        try await withSheet(fixture.library(), draft) { host, form, closed in
+            let retry = try XCTUnwrap(element("bridgevm.create.retry-iso", in: host))
+            _ = try bootableImage()
+            _ = retry.perform(NSSelectorFromString("accessibilityPerformPress"))
+            await FirstRunOptionalRecoveryFixture.settle(host)
+            for _ in 0..<500 where form.draft.installerToRead != nil { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertEqual(form.draft.isoPath, iso.path)
+            XCTAssertTrue(form.draft.ready, form.draft.hint ?? "")
+            XCTAssertFalse(closed())
+            XCTAssertEqual(fixture.made, 0)
+        }
+    }
+
     // MARK: Cancel Install Windows
 
     func testACancelledInstallLeavesNoVMAndKeepsTheISO() throws {

@@ -7,6 +7,7 @@ enum HvfWindowsInstallISOCheck {
     static let notDiskImage =
         "This file isn’t a Windows installer disc image. Choose the Windows 11 for Arm ISO from Microsoft."
     static let notArm64 = "This ISO isn’t Windows 11 for Arm. Choose the Windows 11 for Arm ISO from Microsoft."
+    static let windowsInLinux = "This is a Windows ISO. Choose Install Windows or use a Linux ISO for ARM64."
     static let noWindows = "This ISO has no Windows to install. Choose the Windows 11 for Arm ISO from Microsoft."
 
     /// `problem` is the sentence to show, or nil for a Windows for Arm installer; then `editions` is what it holds.
@@ -56,7 +57,7 @@ enum HvfWindowsInstallISOCheck {
         guard let image = find("sources/install.wim", in: mount) ?? find("sources/install.esd", in: mount) else {
             return Result(problem: linux ? nil : noWindows)
         }
-        if linux { return Result(problem: "This is a Windows ISO. Choose Install Windows or use a Linux ISO for ARM64.") }
+        if linux { return Result(problem: windowsInLinux) }
         return Result(editions: HvfWindowsEdition.read(image))
     }
 
