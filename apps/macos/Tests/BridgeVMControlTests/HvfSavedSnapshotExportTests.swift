@@ -302,6 +302,26 @@ final class HvfSavedSnapshotExportTests: XCTestCase {
         }
     }
 
+    /// Renaming the chosen folder in Finder during a long export left the hidden copy in the renamed folder.
+    func testRenamingTheDestinationDuringAnExportLeavesNoHiddenCopyAndKeepsOtherFiles() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let (folder, export) = try prepareDataDisk(f)
+        let files = FileManager.default, renamed = f.root.appendingPathComponent("Renamed")
+        try Data([1]).write(to: folder.appendingPathComponent("notes.txt"))
+        XCTAssertThrowsError(try export {
+            try files.moveItem(at: folder, to: renamed)
+            // Another folder now has the chosen name.
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([2]).write(to: folder.appendingPathComponent("other.txt"))
+        })
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: renamed.path), ["notes.txt"])
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), ["other.txt"])
+        let retried = try export {}
+        XCTAssertEqual(try Data(contentsOf: retried), Data(repeating: 127, count: 1024))
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(),
+                       ["other.txt", retried.lastPathComponent].sorted())
+    }
+
     /// Between creating a folder and locking it, another process's cleanup can take it for an abandoned one.
     func testNewWorkFoldersSurviveACleanupRunningAtTheSameTime() throws {
         let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()

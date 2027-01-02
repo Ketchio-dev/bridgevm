@@ -165,8 +165,20 @@ final class HvfCopyWorkFolder: Sendable {
     }
 
     deinit {
-        if owned { try? FileManager.default.removeItem(at: url) }
+        if let path = currentPath { try? FileManager.default.removeItem(atPath: path) }
         close(descriptor)
+    }
+
+    /// The user can rename or move the folder they chose during a long copy. The copy then fails, and
+    /// without following it the hidden partial copy would stay in the renamed folder.
+    private var currentPath: String? {
+        if owned { return url.path }
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return nil }
+        let path = String(cString: buffer)
+        guard (path as NSString).lastPathComponent == url.lastPathComponent,
+              NativeRuntimeFileIdentity(directoryAt: path) == identity else { return nil }
+        return path
     }
 
     /// Best effort: whatever can't be shown to be abandoned stays.
