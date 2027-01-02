@@ -21,7 +21,8 @@ struct HvfLegacyPasteState {
     /// Adjacent text merges into one later paste while that paste still fits the guest cmd.exe
     /// line, and therefore the 64 KiB control line. False when a new entry would exceed the bound.
     mutating func hold(_ input: Input) -> Bool {
-        if case let .text(next, nil) = input, case let .text(last, nil)? = backlog.last, Self.fits(last + next) {
+        if case let .text(next, nil) = input, case let .text(last, nil)? = backlog.last,
+           next.utf8.count <= HvfClipboardPaste.maximumShellBytes - last.utf8.count {
             backlog[backlog.count - 1] = .text(last + next)
             return true
         }
@@ -51,11 +52,6 @@ struct HvfLegacyPasteState {
     static func discarded(_ backlog: some Collection) -> String {
         backlog.isEmpty ? "" : "; discarded \(backlog.count) held display input entries"
     }
-
-    private static func fits(_ text: String) -> Bool {
-        let paste = HvfClipboardPaste(base64: Data(text.utf8).base64EncodedString(), now: Date())
-        return paste.command.utf8.count <= HvfClipboardPaste.maximumCommandCharacters
-    }
 }
 
 extension HvfEngineSession {
@@ -71,7 +67,8 @@ extension HvfEngineSession {
     /// Live-display admission. False means a refused route, failed write, or full paste backlog.
     func sendDisplayInput(_ input: HvfLegacyPasteState.Input) -> Bool {
         guard legacyPaste.pending != nil else { return deliverDisplayInput(input) }
-        if case let .text(text, draft) = input, let base64 = HvfTextInputPlan.clipboardBase64(for: text) {
+        if case let .text(text, draft) = input, text.utf8.count > HvfClipboardPaste.maximumShellBytes,
+           let base64 = HvfTextInputPlan.clipboardBase64(for: text) {
             let request = clipboardPaste(base64: base64, preferRelay: draft?.multiline == true)
             guard request.fitsGuestCommandLine(text: text, reportingTo: self) else { return false }
         }

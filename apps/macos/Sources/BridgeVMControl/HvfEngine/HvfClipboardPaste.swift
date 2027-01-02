@@ -7,6 +7,11 @@ struct HvfClipboardPaste {
     // The RUN wrapper quotes its command on a cmd.exe line that holds 8,191 characters.
     static let maximumCommandCharacters = 8_191 - #""C:\Windows\system32\cmd.exe" /c """#.count
 
+    /// The shell envelope (including its UUID) has a fixed length. Every four
+    /// Base64 characters carry three bytes. If CRLF expansion wouldn't fit,
+    /// the shell path below keeps the original bytes.
+    static let maximumShellBytes = (maximumCommandCharacters - HvfClipboardPaste(base64: "", now: .distantPast).command.utf8.count) / 4 * 3
+
     /// CLIPPASTE sends up to 64 KiB of UTF-8 before base64 encoding.
     static let maximumRelayBytes = 65_536
 
@@ -18,6 +23,7 @@ struct HvfClipboardPaste {
     private var began = false
     private var acknowledged = false
     private var finished = false
+    private var waitingForResume = false
 
     init(base64: String, now: Date, id: UUID = UUID(), transport: Transport = .shell) {
         marker = "BVPASTE_READY \(id.uuidString)" // relay agent_console/clip_paste.rs keys clipboard sync on it
@@ -45,13 +51,14 @@ struct HvfClipboardPaste {
     }
 
     /// nil: still waiting; true: exact successful frame; false: canceled/failed.
-    mutating func consume(lines: [String], now: Date) -> Bool? {
+    mutating func consume(lines: [String], now: Date, paused: Bool = false) -> Bool? {
         guard !finished else { return nil }
         guard now < deadline else { return finish(false) }
         if lines.contains(where: { $0.hasPrefix("BVAGENT re-READY ") || $0.hasPrefix("BVAGENT READY ")
             || HvfGuestResetRecord.matches($0) || $0.hasPrefix("BVAGENT SERVICE start") }) {
             return finish(false)
         }
+        if waitingForResume { return paused ? nil : finish(true) }
         for raw in lines {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             if let success = envelope.header(line) {
@@ -60,7 +67,9 @@ struct HvfClipboardPaste {
             } else if began && HvfGuestLine.text(line) == marker {
                 acknowledged = true
             } else if envelope.isEnd(line) {
-                return finish(acknowledged && envelope.matchesEnd(line))
+                guard acknowledged && envelope.matchesEnd(line) else { return finish(false) }
+                if paused { waitingForResume = true; return nil }
+                return finish(true)
             }
         }
         return nil

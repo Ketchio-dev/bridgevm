@@ -103,6 +103,47 @@ final class HvfLegacyPasteBacklogTests: XCTestCase, HvfLegacyPasteFixture {
         }
     }
 
+    func testInputBehindPasteSurvivesAnAutomaticPauseUntilWindowsResumes() throws {
+        for combined in [true, false] {
+            try withSession { session, root in
+                try type(["한"], into: session)
+                let paste = try lastCommand(session)
+                try type(["a", "\r"], into: session)
+                try appendLog("BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data\nBVPAUSE paused\n", root)
+                session.poll()
+                XCTAssertEqual(session.pause, .paused)
+                XCTAssertEqual(session.requestResume(), .requested)
+                if combined { try appendLog("BVPAUSE resumed paused_ms=9000\n", root) }
+                try acknowledge(paste, root: root)
+                session.poll()
+                if !combined {
+                    XCTAssertEqual(input(root), "RESUME\n", "no input until the resume is confirmed")
+                    try appendLog("BVPAUSE resumed paused_ms=9000\n", root)
+                    session.poll()
+                }
+                session.poll()
+                XCTAssertEqual(session.pause, .running)
+                XCTAssertEqual(input(root), "RESUME\nKEY ctrl+v\nKEY text-hex:61\nKEY enter\n")
+            }
+        }
+    }
+
+    func testResetCancelsAPasteAcknowledgedWhilePaused() throws {
+        try withSession { session, root in
+            try type(["한"], into: session)
+            let paste = try lastCommand(session)
+            try type(["a"], into: session)
+            try appendLog("BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data\nBVPAUSE paused\n", root)
+            try acknowledge(paste, root: root)
+            session.poll()
+            XCTAssertEqual(input(root), "")
+            try appendLog("BVPAUSE resumed paused_ms=9000\nPSCI SYSTEM_RESET: reboot 1/8\n", root)
+            session.poll()
+            XCTAssertNil(session.legacyPaste.pending)
+            XCTAssertEqual(input(root), "")
+        }
+    }
+
     func testEveryPasteCancellationDiscardsHeldDisplayInput() throws {
         let size = CGSize(width: 100, height: 100)
         let cancels: [(String, String?, (HvfEngineSession, URL) throws -> Void)] = [

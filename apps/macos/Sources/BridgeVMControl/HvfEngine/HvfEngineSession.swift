@@ -379,13 +379,16 @@ final class HvfEngineSession: ObservableObject {
         sendDueGuestCaret()
     }
 
-    /// Resolve paste and caret replies before applying agent state. App Windows and ordered
-    /// input must see the same batch, not separate reads of a growing log.
+    /// App Windows and ordered input must see the same batch, not separate reads of a growing log.
     private func consumeRunLog() -> [String] {
         let lines = runLog.readLines(from: config.runLogURL)
-        finishLegacyPaste(lines: lines)
+        // A full disk can pause Windows during a paste. Keep its receipt and
+        // held keys together until this batch has confirmed the resume.
+        let waitForPauseEvents = legacyPaste.pending != nil && (pause.holdsInput || lines.contains { $0.hasPrefix("BVPAUSE ") })
+        if !waitForPauseEvents { finishLegacyPaste(lines: lines) }
         answerGuestCaret(lines: lines)
         for event in runLog.events(in: lines) { handle(event) }
+        if waitForPauseEvents { finishLegacyPaste(lines: lines) }
         if runLog.takeService(boot: guestBoot) { agentServiceStarted() }
         appWindows?.consume(lines)
         rememberGuestKeyboard(lines: lines)

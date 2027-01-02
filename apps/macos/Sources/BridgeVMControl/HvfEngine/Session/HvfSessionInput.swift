@@ -115,7 +115,7 @@ extension HvfEngineSession {
     }
 
     func finishLegacyPaste(lines: [String]) {
-        guard let ready = legacyPaste.pending?.consume(lines: lines, now: guestNow()) else { return }
+        guard let ready = legacyPaste.pending?.consume(lines: lines, now: guestNow(), paused: pause.holdsInput) else { return }
         let onPasteSent = legacyPaste.pending?.onPasteSent
         let backlog = legacyPaste.finish()
         // The user may still be answering a Save dialog while Stop waits for Windows.
