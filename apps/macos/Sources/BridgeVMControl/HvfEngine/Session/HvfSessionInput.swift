@@ -115,7 +115,14 @@ extension HvfEngineSession {
     }
 
     func finishLegacyPaste(lines: [String]) {
-        guard let ready = legacyPaste.pending?.consume(lines: lines, now: guestNow(), paused: pause.holdsInput) else { return }
+        // Windows can change focus while the clipboard command runs, before its window
+        // watcher can say so. Hold the receipt until a newer list confirms the target.
+        let check = appWindows != nil && legacyPaste.pending?.receiptHeld == false
+        guard let ready = legacyPaste.pending?.consume(lines: lines, now: guestNow(),
+            paused: pause.holdsInput || check || appWindows?.checkingPaste == true) else {
+            if check, legacyPaste.pending?.receiptHeld == true { appWindows?.checkPasteTarget() }
+            return
+        }
         let onPasteSent = legacyPaste.pending?.onPasteSent
         let backlog = legacyPaste.finish()
         // The user may still be answering a Save dialog while Stop waits for Windows.

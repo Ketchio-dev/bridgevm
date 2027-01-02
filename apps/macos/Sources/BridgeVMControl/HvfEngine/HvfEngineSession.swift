@@ -384,13 +384,15 @@ final class HvfEngineSession: ObservableObject {
         let lines = runLog.readLines(from: config.runLogURL)
         // A full disk can pause Windows during a paste. Keep its receipt and
         // held keys together until this batch has confirmed the resume.
-        let waitForPauseEvents = legacyPaste.pending != nil && (pause.holdsInput || lines.contains { $0.hasPrefix("BVPAUSE ") })
-        if !waitForPauseEvents { finishLegacyPaste(lines: lines) }
+        // An App Windows list in this batch may also move the paste to another window.
+        let waitForTarget = legacyPaste.pending != nil && (appWindows != nil || pause.holdsInput
+            || lines.contains { $0.hasPrefix("BVPAUSE ") })
+        if !waitForTarget { finishLegacyPaste(lines: lines) }
         answerGuestCaret(lines: lines)
         for event in runLog.events(in: lines) { handle(event) }
-        if waitForPauseEvents { finishLegacyPaste(lines: lines) }
         if runLog.takeService(boot: guestBoot) { agentServiceStarted() }
         appWindows?.consume(lines)
+        if waitForTarget { finishLegacyPaste(lines: lines) }
         rememberGuestKeyboard(lines: lines)
         // AppKit takes the Dock menu all at once. Refresh pins from this boot's Start
         // menu as soon as Windows is ready, even if the menu bar hasn't been opened.

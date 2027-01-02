@@ -19,6 +19,7 @@ protocol HvfAppMacWindow: AnyObject {
     /// Windows brought this window to the front (Alt+Tab, a click it handled, an app that activated itself): make
     /// it the key window if BridgeVM is the active app, without reporting `.becameKey` back. True if it became key.
     func activate() -> Bool
+    func discardMarkedText()
     /// Windows answered the frame this window asked it for (WINBOUNDS): where it put the window comes with its move
     /// notice, and the window ends there.
     func windowsAnswered()
@@ -98,6 +99,8 @@ final class HvfAppWindowsController {
     /// How often, by window. The agent waits up to a second for each, so an icon that never comes is given up.
     private var iconTries: [String: Int] = [:]
     private var pending: HvfWindowInventoryRequest?
+    private var staleList = false
+    private(set) var checkingPaste = false
     private var listAgain = false
     /// Windows maximizing or restoring the window that has the focus tells only that it moved (the watch hears no
     /// state change), and a row's `resize=1` comes with lists only: a size change asks for a list once the moves
@@ -272,6 +275,8 @@ final class HvfAppWindowsController {
     func leave(notice: String? = nil) {
         guard isActive else { return }
         isActive = false
+        if checkingPaste { session?.cancelPendingPaste("left App Windows") }
+        checkingPaste = false
         observations = []
         macKey = nil
         missedFront = false
@@ -344,7 +349,8 @@ final class HvfAppWindowsController {
         // A display took its size: Windows may have moved its second display, which only a list tells.
         if second != nil, lines.contains(where: { $0.contains("BVDISPLAY") }) { listAgain = true }
         let due = now >= nextFallback
-        if pending == nil, failedLists > 0 ? due : listAgain || (!watchSeen && due) { requestList() }
+        if pending == nil, !session.inputDriver.focusPending,
+           failedLists > 0 ? due : listAgain || (!watchSeen && due) { requestList() }
     }
 
     /// Applies the list under way if `lines` end it; false when it failed and the mode ended.
@@ -355,8 +361,23 @@ final class HvfAppWindowsController {
         switch result {
         case let .success(records):
             failedLists = 0
+            let previous = listed.first(where: \.foreground)
             listed = records.map(HvfAppWindow.init)
             if let place = records.first?.secondDisplay { session?.secondDisplay.place = place }
+            // Resize and move replies are still useful while a Mac click waits behind text.
+            // Only the foreground is stale. Refresh it once the click has gone through.
+            if staleList || session?.inputDriver.focusPending == true {
+                for index in listed.indices { listed[index].foreground = listed[index].id == previous?.id }
+                listAgain = true
+            } else if checkingPaste {
+                checkingPaste = false
+                // System dialogs are never key on the Mac. A paste meant for an open
+                // dialog must not follow it back to the editor when the dialog closes.
+                let target = previous?.popup == true ? previous?.id : macKey ?? previous?.id
+                if let target, !listed.contains(where: { $0.foreground && ($0.id == target || $0.openFlyout) }) {
+                    session?.cancelPendingPaste("window focus not confirmed")
+                }
+            }
             apply(shown())
             return true
         case let .failure(error):
@@ -479,6 +500,18 @@ final class HvfAppWindowsController {
         requestList()
     }
 
+    /// A list already on the wire predates the click. Following it could steal the
+    /// Mac key window and commit text the user just started typing in the new one.
+    func outdatePendingList() {
+        if pending != nil { staleList = true }
+    }
+
+    func checkPasteTarget() {
+        checkingPaste = true
+        outdatePendingList()
+        requestList()
+    }
+
     private func requestList() {
         guard let session else { return }
         guard pending == nil else { listAgain = true; return }
@@ -486,11 +519,21 @@ final class HvfAppWindowsController {
         let request = HvfWindowInventoryRequest(now: session.guestNow())
         guard session.sendCtl(request.command) else { leave(notice: HvfAppWindows.listFailedNotice); return }
         pending = request
+        staleList = false
     }
 
     private func apply(_ next: [HvfAppWindow]) {
         let changes = HvfAppWindows.changes(from: windows, to: next)
         let foreground = Self.front(of: windows), stack = Self.stack(of: windows)
+        let front = Self.front(of: next)
+        // Windows already moved focus. Resigning key would commit the old view's composition
+        // into the new window. Do this before a minimize or close can also trigger a resign.
+        // A list confirming a Mac click, however, must keep input typed after that click.
+        let inputTarget = next.first { $0.foreground && !$0.minimized && !$0.openFlyout }?.id
+        if wasListed, let inputTarget, inputTarget != windows.first(where: { $0.foreground })?.id, inputTarget != macKey {
+            if let previous = macKey ?? foreground { macWindows[previous]?.discardMarkedText() }
+            session?.cancelPendingPaste("window focus changed")
+        }
         wasListed = true
         windows = next // first: a window the factory miniaturizes to follow the guest reports it, and sends nothing
         applying = true
@@ -520,7 +563,6 @@ final class HvfAppWindowsController {
         // is never made key, a foreground shell flyout neither: the key window's keys reach Windows' foreground anyway.
         // A foreground window made again is made key again. First: making it key brings it to the front of the Mac's
         // windows, over a notification or an always-on-top window Windows keeps above it, so the restack follows.
-        let front = Self.front(of: next)
         let activated = front.map { $0 != foreground || made.contains($0) || appKitPickedKey } ?? false
         // Made key here, the Virtual Machine menu acts on this VM too, as after a click (`.becameKey`).
         let madeKey = activated && front.flatMap { macWindows[$0] }?.activate() == true

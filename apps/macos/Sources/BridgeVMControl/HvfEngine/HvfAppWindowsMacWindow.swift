@@ -276,6 +276,10 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         window.orderFront(nil)
     }
 
+    func discardMarkedText() {
+        if let view, view.hasMarkedText() { view.cancelTextComposition() }
+    }
+
     func activate() -> Bool {
         guard NSApp.isActive, !window.isKeyWindow, !window.isMiniaturized else { return false }
         follow { window.makeKeyAndOrderFront(nil) }

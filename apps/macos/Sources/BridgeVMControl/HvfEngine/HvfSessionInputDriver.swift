@@ -25,6 +25,7 @@ final class HvfSessionInputDriver {
     private var fallbackReported = false // since the last insertion
     /// Control lines held behind the ordered events routed before them (`sendAfterInput`), with how many are ahead.
     private var afterInput: [(line: String, ahead: Int)] = []
+    var focusPending: Bool { afterInput.contains { $0.line.hasPrefix("WINFOCUS ") || $0.line.hasPrefix("WINRESTORE ") } }
     deinit { timer?.invalidate() }
     func beginOwnedBoot(binding: [String]) { restart(); router.beginOwnedBoot(binding: binding) }
     func attachUnknown(binding: [String]) { restart(); router.attachUnknown(binding: binding) }

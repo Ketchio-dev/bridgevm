@@ -48,6 +48,7 @@ extension HvfEngineSession {
             append(.unknown("control command write failed: \(error.localizedDescription)"))
             return false
         }
+        if cleaned.hasPrefix("WINFOCUS ") || cleaned.hasPrefix("WINRESTORE ") { appWindows?.outdatePendingList() }
         // Held commands can become due just as earlier text falls back to a paste.
         // Don't send its delayed Ctrl+V or held keys to a different foreground window.
         if legacyPaste.pending != nil {

@@ -354,6 +354,125 @@ final class HvfAppWindowsControllerTests: XCTestCase {
                        ["Taskbar", "Calc", "Notepad", "Library"], "the key window shows, the taskbar above it")
     }
 
+    func testAListWhileAMacClickWaitsForOrderedInputCannotTakeFocusBack() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        try rig.readyOrderedInput()
+        XCTAssertTrue(rig.controller.enter()); defer { rig.controller.leave() }
+        let a = ("42", 0, 0, 640, 480, "A"), b = ("43", 50, 50, 640, 480, "B"), c = ("44", 90, 90, 640, 480, "C")
+        try rig.answer([a, b, c], foreground: "42")
+        try XCTUnwrap(rig.factory.window("43")).act(.becameKey)
+        rig.session.sendText("abc")
+        let abc = try XCTUnwrap(rig.agent.last)
+        try rig.log("BVAGENT WINCHANGED\n")
+        rig.session.sendText("de")
+        try XCTUnwrap(rig.factory.window("44")).act(.becameKey)
+        try rig.inserted(abc, text: "abc")
+        try rig.answer([b, a, c], foreground: "43")
+        XCTAssertEqual(rig.factory.window("43")?.activations, 0)
+        XCTAssertFalse(rig.agent.contains("WINFOCUS 44"))
+        let de = try XCTUnwrap(rig.agent.last { $0.hasPrefix("TEXTINPUT ") })
+        try rig.inserted(de, text: "de")
+        XCTAssertTrue(rig.agent.contains("WINFOCUS 44"))
+    }
+
+    func testAPasteIntoAnExistingSystemDialogOnlyGoesToThatDialog() throws {
+        for stays in [true, false] {
+            let rig = try Rig(); defer { rig.clean() }
+            XCTAssertTrue(rig.controller.enter()); defer { rig.controller.leave() }
+            let editor = ("42", 0, 0, 640, 480, "Editor"), picker = ("90", 700, 100, 480, 240, "Picker")
+            try rig.answer([editor], foreground: "42")
+            try rig.log("BVAGENT WINCHANGED\n")
+            try rig.answer([picker, editor], foreground: "90", tokens: ["90": "pop=1"])
+            XCTAssertTrue(rig.session.sendDisplayInput(.text("한")))
+            let paste = try XCTUnwrap(rig.session.legacyPaste.pending)
+            try rig.log("BVAGENT CMD \(paste.command) exit=0\n\(paste.marker)\nBVAGENT END \(paste.command)\n")
+            try rig.answer(stays ? [picker, editor] : [editor], foreground: stays ? "90" : "42", tokens: ["90": "pop=1"])
+            XCTAssertEqual(rig.input.filter { $0.hasPrefix("KEY ") }, stays ? ["KEY ctrl+v"] : [])
+        }
+    }
+
+    func testAWindowListOlderThanTheLastMacClickCannotStealItsInput() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter()); defer { rig.controller.leave() }
+        let a = ("42", 0, 0, 640, 480, "A"), b = ("43", 50, 50, 640, 480, "B"), c = ("44", 90, 90, 640, 480, "C")
+        try rig.answer([a, b, c], foreground: "42")
+        try XCTUnwrap(rig.factory.window("43")).act(.becameKey)
+        try rig.log("BVAGENT WINCHANGED\n")
+        try XCTUnwrap(rig.factory.window("44")).act(.becameKey)
+        XCTAssertTrue(rig.session.sendDisplayInput(.text("한")))
+        try rig.answer([b, a, c], foreground: "43")
+        XCTAssertNotNil(rig.session.legacyPaste.pending)
+        XCTAssertEqual(rig.factory.window("43")?.activations, 0)
+        try rig.answer([c, b, a], foreground: "44")
+        XCTAssertNotNil(rig.session.legacyPaste.pending)
+    }
+
+    func testPasteReceiptBeforeWindowsReportsTheFocusChangeWaitsForTheCurrentTarget() throws {
+        for front in ["42", "43", "90"] {
+            let rig = try Rig(); defer { rig.clean() }
+            XCTAssertTrue(rig.controller.enter()); defer { rig.controller.leave() }
+            let editor = ("42", 0, 0, 640, 480, "Editor"), other = ("43", 50, 50, 640, 480, "Other")
+            try rig.answer([editor, other], foreground: "42")
+            XCTAssertTrue(rig.session.sendDisplayInput(.text("한")))
+            XCTAssertTrue(rig.session.sendDisplayInput(.key("enter")))
+            let paste = try XCTUnwrap(rig.session.legacyPaste.pending)
+            try rig.log("BVAGENT CMD \(paste.command) exit=0\n\(paste.marker)\nBVAGENT END \(paste.command)\n")
+            XCTAssertEqual(rig.input.filter { $0.hasPrefix("KEY ") }, [])
+            XCTAssertEqual(rig.lists.count, 2, "a fresh foreground check, even before WINCHANGED")
+            let picker = ("90", 200, 100, 480, 240, "Picker")
+            try rig.answer([picker, other, editor], foreground: front, tokens: ["90": "pop=1"])
+            XCTAssertNil(rig.session.legacyPaste.pending)
+            XCTAssertEqual(rig.input.filter { $0.hasPrefix("KEY ") }, front == "42" ? ["KEY ctrl+v", "KEY enter"] : [])
+        }
+    }
+
+    func testGuestFocusChangeAndPasteReceiptInOnePollDoNotPasteIntoTheNewWindow() throws {
+        for clicked in [false, true] {
+            let rig = try Rig(); defer { rig.clean() }
+            XCTAssertTrue(rig.controller.enter())
+            defer { rig.controller.leave() }
+            let editor = ("42", 0, 0, 640, 480, "Editor"), other = ("43", 50, 50, 640, 480, "Other")
+            try rig.answer([editor, other], foreground: "42")
+            if clicked { rig.factory.window("43")?.act(.becameKey) }
+            try rig.log("BVAGENT WINCHANGED\n")
+            XCTAssertTrue(rig.session.sendDisplayInput(.text("한")))
+            XCTAssertTrue(rig.session.sendDisplayInput(.key("enter")))
+            let paste = try XCTUnwrap(rig.session.legacyPaste.pending)
+            let reply = try rig.reply([other, editor], foreground: "43")
+            try rig.log(reply + "BVAGENT CMD \(paste.command) exit=0\n\(paste.marker)\nBVAGENT END \(paste.command)\n")
+            if clicked { try rig.answer([other, editor], foreground: "43") }
+            XCTAssertNil(rig.session.legacyPaste.pending)
+            XCTAssertEqual(rig.input.filter { $0.hasPrefix("KEY ") }, clicked ? ["KEY ctrl+v", "KEY enter"] : [])
+        }
+    }
+
+    func testGuestFocusChangeDoesNotCommitUnconfirmedTextToTheNewWindow() throws {
+        let restore = try makeBridgeVMActive(); defer { restore() }
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        try HvfFramebufferAvailabilityFixture.writeFrame(rig.root.appendingPathComponent("display.fb"))
+        try rig.readyOrderedInput()
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        let editor = ("42", 0, 0, 640, 480, "Editor"), other = ("43", 50, 50, 640, 480, "Other")
+        try rig.answer([editor], foreground: "42")
+        let window = try rig.macWindow("Editor")
+        XCTAssertTrue(window.isKeyWindow)
+        let view = try XCTUnwrap(window.contentView as? FBLayerView)
+        view.refreshFrame(at: 0)
+        XCTAssertTrue(view.guestInputAvailable)
+        HvfFramebufferAvailabilityFixture.mark(view)
+        let sent = rig.agent.count
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([other, editor], foreground: "43")
+        XCTAssertTrue(try rig.macWindow("Other").isKeyWindow)
+        // The inactive test host can leave both windows key. Deliver the real resign notification.
+        if window.isKeyWindow { window.resignKey() }
+        rig.session.poll()
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(rig.agent.dropFirst(sent).filter { $0.hasPrefix("TEXTINPUT ") }, [])
+    }
+
     /// The test process is no active GUI app: NSApp.isActive answers true until the returned closure runs.
     private func makeBridgeVMActive() throws -> () -> Void {
         _ = NSApplication.shared

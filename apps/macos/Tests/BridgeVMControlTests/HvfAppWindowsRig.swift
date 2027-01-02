@@ -32,6 +32,7 @@ enum HvfAppWindowsRig {
         var icon: CGImage?
         func setIcon(_ icon: CGImage) { self.icon = icon }
         func activate() -> Bool { activations += 1; return becomesKey }
+        func discardMarkedText() {}
         var onClose: () -> Void = {}
         func close() { closed = true; onClose() }
     }

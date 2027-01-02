@@ -23,7 +23,8 @@ struct HvfClipboardPaste {
     private var began = false
     private var acknowledged = false
     private var finished = false
-    private var waitingForResume = false
+    /// The guest has confirmed the write; only pause or a foreground check still holds Ctrl+V.
+    private(set) var receiptHeld = false
 
     init(base64: String, now: Date, id: UUID = UUID(), transport: Transport = .shell) {
         marker = "BVPASTE_READY \(id.uuidString)" // relay agent_console/clip_paste.rs keys clipboard sync on it
@@ -58,7 +59,7 @@ struct HvfClipboardPaste {
             || HvfGuestResetRecord.matches($0) || $0.hasPrefix("BVAGENT SERVICE start") }) {
             return finish(false)
         }
-        if waitingForResume { return paused ? nil : finish(true) }
+        if receiptHeld { return paused ? nil : finish(true) }
         for raw in lines {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             if let success = envelope.header(line) {
@@ -68,7 +69,7 @@ struct HvfClipboardPaste {
                 acknowledged = true
             } else if envelope.isEnd(line) {
                 guard acknowledged && envelope.matchesEnd(line) else { return finish(false) }
-                if paused { waitingForResume = true; return nil }
+                if paused { receiptHeld = true; return nil }
                 return finish(true)
             }
         }
