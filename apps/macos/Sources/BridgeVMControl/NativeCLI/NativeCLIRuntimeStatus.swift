@@ -49,7 +49,7 @@ struct NativeCLIRuntimeStatus: Encodable {
         var lines = ["VM status: \(vmID)"]
         if let unavailableReason {
             if savedConfiguration.state == .missing {
-                lines.append(NativeLibraryConfigLoader.unknownID(vmID))
+                lines.append(NativeLibraryConfigLoader.unknownID(vmID, libraryPath: libraryPath))
             }
             lines.append(unavailableReason == "ownerUnavailable"
                 ? "Status unavailable. Check that BridgeVM is open with this library."

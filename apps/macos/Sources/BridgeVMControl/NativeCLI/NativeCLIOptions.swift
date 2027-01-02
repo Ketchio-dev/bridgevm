@@ -50,13 +50,14 @@ struct NativeCLIOptions: Equatable {
             }
             index += 1
         }
-        return Self(command: try Command.parse(positionals: positionals, force: force, snapshot: snapshot, snapshotName: snapshotName),
-                    libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
+        let libraryRoot = library ?? defaultLibrary
+        return Self(command: try Command.parse(positionals: positionals, libraryPath: libraryRoot.path, force: force, snapshot: snapshot, snapshotName: snapshotName),
+                    libraryRoot: libraryRoot, json: json, showHelp: false)
     }
 }
 
 extension NativeCLIOptions.Command {
-    static func parse(positionals: [String], force: Bool = false, snapshot: String? = nil, snapshotName: String? = nil) throws -> Self {
+    static func parse(positionals: [String], libraryPath: String, force: Bool = false, snapshot: String? = nil, snapshotName: String? = nil) throws -> Self {
         guard !force || positionals.first == "stop" else { throw NativeCLIError.invalid("--force is only for stop.") }
         if positionals == ["list"] { return .list }
         if positionals.first == "backup-verify" {
@@ -71,11 +72,11 @@ extension NativeCLIOptions.Command {
             throw NativeCLIError.invalid("Unknown command. Run `bridgevm app --help`.")
         }
         guard positionals.count > 1 else {
-            throw NativeCLIError.invalid("\(verb) needs a VM ID. Run `bridgevm app list` to find it.")
+            throw NativeCLIError.invalid("\(verb) needs a VM ID. Run `bridgevm app list\(NativeCLITextValue.libraryOption(libraryPath))` to find it.")
         }
         let id = positionals[1]
         guard NativeLibraryReader.isCanonicalID(id) else {
-            throw NativeCLIError.invalid(NativeLibraryReader.notAnID(id))
+            throw NativeCLIError.invalid(NativeLibraryReader.notAnID(id, libraryPath: libraryPath))
         }
         if verb == "set" { return .set(id, try .parse(positionals.dropFirst(2))) }
         if verb == "data-disk-export" {

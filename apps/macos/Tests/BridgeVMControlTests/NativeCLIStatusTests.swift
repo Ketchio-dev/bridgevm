@@ -33,7 +33,7 @@ final class NativeCLIStatusTests: XCTestCase {
         let handle = try NativeRuntimeLibraryHandle.open(rootURL: root, create: false)
         let missing = NativeCLIRuntimeStatus.snapshot(rootURL: root, id: "missing")
         XCTAssertEqual(missing.savedConfiguration.state, .missing)
-        XCTAssertTrue(missing.text.contains(NativeLibraryConfigLoader.unknownID("missing")))
+        XCTAssertTrue(missing.text.contains("Run `bridgevm app list --library '\(missing.libraryPath)'` to find its ID."), missing.text)
         XCTAssertFalse(missing.text.contains("isn’t running"))
         let entry = root.appendingPathComponent("broken")
         try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)

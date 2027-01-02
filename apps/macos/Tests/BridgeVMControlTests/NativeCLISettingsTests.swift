@@ -17,7 +17,9 @@ final class NativeCLISettingsTests: XCTestCase {
             }
             return text
         }
-        XCTAssertEqual(message("dev-mv"), NativeLibraryConfigLoader.unknownID("dev-mv"))
+        XCTAssertThrowsError(try NativeCLISettings(rootURL: root, id: "dev-mv")) { error in
+            guard case NativeCLIError.unknownID("dev-mv") = error else { return XCTFail("\(error)") }
+        }
         XCTAssertEqual(message("dev-vm"), "Cannot open vm.json as a regular file.")
         try Data("{\"name\": ".utf8).write(to: entry.appendingPathComponent("vm.json"))
         let damaged = message("dev-vm")

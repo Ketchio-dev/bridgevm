@@ -2,25 +2,37 @@ import Foundation
 
 enum NativeCLI {
     static func run(arguments: [String]) -> Int32 {
+        var libraryPath = VMLibrary.root.path
         do {
-            let options = try NativeCLIOptions.parse(arguments: arguments).resolvingLibrarySymlinks()
+            let parsed = try NativeCLIOptions.parse(arguments: arguments)
+            libraryPath = parsed.libraryRoot.path
+            let options = parsed.resolvingLibrarySymlinks()
             if options.showHelp {
                 write(help + "\n", to: .standardOutput)
                 return 0
             }
             return try execute(options)
         } catch {
-            write("BridgeVM: \(error.localizedDescription)\n", to: .standardError)
+            write("BridgeVM: \(message(for: error, libraryPath: libraryPath))\n", to: .standardError)
             if case NativeCLIError.invalid = error { return 2 }
             return 1
         }
     }
+
+    /// The terminal sentence. `localizedDescription` also becomes a JSON reason, so it has no path.
+    static func message(for error: Error, libraryPath: String) -> String {
+        guard case NativeCLIError.unknownID(let id) = error else { return error.localizedDescription }
+        return NativeLibraryConfigLoader.unknownID(id, libraryPath: libraryPath)
+    }
 }
 
 enum NativeCLIError: LocalizedError {
-    case invalid(String), unavailable(String)
+    case invalid(String), unavailable(String), unknownID(String)
     var errorDescription: String? {
-        switch self { case .invalid(let text), .unavailable(let text): return text }
+        switch self {
+        case .invalid(let text), .unavailable(let text): return text
+        case .unknownID(let id): return NativeLibraryConfigLoader.unknownID(id)
+        }
     }
 }
 
@@ -44,9 +56,15 @@ enum NativeCLIReason {
         case "cancellationUnavailable": return "The installation can no longer be canceled."
         case "startupFailed": return HvfRuntimeStartOutcome.didNotStart
         default:
-            return reason.contains(" ") ? reason
+            return reason.contains(" ") ? namingLibrary(reason, vmID: vmID, libraryPath: libraryPath)
                 : "BridgeVM couldn’t finish this request. Check the VM in BridgeVM, then try again."
         }
+    }
+
+    /// The app and JSON send the unknown-ID sentence without a path; only terminal text names the library.
+    static func namingLibrary(_ reason: String, vmID: String, libraryPath: String) -> String {
+        reason == NativeLibraryConfigLoader.unknownID(vmID)
+            ? NativeLibraryConfigLoader.unknownID(vmID, libraryPath: libraryPath) : reason
     }
 }
 

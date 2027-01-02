@@ -8,8 +8,8 @@ enum NativeLibraryReader {
     }
 
     /// A display name, path or mistyped ID where an ID goes.
-    static func notAnID(_ text: String) -> String {
-        "“\(text)” isn’t a VM ID. Run `bridgevm app list` to find its ID."
+    static func notAnID(_ text: String, libraryPath: String = VMLibrary.root.path) -> String {
+        "“\(text)” isn’t a VM ID. Run `bridgevm app list\(NativeCLITextValue.libraryOption(libraryPath))` to find its ID."
     }
 
     static func snapshot(rootURL: URL, id: String? = nil) throws -> NativeLibrarySnapshot {
@@ -30,7 +30,7 @@ enum NativeLibraryReader {
             var entry = stat()
             guard fstatat(root, name, &entry, AT_SYMLINK_NOFOLLOW) == 0 else {
                 if id != nil, errno == ENOENT {
-                    throw NativeCLIError.unavailable(NativeLibraryConfigLoader.unknownID(name))
+                    throw NativeCLIError.unknownID(name)
                 }
                 issues.append(issue("entry-unavailable", path, "Cannot inspect this library entry."))
                 continue
@@ -139,8 +139,9 @@ struct NativeLibrarySnapshot: Encodable {
 }
 
 enum NativeLibraryConfigLoader {
-    static func unknownID(_ id: String) -> String {
-        "No VM has the ID “\(id)” in this library. Run `bridgevm app list` to find its ID."
+    /// JSON and runtime reasons use the sentence without a library path; only terminal text passes one.
+    static func unknownID(_ id: String, libraryPath: String = VMLibrary.root.path) -> String {
+        "No VM has the ID “\(id)” in this library. Run `bridgevm app list\(NativeCLITextValue.libraryOption(libraryPath))` to find its ID."
     }
 
     static func readConfig(rootDescriptor: Int32, id: String) throws -> VMConfig {
@@ -148,7 +149,7 @@ enum NativeLibraryConfigLoader {
         let directory = openat(rootDescriptor, id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard directory >= 0 else {
             // A mistyped ID is the usual cause; say so, as start does.
-            if errno == ENOENT { throw NativeCLIError.unavailable(unknownID(id)) }
+            if errno == ENOENT { throw NativeCLIError.unknownID(id) }
             throw NativeCLIError.unavailable("Cannot open the VM directory safely.")
         }
         defer { close(directory) }

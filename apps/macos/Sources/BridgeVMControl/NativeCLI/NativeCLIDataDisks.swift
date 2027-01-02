@@ -9,6 +9,8 @@ struct NativeCLIDataDisks: Encodable {
 
     let schema = "bridgevm.app-data-disks.v1"
     let vmID: String
+    /// For terminal text only; not in JSON.
+    var libraryPath = VMLibrary.root.path
     var disks: [Disk]?
     var diskID: String?
     var outputPath: String?
@@ -16,9 +18,15 @@ struct NativeCLIDataDisks: Encodable {
     var cancelSignal: Int32?
     let complete: Bool
 
+    private enum CodingKeys: String, CodingKey {
+        case schema, vmID, disks, diskID, outputPath, unavailableReason, cancelSignal, complete
+    }
+
     var exitStatus: Int32 { cancelSignal.map { 128 + $0 } ?? (complete ? 0 : 1) }
     var text: String {
-        if let unavailableReason { return unavailableReason + "\n" }
+        if let unavailableReason {
+            return NativeCLIReason.namingLibrary(unavailableReason, vmID: vmID, libraryPath: libraryPath) + "\n"
+        }
         if let outputPath { return "Exported data disk to \(NativeCLITextValue.quoted(outputPath)).\n" }
         guard let disks, !disks.isEmpty else { return "No data disks configured.\n" }
         return "Configured data disks (not live attachments):\n" + disks.map {
@@ -45,7 +53,7 @@ struct NativeCLIDataDisks: Encodable {
             }
             return Self(vmID: id, disks: disks, complete: true)
         } catch {
-            return Self(vmID: id, unavailableReason: error.localizedDescription, complete: false)
+            return Self(vmID: id, libraryPath: rootURL.path, unavailableReason: error.localizedDescription, complete: false)
         }
     }
 
@@ -81,7 +89,7 @@ struct NativeCLIDataDisks: Encodable {
             return Self(vmID: id, diskID: diskID, unavailableReason: "Data disk export canceled.", cancelSignal: cancel.signal, complete: false)
         } catch {
             let reason = error is NativeCLIError ? error.localizedDescription : HvfSavedSnapshotExport.message(for: error, dataDisk: true)
-            return Self(vmID: id, diskID: diskID, unavailableReason: reason, complete: false)
+            return Self(vmID: id, libraryPath: rootURL.path, diskID: diskID, unavailableReason: reason, complete: false)
         }
     }
 }

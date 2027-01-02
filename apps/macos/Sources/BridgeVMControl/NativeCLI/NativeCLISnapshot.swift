@@ -28,7 +28,9 @@ struct NativeCLISnapshotResult: Encodable {
         ]
         if command == "export", let snapshotID { lines.append("Source snapshot: \(snapshotID)") }
         if let snapshotPath { lines.append("Snapshot: \(snapshotPath)") }
-        if let unavailableReason { lines.append("Reason: \(unavailableReason)") }
+        if let unavailableReason {
+            lines.append("Reason: " + NativeCLIReason.namingLibrary(unavailableReason, vmID: vmID, libraryPath: libraryPath))
+        }
         if let warning { lines.append("Warning: \(warning)") }
         lines.append("This host operation does not prove a guest boot or guest-visible restore.")
         return lines.joined(separator: "\n") + "\n"

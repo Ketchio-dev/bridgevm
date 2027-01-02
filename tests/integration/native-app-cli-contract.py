@@ -4,16 +4,18 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
 from native_app_status_contract import check_status
 from native_app_text_contract import check_text
-def run(binary, arguments, expected):
+def run(binary, arguments, expected, home=None):
     process = subprocess.Popen(
         [str(binary), "--cli", *arguments], stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, start_new_session=True,
+        env={**os.environ, "CFFIXED_USER_HOME": str(home)} if home else None,
     )
     try:
         stdout, stderr = process.communicate(timeout=10)
@@ -32,6 +34,37 @@ def run(binary, arguments, expected):
 def tree(root):
     return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
             if path.is_file() else "directory" for path in sorted(root.rglob("*"))}
+
+
+def check_id_guidance(binary, root):
+    """The command that finds an ID must list the library the failed command named."""
+    def suggested(output):
+        return shlex.split(output.decode("utf-8").split("Run `bridgevm app ", 1)[1].split("`", 1)[0])
+
+    library, home = root / "Dev's other VMs", root / "home"
+    default = home / "Library/Application Support/BridgeVM/vms"
+    library.mkdir()
+    default.mkdir(parents=True)
+    before = tree(root)
+    for arguments, status in (
+        (["start"], 2), (["start", "Dev VM"], 2), (["inspect", "dev-mv"], 1), (["status", "dev-mv"], 1),
+        (["install", "dev-mv"], 1), (["snapshot-restore", "dev-mv"], 1),
+        (["snapshot-export", "dev-mv", str(root / "export")], 1), (["data-disk-list", "dev-mv"], 1),
+        (["data-disk-export", "dev-mv", "data-1.raw", str(root / "export")], 1),
+    ):
+        selected = [*arguments, "--library", str(library)]
+        output, error = run(binary, selected, status, home)
+        command = suggested(output + error)
+        assert command[:2] == ["list", "--library"] and len(command) == 3, (arguments, command)
+        assert os.path.samefile(command[2], library), (arguments, command)
+        output, error = run(binary, arguments, status, home)
+        command = suggested(output + error)
+        # A temporary home can sit behind the /var link, so a resolved path may be named.
+        assert command == ["list"] or os.path.samefile(command[2], default), (arguments, command)
+        output, _ = run(binary, [*selected, "--json"], status, home)
+        reason = json.loads(output).get("unavailableReason", "") if output else ""
+        assert "--library" not in reason, (arguments, reason)
+    assert tree(root) == before, "ID guidance queries changed a library"
 
 
 def main():
@@ -80,6 +113,8 @@ def main():
         run(binary, ["inspect", "missing", "--library", str(library), "--json"], 1)
         assert tree(root) == before, "Native queries changed input files or created runtime state"
         check_status(binary, library, run, tree); check_text(binary, run, tree)
+        with tempfile.TemporaryDirectory(prefix="bridgevm-native-id-") as guidance:
+            check_id_guidance(binary, Path(guidance))
         corrupt = library / "corrupt"
         corrupt.mkdir()
         (corrupt / "vm.json").write_text("broken configuration", encoding="utf-8")
