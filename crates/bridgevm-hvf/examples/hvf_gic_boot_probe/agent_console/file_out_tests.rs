@@ -79,6 +79,32 @@ fn a_dragged_folder_and_file_come_over_and_a_cancel_removes_them() {
 }
 
 #[test]
+fn restart_answers_a_file_request_waiting_behind_another_command() {
+    // The app waits for this exact id in run.log before allowing another copy.
+    const CHILD: &str = "BRIDGEVM_TEST_QUEUED_FILE_OUT";
+    if std::env::var_os(CHILD).is_some() {
+        let (mut h, _, request) = service();
+        h.queue.push_back(ServiceReq::Ctl("whoami".into()));
+        assert!(step(&mut h, &[]).starts_with("RUN "));
+        h.submit_file_out(&format!("{request} {}", base64_encode(br"C:\report.txt")));
+        assert!(h.file_out_running());
+        step(&mut h, &["READY WIN v3-share2 dragout".into()]);
+        assert!(!h.file_out_running());
+        return;
+    }
+    let test = std::thread::current().name().unwrap().to_owned();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(child.status.success());
+    let output = String::from_utf8(child.stdout).unwrap();
+    assert!(output.contains("BVAGENT re-READY"), "{output}");
+    assert_eq!(output.matches("BVAGENT DRAGOUT failed one agent-restarted").count(), 1, "{output}");
+}
+
+#[test]
 fn a_path_out_of_the_folder_and_no_files_leave_nothing() {
     for reply in [
         format!("OK DRAGOUT {}", list(&[(0, 1, 1, r"C:\..")])),

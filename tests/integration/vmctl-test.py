@@ -871,6 +871,7 @@ class FileTests(Run):
         self.addCleanup(local.cleanup)
         get = "get-file", r"C:\out\결과 1.txt", Path(local.name) / "result.txt"
         for state, message in (("BVAGENT DRAGOUT none {}\n", "full path"), ("BVAGENT DRAGOUT failed {} changed\n", "finished writing"),
+                               ("BVAGENT DRAGOUT failed {} agent-restarted\n", "Guest Tools restarted"),
                                ("", "Timed out")):
             self.answer = self.get(state)
             self.assertIn(message, self.result(*get, status=1)["error"])

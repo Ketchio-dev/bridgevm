@@ -209,8 +209,19 @@ impl AgentConsoleHarness {
 
     /// The agent stopped answering `req`, or went away (`None`): no copy can go on.
     pub(super) fn abort_file_out(&mut self, req: Option<FileOutReq>, reason: &str) {
-        if let Some(FileOutReq::Take { id, .. }) = req {
-            say("none", &id, "");
+        if req.is_none() {
+            // A restart drops queued requests too. The app waits for each Take's id before
+            // admitting another copy. Ranges get their single failure via the active copy below.
+            self.queue.retain(|pending| match pending {
+                ServiceReq::FileOut(FileOutReq::Take { id, .. }) => {
+                    say("failed", id, &format!(" {reason}"));
+                    false
+                }
+                ServiceReq::FileOut(FileOutReq::Range { .. }) => false,
+                _ => true,
+            });
+        } else if let Some(FileOutReq::Take { id, .. }) = req {
+            say("failed", &id, &format!(" {reason}"));
         }
         while let Some(id) = self.file_out.active.front().map(|active| active.id.clone()) {
             self.end_file_out(&id, Some(reason));

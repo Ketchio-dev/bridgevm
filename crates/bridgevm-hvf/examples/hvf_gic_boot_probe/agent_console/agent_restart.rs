@@ -68,7 +68,6 @@ impl AgentConsoleHarness {
         }
         // The new agent holds no open drop file; end the job instead of guessing its state.
         self.fail_drop("agent-restarted", now);
-        self.queue.retain(|req| !matches!(req, ServiceReq::FileOut(_)));
         self.abort_file_out(None, "agent-restarted");
         // Nor a large shared-folder copy's place (share_big.rs). A print job under way is announced
         // again by the new agent (print_jobs.rs).

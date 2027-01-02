@@ -59,6 +59,18 @@ final class HvfCopyFromWindowsTests: XCTestCase {
         XCTAssertNil(session.copyFromWindows(path, boot: boot))
         session.dragOutReported("BVAGENT DRAGOUT failed \(try XCTUnwrap(session.dragOutAsked).id) low-space")
         XCTAssertEqual(session.dragOutNotice, HvfDragOut.failedText("low-space"))
+
+        // A Guest Tools restart is not a Windows reboot. The queued request must still end.
+        XCTAssertNil(session.copyFromWindows(path, boot: boot))
+        let pending = try XCTUnwrap(session.dragOutAsked).id
+        session.handle(.unknown("BVAGENT re-READY WIN v3-share2 dragout t=0"))
+        session.handle(.unknown("BVAGENT DRAGOUT failed \(pending) agent-restarted"))
+        XCTAssertNil(session.dragOutAsked)
+        XCTAssertTrue(session.dragOutNotice?.contains("Guest Tools restarted") == true)
+        XCTAssertNil(session.copyFromWindows(path, boot: boot))
+        let retry = try XCTUnwrap(session.dragOutAsked).id
+        XCTAssertNotEqual(retry, pending)
+        session.dragOutReported("BVAGENT DRAGOUT none \(retry)")
     }
 
     /// The result went unsaid once “Copying…” was closed or an Open on Mac notice had replaced it.

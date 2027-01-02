@@ -804,6 +804,7 @@ def windows_get(guest, options, folder):
         raise ControlError(
             r"Windows has no file at that path, or Guest Tools needs an update. Use a full path such as "
             r"C:\Users\Public\Documents\result.txt, not a folder." if state == "none" else
+            "Guest Tools restarted before the file reached your Mac. Try copying it again." if reason == "agent-restarted" else
             "The file is too large to copy this way. Use the shared folder." if reason.startswith("too-large") else
             "This Mac doesn't have enough free space for the file." if reason.startswith("low-space") else
             "The file changed while it was being copied. Wait until Windows has finished writing it, then try again."

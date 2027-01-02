@@ -16,6 +16,7 @@ enum HvfDragOut {
     }
 
     static func failedText(_ reason: String) -> String {
+        if reason.hasPrefix("agent-restarted") { return "Guest Tools restarted before the files reached your Mac. Try copying them again." }
         if reason.hasPrefix("too-large") { return "Those files are too large to drag to the Mac together. Drag fewer files, or put them in the shared folder." }
         if reason.hasPrefix("low-space") { return "The files couldn’t be copied from Windows because the drive that holds this VM is full." }
         if reason.hasPrefix("changed") { return "A file changed in Windows while it was being copied. Drag it again." }
