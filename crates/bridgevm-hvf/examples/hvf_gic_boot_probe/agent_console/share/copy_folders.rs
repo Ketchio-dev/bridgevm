@@ -45,7 +45,15 @@ pub(in crate::agent_console) fn load_copy_versions(
 }
 
 fn mac_root(path: &Path) -> PathBuf {
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    // A disconnected copy can be missing below a symlink (including /var).
+    // Compare it with existing roots in the same namespace even before it returns.
+    let resolved = path
+        .ancestors()
+        .find_map(|parent| {
+            let base = parent.canonicalize().ok()?;
+            Some(base.join(path.strip_prefix(parent).ok()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf());
     share_sync::composed(&resolved.to_string_lossy())
         .to_lowercase()
         .into()

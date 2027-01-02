@@ -92,6 +92,21 @@ fn a_copy_with_the_same_file_name_keeps_its_own_requests_and_never_pulls() {
 }
 
 #[test]
+fn missing_folders_under_a_shared_alias_are_not_independent_copies() {
+    let main = Rig::new("copy-alias-main");
+    let other = Rig::new("copy-alias-other");
+    let alias = other.dir.join("link");
+    std::os::unix::fs::symlink(&main.dir, &alias).unwrap();
+    let pairs = serde_json::json!([
+        [alias.join("missing/child"), r"C:\BridgeVM Copies\overlap"],
+        [other.dir.join("missing/child"), EXTRA],
+    ]);
+    let folders = copy_folders(main.h.share.as_ref().unwrap(), &pairs.to_string(), false);
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].copy_number, Some(2));
+}
+
+#[test]
 fn reboot_keeps_an_edit_in_windows_even_after_the_folder_changes_position() {
     let mut main = Rig::new("copy-versions");
     let source = Rig::new("copy-versions-source");
