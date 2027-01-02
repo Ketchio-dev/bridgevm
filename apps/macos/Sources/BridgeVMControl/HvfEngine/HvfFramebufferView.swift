@@ -636,7 +636,10 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// Command chords stay as they are, so ⌃⌘M and ⌘Tab work.
     private var holdsPhysicalKeys: Bool { crop == nil && session?.holdsPhysicalKeys == true }
 
+    // Don't start a Mac input-method session whose first syllable could commit after Resume.
+    // Keep accepting key-ups and modifier releases, including during a disk-full pause.
     override func keyDown(with event: NSEvent) {
+        guard session?.pause.holdsInput != true else { return }
         // 한/영 or かな, and 한자 or 英数: Linux composes text with its own input method, which these switch.
         if session?.isLinuxGuest == true, let key = [0x68: "lang1", 0x66: "lang2"][event.keyCode] {
             if !event.isARepeat { _ = session?.sendDisplayInput(.key(key)) }
@@ -670,6 +673,11 @@ final class FBLayerView: HvfFramebufferTextInput {
         } else if let held = session?.heldKeys.actions.first(where: { $0.action == action }) {
             session?.sendKeyUp(keyCode: held.keyCode)
         }
+    }
+
+    override func setMarkedText(_ value: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        guard session?.pause.holdsInput != true else { return }
+        super.setMarkedText(value, selectedRange: selectedRange, replacementRange: replacementRange)
     }
 
     override var guestInputAvailable: Bool { session != nil && hasGuestSize }

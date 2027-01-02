@@ -38,6 +38,22 @@ final class HvfCompositionCommitTests: XCTestCase {
         }
     }
 
+    func testCompositionStartedWhilePausedDoesNotReachWindowsAfterResume() throws {
+        try withOrderedDisplay { view, session, fixture in
+            XCTAssertEqual(session.requestPause(), .requested)
+            session.pauseReported("BVPAUSE paused")
+            let none = NSRange(location: NSNotFound, length: 0)
+            view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+            XCTAssertFalse(view.hasMarkedText())
+            XCTAssertEqual(session.requestResume(), .requested)
+            session.pauseReported("BVPAUSE resumed")
+            view.commitTextCompositionForFocusLoss()
+            type(view, committed: nil, composing: "글")
+            view.commitTextCompositionForFocusLoss()
+            XCTAssertEqual(try deliver(fixture, session), ["TEXTINPUT 글"])
+        }
+    }
+
     func testHeldChordInFlightAtPauseGetsOneReleaseAcrossResume() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture(); defer { fixture.remove() }
         try withDisplay(fixture) { view, session in
