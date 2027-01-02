@@ -45,6 +45,29 @@ final class FirstRunImportDiskFormatTests: XCTestCase {
         XCTAssertEqual(FirstRunImportStage.converting(.vhdx, percent: 42).label, "Converting VHDX disk… 42%")
     }
 
+    func testReplacingUEFIVariablesDuringConversionDoesNotPublishAMixedPair() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        try HvfQCOW2TestImage.make().image.write(to: fixture.disk)
+        let replacement = fixture.root.appendingPathComponent("replacement.fd")
+        try FileManager.default.copyItem(at: fixture.vars, to: replacement)
+        let writer = try FileHandle(forWritingTo: replacement)
+        try writer.write(contentsOf: Data([9]))
+        try writer.close()
+        let result = FirstRunImportWorker.run(fixture.inputs(), libraryRoot: fixture.library,
+            snapshotHelper: HvfMediaImportTestSupport.helper, progress: { stage in
+                if stage == .converting(.qcow2, percent: 100), FileManager.default.fileExists(atPath: replacement.path) {
+                    XCTAssertEqual(rename(replacement.path, fixture.vars.path), 0)
+                }
+            })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: replacement.path))
+        guard case .failed(let message) = result else { return XCTFail("registered mismatched disk and boot settings") }
+        XCTAssertTrue(message.contains("UEFI variables"), message)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.entry.path))
+        guard case .committed = FirstRunImportWorker.run(fixture.inputs(), libraryRoot: fixture.library,
+            snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("stable pair must import on retry") }
+    }
+
     func testClassicVHDFooterIsRecognizedIndependentlyOfPathExtension() throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }

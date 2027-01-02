@@ -162,18 +162,7 @@ enum NativeRuntimeSetting: Codable, Equatable, Sendable {
     case installerISO(String?, inspected: InstallerFile? = nil)
 
     /// The CLI inspects the image before sending the save. Don't attach a replacement at the same path.
-    struct InstallerFile: Codable, Equatable, Sendable {
-        let device: dev_t, inode: ino_t, size: off_t
-        let modifiedSeconds: Int, modifiedNanoseconds: Int
-
-        init?(_ path: String) {
-            var info = stat()
-            guard path.hasPrefix("/"), !path.utf8.contains(0), !(path as NSString).pathComponents.contains(".."),
-                  lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
-            device = info.st_dev; inode = info.st_ino; size = info.st_size
-            modifiedSeconds = info.st_mtimespec.tv_sec; modifiedNanoseconds = info.st_mtimespec.tv_nsec
-        }
-    }
+    typealias InstallerFile = HvfMediaFileVersion
 }
 
 enum NativeRuntimeSettingOutcome: String, Codable, Sendable {

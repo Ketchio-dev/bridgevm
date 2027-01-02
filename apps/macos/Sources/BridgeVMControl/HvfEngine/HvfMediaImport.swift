@@ -1,7 +1,21 @@
 import Foundation
 
-/// Copy the native selector's current pair while it owns the source. Once the
-/// helper exits successfully, all remaining work uses only the verified copy.
+/// File identity, size and modification time across a long operation.
+/// Match the native RAW importer's SourceState: permission or access-time changes are harmless.
+struct HvfMediaFileVersion: Codable, Equatable, Sendable {
+    let device: dev_t, inode: ino_t, size: off_t
+    let modifiedSeconds: Int, modifiedNanoseconds: Int
+
+    init?(_ path: String) {
+        var info = stat()
+        guard path.hasPrefix("/"), !path.utf8.contains(0), !(path as NSString).pathComponents.contains(".."),
+              lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        device = info.st_dev; inode = info.st_ino; size = info.st_size
+        modifiedSeconds = info.st_mtimespec.tv_sec; modifiedNanoseconds = info.st_mtimespec.tv_nsec
+    }
+}
+
+/// Import a disk and its boot settings into a private workspace before publishing either.
 enum HvfMediaImport {
     /// The helper's whole sentence (SOURCE_CHANGED in snapshot_pair/files.rs) when another app wrote to the
     /// source during the copy, which would otherwise mix old and new blocks.
@@ -60,10 +74,20 @@ enum HvfMediaImport {
             try fileManager.moveItem(at: selected.appendingPathComponent("disk.raw"), to: copiedDisk)
             try fileManager.moveItem(at: selected.appendingPathComponent("vars.fd"), to: copiedVars)
         } else if let format = HvfImportedDiskFormat.detect(path: disk), format != .vhd {
+            // The converter watches the disk, but unlike a RAW pair it doesn't own the boot settings.
+            let variables = vars.isEmpty ? nil : URL(fileURLWithPath: vars)
+            let before = variables.flatMap { HvfMediaFileVersion($0.resolvingSymlinksInPath().path) }
             try convert(format, source: disk)
-            if !vars.isEmpty {
-                // copyItem would preserve a symlink into the original VM.
-                try fileManager.copyItem(at: URL(fileURLWithPath: vars).resolvingSymlinksInPath(), to: copiedVars)
+            if let variables {
+                let changed = FirstRunImport.ValidationError.media(
+                    "The UEFI variables file changed during import. Shut down the source VM and import the matching files again.")
+                // Copy the resolved file, never a link back into the original VM.
+                let file = variables.resolvingSymlinksInPath()
+                guard let before, before.size == VMLibrary.windowsHVFVarsBytes,
+                      HvfMediaFileVersion(file.path) == before else { throw changed }
+                try fileManager.copyItem(at: file, to: copiedVars)
+                guard HvfMediaFileVersion(variables.resolvingSymlinksInPath().path) == before,
+                      HvfMediaFileVersion(copiedVars.path)?.size == before.size else { throw changed }
             }
         } else {
             // Older BridgeVM imports saved a whole fixed VHD as the VM's RAW disk.
