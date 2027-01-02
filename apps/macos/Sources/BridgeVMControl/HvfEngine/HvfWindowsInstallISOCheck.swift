@@ -70,6 +70,10 @@ enum HvfWindowsInstallISOCheck {
             var other = stat()
             guard let imagePath = image["image-path"] as? String, stat(imagePath, &other) == 0,
                   other.st_dev == file.st_dev, other.st_ino == file.st_ino else { continue }
+            // Finder can replace the download while its old volume stays mounted. hdiutil still
+            // prints the same path for that volume, so check which file the helper actually holds.
+            guard let pid = image["hdid-pid"] as? pid_t, pid > 0,
+                  HvfMediaSourceHolder.holders(of: path).contains(pid) else { continue }
             return (image["system-entities"] as? [[String: Any]] ?? []).compactMap { $0["mount-point"] as? String }
         }
         return nil

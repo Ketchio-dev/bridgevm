@@ -135,6 +135,21 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: mount.appendingPathComponent("efi/boot/bootaa64.efi").path))
     }
 
+    func testReplacingAnOpenImageChecksTheNewFileWithoutEjectingTheOldOne() throws {
+        let arm = try image("opened", bootFile: "efi/boot/bootaa64.efi")
+        let replacement = try image("other", bootFile: "efi/boot/bootx64.efi")
+        let mount = root.appendingPathComponent("open", isDirectory: true)
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        _ = try hdiutil(["attach", "-readonly", "-nobrowse", "-mountpoint", mount.path, arm.path])
+        defer { _ = try? hdiutil(["detach", mount.path, "-force"]) }
+        // hdiutil info may still report the original path for the mounted Arm image.
+        XCTAssertEqual(rename(replacement.path, arm.path), 0)
+        XCTAssertEqual(HvfWindowsInstallISOCheck.problem(isoPath: arm.path), HvfWindowsInstallISOCheck.notArm64)
+        try Data(count: 4096).write(to: arm, options: .atomic)
+        XCTAssertEqual(HvfWindowsInstallISOCheck.problem(isoPath: arm.path), HvfWindowsInstallISOCheck.notDiskImage)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mount.appendingPathComponent("efi/boot/bootaa64.efi").path))
+    }
+
     @MainActor
     func testFailedAttachOfAnOpenInstallerOffersRetryNotAnotherDownload() async throws {
         let iso = try image("busy", bootFile: "efi/boot/bootaa64.efi")

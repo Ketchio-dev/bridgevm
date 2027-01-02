@@ -8,11 +8,15 @@ enum HvfMediaSourceHolder {
     struct InUse: Error {}
 
     static func othersHaveOpen(_ path: String) -> Bool {
+        let own = getpid()
+        return holders(of: path).contains { $0 > 0 && $0 != own }
+    }
+
+    static func holders(of path: String) -> ArraySlice<pid_t> {
         var pids = [pid_t](repeating: 0, count: 2048)
         let bytes = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, UInt32(PROC_LISTPIDSPATH_EXCLUDE_EVTONLY),
                                       &pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
-        guard bytes > 0 else { return false }
-        let own = getpid()
-        return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride).contains { $0 > 0 && $0 != own }
+        guard bytes > 0 else { return [] }
+        return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride)
     }
 }
