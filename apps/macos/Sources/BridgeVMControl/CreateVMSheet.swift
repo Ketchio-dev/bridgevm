@@ -5,10 +5,13 @@ import SwiftUI
 struct CreateVMSheet: View {
     @ObservedObject var library: LibraryModel
     @Binding var draft: NewVMDraft
+    var availableSpace: @Sendable (URL) -> Int64? = { HvfImportSpace.available($0) }
     /// Shorter on a small screen, where the footer of a taller sheet could not be reached.
     var captureHeight: CGFloat = min(640, (NSScreen.main?.visibleFrame.height ?? 700) - 60)
     @Environment(\.dismiss) private var dismiss
     @State private var showAdvanced = false
+    @State private var spaceNotice: (location: URL, message: String)?
+    private var setupLocation: URL? { draft.kind == .installWindows ? draft.storageDir ?? library.rootURL : nil }
     @State private var choosingSnapshot = false
     @State private var preparation = "Preparing VM files…"
     @State private var creation: Task<Void, Never>?
@@ -39,6 +42,12 @@ struct CreateVMSheet: View {
             ScrollView { fields.padding(20).disabled(working || !creationState.permitsCreation) }
             Divider()
             resourceSummary.padding(.horizontal, 20).padding(.top, 12)
+            if let spaceNotice, spaceNotice.location == setupLocation, !working, error.isEmpty, creationState.permitsCreation {
+                Label(spaceNotice.message, systemImage: "exclamationmark.triangle")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20).padding(.top, 6)
+                    .accessibilityIdentifier("bridgevm.create.space-notice")
+            }
             VMPreparationQuitStatus(library: library).padding(.horizontal, 20)
             if !working, creationState.permitsCreation, !importWaits {
                 installerRecovery
@@ -53,6 +62,15 @@ struct CreateVMSheet: View {
         .interactiveDismissDisabled(working)
         .onChange(of: library.usedNameSlugs, initial: true) { _, slugs in draft.usedSlugs = slugs }
         .onChange(of: draft.storageDir) { clearInputError() }
+        .task(id: setupLocation) {
+            spaceNotice = nil
+            guard let location = setupLocation else { return }
+            let read = availableSpace
+            let notice = await Task.detached(priority: .utility) {
+                HvfImportSpace.windowsSetupNotice(location, available: read)
+            }.value
+            if !Task.isCancelled, let notice { spaceNotice = (location, notice) }
+        }
         .task(id: [draft.kind.identifier, draft.installerToRead]) {
             guard let path = draft.installerToRead else { return }
             let linux = draft.kind == .linux

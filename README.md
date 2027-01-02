@@ -106,7 +106,8 @@ Before **Create**, you can turn off **Share clipboard** and, for Windows,
 **Share a folder**. **Advanced settings** lets you choose a location, memory, CPUs and, for an ISO,
 disk size. The CLI also accepts [`--location`](docs/cli.md#choose-where-the-vm-files-go)
 for new VMs and imports. New disks default to 64 GiB. Memory defaults to 6 GiB, or 4 GiB on
-an 8 GiB Mac.
+an 8 GiB Mac. The Windows setup form warns if the selected drive or your Mac’s
+startup disk has less than about 20 GB free.
 
 Leave **Discard changes at shutdown** off during setup. Once Windows connects,
 [install the display driver](docs/install.md#display-drivers-after-setup) and choose

@@ -91,6 +91,39 @@ final class NewVMCreationFlowTests: XCTestCase {
         }
     }
 
+    func testSetupAlsoChecksSpaceForTemporaryFilesWhenTheVMDriveHasRoom() {
+        let location = root.appendingPathComponent("Other drive")
+        let notice = HvfImportSpace.windowsSetupNotice(location) { $0 == location ? 20_000_000_000 : 1_000_000_000 }
+        XCTAssertTrue(notice?.contains("startup disk") == true)
+        XCTAssertNil(HvfImportSpace.windowsSetupNotice(location) { _ in nil })
+    }
+
+    func testLowSpaceWarnsBeforeWindowsSetupWithoutBlockingCreate() async throws {
+        let fixture = HvfWindowsInstallStoreFixture()
+        defer { fixture.clean() }
+        let iso = try bootableImage()
+        var draft = NewVMDraft.new(.installWindows, file: iso)
+        draft.iso = HvfWindowsInstallISOCheck.inspect(isoPath: iso.path)
+        let low = root.appendingPathComponent("Low space")
+        try FileManager.default.createDirectory(at: low, withIntermediateDirectories: true)
+        draft.storageDir = low
+        try await withSheet(fixture.library(), draft, height: 480) { host, form, _ in
+            let id = "bridgevm.create.space-notice"
+            for _ in 0..<100 where self.element(id, in: host) == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertTrue(self.text(id, in: host)?.contains("20 GB") == true)
+            XCTAssertTrue(form.draft.ready, form.draft.hint ?? "")
+            form.draft.storageDir = self.root
+            await FirstRunOptionalRecoveryFixture.settle(host)
+            XCTAssertNil(self.element(id, in: host))
+            form.draft.storageDir = low
+            for _ in 0..<100 where self.element(id, in: host) == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertNotNil(self.element(id, in: host))
+            form.draft.kind = .importDisk
+            await FirstRunOptionalRecoveryFixture.settle(host)
+            XCTAssertNil(self.element(id, in: host))
+        }
+    }
+
     func testRetryAnUnavailableISOWithoutReenteringItsPath() async throws {
         let fixture = HvfWindowsInstallStoreFixture()
         defer { fixture.clean() }
@@ -396,6 +429,7 @@ final class NewVMCreationFlowTests: XCTestCase {
         let height: CGFloat
         var body: some View {
             var sheet = CreateVMSheet(library: library, draft: $state.draft)
+            sheet.availableSpace = { $0.lastPathComponent == "Low space" ? 2_000_000_000 : 20_000_000_000 }
             sheet.captureHeight = height
             return sheet
         }

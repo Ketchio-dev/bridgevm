@@ -126,6 +126,19 @@ enum HvfImportSpace {
         return max(free, values.volumeAvailableCapacityForImportantUsage ?? 0)
     }
 
+    /// Setup's working space is an estimate, not the space needed to create the sparse disk.
+    static func windowsSetupNotice(_ location: URL, available: (URL) -> Int64?) -> String? {
+        let recommended: Int64 = 20_000_000_000
+        if let free = available(location), free < recommended {
+            let drive = HvfVMDrive.name(of: location).map { "“\($0)”" } ?? "the selected drive"
+            return "Windows Setup may need about 20 GB free on \(drive). Free up space or change Location in Advanced settings."
+        }
+        if let free = available(FileManager.default.temporaryDirectory), free < recommended {
+            return "Windows Setup may need about 20 GB free on your Mac’s startup disk. Free up space before installing."
+        }
+        return nil
+    }
+
     /// A new blank disk is a hole on APFS, but truncating a file on HFS+ or exFAT allocates the entire disk.
     static func blankDiskRefusal(gib: Int, into directory: URL) -> String? {
         guard let volume = try? directory.resourceValues(forKeys: [.volumeSupportsSparseFilesKey, .volumeNameKey,
