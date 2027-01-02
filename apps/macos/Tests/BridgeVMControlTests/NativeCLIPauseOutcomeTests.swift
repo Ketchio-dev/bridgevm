@@ -21,21 +21,34 @@ final class NativeCLIPauseOutcomeTests: XCTestCase {
         XCTAssertNil(result.requested)
         XCTAssertNil(try json(result)["requested"])
         XCTAssertEqual(result.unavailableReason, "transportFailure")
-        XCTAssertTrue(result.text.contains("couldn’t confirm"))
-        XCTAssertTrue(result.text.contains("Check the VM"))
+        XCTAssertTrue(result.text(libraryPath: "/l").contains("couldn’t confirm"))
+        XCTAssertTrue(result.text(libraryPath: "/l").contains("Check the VM"))
     }
 
     func testARefusalSaysWhyAndAnAcceptedRequestSaysOnlyThat() async throws {
         let refused = try await run(paused: true) { _ in .init(reason: "Wait until the VM is running.") }
         XCTAssertEqual(try json(refused)["requested"] as? Bool, false)
-        XCTAssertEqual(refused.text, "Wait until the VM is running.\n")
+        XCTAssertEqual(refused.text(libraryPath: "/l"), "Wait until the VM is running.\n")
         let accepted = try await run(paused: false) { change in
             XCTAssertEqual(change, .resume)
             return .init(observation: true)
         }
         XCTAssertEqual(try json(accepted)["requested"] as? Bool, true)
         XCTAssertNil(accepted.unavailableReason)
-        XCTAssertEqual(accepted.text, "Resume requested for vm.\n")
+        XCTAssertEqual(accepted.text(libraryPath: "/l"), "Resume requested for vm.\n")
+    }
+
+    func testALostRunIsCheckedInTheSelectedLibrary() throws {
+        let reason = NativeRuntimeStopRefused.notOwned.reason
+        for operation in [NativeRuntimeCall.Pause.pause, .resume, .suspend] {
+            let refused = NativeCLIRuntimePause(vmID: "vm", operation: operation.rawValue, target: Fixture.target,
+                                                requested: false, unavailableReason: reason)
+            XCTAssertEqual(refused.text(libraryPath: "/Volumes/Dev Lab/VMs"),
+                           "The app no longer owns this run; check `bridgevm app status vm --library '/Volumes/Dev Lab/VMs'`.\n")
+            XCTAssertEqual(refused.text(libraryPath: VMLibrary.root.path),
+                           "The app no longer owns this run; check `bridgevm app status vm`.\n")
+            XCTAssertEqual(try json(refused)["unavailableReason"] as? String, reason)
+        }
     }
 
     func testNoOwnerMeansNoRequestWasSent() throws {

@@ -26,6 +26,13 @@ final class NativeCLIStopTests: XCTestCase {
         XCTAssertTrue(result.text.contains("stop vm --library '/Volumes/Dev Lab/VMs'"), result.text)
     }
 
+    func testALostRunIsCheckedInTheSelectedLibrary() {
+        let result = NativeCLIRuntimeStop(vmID: "vm", libraryPath: "/Volumes/Dev Lab/VMs", target: Fixture.target,
+            operationID: nil, complete: false, observation: nil, unavailableReason: NativeRuntimeStopRefused.notOwned.reason)
+        XCTAssertEqual(result.text, "Couldn’t confirm that vm stopped.\n"
+            + "The app no longer owns this run; check `bridgevm app status vm --library '/Volumes/Dev Lab/VMs'`.\n")
+    }
+
     /// Text names the result in plain words; the run token, PID, operation and scope stay in JSON.
     /// Every stop failure the app reports, its own missed deadline included, ends unconfirmed.
     func testStopTextIsPlainAndEveryUnconfirmedStopPointsToForceStop() throws {

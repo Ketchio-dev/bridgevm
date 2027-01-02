@@ -41,12 +41,12 @@ struct NativeCLIRuntimePause: Encodable {
         }
     }
 
-    var text: String {
+    func text(libraryPath: String) -> String {
         if requested == nil {
             return "BridgeVM couldn’t confirm the request. Check the VM in BridgeVM before trying again.\n"
         }
         if let unavailableReason {
-            return NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: operation) + "\n"
+            return NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: operation, libraryPath: libraryPath) + "\n"
         }
         return "\(operation.capitalized) requested for \(NativeCLITextValue.escaped(vmID)).\n"
     }

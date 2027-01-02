@@ -65,6 +65,13 @@ final class NativeCLIStartTests: XCTestCase {
                        "This VM is already running.")
     }
 
+    func testAReplacedStartIsCheckedInTheSelectedLibrary() {
+        let result = NativeCLIRuntimeStart(vmID: "vm", libraryPath: "/Volumes/Dev Lab/VMs", appInstanceID: nil, operationID: "op",
+            started: false, observation: nil, unavailableReason: NativeRuntimeAppHandlers.startReplaced)
+        XCTAssertEqual(result.text, "Couldn’t confirm that vm started.\nBridgeVM was reopened or got another start of this VM. "
+            + "Check `bridgevm app status vm --library '/Volumes/Dev Lab/VMs'`, then try again.\n")
+    }
+
     /// Text names the result in plain words; the run token, PIDs, operation and scope stay in JSON.
     func testStartTextIsPlainAndJSONKeepsTheRunIdentity() throws {
         let target = NativeRuntimeProcessObservation(token: Fixture.token, processID: 123)

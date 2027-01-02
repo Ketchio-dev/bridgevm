@@ -61,10 +61,17 @@ enum NativeCLIReason {
         }
     }
 
-    /// The app and JSON send the unknown-ID sentence without a path; only terminal text names the library.
+    /// The app and JSON send these sentences without a path; only terminal text names the VM and library.
     static func namingLibrary(_ reason: String, vmID: String, libraryPath: String) -> String {
-        reason == NativeLibraryConfigLoader.unknownID(vmID)
-            ? NativeLibraryConfigLoader.unknownID(vmID, libraryPath: libraryPath) : reason
+        switch reason {
+        case NativeLibraryConfigLoader.unknownID(vmID):
+            return NativeLibraryConfigLoader.unknownID(vmID, libraryPath: libraryPath)
+        case NativeRuntimeStopRefused.notOwned.reason, NativeRuntimeAppHandlers.startReplaced:
+            let status = "`bridgevm app status"
+            return reason.replacingOccurrences(of: status + "`",
+                with: "\(status) \(NativeCLITextValue.target(vmID, libraryPath: libraryPath))`")
+        default: return reason
+        }
     }
 }
 
@@ -109,7 +116,7 @@ extension NativeCLI {
         case .snapshotCreate(let id, let name): return try snapshot(id, .create, name: name)
         case .snapshotLive(let id, let name):
             let result = NativeCLILiveSnapshot.run(rootURL: root, id: id, name: name)
-            return try report(result, result.text, result.complete ? 0 : 1)
+            return try report(result, result.text(libraryPath: root.path), result.complete ? 0 : 1)
         case .snapshotRestore(let id, let snapshotID): return try snapshot(id, .restore, snapshotID: snapshotID)
         case .snapshotRename(let id, let snapshotID, let name):
             let result = NativeCLISnapshot.rename(rootURL: root, id: id, snapshotID: snapshotID, name: name)
@@ -140,7 +147,7 @@ extension NativeCLI {
             return try report(result, result.text, result.requested == true ? 0 : 1)
         case let .changePause(id, operation):
             let result = NativeCLIRuntimePause.run(rootURL: root, id: id, operation: operation)
-            return try report(result, result.text, result.requested == true ? 0 : 1)
+            return try report(result, result.text(libraryPath: root.path), result.requested == true ? 0 : 1)
         case let .stop(id, force):
             let result = NativeCLIRuntimeStop.run(rootURL: root, id: id, force: force)
             return try report(result, result.text, result.exitStatus)

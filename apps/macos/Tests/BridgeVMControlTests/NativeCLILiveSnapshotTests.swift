@@ -39,7 +39,7 @@ final class NativeCLILiveSnapshotTests: XCTestCase {
         XCTAssertEqual(starts, 1)
         XCTAssertTrue(result.complete)
         XCTAssertEqual(result.snapshotID, "20261227-102030.snapshot")
-        XCTAssertTrue(result.text.contains("Name not saved"))
+        XCTAssertTrue(result.text(libraryPath: "/l").contains("Name not saved"))
     }
 
     func testLostSaveReplyIsNotRetriedAndAnotherTicketCannotConfirmIt() async throws {
@@ -55,13 +55,21 @@ final class NativeCLILiveSnapshotTests: XCTestCase {
         let starts = await calls.starts
         XCTAssertEqual(starts, 1)
         XCTAssertFalse(lost.complete)
-        XCTAssertTrue(lost.text.contains("snapshot-list"))
+        XCTAssertTrue(lost.text(libraryPath: "/l").contains("snapshot-list"))
         let replaced = try await run { call in
             if case .liveSnapshot = call { return .init(observation: .init(ticket: UUID())) }
             return .init(observation: .init(ticket: UUID(), snapshotID: "wrong.snapshot"))
         }
         XCTAssertFalse(replaced.complete)
         XCTAssertNil(replaced.snapshotID)
+    }
+
+    func testALostRunIsCheckedInTheSelectedLibrary() async throws {
+        let reason = NativeRuntimeStopRefused.notOwned.reason
+        let refused = try await run { _ in .init(reason: reason) }
+        XCTAssertEqual(refused.unavailableReason, reason)
+        XCTAssertEqual(refused.text(libraryPath: "/Volumes/Dev Lab/VMs"),
+                       "The app no longer owns this run; check `bridgevm app status vm --library '/Volumes/Dev Lab/VMs'`.\n")
     }
 
     private func run(_ answer: @escaping @Sendable (NativeRuntimeCall) async throws -> NativeRuntimeReply<NativeLiveSnapshot>)

@@ -40,8 +40,10 @@ struct NativeCLILiveSnapshot: Encodable {
         }
     }
 
-    var text: String {
-        if let unavailableReason { return unavailableReason + "\n" }
+    func text(libraryPath: String) -> String {
+        if let unavailableReason {
+            return NativeCLIReason.namingLibrary(unavailableReason, vmID: vmID, libraryPath: libraryPath) + "\n"
+        }
         return "Live snapshot saved: \(snapshotID ?? "")\n" + (warning.map { "Warning: \($0)\n" } ?? "")
     }
 }
