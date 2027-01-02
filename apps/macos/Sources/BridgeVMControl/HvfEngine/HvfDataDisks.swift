@@ -24,11 +24,11 @@ enum HvfDataDisks {
         URL(fileURLWithPath: bundlePath).appendingPathComponent("disks/" + name)
     }
 
-    /// The next free name, also past files that vm.json doesn't list.
+    /// Skip unregistered entries too. A dangling link occupies its name even with the drive offline.
     static func nextName(saved: [String], bundlePath: String) -> String {
-        var number = 1
+        var number = 1, info = stat()
         while saved.contains("data-\(number).raw")
-            || FileManager.default.fileExists(atPath: url("data-\(number).raw", bundlePath: bundlePath).path) { number += 1 }
+            || lstat(url("data-\(number).raw", bundlePath: bundlePath).path, &info) == 0 { number += 1 }
         return "data-\(number).raw"
     }
 
