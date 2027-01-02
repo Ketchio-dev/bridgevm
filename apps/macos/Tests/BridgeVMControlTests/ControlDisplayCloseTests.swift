@@ -93,6 +93,44 @@ final class ControlDisplayCloseTests: XCTestCase {
         }
         XCTAssertEqual(ControlDisplayClose.apply(.cancel, session: session, report: { XCTFail("cancel: \($0)") }), .notApplied)
     }
+    /// Closing the window twice must not count as the repeated Suspend that cuts a copy to Windows short, and a copy
+    /// that never ends must not keep the window open.
+    func testRememberedSuspendAsksWhileFilesAreCopied() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("close-copy-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("input.ctl"))
+        let vm = VMConfig(name: "work", displayName: "work", backendKind: "hvf-engine", bundlePath: root.path,
+            runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
+            guestName: "work", displayWidth: 1280, displayHeight: 800)
+        var config = HvfEngineConfig(targetDiskPath: root.appendingPathComponent("disk").path,
+            uefiVarsPath: root.appendingPathComponent("vars").path, evidenceDir: root.path,
+            watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: false, shareHostDir: nil, shareGuestDir: nil,
+            virtioNet: true, virtioGpu3d: false, nvmeBufferedIO: true,
+            ctlFilePath: root.appendingPathComponent("hvf.ctl").path)
+        config.libraryContext = HvfLibraryLaunchContext(config: vm, rootURL: root)
+        let session = HvfEngineSession(config: config, repoRoot: root) { _ in false }
+        defer { session.closeLiveInput() }
+        session.ownedProcessIdentity = HvfOwnedRuntimeIdentity(token: UUID(), processID: 1)
+        session.connectionState = .connected(host: "Windows")
+        session.beginOwnedInputBoot()
+        let job = session.fileDrops.begin(in: root.appendingPathComponent("drops"))
+        session.fileDrops.staged(job.id, .init(files: 1, bytes: 6), sent: true)
+
+        let asks = ControlDisplayClosePlan.ask([.background, .pause, .suspend, .shutdown, .cancel])
+        XCTAssertEqual(plan(session, .suspend), asks)
+        XCTAssertEqual(plan(session, .background), .apply(.background))
+        var message: String?
+        XCTAssertEqual(ControlDisplayClose.apply(.suspend, session: session, report: { message = $0 }), .notApplied)
+        XCTAssertEqual(message?.contains("suspend again to stop it"), true)
+        XCTAssertEqual(session.pause, .running)
+        XCTAssertEqual(plan(session, .suspend), asks, "closing again is not choosing Suspend again")
+
+        session.handle(.unknown("BVAGENT DROP done \(job.id) files=1 bytes=6"))
+        XCTAssertEqual(plan(session, .suspend), .apply(.suspend))
+        XCTAssertEqual(ControlDisplayClose.apply(.suspend, session: session, report: { XCTFail("copied: \($0)") }), .close)
+        XCTAssertEqual(session.pause, .suspending)
+    }
     func testAlertHasOnlyAvailableActionsAndRememberCheckbox() {
         let alert = ControlDisplayClose.alert(choices: [.background, .shutdown, .cancel])
         XCTAssertEqual(alert.buttons.map(\.title), ["Keep Running in the Background", "Shut Down", "Cancel"])

@@ -730,6 +730,72 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(try files.contentsOfDirectory(atPath: staging.path), [])
     }
 
+    func testServiceStartingDuringSuspendDefersTheDropUntilAnUnsuccessfulSaveRunsOn() async throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (session, source) = try waitingSession(root: root, clock: { 1_000 })
+        await session.copyDroppedFiles([source])?.value
+        let job = try XCTUnwrap(session.fileDrops.waitingForWindows().first)
+        session.handle(.unknown("BVSUSPEND saving"))
+        session.handle(.ready(host: "WIN", tMs: 1))
+        session.handle(.serviceStart(tMs: 2))
+        func drops() -> [Substring] {
+            let text = try? String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8)
+            return (text ?? "").split(separator: "\n").filter { $0.hasPrefix("BVDROP ") }
+        }
+        XCTAssertEqual(drops(), [])
+        XCTAssertEqual(session.fileDrops.waitingForWindows().first?.id, job.id)
+        session.handle(.unknown("BVSUSPEND failed: disk full"))
+        XCTAssertEqual(drops().count, 1)
+        XCTAssertTrue(drops().first?.contains(job.id) == true)
+    }
+
+    func testADropWhileTheVMIsBeingSuspendedIsRefusedUntilItRunsOn() async throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = session(root: root)
+        session.serviceStarted = true
+        session.connectionState = .connected(host: "WIN")
+        let source = root.appendingPathComponent("a.txt")
+        try Data("a".utf8).write(to: source)
+
+        session.handle(.unknown("BVSUSPEND saving"))
+        XCTAssertNil(session.copyDroppedFiles([source]))
+        XCTAssertEqual(session.fileDrops.notice, .init(
+            text: "The files weren’t copied because Windows is being suspended. Copy them again after you resume it.", failed: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.config.ctlFilePath))
+
+        session.handle(.unknown("BVSUSPEND failed: x"))
+        await session.copyDroppedFiles([source])?.value
+        XCTAssertTrue(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).contains("BVDROP "))
+    }
+
+    func testEachCopyIsWarnedAboutOnceBeforeASuspend() {
+        let queue = HvfFileDropQueue(), root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func warning() -> String? { queue.warningBeforeSuspend(paused: false) }
+        XCTAssertNil(warning())
+        let sent = queue.begin(in: root), waiting = queue.begin(in: root)
+        queue.staged(sent.id, summary(files: 2, bytes: 2), sent: true)
+        queue.waitForWindows(waiting.id, summary(files: 1, bytes: 1))
+        XCTAssertEqual(warning()?.contains("still being copied"), true)
+        queue.consume(.unknown("BVAGENT DROP progress \(sent.id) files=1/2 bytes=1/2"))
+        XCTAssertNil(warning(), "the same copy, further along")
+
+        queue.consume(.unknown("BVAGENT DROP done \(sent.id) files=2 bytes=2"))
+        XCTAssertNil(warning(), "another copy's end changes nothing for the waiting one")
+        queue.staged(waiting.id, summary(files: 1, bytes: 1), sent: true)
+        XCTAssertEqual(warning()?.contains("incomplete files"), true, "it can now be cut short in Windows")
+        XCTAssertNil(warning())
+
+        _ = queue.begin(in: root)
+        XCTAssertNotNil(warning(), "a new drop")
+        queue.reset() // the VM stopped
+        XCTAssertNil(warning())
+        XCTAssertNil(queue.notice)
+    }
+
     func testCopiesLeftByACrashGoWhenARunStartsButNotFromARunAlreadyInProgress() throws {
         let root = scratch(), files = FileManager.default
         defer { try? files.removeItem(at: root) }

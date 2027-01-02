@@ -29,7 +29,9 @@ enum ControlDisplayClosePlan: Equatable {
         }
         // A choice made for an ordinary VM must not silently throw away saved files in this one.
         if let remembered, remembered != .cancel, choices.contains(remembered),
-           !(remembered == .shutdown && session.config.rollback) { return .apply(remembered) }
+           !(remembered == .shutdown && session.config.rollback),
+           // Nor may closing the window again count as the second Suspend that cuts a file copy short.
+           !(remembered == .suspend && session.fileDrops.hasPendingCopies) { return .apply(remembered) }
         return .ask(choices)
     }
 }

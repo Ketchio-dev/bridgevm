@@ -101,6 +101,92 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertEqual(session.pause, .running)
     }
 
+    /// A running library VM with its input channel, and a file to drop on it.
+    private func runningVM(agent: Bool) throws -> (HvfRuntimeSessionStoreFixture, HvfEngineSession, input: URL, file: URL) {
+        let (fixture, _, _, session, state) = try suspendedVM()
+        try FileManager.default.removeItem(at: state)
+        let evidence = URL(fileURLWithPath: session.config.evidenceDir)
+        try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+        let input = evidence.appendingPathComponent("input.ctl")
+        try Data().write(to: input)
+        session.connectionState = agent ? .connected(host: "Windows") : .booting
+        session.beginOwnedInputBoot()
+        session.serviceStarted = agent
+        let file = fixture.root.appendingPathComponent("report.txt")
+        try Data("report".utf8).write(to: file)
+        return (fixture, session, input, file)
+    }
+
+    /// Suspend ended the VM process in the middle of a folder's copy: part of it stayed on the Windows desktop, and
+    /// the stop cleared the copy's notice. A copy Windows never answers must not keep the VM from being suspended.
+    func testSuspendWarnsOnceAboutACopyAndGoesAheadWhenRepeated() async throws {
+        let (fixture, session, input, file) = try runningVM(agent: true); defer { fixture.clean() }
+        session.pauseReported("BVPAUSE paused")
+        await session.copyDroppedFiles([file])?.value
+        XCTAssertEqual(session.requestSuspend().message, "Files are still being copied to Windows. Resume the VM and wait for the copy "
+            + "to finish, or suspend again to stop it, which can leave missing or incomplete files in Windows.")
+        XCTAssertEqual(session.pause, .paused)
+        session.pauseReported("BVPAUSE resumed")
+
+        await session.copyDroppedFiles([file])?.value
+        XCTAssertEqual(session.requestSuspend().message, "Files are still being copied to Windows. Wait for the copy "
+            + "to finish, or suspend again to stop it, which can leave missing or incomplete files in Windows.")
+        XCTAssertEqual(session.pause, .running)
+        XCTAssertTrue(session.suspendAvailable)
+        XCTAssertFalse(try String(contentsOf: input, encoding: .utf8).contains("SUSPEND"))
+        XCTAssertEqual(session.requestSuspend(), .requested, "no answer from Windows since")
+        XCTAssertTrue(try String(contentsOf: input, encoding: .utf8).hasSuffix("SUSPEND\n"))
+
+        session.suspendReported("BVSUSPEND failed: x")
+        XCTAssertTrue(session.fileDrops.hasPendingCopies, "the copy goes on with Windows")
+        XCTAssertEqual(session.requestSuspend(), .requested, "a retry after a failed save needs no second warning")
+    }
+
+    /// Guest Tools may never start, so these files must not keep the VM from being suspended.
+    func testFilesWaitingForWindowsAreKeptWhenTheSuspendFails() async throws {
+        let (fixture, session, _, file) = try runningVM(agent: false); defer { fixture.clean() }
+        await session.copyDroppedFiles([file])?.value
+        XCTAssertTrue(try XCTUnwrap(session.requestSuspend().message).contains("suspend again to continue without copying them"))
+        XCTAssertEqual(session.requestSuspend(), .requested)
+        session.suspendReported("BVSUSPEND failed: x")
+        XCTAssertEqual(session.fileDrops.waitingForWindows().count, 1)
+    }
+
+    /// Suspend and Quit keeps the app and the VM running and says why, instead of offering only Shut Down.
+    func testSuspendAndQuitWarnsAboutACopyAndStaysOpenUntilAskedAgain() throws {
+        let f = try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true); defer { f.clean() }
+        let vm = VMConfig(name: "work", displayName: "work", backendKind: "hvf-engine", bundlePath: f.base.root.path,
+            runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
+            guestName: "work", displayWidth: 1280, displayHeight: 800)
+        var config = f.base.config
+        config.libraryContext = HvfLibraryLaunchContext(config: vm, rootURL: f.base.root)
+        let session = HvfEngineSession(config: config, repoRoot: f.base.root,
+            processIsRunning: { _ in false }, vtpmKeyProvider: f.base.keys)
+        f.bind(session)
+        f.controller.receive(.ready)
+        session.beginOwnedInputBoot()
+        defer { session.closeLiveInput() }
+        let job = session.fileDrops.begin(in: f.base.root.appendingPathComponent("drops"))
+        session.fileDrops.staged(job.id, .init(files: 1, bytes: 6), sent: true)
+
+        var revealed = 0
+        let termination = ControlAppTermination(sessions: { [session] }, presenter: .init(
+            confirmQuit: { prompt in XCTAssertTrue(prompt.canSuspend); return .suspend },
+            decideAtDeadline: { _, _, _ in XCTFail("nothing is shutting down"); return .keepWaiting },
+            revealLibrary: { revealed += 1 }), reply: { _ in XCTFail("the quit was already cancelled") })
+        XCTAssertEqual(termination.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertEqual(revealed, 1)
+        XCTAssertEqual(session.pause, .running)
+        XCTAssertTrue(try XCTUnwrap(session.pauseNotice).contains("still being copied"))
+        XCTAssertTrue(session.fileDrops.isPending(job.id))
+
+        for _ in 0..<2 { termination.poll() }
+        XCTAssertEqual(session.pause, .running, "only the user's next Suspend and Quit repeats it")
+        XCTAssertTrue(session.requestTerminationSuspend())
+        XCTAssertEqual(session.pause, .suspending)
+        XCTAssertNil(session.pauseNotice)
+    }
+
     func testSuspendedVMOffersResumeInsteadOfAColdStartOrSnapshot() throws {
         let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
         library.selectedID = saved.slug

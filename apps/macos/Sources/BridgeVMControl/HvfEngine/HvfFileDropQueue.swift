@@ -13,6 +13,7 @@ final class HvfFileDropQueue: ObservableObject {
     }
 
     static let notRunningText = "Windows isn’t running, so the files weren’t copied."
+    static let suspendingText = "The files weren’t copied because Windows is being suspended. Copy them again after you resume it."
     static let noGuestToolsText = "The files weren’t copied because Windows doesn’t have Guest Tools. Install Guest Tools, then copy the files again."
 
     @Published private(set) var notice: Notice? {
@@ -42,6 +43,8 @@ final class HvfFileDropQueue: ObservableObject {
         var waiting: HvfFileDropStaging.Summary?
         var sent = false
         var started = false
+        /// The user was told what a suspend does to this copy.
+        var suspendWarned = false
         var files = (done: 0, total: 0)
         var bytes = (done: Int64(0), total: Int64(0))
         // Both protocols count regular files, not the folders they also transfer.
@@ -54,6 +57,22 @@ final class HvfFileDropQueue: ObservableObject {
     private var refusedDrop: String?
 
     func isPending(_ id: String) -> Bool { jobs.contains { $0.id == id } }
+
+    var hasPendingCopies: Bool { !jobs.isEmpty }
+
+    /// What to tell the user instead of suspending, or nil to go ahead. The VM process ends with a suspend, and the
+    /// copies with it: a folder stayed half copied on the Windows desktop without a word. Each copy is warned about
+    /// once and never blocks the next Suspend, since one may not end: Windows can stop answering with the copy queued
+    /// behind another request, and files can wait for Guest Tools that never start.
+    func warningBeforeSuspend(paused: Bool) -> String? {
+        guard jobs.contains(where: { !$0.suspendWarned }) else { return nil }
+        for index in jobs.indices { jobs[index].suspendWarned = true }
+        if jobs.allSatisfy({ $0.waiting != nil }) {
+            return "Files are still waiting to be copied to Windows. Wait for the copy to finish, or suspend again to continue without copying them."
+        }
+        return "Files are still being copied to Windows. " + (paused ? "Resume the VM and wait" : "Wait")
+            + " for the copy to finish, or suspend again to stop it, which can leave missing or incomplete files in Windows."
+    }
 
     func refuse(_ text: String, itemName: String? = nil) {
         // A receipt for a copy already in flight must not look like success for this drop.
@@ -95,6 +114,8 @@ final class HvfFileDropQueue: ObservableObject {
             return finish(index, Notice(text: "Couldn’t start the copy. Try again in a moment.", failed: true))
         }
         jobs[index].sent = true
+        // The warning for waiting files doesn't cover ones left incomplete in Windows.
+        if jobs[index].waiting != nil { jobs[index].suspendWarned = false }
         jobs[index].waiting = nil
         jobs[index].staged = summary
         jobs[index].files.total = summary.files

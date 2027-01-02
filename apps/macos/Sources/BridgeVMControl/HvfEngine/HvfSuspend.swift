@@ -126,8 +126,15 @@ extension HvfEngineSession {
         return nil
     }
 
+    /// Why Suspend can't go ahead, or the one warning about each file copy it would cut short (then nil for that copy).
+    /// The warning is not part of `suspendAvailable`: Suspend stays offered and says why. Hidden, a quit would offer
+    /// only Shut Down, which cuts the copy short too.
+    func refusalOrWarningBeforeSuspend() -> String? {
+        suspendRefusal ?? fileDrops.warningBeforeSuspend(paused: pause == .paused).map(guestText)
+    }
+
     func requestSuspend(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
-        if let suspendRefusal { return .refused(suspendRefusal) }
+        if let message = refusalOrWarningBeforeSuspend() { return .refused(message) }
         guard sendHoldingInput(HvfSuspend.command, admit: admit) else {
             return .refused("Couldn’t send the suspend request to the VM.")
         }

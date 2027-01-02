@@ -139,6 +139,8 @@ final class HvfEngineSession: ObservableObject {
             updateSleepPrevention()
             #if canImport(AppKit)
             if oldValue.holdsInput, !pause.holdsInput {
+                fetchNextGuestFile()
+                if oldValue == .suspending, serviceStarted { sendDropsWaitingForWindows() }
                 frameSource.resumeDisplayLinks()
                 if config.usesSecondDisplay { secondDisplay.frameSource.resumeDisplayLinks() }
             }

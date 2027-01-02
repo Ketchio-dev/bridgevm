@@ -261,6 +261,42 @@ final class ControlAppTerminationTests: XCTestCase {
         XCTAssertNil(f.controller.operation)
     }
 
+    /// The first VM was already being saved, and ended, when the second one's file copy cancelled the quit.
+    func testSuspendAndQuitSavesNoVMUntilEveryCopyWarningWasGiven() throws {
+        let fixtures = try (0..<2).map { _ in try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true) }
+        let store = try HvfRuntimeSessionStoreFixture()
+        defer { fixtures.forEach { $0.clean() }; store.clean() }
+        let sessions = fixtures.map { f in
+            let session = f.base.session()
+            session.config.libraryContext = .init(config: store.config(), rootURL: store.root)
+            f.bind(session)
+            f.controller.receive(.ready)
+            session.beginOwnedInputBoot()
+            return session
+        }
+        func inputs() throws -> [String] {
+            try sessions.map { try String(contentsOfFile: $0.config.evidenceDir + "/input.ctl", encoding: .utf8) }
+        }
+        let idle = sessions[0], copying = sessions[1]
+        let job = copying.fileDrops.begin(in: fixtures[1].base.root.appendingPathComponent("drops"))
+        copying.fileDrops.staged(job.id, .init(files: 1, bytes: 6), sent: true)
+        var shown: [ObjectIdentifier] = []
+        let quit = ControlAppTermination(sessions: { sessions }, presenter: .init(
+            confirmQuit: { _ in .suspend },
+            decideAtDeadline: { _, _, _ in XCTFail("nothing is shutting down"); return .keepWaiting },
+            showShuttingDown: { shown += $0.map { ObjectIdentifier($0) } }), reply: { _ in XCTFail("nothing was saved yet") })
+
+        XCTAssertEqual(quit.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertEqual(try inputs(), ["", ""])
+        XCTAssertEqual([idle.pause, copying.pause], [.running, .running])
+        XCTAssertNil(idle.pauseNotice)
+        XCTAssertEqual(copying.pauseNotice?.contains("still being copied"), true)
+        XCTAssertEqual(shown, [ObjectIdentifier(copying)], "its window says why")
+
+        XCTAssertEqual(quit.shouldTerminate(reason: .user), .terminateLater, "asked again")
+        XCTAssertEqual(try inputs(), ["SUSPEND\n", "SUSPEND\n"])
+    }
+
     func testSuspendAndQuitWaitsForEveryVMAndNeverShutsDownALateArrival() {
         for newRun in [false, true] {
             let h = Harness(), first = FakeSession(running: true), second = FakeSession(running: true)

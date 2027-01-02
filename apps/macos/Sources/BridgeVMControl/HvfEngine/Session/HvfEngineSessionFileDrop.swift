@@ -52,6 +52,7 @@ extension HvfEngineSession {
         }
         let linux = isLinuxGuest
         let itemName = items.count == 1 ? items[0].lastPathComponent : nil
+        if pause == .suspending { fileDrops.refuse(guestText(HvfFileDropQueue.suspendingText), itemName: itemName); return nil }
         if linux, let linuxDropRefusal { fileDrops.refuse(linuxDropRefusal, itemName: itemName); return nil }
         if guestToolsMissing { fileDrops.refuse(HvfFileDropQueue.noGuestToolsText, itemName: itemName); return nil }
         fileDrops.linux = linux
@@ -97,13 +98,17 @@ extension HvfEngineSession {
                 return fileDrops.staged(id, summary, sent: sendLinuxDrop(id, tar: staging.appendingPathComponent("files.tar")))
             }
             // The runtime reads the control file only once the agent's service started.
-            guard serviceStarted, case .connected = connectionState else { return fileDrops.waitForWindows(id, summary) }
+            guard pause != .suspending, serviceStarted, case .connected = connectionState else {
+                return fileDrops.waitForWindows(id, summary)
+            }
             fileDrops.staged(id, summary, sent: sendDrop(id, staging: staging, open: open, at: at))
         }
     }
 
     /// At the agent's SERVICE start: the drops staged while Windows was starting go now, in drop order.
     func sendDropsWaitingForWindows() {
+        // A late SERVICE start must not begin a partial copy while saving the VM.
+        guard pause != .suspending else { return }
         for job in fileDrops.waitingForWindows() {
             let sent = sendDrop(job.id, staging: job.staging, open: job.open, at: job.at)
             fileDrops.staged(job.id, job.summary, sent: sent)

@@ -13,6 +13,8 @@ protocol ControlAppTerminationSession: AnyObject {
     var isSuspending: Bool { get }
     var isSuspended: Bool { get }
     var canSuspendForQuit: Bool { get }
+    /// True when the user must first read what a suspend would cut short. Suspend and Quit chosen again goes ahead.
+    func warnBeforeTerminationSuspend() -> Bool
     func requestTerminationSuspend() -> Bool
     /// The VM the deadline alert names while it is still shutting down; nil keeps the plain sentence.
     var terminationName: String? { get }
@@ -31,6 +33,7 @@ extension ControlAppTerminationSession {
     var isSuspending: Bool { false }
     var isSuspended: Bool { false }
     var canSuspendForQuit: Bool { false }
+    func warnBeforeTerminationSuspend() -> Bool { false }
     func requestTerminationSuspend() -> Bool { false }
     var terminationName: String? { nil }
 }
@@ -73,7 +76,8 @@ final class ControlAppTermination {
                                           _ stillRunning: @escaping @MainActor () -> Bool) -> DeadlineChoice
         var confirmAfterPreparation: @MainActor () -> Bool = { false }
         var revealLibrary: @MainActor () -> Void = {}
-        /// Shows each VM Windows is shutting down in, so a Windows app asking to save is seen.
+        /// Shows each VM Windows is shutting down in, so a Windows app asking to save is seen, or whose window says
+        /// why it wasn't suspended.
         var showShuttingDown: @MainActor ([ControlAppTerminationSession]) -> Void = { _ in }
     }
 
@@ -133,6 +137,13 @@ final class ControlAppTermination {
             running = current
             if choice == .suspend {
                 guard prompt.canSuspend, running.allSatisfy(\.canSuspendForQuit) else { return .terminateCancel }
+                // Every VM says so before any is saved: a VM already saving would end though the quit is cancelled.
+                let warned = running.filter { $0.warnBeforeTerminationSuspend() }
+                guard warned.isEmpty else {
+                    presenter.revealLibrary()
+                    presenter.showShuttingDown(warned) // the library shows only the selected VM's warning
+                    return .terminateCancel
+                }
                 for session in running {
                     guard session.requestTerminationSuspend() else {
                         presenter.revealLibrary()

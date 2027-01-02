@@ -122,6 +122,13 @@ try {
         return url
     }
 
+    static func notOpened(_ name: String) -> String { "“\(name)” is in your Downloads folder. It wasn’t opened because Windows stopped or restarted." }
+    /// Paths never asked for before Windows went away.
+    static func dropped(_ paths: [String]) -> String {
+        let name = paths.first?.split(separator: "\\").last ?? ""
+        return (paths.count == 1 ? "“\(name)” wasn’t" : "\(paths.count) files weren’t")
+            + " copied to your Mac because Windows stopped or restarted. When Windows is ready, choose Open on Mac again."
+    }
     static func failed(_ name: String) -> String { "“\(name)” couldn’t be copied from Windows. Try again, or put it in the shared folder." }
 }
 
@@ -162,9 +169,10 @@ extension HvfEngineSession {
         fetchNextGuestFile()
     }
 
-    /// One at a time, and not while a drag is being asked for: its answer comes back here.
+    /// One at a time, and not while a drag is being asked for: its answer comes back here. A pause keeps the files
+    /// waiting, and its end comes back here too (`pause`).
     func fetchNextGuestFile() {
-        guard dragOutAsked == nil, !guestFilesWaiting.isEmpty else { return }
+        guard dragOutAsked == nil, !pause.holdsInput, !guestFilesWaiting.isEmpty else { return }
         let path = guestFilesWaiting.removeFirst(), name = path.split(separator: "\\").last.map(String.init) ?? path
         let generation = guestFilesGeneration, boot = guestBoot
         askDragOut(path: path) { [weak self] offer in
@@ -175,9 +183,17 @@ extension HvfEngineSession {
             }
             let destination = HvfGuestFiles.freeURL(item.name, in: self.guestFilesFolder, taken: self.guestFilesComing)
             self.guestFilesComing.insert(destination.path)
+            let earlier = self.dragOutNotice
             offer.deliver(item, to: destination) { error in
                 self.guestFilesComing.remove(destination.path)
-                guard self.guestFilesGeneration == generation, self.guestBoot == boot, self.guestFilesWanted else { return }
+                guard self.guestFilesGeneration == generation, self.guestFilesWanted else { return }
+                guard self.guestBoot == boot else {
+                    // Saved after Windows went away: say where it is, but never open it or hide a newer notice.
+                    if self.dragOutNotice == nil || self.dragOutNotice == earlier {
+                        self.dragOutNotice = error == nil ? HvfGuestFiles.notOpened(destination.lastPathComponent) : HvfGuestFiles.failed(name)
+                    }
+                    return
+                }
                 if error == nil { self.openGuestFile(destination, copied: true) }
                 else { self.dragOutNotice = HvfGuestFiles.failed(name) }
             }

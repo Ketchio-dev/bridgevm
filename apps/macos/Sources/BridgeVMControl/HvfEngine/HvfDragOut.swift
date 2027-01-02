@@ -263,6 +263,7 @@ extension HvfEngineSession {
     /// Windows restarted or stopped: nothing more comes.
     func abandonDragOuts() {
         guestDragOut = false
+        let dropped = guestFilesWaiting
         guestFilesWaiting = []
         answerDragOut(nil)
         let offers = dragOuts.values
@@ -270,6 +271,10 @@ extension HvfEngineSession {
         for offer in offers {
             offer.finish(.failure(.init(errorDescription: HvfDragOut.failedText(""))))
             offer.discard()
+        }
+        // Keep the result of the active transfer and account for the files still queued behind it.
+        if !dropped.isEmpty {
+            dragOutNotice = [dragOutNotice, HvfGuestFiles.dropped(dropped)].compactMap { $0 }.joined(separator: "\n")
         }
     }
 }

@@ -80,6 +80,12 @@ extension HvfEngineSession: ControlAppTerminationSession {
         terminationStopAvailable && suspendAvailable && restartRequest == nil
     }
 
+    func warnBeforeTerminationSuspend() -> Bool {
+        guard let message = refusalOrWarningBeforeSuspend() else { return false }
+        pauseNotice = message
+        return true
+    }
+
     func requestTerminationSuspend() -> Bool {
         guard let message = requestSuspend().message else { return true }
         pauseNotice = message
