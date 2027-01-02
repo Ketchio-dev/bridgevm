@@ -133,15 +133,18 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         controllers[ObjectIdentifier(session)]?.placement
     }
 
-    /// The sessions of the open display windows, frontmost first; it holds while another app is
-    /// active (Finder, when it opens files here), when no window of this app is main.
     /// The open display windows' VMs, by title: the Dock menu's (HvfDockMenu). A hidden one counts (App Windows).
     static var openStates: [HvfDisplayWindowState] {
         controllers.values.map(\.state).sorted { $0.session.displayTitle < $1.session.displayTitle }
     }
 
-    static func sessionsFrontToBack() -> [HvfEngineSession] {
-        (NSApp?.orderedWindows ?? []).compactMap { window in controllers.values.first { $0.window === window }?.state.session }
+    /// Finder can be active with no main BridgeVM window. App Windows and Display 2
+    /// host the framebuffer directly; skipping them sends files to the VM behind.
+    static func sessionsFrontToBack(_ windows: [NSWindow]) -> [HvfEngineSession] {
+        windows.compactMap { window in
+            (window.windowController as? HvfDisplayWindowController)?.state.session
+                ?? (window.contentView as? FBLayerView)?.session
+        }
     }
 
     /// `makeKeyAndOrderFront` can leave an already-open auxiliary window behind

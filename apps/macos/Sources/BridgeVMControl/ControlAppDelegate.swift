@@ -67,7 +67,7 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
     /// Finder's Open With > BridgeVM and files dropped on the Dock icon (CFBundleDocumentTypes,
     /// rank Alternate): copied to the running Windows and opened there (HvfOpenFiles).
     func application(_ application: NSApplication, open urls: [URL]) {
-        let front = HvfDisplayWindowController.sessionsFrontToBack()
+        let front = HvfDisplayWindowController.sessionsFrontToBack(application.orderedWindows)
         HvfOpenFilesAtLaunch.receive(urls, frontToBack: front) { [weak self] files, order in
             self?.openFiles(files, frontToBack: order)
         }

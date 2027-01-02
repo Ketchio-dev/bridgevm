@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import BridgeVMControl
@@ -204,6 +205,27 @@ final class HvfOpenFilesTests: XCTestCase {
         running.fileDrops.consume(.unknown("BVAGENT DROP done \(second) files=2 bytes=10 ms=3 chunks=2 chunk_avg_us=9 opened=1/2 t=4"))
         XCTAssertEqual(running.fileDrops.notice?.failed, true)
         XCTAssertEqual(running.fileDrops.notice?.text.hasSuffix("Open 1 remaining item from the desktop."), true)
+    }
+
+    func testOpenWithUsesTheFrontAppWindowOrSecondDisplayNotTheDesktopBehindIt() throws {
+        defer { cleanUp() }
+        let front = session(running: true), back = session(running: true)
+        let desktop = HvfDisplayWindowController(session: back, title: "Other VM")
+        let behind = try XCTUnwrap(desktop.window)
+        defer { behind.delegate = nil; desktop.close() }
+        let rect = CGRect(x: 0, y: 0, width: 320, height: 240)
+        let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func target() -> HvfEngineSession? {
+            HvfOpenFiles.target(sessions: [back, front], frontToBack:
+                HvfDisplayWindowController.sessionsFrontToBack([window, behind]))
+        }
+        XCTAssertTrue(target() === back, "ignore an unrelated panel")
+        window.contentView = FBLayerView(session: front, crop: rect)
+        XCTAssertTrue(target() === front, "App Windows")
+        window.contentView = FBLayerView(session: front, display: .second)
+        XCTAssertTrue(target() === front, "Display 2")
     }
 
     func testWithTwoRunningVMsTheFrontWindowsVMGetsTheFilesElseOneNotice() async throws {
