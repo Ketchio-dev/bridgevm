@@ -130,10 +130,10 @@ final class VMCreationRegistrationCollisionTests: XCTestCase {
         guard case .refused(let folder)? = create(iso: fixture.guiISO, storage: storage) else { return XCTFail("folder") }
         XCTAssertEqual(folder, CreateFailure.folder(storage))
 
-        XCTAssertNil(CreateFailure.isoSpace(isoBytes: 6 << 30, sameVolume: true, freeBytes: 0, volume: "Mac"),
+        XCTAssertNil(CreateFailure.isoSpace(isoBytes: 6 << 30, canClone: true, freeBytes: 0, volume: "Mac"),
                      "a clone on the same volume needs no space")
-        XCTAssertNil(CreateFailure.isoSpace(isoBytes: 6 << 30, sameVolume: false, freeBytes: 8 << 30, volume: "USB"))
-        XCTAssertEqual(CreateFailure.isoSpace(isoBytes: 6 << 30, sameVolume: false, freeBytes: 5 << 30, volume: "USB"),
+        XCTAssertNil(CreateFailure.isoSpace(isoBytes: 6 << 30, canClone: false, freeBytes: 8 << 30, volume: "USB"))
+        XCTAssertEqual(CreateFailure.isoSpace(isoBytes: 6 << 30, canClone: false, freeBytes: 5 << 30, volume: "USB"),
             "“USB” doesn’t have enough free space to copy the Windows ISO (about 7 GB). Free up space, or choose another location.")
     }
 

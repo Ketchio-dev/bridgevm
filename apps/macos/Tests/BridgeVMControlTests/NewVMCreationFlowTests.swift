@@ -162,6 +162,26 @@ final class NewVMCreationFlowTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: iso), Data("ISO".utf8))
     }
 
+    func testCancelAfterCopyingALockedISODoesNotStrandAnUnfinishedVM() throws {
+        let iso = try writeISO(), library = root.appendingPathComponent("library")
+        XCTAssertEqual(chflags(iso.path, UInt32(UF_IMMUTABLE)), 0)
+        defer {
+            _ = chflags(iso.path, 0)
+            _ = chflags(library.appendingPathComponent("locked/bundle.vmbridge/disks/installer.iso").path, 0)
+        }
+        let job = VMCloneJob()
+        var copied = false
+        let outcome = VMLibrary.createWindowsHVFInstall(name: "Locked", isoPath: iso.path, diskGiB: 64,
+            drivers: .synthetic, shareFolder: false, libraryRoot: library, job: job, isoProgress: { percent in
+                if percent == 100 { copied = true; job.cancel() }
+            })
+        XCTAssertTrue(copied)
+        guard case .refused("")? = outcome else { return XCTFail("expected cancel") }
+        XCTAssertEqual(try contents(library), [])
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: iso.path)[.immutable] as? Bool, true)
+        XCTAssertEqual(try Data(contentsOf: iso), Data("ISO".utf8))
+    }
+
     func testReplacingTheInstallerAsCopyStartsLeavesNoVM() throws {
         let iso = try writeISO()
         let library = root.appendingPathComponent("library")

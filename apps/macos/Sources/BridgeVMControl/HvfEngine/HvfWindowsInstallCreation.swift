@@ -10,19 +10,19 @@ enum CreateFailure {
         "BridgeVM couldn’t make the VM’s folder in “\(base.path)”. Check that the drive is connected and that you can save files there."
     }
 
-    /// A copy to another volume needs the ISO's size free there, plus 1 GiB; a clone on the same volume
-    /// needs none.
+    /// A cross-volume copy or a Finder-locked ISO needs its size free plus 1 GiB. An APFS clone does not.
     static func isoSpace(iso: String, destination: URL) -> String? {
         var source = stat(), folder = stat(), target = statfs()
         guard stat(iso, &source) == 0, stat(destination.path, &folder) == 0,
               statfs(destination.path, &target) == 0 else { return nil }
-        return isoSpace(isoBytes: UInt64(max(source.st_size, 0)), sameVolume: source.st_dev == folder.st_dev,
+        let canClone = source.st_dev == folder.st_dev && source.st_flags & UInt32(UF_IMMUTABLE) == 0
+        return isoSpace(isoBytes: UInt64(max(source.st_size, 0)), canClone: canClone,
                         freeBytes: UInt64(target.f_bavail) * UInt64(target.f_bsize),
                         volume: (try? destination.resourceValues(forKeys: [.volumeNameKey]).volumeName) ?? destination.path)
     }
 
-    static func isoSpace(isoBytes: UInt64, sameVolume: Bool, freeBytes: UInt64, volume: String) -> String? {
-        guard !sameVolume, freeBytes < isoBytes + (1 << 30) else { return nil }
+    static func isoSpace(isoBytes: UInt64, canClone: Bool, freeBytes: UInt64, volume: String) -> String? {
+        guard !canClone, freeBytes < isoBytes + (1 << 30) else { return nil }
         let needed = (isoBytes + (1 << 30) + (1 << 30) - 1) >> 30
         return "“\(volume)” doesn’t have enough free space to copy the Windows ISO (about \(needed) GB). Free up space, or choose another location."
     }
@@ -86,7 +86,8 @@ extension VMLibrary {
         let files = HvfWindowsInstallFiles(bundlePath: b)
         let iso = b + "/" + WindowsHVFProductPolicy.installerISO
         isoProgress?(0)
-        guard cloneOrCopyFile(from: URL(fileURLWithPath: isoPath).resolvingSymlinksInPath().path, to: iso, job: job, progress: isoProgress) else {
+        let installer = URL(fileURLWithPath: isoPath).resolvingSymlinksInPath().path
+        guard copyInstaller(from: installer, to: iso, job: job, progress: isoProgress) else {
             return .refused(job.isCancelled ? "" : CreateFailure.isoCopy)
         }
         // An incomplete download can keep growing while copyfile streams it to another drive.
@@ -127,5 +128,16 @@ extension VMLibrary {
             persist: persist, preserving: { preserveDestination = true }, using: publish) else { return nil }
         preserveDestination = true
         return outcome
+    }
+
+    /// Finder’s Locked flag follows both APFS clones and COPYFILE_STAT. Keep the fast clone
+    /// for ordinary installers. A locked download still needs a removable private copy, even on Cancel.
+    private static func copyInstaller(from source: String, to destination: String, job: VMCloneJob,
+                                      progress: ((Int) -> Void)?) -> Bool {
+        var info = stat()
+        guard lstat(source, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+        var flags = COPYFILE_DATA | COPYFILE_DATA_SPARSE | COPYFILE_XATTR | COPYFILE_EXCL | COPYFILE_NOFOLLOW_SRC
+        if info.st_flags & UInt32(UF_IMMUTABLE) == 0 { flags |= COPYFILE_CLONE }
+        return job.copy(from: source, to: destination, flags: copyfile_flags_t(flags), progress: progress)
     }
 }
