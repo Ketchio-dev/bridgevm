@@ -38,6 +38,7 @@ extension HvfEngineSession {
             return "Wait for the other file request to finish, then try again."
         }
         let progress = "Copying a file from Windows to Downloads…"
+        let interrupted = "Windows stopped or restarted before the file reached your Mac. When Windows is ready, copy it again."
         dragOutNotice = progress
         // Said even after its progress was closed or replaced, but not once Windows stopped or restarted
         // (abandonDragOuts clears guestDragOut before it ends what was coming).
@@ -49,7 +50,7 @@ extension HvfEngineSession {
             guard let self else { return }
             guard let offer, offer.items.count == 1, let item = offer.items.first, !item.isFolder else {
                 if let offer { cancelDragOut(offer) }
-                report("Windows couldn’t send that file. Check its path and try again.")
+                report(guestDragOut ? "Windows couldn’t send that file. Check its path and try again." : interrupted)
                 return
             }
             let output = HvfGuestFiles.freeURL(item.name, in: guestFilesFolder, taken: guestFilesComing)
@@ -58,7 +59,9 @@ extension HvfEngineSession {
                 guard let self else { return }
                 guestFilesComing.remove(output.path)
                 guard guestBoot == boot || dragOutNotice == progress else { return }
+                // HvfDragOut.Failed: it never came, so Downloads is not to blame. A reason Windows gave replaces this.
                 report(error == nil ? "Copied “\(output.lastPathComponent)” to Downloads on your Mac."
+                    : error is HvfDragOut.Failed ? interrupted
                     : "Couldn’t save the file in Downloads. Check the folder and free space on your Mac, then try again.")
             }
         }

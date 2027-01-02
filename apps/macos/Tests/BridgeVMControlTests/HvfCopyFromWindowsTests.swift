@@ -127,6 +127,44 @@ final class HvfCopyFromWindowsTests: XCTestCase {
         }
     }
 
+    /// A restart or stop before the file came blamed its path, or the Downloads folder and the Mac's free space.
+    func testARestartOrStopBeforeTheFileCameIsNotBlamedOnItsPathOrDownloads() throws {
+        let f = try HvfRuntimeSessionStoreFixture(), files = FileManager.default
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        for url in [URL(fileURLWithPath: session.config.ctlFilePath), session.config.runLogURL] {
+            try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+        }
+        session.guestFilesFolder = f.root
+        session.guestLinkOpener = Opener()
+        session.revealInFinder = { _ in XCTFail("unexpected reveal") }
+        defer { session.markStopped() }
+        for stops in [false, true] {
+            for offered in [false, true] {
+                session.connectionState = .connected(host: "WIN")
+                session.serviceStarted = true
+                session.guestDragOut = true
+                XCTAssertNil(session.copyFromWindows(#"C:\d\a.txt"#, boot: session.guestBoot))
+                let asked = try XCTUnwrap(session.dragOutAsked)
+                if offered {
+                    try files.createDirectory(at: asked.folder, withIntermediateDirectories: true)
+                    try "f 0/a.txt\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+                    session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=3")
+                }
+                if stops { session.markStopped() } else { session.handle(.unknown(HvfGuestResetRecord.processRecreation)) }
+                XCTAssertTrue(session.dragOutNotice?.hasPrefix("Windows stopped or restarted") == true,
+                              "stops: \(stops), offered: \(offered), said: \(session.dragOutNotice ?? "nothing")")
+                XCTAssertNil(session.dragOutAsked)
+                XCTAssertTrue(session.dragOuts.isEmpty)
+                XCTAssertTrue(session.guestFilesComing.isEmpty, "another copy can start")
+                XCTAssertFalse(files.fileExists(atPath: f.root.appendingPathComponent("a.txt").path))
+            }
+        }
+    }
+
     /// The copy reached the Mac and is being saved when the VM stops: Quit waits, and the notice says how it ended.
     func testQuitWaitsWhileTheFileIsSavedAndTheResultIsStillSaid() async throws {
         let f = try HvfRuntimeSessionStoreFixture(), files = FileManager.default
