@@ -203,8 +203,16 @@ private final class LibraryCopySpaceDrive {
             .appendingPathComponent("bv-copy-space-\(UUID().uuidString)", isDirectory: true)
         mount = root.appendingPathComponent("drive", isDirectory: true)
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        let image = root.appendingPathComponent("drive.dmg")
-        try Self.hdiutil(["create", "-quiet", "-size", "16m", "-fs", "HFS+", "-volname", Self.name, "-o", image.path])
+        // On hosted macOS 15 a single create failed between successful identical
+        // calls. Retry only fixture creation, not the attach or the copy under test.
+        var image = root.appendingPathComponent("drive.dmg")
+        let create = ["create", "-size", "16m", "-fs", "HFS+", "-volname", Self.name, "-o"]
+        do {
+            try Self.hdiutil(create + [image.path])
+        } catch {
+            image = root.appendingPathComponent("retry.dmg")
+            try Self.hdiutil(create + [image.path])
+        }
         try Self.hdiutil(["attach", "-quiet", "-nobrowse", "-noverify", "-noautofsck", "-mountpoint", mount.path, image.path])
     }
 
@@ -220,7 +228,6 @@ private final class LibraryCopySpaceDrive {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
