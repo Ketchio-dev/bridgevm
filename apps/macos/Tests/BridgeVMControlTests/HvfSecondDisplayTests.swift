@@ -416,6 +416,13 @@ final class HvfSecondDisplayTests: XCTestCase {
             XCTAssertEqual(actions.first, "press:16384x16384")
             XCTAssertEqual(actions.last, "release:2/16384x16384")
             XCTAssertFalse(actions.dropFirst().contains { !$0.contains(":2/") }, "\(actions)")
+
+            // Cross back and release before the other display gets its next tick.
+            first.mouseDown(with: try event(.leftMouseDown, 400))
+            first.mouseDragged(with: try event(.leftMouseDragged, 1300))
+            first.mouseUp(with: try event(.leftMouseUp, 400))
+            second.refreshFrame(at: 1)
+            XCTAssertEqual(try sent(), ["press:16384x16384", "release:16384x16384"])
         }
     }
 

@@ -390,7 +390,6 @@ final class FBLayerView: HvfFramebufferTextInput {
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
         releaseGuestInputForFocusLoss()
-        pointerMoves.reset()
         return true
     }
 
@@ -444,6 +443,9 @@ final class FBLayerView: HvfFramebufferTextInput {
         pointerMoves.reset()
         // Nothing armed: its press was refused or never sent, or a focus loss already released it.
         guard pointerCapture.isArmed(button: button) else { return }
+        // Mouse-up may be back here before the last drag on the other display was sampled.
+        dragView?.pointerMoves.reset()
+        dragView = nil
         guard hasGuestSize else { return pointerCapture.cancel() }
         if let place = appWindowPointer(event) {
             pointerCapture.disarm(button: button)
@@ -725,6 +727,8 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// goes up as at a mouse-up and the held keys go up; queued input still reaches Windows
     /// (HvfEngineSession.displayLostFocus).
     private func releaseGuestInputForFocusLoss() {
+        pointerMoves.reset()
+        dragView = nil
         releaseGamepad()
         cancelModifierTap()
         commitTextCompositionForFocusLoss()

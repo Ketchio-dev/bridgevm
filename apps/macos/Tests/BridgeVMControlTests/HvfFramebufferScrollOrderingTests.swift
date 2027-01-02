@@ -64,6 +64,21 @@ final class HvfFramebufferScrollOrderingTests: XCTestCase {
         }
     }
 
+    func testWindowResignDropsTheMoveWaitingForTheNextTick() throws {
+        try withView(guestPixels: 200) { view, root in
+            let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: 25, y: 25),
+                modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 0,
+                clickCount: 0, pressure: 0))
+            view.mouseMoved(with: move)
+            view.windowResignedKey()
+            view.refreshFrame(at: 1)
+            XCTAssertEqual(try Self.commands(root), [])
+            view.mouseMoved(with: move)
+            view.refreshFrame(at: 2)
+            XCTAssertEqual(try Self.commands(root).count, 1)
+        }
+    }
+
     func testWheelRemainderDoesNotCrossWindowFocus() throws {
         try withView(guestPixels: 200) { view, root in
             view.scrollWheel(with: ScrollEvent(deltaY: 20, precise: true))
