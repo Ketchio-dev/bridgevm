@@ -95,6 +95,7 @@ print(Path(__file__).with_name('reply').read_text())
         observed = "The app only observes this VM and cannot stop it; shut it down from the app's VM window."
         preparing = "BridgeVM is still preparing to start this VM. Wait until it starts, then try again."
         closing = "The previous Windows session is still closing its files. Try starting it again in a moment."
+        replaced = "BridgeVM was reopened or got another start of this VM. Check `bridgevm app status`, then try again."
         unknown = f"No VM has the ID “{self.vm}” in this library. Run `bridgevm app list` to find its ID."
         launch = "BridgeVM couldn’t start the VM process, so quit and reopen BridgeVM and try again."
         no_3d = "Windows can’t be suspended with 3D graphics on. It is still running."
@@ -103,6 +104,7 @@ print(Path(__file__).with_name('reply').read_text())
         cases = (  # command, native reason, error
             ("start", closing, closing),
             ("start", unknown, unknown.replace("Run `bridgevm app list`", see)),
+            ("start", replaced, replaced.replace("`bridgevm app status`", "bridgevm_status")),
             # The only native sentence that carries a raw system error, on its second line.
             ("start", f"{launch}\nThe file “private.log” couldn’t be opened: {folder}", launch),
             ("start", f"Could not open {folder}", generic),

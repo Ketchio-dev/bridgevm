@@ -418,7 +418,8 @@ def refusal(command, reason, report, settings):
     # The app's own sentence. A raw system error can follow on a second line; no sentence has a path.
     sentence = reason.partition("\n")[0]
     if command in POWER and " " in sentence and not re.search(r"[/\\]", sentence):
-        return re.sub(r"check `bridgevm app status`|Run `bridgevm app list`", "see bridgevm_list and bridgevm_status", sentence)
+        sentence = re.sub(r"check `bridgevm app status`|Run `bridgevm app list`", "see bridgevm_list and bridgevm_status", sentence)
+        return sentence.replace("`bridgevm app status`", "bridgevm_status")
     if command == "snapshot-create":
         # Unrecognized reasons may be raw helper output, including host paths.
         if report.get("cancelSignal"):
