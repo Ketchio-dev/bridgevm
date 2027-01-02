@@ -2,6 +2,7 @@
 """Signing classification and non-promoting receipt contracts; no real certificates."""
 import json
 import os
+import plistlib
 from pathlib import Path
 import runpy
 import subprocess
@@ -41,8 +42,19 @@ with tempfile.TemporaryDirectory(prefix="bridgevm-signing-class-") as directory:
                       '[ "$MOCK_METADATA_STATUS" = 0 ] || exit 1\nprintf "%s\\n" "$MOCK_METADATA"\n')
     assessor = root / "spctl"
     assessor.write_text('#!/bin/sh\nexit "$MOCK_ASSESS"\n')
-    signer.chmod(0o755)
-    assessor.chmod(0o755)
+    app = root / "BridgeVM.app"
+    frameworks = app / "Contents/Frameworks"
+    frameworks.mkdir(parents=True)
+    (frameworks / "libcrypto.3.dylib").touch()
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": "dev.bridgevm.control", "CFBundleShortVersionString": "0.1.2",
+        "LSMinimumSystemVersion": "15.0"}))
+    otool = root / "otool"
+    otool.write_text('#!/bin/sh\necho "    minos $MOCK_MINOS"\n')
+    stapler = root / "xcrun"
+    stapler.write_text('#!/bin/sh\n[ "$1 $2" = "stapler validate" ] || exit 2\nexit "$MOCK_TICKET"\n')
+    for tool in (signer, assessor, otool, stapler):
+        tool.chmod(0o755)
     for metadata, valid, readable, assessment, expected in cases:
         env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
                    MOCK_METADATA=metadata, MOCK_VERIFY=str(valid),
@@ -51,7 +63,22 @@ with tempfile.TemporaryDirectory(prefix="bridgevm-signing-class-") as directory:
                                  str(root / "fixture app")], env=env, capture_output=True, text=True, timeout=10)
         assert (result.returncode == 0) == (expected is not None), (metadata, result.stderr)
         assert result.stdout.strip() == (expected or ""), metadata
+
+        output = root / "manifest.json"
+        command = ["python3", str(ROOT / "scripts/generate-general-preview-manifest.py"),
+                   "--app", str(app), "--version", "v0.1.2", "--commit", "a" * 40, "--output", str(output)]
+        signed = expected == "developer-id-notarized"
+        env.update(MOCK_MINOS="15.0.0", MOCK_TICKET="0")
+        result = subprocess.run(command, env=env, capture_output=True)
+        assert (result.returncode == 0) == (signed or expected == "development-ad-hoc"), result.stderr
+        if result.returncode == 0:
+            assert json.loads(output.read_text())["macos"] == {"developer_id_signed": signed, "notarized": signed}
+        if signed:
+            for override in ({"MOCK_TICKET": "1"}, {"MOCK_MINOS": "26.0"}):
+                output.unlink(missing_ok=True)
+                result = subprocess.run(command, env={**env, **override}, capture_output=True)
+                assert result.returncode != 0 and not output.exists(), override
 tier = (ROOT / "scripts/live-gates/run-windows-product-e2e-tier.sh").read_text()
 assert 'classify-product-e2e-signing.sh" "$APP"' in tier
 assert "SIGNING=unverified" in tier
-print(f"PASS: {len(cases)} signing classifier cases and three non-promoting receipt classes")
+print(f"PASS: {len(cases)} signing and manifest cases, ticket and deployment checks, three non-promoting receipt classes")

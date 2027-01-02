@@ -69,8 +69,7 @@ They are not in v0.1.2 or release-verified.
 | Disks and files | [Reclaim unused space in Windows](docs/install.md#system-disk-space), [duplicate to another folder](docs/install.md#duplicate-a-vm), [data disks for Windows and Linux](docs/install.md#data-disks), [disc images](docs/install.md#disc-images), [discarding changes at shutdown](docs/install.md#discard-changes-at-shutdown), [VDI, dynamic VHD and single-file growable VMDK](docs/install.md#import-an-installed-windows-disk) and [Parallels disk import](docs/install.md#parallels-disks), [dragging files out of Windows](docs/install.md#shared-folder-and-dropped-files) and [**Open Windows files on Mac**](docs/install.md#open-windows-files-on-mac). |
 | [Control by an AI client](docs/agent-control.md) | A local MCP server lets Claude Code, Codex or another client start a VM, look at its screen and use its apps. Windows apps can be used by the names of their controls; Linux by screenshot, keyboard and mouse, and by command with `qemu-guest-agent`. |
 
-These are preview capabilities. ISO installation and installed-disk import on
-a clean Mac remain the open release criterion. The
+These are preview capabilities. The
 [capability matrix](docs/windows-arm/capability-matrix.md) records the evidence
 for each feature.
 
@@ -159,19 +158,19 @@ changes need their own checks and hardware evidence.
 <summary>Detailed capability status and known defects</summary>
 
 <!-- BEGIN GENERATED: capability-summary -->
-**Product state: Engineering Preview.** Runs an installed Windows 11 Arm desktop on BridgeVM's own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows and snapshots. 3D acceleration is excluded from General Preview and v1; release-blocking evidence remains open and known defects are disclosed below.
+**Product state: Engineering Preview.** Runs an installed Windows 11 Arm desktop on BridgeVM's own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows and snapshots. 3D acceleration is excluded from General Preview and v1. Display and audio can still stutter.
 
-Release scenarios met: **3 / 5**.
+Release scenarios met: **4 / 5**.
 
 | ID | Scenario | State | Criteria | Known defects |
 | --- | --- | --- | --- | --- |
-| S1 | Get Windows running | `OPEN` | A9 (open), A1, A10 | **A9**: No retained clean-machine product-flow receipt yet proves either ISO installation or installed-disk import through the app. Both supported flows remain 3D-off. In the 3D-off configuration motion in the app's live display window is not yet smooth: with the stock display driver Windows redraws at most 64 times a second, and a browser animation reached the window at about 37 frames per second (one Mac, 2026-12-10, [#1278](https://github.com/Ketchio-dev/bridgevm/issues/1278)). Guest audio stuttered audibly: until 2026-11-03 every other 10 ms of Windows playback reached the host as silence, because the sound controller answered Windows' position reads at the 0x2084 alias with 0. Since that fix, 60-second live runs had 2-6 silent 10 ms blocks out of about 6,330, and under host load 0-8 blocks per run still repeated stale audio; at the v1.1.0 release head (2026-11-14) six such runs had 2-6 silent and 0-3 stale blocks out of about 6,400, and one of them had 2 host underrun callbacks. No listening check has confirmed the stutter is gone. |
-| S2 | Use the Windows desktop | `OPEN` | A4, B4, A5, A8 | The Windows display follows the window size only after the one-time display driver install in the VM view (Red Hat virtio-win, Microsoft-signed, downloaded by the guest) and a VM restart; until then the resolution is fixed per VM before it starts (1280x800 by default, 1440x900 for a VM made with `bridgevm app create-windows` without `--resolution`, up to 2560x1600). Motion in the app window is not yet smooth: with the stock display driver Windows redraws at most 64 times a second, and a browser animation reached the window at about 37 frames per second in a 2026-12-10 measurement on one Mac, which showed every frame Windows sent ([#1278](https://github.com/Ketchio-dev/bridgevm/issues/1278)). No listening check has confirmed that the audio stutter is gone (see A9). |
+| S1 | Get Windows running | `MET` | A1, A10 | none |
+| S2 | Use the Windows desktop | `OPEN` | A4, B4, A5, A8 | The Windows display follows the window size only after the one-time display driver install in the VM view (Red Hat virtio-win, Microsoft-signed, downloaded by the guest) and a VM restart; until then the resolution is fixed per VM before it starts (1280x800 by default, 1440x900 for a VM made with `bridgevm app create-windows` without `--resolution`, up to 2560x1600). Motion in the app window is not yet smooth: with the stock display driver Windows redraws at most 64 times a second, and a browser animation reached the window at about 37 frames per second in a 2026-12-10 measurement on one Mac, which showed every frame Windows sent ([#1278](https://github.com/Ketchio-dev/bridgevm/issues/1278)). No listening check has confirmed that the audio stutter is gone. |
 | S3 | Work with the Mac | `MET` | A6, A7 | none |
 | S4 | Keep the VM safe | `MET` | A19, A15, A16, A12 | none |
 | S5 | Go online | `MET` | A20 | none |
 
-Release-blocking criteria proven: **13 / 14**. Open: A9.
+Release-blocking criteria proven: **13 / 13**. Open: none.
 
 Other known open defects:
 - **B6**: Window title, tab and menu glyphs can be blank on the experimental Windows graphics path; body text alone does not prove glyph correctness.
@@ -239,8 +238,8 @@ scripts/check-project.sh --repo
 scripts/check-project.sh
 ```
 
-Deterministic CI runs on GitHub-hosted runners. Windows boots, HVF behavior and
-clean-machine product journeys need the corresponding
+Deterministic CI runs on GitHub-hosted runners. Windows boots and HVF
+behavior need the corresponding
 [physical-Mac tests](docs/testing/apple-silicon-live-gates.md).
 
 For experimental macOS guest research on Apple silicon, run

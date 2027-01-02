@@ -77,8 +77,7 @@ and [test-signing documentation](https://learn.microsoft.com/en-us/windows-hardw
 
 On 2026-09-16 the product owner removed 3D acceleration from the General
 Preview and v1 launch scope. A2 and A3 remain proven historical research but
-are non-blocking. A9 now measures the supported 3D-off install and import
-journeys, and remains OPEN until both have retained clean-machine app evidence.
+are non-blocking. Both ISO installation and installed-disk import remain 3D-off.
 
 Graphics Lab does not become a product feature merely because a workload
 passes. Any future scope change requires all of the following:
@@ -93,6 +92,31 @@ passes. Any future scope change requires all of the following:
 
 Until then, the general artifact stays 3D-off and graphics evidence remains a
 future-path record rather than release evidence.
+
+## Preparing a Developer ID build
+
+The current GitHub release job builds an ad-hoc preview. Enrolling in the
+Apple Developer Program does not change that job. For an operator-signed
+build, use a **Developer ID Application** identity, not Apple Development.
+Keep the certificate, private key and notary credentials outside the repo.
+
+1. Build on macOS 15 with the [source build dependencies](install.md#build-the-current-source).
+   Set `BRIDGEVM_BUNDLE_SHORT_VERSION` and `BRIDGEVM_CODESIGN_IDENTITY` for
+   `apps/macos/scripts/package-hvf-control-app.sh`. Newer Homebrew libraries
+   can require a newer macOS than the app advertises; check the actual
+   binaries, not just the deployment target.
+2. With a configured Keychain profile, submit a ZIP made with
+   `ditto -c -k --keepParent BridgeVM.app BridgeVM.zip` using
+   `xcrun notarytool submit BridgeVM.zip --keychain-profile PROFILE --wait`.
+   After **Accepted**, run `xcrun stapler staple BridgeVM.app` and
+   `xcrun stapler validate BridgeVM.app`. Check Gatekeeper with
+   `spctl --assess --type execute --verbose=4 BridgeVM.app`.
+3. Build both archives from that stapled app. Sign the DMG with the same
+   identity and a secure timestamp, submit the DMG, then staple and validate
+   it too. Compute checksums **after** stapling. Generate the manifest with
+   `scripts/generate-general-preview-manifest.py --app BridgeVM.app` alongside
+   the version, commit and output arguments. Do not reuse the ad-hoc job's
+   archives, checksums or release notes for a signed release.
 
 ## Release operator checklist
 

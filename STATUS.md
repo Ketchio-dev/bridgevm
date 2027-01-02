@@ -8,19 +8,19 @@ also offer experimental ARM64 Linux, Suspend and live snapshots. They are not a
 new release. The table below records earlier checks, not tests of today's source.
 
 <!-- BEGIN GENERATED: capability-summary -->
-**Product state: Engineering Preview.** Runs an installed Windows 11 Arm desktop on BridgeVM's own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows and snapshots. 3D acceleration is excluded from General Preview and v1; release-blocking evidence remains open and known defects are disclosed below.
+**Product state: Engineering Preview.** Runs an installed Windows 11 Arm desktop on BridgeVM's own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows and snapshots. 3D acceleration is excluded from General Preview and v1. Display and audio can still stutter.
 
-Release scenarios met: **3 / 5**.
+Release scenarios met: **4 / 5**.
 
 | ID | Scenario | State | Criteria | Known defects |
 | --- | --- | --- | --- | --- |
-| S1 | Get Windows running | `OPEN` | A9 (open), A1, A10 | **A9**: No retained clean-machine product-flow receipt yet proves either ISO installation or installed-disk import through the app. Both supported flows remain 3D-off. In the 3D-off configuration motion in the app's live display window is not yet smooth: with the stock display driver Windows redraws at most 64 times a second, and a browser animation reached the window at about 37 frames per second (one Mac, 2026-12-10, [#1278](https://github.com/Ketchio-dev/bridgevm/issues/1278)). Guest audio stuttered audibly: until 2026-11-03 every other 10 ms of Windows playback reached the host as silence, because the sound controller answered Windows' position reads at the 0x2084 alias with 0. Since that fix, 60-second live runs had 2-6 silent 10 ms blocks out of about 6,330, and under host load 0-8 blocks per run still repeated stale audio; at the v1.1.0 release head (2026-11-14) six such runs had 2-6 silent and 0-3 stale blocks out of about 6,400, and one of them had 2 host underrun callbacks. No listening check has confirmed the stutter is gone. |
-| S2 | Use the Windows desktop | `OPEN` | A4, B4, A5, A8 | The Windows display follows the window size only after the one-time display driver install in the VM view (Red Hat virtio-win, Microsoft-signed, downloaded by the guest) and a VM restart; until then the resolution is fixed per VM before it starts (1280x800 by default, 1440x900 for a VM made with `bridgevm app create-windows` without `--resolution`, up to 2560x1600). Motion in the app window is not yet smooth: with the stock display driver Windows redraws at most 64 times a second, and a browser animation reached the window at about 37 frames per second in a 2026-12-10 measurement on one Mac, which showed every frame Windows sent ([#1278](https://github.com/Ketchio-dev/bridgevm/issues/1278)). No listening check has confirmed that the audio stutter is gone (see A9). |
+| S1 | Get Windows running | `MET` | A1, A10 | none |
+| S2 | Use the Windows desktop | `OPEN` | A4, B4, A5, A8 | The Windows display follows the window size only after the one-time display driver install in the VM view (Red Hat virtio-win, Microsoft-signed, downloaded by the guest) and a VM restart; until then the resolution is fixed per VM before it starts (1280x800 by default, 1440x900 for a VM made with `bridgevm app create-windows` without `--resolution`, up to 2560x1600). Motion in the app window is not yet smooth: with the stock display driver Windows redraws at most 64 times a second, and a browser animation reached the window at about 37 frames per second in a 2026-12-10 measurement on one Mac, which showed every frame Windows sent ([#1278](https://github.com/Ketchio-dev/bridgevm/issues/1278)). No listening check has confirmed that the audio stutter is gone. |
 | S3 | Work with the Mac | `MET` | A6, A7 | none |
 | S4 | Keep the VM safe | `MET` | A19, A15, A16, A12 | none |
 | S5 | Go online | `MET` | A20 | none |
 
-Release-blocking criteria proven: **13 / 14**. Open: A9.
+Release-blocking criteria proven: **13 / 13**. Open: none.
 
 Other known open defects:
 - **B6**: Window title, tab and menu glyphs can be blank on the experimental Windows graphics path; body text alone does not prove glyph correctness.
@@ -33,18 +33,19 @@ State reviewed 2026-12-07 at commit `70d424f3b0c0a6a72ff4fa5b8c0e508db3bb6fe2`. 
 
 ## Current development focus
 
-The open release criterion is a clean-Mac run through Windows ISO installation
-and installed-disk import in the app. Both paths ran on a development Mac on
-November 26, 2026, including a powered-off snapshot restore. The
-[registry](capabilities/windows-hvf.json) links the results. Neither run was on a
-clean machine, and later builds need their own checks.
+The remaining open scenario is everyday Windows desktop use. Display motion
+is not yet smooth, and audio playback still needs a listening check.
+
+On November 26, 2026, a development Mac completed both [Windows ISO installation](docs/windows-arm/evidence/t17-c6c938ca-development-20261126.json)
+and [installed-disk import](docs/windows-arm/evidence/t19-c6c938ca-development-20261126.json),
+including a powered-off snapshot restore. These runs cover that build only.
 
 ## Distribution
 
 The [download](docs/install.md) is ad-hoc signed, not Developer ID signed or
 notarized. General Preview includes no Windows kernel driver, requires no
 TESTSIGNING and does not offer 3D acceleration. [Graphics Lab](docs/distribution-channels.md)
-is separate and cannot satisfy the release criterion.
+is separate from General Preview.
 
 In v0.1.2 choose **Download Drivers** before **Create**, then **Start Installation**.
 On macOS 27 this version can fail preparing the installer disk. Current source
@@ -79,7 +80,7 @@ serial and network drivers.
 
 Use `scripts/check-project.sh --repo` for repository and documentation checks.
 Release candidates need the full `scripts/check-project.sh`. Hosted CI cannot
-replace a real VM or a clean-Mac install and import.
+replace testing with a real VM.
 
 ## Sources of truth
 

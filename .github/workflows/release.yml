@@ -130,6 +130,7 @@ jobs:
       - name: Write the general-preview release contract
         run: |
           python3 scripts/generate-general-preview-manifest.py \
+            --app "$RUNNER_TEMP/BridgeVM.app" \
             --version "$BRIDGEVM_RELEASE_TAG" \
             --commit "$GITHUB_SHA" \
             --output "$RUNNER_TEMP/dist/BridgeVM-release.json"

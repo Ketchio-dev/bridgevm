@@ -27,7 +27,7 @@ Environment:
                                     --release
   BRIDGEVM_HVF_PROBE_CODESIGN_OPTIONS
                                     optional codesign --options value; defaults
-                                    to runtime with --release
+                                    to runtime for signed, non-ad-hoc releases
   BRIDGEVM_BUNDLE_3D_STACK=1        with --bundle-frameworks, also bundle the
                                     render server, DXMT and MoltenVK from a full
                                     scripts/build-3d-host-stack.sh prefix
@@ -151,10 +151,6 @@ verify_probe() {
 }
 
 sign_bundled() {
-  local codesign_args=(--force --sign "$IDENTITY")
-  if [[ -n "$CODESIGN_OPTIONS" ]]; then
-    codesign_args+=(--options "$CODESIGN_OPTIONS")
-  fi
   codesign "${codesign_args[@]}" "$1" >/dev/null
 }
 
@@ -260,17 +256,21 @@ if [[ "$RELEASE" == "1" ]]; then
 fi
 BIN="$(python3 "$MACOS_DIR/scripts/cargo-built-artifact.py" --root "$ROOT" \
   --target hvf_gic_boot_probe --kind example -- "${cargo_args[@]}")"
-codesign_args=(--force --sign "$IDENTITY" --entitlements "$ENTITLEMENTS")
+codesign_args=(--force --sign "$IDENTITY")
 if [[ -n "$CODESIGN_OPTIONS" ]]; then
   codesign_args+=(--options "$CODESIGN_OPTIONS")
 fi
-codesign "${codesign_args[@]}" "$BIN" >/dev/null
+if [[ "$RELEASE" == 1 && "$IDENTITY" != - ]]; then
+  codesign_args+=(--timestamp)
+fi
+probe_args=("${codesign_args[@]}" --entitlements "$ENTITLEMENTS")
+codesign "${probe_args[@]}" "$BIN" >/dev/null
 
 SIGNED_BIN="$BIN"
 if [[ -n "$OUTPUT" ]]; then
   install -d "$(dirname "$OUTPUT")"
   install -m 755 "$BIN" "$OUTPUT"
-  codesign "${codesign_args[@]}" "$OUTPUT" >/dev/null
+  codesign "${probe_args[@]}" "$OUTPUT" >/dev/null
   SIGNED_BIN="$OUTPUT"
 fi
 
@@ -280,7 +280,7 @@ if [[ -n "$BUNDLE_FRAMEWORKS" ]]; then
     exit 2
   }
   bundle_runtime "$SIGNED_BIN" "$BUNDLE_FRAMEWORKS"
-  codesign "${codesign_args[@]}" "$SIGNED_BIN" >/dev/null
+  codesign "${probe_args[@]}" "$SIGNED_BIN" >/dev/null
 fi
 
 verify_probe "$SIGNED_BIN"

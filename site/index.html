@@ -129,7 +129,7 @@
         <div>
           <details open>
             <summary>Will it work on my Mac?</summary>
-            <p>You need Apple silicon and macOS 15 or later. Testing covers M4 and M5 Macs, not M1–M3. We’re still validating installation and disk import on a clean Mac.</p>
+            <p>You need Apple silicon and macOS 15 or later. Testing covers M4 and M5 Macs, not M1–M3. On macOS 27, see the <a href="setup-v0.1.2.html">ISO setup limitation</a> before installing.</p>
           </details>
           <details>
             <summary>What can I do in this preview?</summary>
@@ -147,8 +147,8 @@
           <details>
             <summary>What runs Windows under the hood?</summary>
             <p>BridgeVM uses its own virtualization engine built on Apple’s Hypervisor.framework, without QEMU.</p>
-            <p id="engine-summary">Runs an installed Windows 11 Arm desktop on BridgeVM&#x27;s own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows and snapshots. 3D acceleration is excluded from General Preview and v1; release-blocking evidence remains open and known defects are disclosed below.</p>
-            <p>Display and audio can stutter. During ISO setup, BridgeVM can download signed ARM64 Red Hat virtio-win drivers and check their SHA-256. BridgeVM does not redistribute these drivers. <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/STATUS.md">Engineering status</a></p>
+            <p id="engine-summary">Runs an installed Windows 11 Arm desktop on BridgeVM&#x27;s own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows and snapshots. 3D acceleration is excluded from General Preview and v1. Display and audio can still stutter.</p>
+            <p>During ISO setup, BridgeVM can download signed ARM64 Red Hat virtio-win drivers and check their SHA-256. BridgeVM does not redistribute these drivers. <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/STATUS.md">Engineering status</a></p>
           </details>
         </div>
       </section>

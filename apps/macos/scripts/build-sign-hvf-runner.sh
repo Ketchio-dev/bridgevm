@@ -111,7 +111,11 @@ fi
 BIN="$(python3 "$MACOS_DIR/scripts/cargo-built-artifact.py" --root "$ROOT" \
   --target hvf-runner --kind bin -- "${cargo_args[@]}")"
 
-codesign --force --sign "$IDENTITY" --entitlements "$ENTITLEMENTS" "$BIN" >/dev/null
+codesign_args=(--force --sign "$IDENTITY" --entitlements "$ENTITLEMENTS")
+if [[ "$BUILD_PROFILE" == release && "$IDENTITY" != - ]]; then
+  codesign_args+=(--options runtime --timestamp)
+fi
+codesign "${codesign_args[@]}" "$BIN" >/dev/null
 
 SIGNED_BIN="$BIN"
 if [[ -n "$OUTPUT" ]]; then
@@ -120,7 +124,7 @@ if [[ -n "$OUTPUT" ]]; then
     install -d "$OUTPUT_DIR"
   fi
   install -m 755 "$BIN" "$OUTPUT"
-  codesign --force --sign "$IDENTITY" --entitlements "$ENTITLEMENTS" "$OUTPUT" >/dev/null
+  codesign "${codesign_args[@]}" "$OUTPUT" >/dev/null
   SIGNED_BIN="$OUTPUT"
 fi
 

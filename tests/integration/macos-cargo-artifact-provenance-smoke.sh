@@ -88,7 +88,14 @@ cat > "$fake_bin/codesign" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1" in
-  --force) bin="${*: -1}"; [[ -x "$bin" ]]; printf '%s\n' "$bin" >> "$CODESIGN_LOG" ;;
+  --force)
+    bin="${*: -1}"; [[ -x "$bin" ]]
+    if [[ $3 == 'Developer ID Application: Fixture' ]]; then
+      [[ " $* " == *' --options runtime '* && " $* " == *' --timestamp '* ]] || {
+        echo "Missing release signing options for ${bin##*/}" >&2; exit 1
+      }
+    fi
+    printf '%s\n' "$bin" >> "$CODESIGN_LOG" ;;
   --verify) bin="${*: -1}"; [[ -x "$bin" ]] ;;
   -d) printf '<plist version="1.0"><dict><key>com.apple.security.hypervisor</key><true/><key>com.apple.security.device.audio-input</key><true/></dict></plist>\n' ;;
   *) exit 1 ;;
@@ -115,6 +122,10 @@ probe_output="$store/output/hvf_gic_boot_probe"
 cmp -s "$probe_output" "$fixture/isolated-probe/release/examples/hvf_gic_boot_probe" || fail 'probe installed stale executable'
 rg -Fxq "$fixture/isolated-probe/release/examples/hvf_gic_boot_probe" "$CODESIGN_LOG" || fail 'built probe was not signed'
 
+# The stub checks the signing arguments; no developer certificate is needed.
+BRIDGEVM_CODESIGN_IDENTITY='Developer ID Application: Fixture' CARGO_TARGET_DIR="$store/developer" \
+  "$runner_script" --release --output "$store/output/developer-runner" >/dev/null
+
 # Exercise real load commands and install_name_tool with a checkout path
 # containing spaces. Cargo and signing still use the fixtures above.
 lib="$store/개발 소스/target/native-host/prefix/lib"
@@ -127,7 +138,8 @@ fixture_cc -dynamiclib "$lib/libepoxy.0.dylib" -o "$lib/libvirglrenderer.1.dylib
   <<< 'void epoxy(void); void render(void) { epoxy(); }'
 fixture_cc "$lib/libvirglrenderer.1.dylib" "-Wl,-rpath,$lib" -Wl,-rpath,@loader_path/keep \
   -o "$store/linked-probe" <<< 'void render(void); int main(void) { render(); }'
-ARM64_FIXTURE="$store/linked-probe" CARGO_TARGET_DIR="$store/linked" \
+BRIDGEVM_CODESIGN_IDENTITY='Developer ID Application: Fixture' \
+  ARM64_FIXTURE="$store/linked-probe" CARGO_TARGET_DIR="$store/linked" \
   "$probe_script" --release --output "$probe" --bundle-frameworks "$contents/Frameworks" >/dev/null
 links=$(otool -L "$probe" "$contents/Frameworks/libvirglrenderer.1.dylib")
 [[ $links == *'@loader_path/../../../../Frameworks/libvirglrenderer.1.dylib'* &&
