@@ -98,6 +98,17 @@ try {
     Assert (Exists (Join-Path $root 'race (2).txt')) 'the drop did not take the next free name'
     $cases++
 
+    # A leading-dot name has no stem: its copy keeps the dot first, also when the name is taken mid-drop.
+    [IO.File]::WriteAllText((Join-Path $root '.settings'), 'mine')
+    Assert ((Send 'DROPBEG' ((B64 '.settings') + ' 0')) -ceq ('OK DROPBEG ' + (B64 '.settings (2)'))) "DROPBEG dotfile: $script:sent"
+    Assert ((Send 'DROPEND' '0') -ceq 'OK DROPEND 0') "DROPEND dotfile: $script:sent"
+    Assert (Exists (Join-Path $root '.settings (2)')) '.settings (2) was not written'
+    Assert ([IO.File]::ReadAllText((Join-Path $root '.settings')) -ceq 'mine') 'the drop replaced .settings'
+    Assert ((Send 'DROPBEG' ((B64 '.race') + ' 0')) -ceq ('OK DROPBEG ' + (B64 '.race'))) "DROPBEG dotfile race: $script:sent"
+    [IO.File]::WriteAllText((Join-Path $root '.race'), 'mine')
+    Assert ((Send 'DROPEND' '0') -ceq ('OK DROPEND 0 ' + (B64 '.race (2)'))) "DROPEND dotfile race: $script:sent"
+    $cases++
+
     # Keep a split surrogate pair out of the shortened stem and preserve the extension.
     $prefix = 'u' * 246
     $leaf = $prefix + [char]::ConvertFromUtf32(0x1F600) + 'abc.txt'

@@ -1166,6 +1166,8 @@ function Get-FreeDropPath([string]$Dir, [string]$Leaf, [bool]$IsDir) {
     if (-not $IsDir) {
         $stem = [System.IO.Path]::GetFileNameWithoutExtension($Leaf)
         $ext = [System.IO.Path]::GetExtension($Leaf)
+        # .settings is all extension: number it ".settings (2)", not " (2).settings".
+        if (-not $stem) { $stem = $Leaf; $ext = '' }
     }
     $target = [System.IO.Path]::Combine($Dir, $Leaf)
     $n = 2
