@@ -142,6 +142,9 @@ administrator rights.
 - Disk conversion stops if the selected UEFI variables change. After a failed
   move, the library checks whether the VM is still in its original folder
   before suggesting a retry.
+- Importing a Finder-locked disk backup leaves the original locked and makes
+  the VM’s copy writable. Canceling setup with a locked ISO or dropping a
+  locked file into Windows no longer leaves a locked temporary copy.
 - Windows setup missing its ISO? Restore a copy of the original where BridgeVM
   asks and choose **Try Again**. For missing setup drivers, choose **New VM…**
   on the setup screen to reuse the ISO. If you need a different ISO, **New VM…**
@@ -150,6 +153,9 @@ administrator rights.
   couldn’t read. If Windows restarts before confirming a copy, check for the
   files in Windows before trying again. Updated Guest Tools number repeat
   drops of dotfiles on the Windows desktop as `.settings (2)`, `.settings (3)`, and so on.
+- A Guest Tools restart no longer blocks the next **Copy File from Windows…**
+  request. Dragging a file to an exFAT drive no longer overwrites a Mac file
+  saved under the same name during the transfer.
 - For a missing data disk, **Remove… → Forget Missing Disk** removes the entry
   from Settings without deleting any files.
 - When a shared file changes on both sides while Windows is off, BridgeVM

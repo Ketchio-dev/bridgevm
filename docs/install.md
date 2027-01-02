@@ -157,8 +157,8 @@ to a different edition.
 is already saving the VM. If the library says **Windows is installed**, choose
 **Finish Saving** to finish saving the VM without reinstalling Windows. Otherwise,
 choose **Start Installation** or **Try Again**. After a full-drive error, free about 20 GB on
-the VM drive and the Mac's own disk first. Copying an ISO from another drive
-also needs its size plus 1 GiB free on the VM drive.
+the VM drive and the Mac's own disk first. For a Finder-locked ISO or one on
+another drive, allow the ISO’s size plus 1 GiB free on the VM drive for the copy.
 
 If Windows is installed but BridgeVM couldn’t confirm the save, keep the drive
 connected and refresh the library. Check **Library warnings** before starting
@@ -880,6 +880,11 @@ from Windows…** with Guest Tools connected. Enter a full path like
 the result of **Copy as path** in File Explorer, including the quotes. BridgeVM
 saves a new copy in Downloads on your Mac without opening it. This works even
 with **Open Windows files on Mac** turned off.
+
+If Guest Tools restarts during the transfer, wait for it to reconnect and try
+again. On drives such as exFAT, a file can appear in Finder before the copy
+finishes. Wait for the transfer to finish before opening it or disconnecting
+the drive.
 
 ### Disconnect the network temporarily
 
