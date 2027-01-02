@@ -198,8 +198,13 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     }
 
     private func showPaused(_ paused: Bool, session: HvfEngineSession) {
-        guard paused else { pausedOverlay?.removeFromSuperview(); pausedOverlay = nil; return }
-        guard pausedOverlay == nil, let view else { return }
+        guard let view else { return }
+        guard paused else {
+            view.dismissPausedOverlay(pausedOverlay)
+            pausedOverlay = nil
+            return
+        }
+        guard pausedOverlay == nil else { return }
         let overlay = NSHostingView(rootView: HvfPausedDisplayOverlay(session: session))
         overlay.frame = view.visibleBounds
         overlay.autoresizingMask = [.width, .height]

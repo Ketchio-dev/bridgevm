@@ -1324,9 +1324,22 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(overlay.frame, CGRect(x: 8, y: 0, width: 640, height: 480), "the visible frame only")
         XCTAssertNil(menu.pausedOverlay, "a popup gets none")
 
-        rig.session.pause = .running
+        let view = try XCTUnwrap(notepad.view), window = try XCTUnwrap(view.window)
+        XCTAssertTrue(window.makeFirstResponder(overlay), "keyboard focus on Resume")
+        XCTAssertEqual(rig.session.requestResume(), .requested)
+        XCTAssertTrue(overlay.superview === view, "wait for the guest acknowledgement")
+        rig.session.pauseReported("BVPAUSE resumed")
         XCTAssertNil(notepad.pausedOverlay)
         XCTAssertNil(overlay.superview)
+        XCTAssertTrue(window.firstResponder === view, "typing should go back to Windows without a click")
+
+        rig.session.pause = .paused
+        let field = NSTextField()
+        view.addSubview(field)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let focused = try XCTUnwrap(window.firstResponder)
+        rig.session.pause = .running
+        XCTAssertTrue(window.firstResponder === focused, "do not take focus from another control")
     }
 
     /// Real Mac windows: Finder files dropped on an app window go to the guest desktop, which App Windows hides along

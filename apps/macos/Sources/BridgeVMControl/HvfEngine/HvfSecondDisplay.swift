@@ -122,12 +122,8 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
 
     private func showPaused(_ paused: Bool, over view: FBLayerView) {
         guard paused else {
-            guard let overlay = pausedOverlay else { return }
-            // Resume pressed from the keyboard had the focus: typing goes to Windows again.
-            let focused = (view.window?.firstResponder as? NSView)?.isDescendant(of: overlay) == true
-            overlay.removeFromSuperview()
+            view.dismissPausedOverlay(pausedOverlay)
             pausedOverlay = nil
-            if focused { view.window?.makeFirstResponder(view) }
             return
         }
         guard pausedOverlay == nil else { return }

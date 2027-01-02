@@ -95,6 +95,16 @@ struct HvfPauseMenuItem: View {
     }
 }
 
+extension FBLayerView {
+    /// Only give the guest the keyboard back if Resume or its overlay had focus.
+    func dismissPausedOverlay(_ overlay: NSView?) {
+        guard let overlay else { return }
+        let focused = (window?.firstResponder as? NSView)?.isDescendant(of: overlay) == true
+        overlay.removeFromSuperview()
+        if focused { window?.makeFirstResponder(self) }
+    }
+}
+
 /// A paused VM's display: the last frame dimmed, and Resume in the middle. It takes every click,
 /// and the session ignores keys and pointer input until the guest runs again.
 @MainActor
