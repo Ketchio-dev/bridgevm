@@ -38,7 +38,6 @@ impl PcmProducer {
     /// Whole frames that do not fit are dropped together, so the channels of what
     /// follows never swap.
     fn write(&mut self, samples: &[u8]) {
-        self.shared.playback.note_pcm();
         let complete = (self.len + samples.len()) / FRAME_BYTES * FRAME_BYTES;
         let used = complete.saturating_sub(self.len);
         if complete > 0 {
@@ -64,10 +63,12 @@ impl PcmProducer {
 
     /// End a PCM generation: a partial frame plays, padded with silence.
     pub(super) fn finish(&mut self) {
-        self.shared.playback.note_stream_ended();
         if self.len > 0 {
             self.publish(&[0; FRAME_BYTES][self.len..]);
         }
+        self.shared
+            .playback
+            .note_stream_ended(self.shared.ring.write_position());
     }
 
     /// Let what is buffered play out. A VM pause can have paused the output with
@@ -75,8 +76,6 @@ impl PcmProducer {
     fn request_drain(&self) {
         if self.shared.ring.len() != 0 {
             self.shared.output.note_pcm();
-        } else {
-            self.shared.playback.note_stopped_empty();
         }
     }
 }
@@ -116,7 +115,9 @@ impl HdaPcmSink for PcmProducer {
 
     /// RUN clear. It may resume at the saved cursor, so a partial frame stays.
     fn stream_stopped(&mut self) {
-        self.shared.playback.note_stream_ended();
+        self.shared
+            .playback
+            .note_stream_ended(self.shared.ring.write_position());
         self.shared.playback.note_stream_stop();
         self.request_drain();
     }

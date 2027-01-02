@@ -27,7 +27,7 @@
 //! flags in the first group below; the rest belongs to the callback.
 
 use std::sync::atomic::{
-    AtomicBool, AtomicU64, AtomicU8,
+    AtomicBool, AtomicU64, AtomicU8, AtomicUsize,
     Ordering::{Acquire, Relaxed, Release},
 };
 use std::time::{Duration, Instant};
@@ -44,12 +44,9 @@ pub(super) const HIGH_WATER_BYTES: usize = 12 * BUFFER_BYTES;
 type Tally = [AtomicU64; 4];
 
 pub(super) struct Playback {
-    /// PCM arrived since the guest last stopped its stream. Set before the PCM is
-    /// published and read after the consumer took its snapshot.
-    streaming: AtomicBool,
-    /// The stream stopped on an empty ring. Unlike `streaming`, the next PCM does
-    /// not hide this from the callback.
-    stopped_empty: AtomicBool,
+    /// First frame after the last stop. A restart can publish new PCM before the
+    /// callback drains the previous sound, even in the middle of an output buffer.
+    stopped_at: AtomicUsize,
     stream_stops: AtomicU64,
     /// First audible frame in the ring's stream; MAX while muted.
     audible_from: AtomicU64,
@@ -70,8 +67,7 @@ pub(super) struct Playback {
 impl Playback {
     pub(super) fn new(prefill: usize) -> Self {
         Self {
-            streaming: AtomicBool::new(false),
-            stopped_empty: AtomicBool::new(false),
+            stopped_at: AtomicUsize::new(0),
             stream_stops: AtomicU64::new(0),
             audible_from: AtomicU64::new(0),
             volume: AtomicU8::new(100),
@@ -101,22 +97,12 @@ impl Playback {
         }
     }
 
-    /// Before PCM is published.
-    pub(super) fn note_pcm(&self) {
-        self.streaming.store(true, Relaxed);
-    }
-
-    /// The guest stopped or reset its stream: what is buffered plays out.
-    pub(super) fn note_stream_ended(&self) {
-        self.streaming.store(false, Relaxed);
+    pub(super) fn note_stream_ended(&self, position: usize) {
+        self.stopped_at.store(position, Relaxed);
     }
 
     pub(super) fn note_stream_stop(&self) {
         self.stream_stops.fetch_add(1, Relaxed);
-    }
-
-    pub(super) fn note_stopped_empty(&self) {
-        self.stopped_empty.store(true, Relaxed);
     }
 
     /// When the queue last asked for a buffer.
@@ -186,22 +172,30 @@ pub(super) fn fill(buffer: &mut [u8], shared: &Shared) {
     let Some(mut ring) = shared.ring.try_consumer() else {
         return playback.count(0, buffer.len(), false, true);
     };
-    if playback.stopped_empty.swap(false, Relaxed) {
-        // Anything buffered now belongs to the next sound.
+    // The ring's acquire of the write position also observes the stop before
+    // any restarted PCM. Only frames after that boundary count toward prefill.
+    let stop = playback.stopped_at.load(Relaxed);
+    let position = ring.read_position();
+    if stop == position {
         playback.primed.store(false, Relaxed);
         playback.end_span();
     }
-    let ended = !playback.streaming.load(Relaxed);
-    let ready = playback.primed.load(Relaxed) || ring.len() >= playback.prefill;
+    let tail = stop.saturating_sub(position) * FRAME_BYTES;
+    let fresh = ring.len().saturating_sub(tail);
     let mut played = 0;
-    if ready || ended {
-        if !ended && ring.len() > HIGH_WATER_BYTES {
+    if tail != 0 || playback.primed.load(Relaxed) || fresh >= playback.prefill {
+        if fresh >= playback.prefill && ring.len() > HIGH_WATER_BYTES {
             let excess = ring.len() - playback.prefill;
             ring.discard(excess);
             shared.record_trim(excess);
         }
         let position = ring.read_position() as u64;
-        played = ring.drain_into(buffer);
+        let limit = if tail != 0 && fresh < playback.prefill {
+            tail.min(buffer.len())
+        } else {
+            buffer.len()
+        };
+        played = ring.drain_into(&mut buffer[..limit]);
         // Mute the output, not the stream: priming and continuity still count PCM.
         let first = playback.audible_from.load(Acquire);
         if first > position {
@@ -217,12 +211,9 @@ pub(super) fn fill(buffer: &mut [u8], shared: &Shared) {
                 sample.copy_from_slice(&(scaled as i16).to_le_bytes());
             }
         }
-        let ran_dry = played < buffer.len();
-        playback
-            .primed
-            .store(!ran_dry && !(ended && ring.is_empty()), Relaxed);
+        playback.primed.store(played == buffer.len(), Relaxed);
     }
-    playback.count(played, buffer.len(), ended && ring.is_empty(), false);
+    playback.count(played, buffer.len(), ring.read_position() == stop, false);
 }
 
 #[cfg(test)]

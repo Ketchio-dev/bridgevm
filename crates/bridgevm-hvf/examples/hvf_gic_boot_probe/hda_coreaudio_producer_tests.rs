@@ -155,6 +155,33 @@ fn a_stop_on_an_empty_ring_re_primes_even_if_run_resumes_before_the_callback() {
 }
 
 #[test]
+fn a_restart_before_the_old_tail_plays_still_waits_for_fresh_pcm() {
+    for tail_ms in [5, 10] {
+        let (shared, mut ctrl, mut mem) = windows_stream();
+        let poll = |ctrl: &mut HdaController, mem: &mut FlatGuestRam, ms| {
+            ctrl.poll_for_duration(mem, Duration::from_millis(ms));
+        };
+        poll(&mut ctrl, &mut mem, 40 + tail_ms);
+        for _ in 0..4 {
+            assert!(buffer::<BUFFER_BYTES>(&shared) == [0x5a; BUFFER_BYTES]);
+        }
+        ctrl.mmio_write(REG_SD_CTL, 1, 0, &mut mem);
+        ctrl.mmio_write(REG_SD_CTL, 1, RUN, &mut mem);
+        poll(&mut ctrl, &mut mem, 5);
+        let last = buffer::<BUFFER_BYTES>(&shared);
+        let tail = BUFFER_BYTES * tail_ms as usize / 10;
+        assert!(last[..tail].iter().all(|&b| b == 0x5a));
+        assert!(last[tail..].iter().all(|&b| b == 0), "early restart");
+        assert!(buffer::<BUFFER_BYTES>(&shared) == [0; BUFFER_BYTES]);
+        poll(&mut ctrl, &mut mem, 35);
+        for _ in 0..4 {
+            assert!(buffer::<BUFFER_BYTES>(&shared) == [0x5a; BUFFER_BYTES]);
+        }
+        assert!(shared.playback.record().contains(" gaps=0 "));
+    }
+}
+
+#[test]
 fn a_guest_stop_after_a_vm_pause_starts_the_output_to_play_the_short_sound() {
     let (shared, mut ctrl, mut mem) = windows_stream();
     let start = Instant::now();

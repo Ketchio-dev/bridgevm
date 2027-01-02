@@ -92,10 +92,6 @@ impl Consumer<'_> {
         self.cursor
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     /// Drops the oldest `bytes` (whole frames, at most what is buffered).
     pub(super) fn discard(&mut self, bytes: usize) {
         self.advance(bytes.min(self.len()) / FRAME_BYTES);
