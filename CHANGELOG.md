@@ -126,6 +126,8 @@ administrator rights.
   dropped text when Windows is busy and split Korean letters in pasted text.
 - Switching windows in App Windows cancels a pending clipboard paste and
   the keys waiting behind it. **Send Text…** keeps the unconfirmed draft.
+- Using the keyboard to resume a paused Windows app window returns focus
+  to Windows. Text composed during Pause no longer appears after Resume.
 - Leaving a text or Guest Tools command field in **Advanced Controls** no
   longer sends it. Press Return or choose **Send**.
 - `status` distinguishes Linux sleep from Pause and Suspend. Wake Linux
@@ -134,13 +136,20 @@ administrator rights.
   a new folder to keep an older backup: IDs can match across libraries.
 - Windows setup no longer stalls preparing the installer disk on macOS 27.
   A successful installation removes the temporary disk and ISO copy.
+- Replacing an ISO while its old image is open in Finder no longer reuses
+  the old image’s editions. If the ISO changes during creation, choose it again.
+  Canceling setup now retries ejecting a busy installer image.
+- Disk conversion stops if the selected UEFI variables change. After a failed
+  move, the library checks whether the VM is still in its original folder
+  before suggesting a retry.
 - Windows setup missing its ISO? Restore a copy of the original where BridgeVM
   asks and choose **Try Again**. For missing setup drivers, choose **New VM…**
   on the setup screen to reuse the ISO. If you need a different ISO, **New VM…**
   also keeps your chosen disk size. Setup warns about low space before **Create**.
 - When you drop files into Windows, BridgeVM now names the first item your Mac
   couldn’t read. If Windows restarts before confirming a copy, check for the
-  files in Windows before trying again.
+  files in Windows before trying again. Updated Guest Tools number repeat
+  drops of dotfiles on the Windows desktop as `.settings (2)`, `.settings (3)`, and so on.
 - For a missing data disk, **Remove… → Forget Missing Disk** removes the entry
   from Settings without deleting any files.
 - When a shared file changes on both sides while Windows is off, BridgeVM

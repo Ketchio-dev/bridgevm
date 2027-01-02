@@ -148,6 +148,11 @@ check **Installation settings**, or run `bridgevm app install-status VM_ID`. The
 identifies the choice even when two editions have the same name. If the name
 wasn’t saved, only the number appears.
 
+**ISO changed?** Wait for the download to finish, choose the ISO again and
+check the edition before choosing **Create**. Replacing the file while BridgeVM
+prepares drivers or copies the installer can mean the image number now refers
+to a different edition.
+
 **Interrupted setup?** Quitting during installation cancels it unless BridgeVM
 is already saving the VM. If the library says **Windows is installed**, choose
 **Finish Saving** to finish saving the VM without reinstalling Windows. Otherwise,
@@ -197,6 +202,8 @@ again for the new ISO.
    valid across starts. After an import or **Reset TPM Identity…**, export a new
    package from that VM; the old one can’t restore its key.
    If you change the disk path, choose the matching boot and TPM files again.
+   If BridgeVM reports that the UEFI variables changed during conversion, shut
+   down the source VM and retry with the disk and variables from the same VM.
 3. To keep the VM on another drive, open **Advanced settings** and choose a
    **Location**. Choose **Create**. Select the saved VM in the library and choose **Start** to
    boot it.
@@ -697,9 +704,10 @@ choose an APFS drive.
 
 If a move is interrupted, reconnect both drives, press **Command-K** in the
 library and choose **Refresh Library**. If BridgeVM says the VM is still in
-its original folder, you can try the move again. It shows the path of any
-unfinished copy it left behind. If it can’t confirm the move, keep both
-folders and compare them with a backup before deleting anything.
+its original folder, check that the destination is writable and try again.
+Keep any unfinished copy until you’ve checked the VM. If BridgeVM can’t
+confirm the move, keep both folders and compare them with a backup before
+deleting anything.
 
 ### System disk space
 

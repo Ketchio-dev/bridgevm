@@ -88,8 +88,10 @@ In a **source build**, choose a card in the empty library or open **New VM**:
 
 - **Install Windows**: select a licensed [Windows 11 Arm ISO](https://www.microsoft.com/en-us/software-download/windows11arm64),
   not x64. You can drop the ISO on either Windows card. Choose your edition
-  if prompted, then **Create**. Keep the Mac awake. When setup
-  finishes, choose **Start** and sign in. Guest Tools install at first sign-in.
+  if prompted, then **Create**. If BridgeVM says the ISO changed, wait for the
+  download to finish, select it again and check the edition. Keep the Mac awake
+  during setup. When it finishes, choose **Start** and sign in. Guest Tools
+  install at first sign-in.
 - **Import a Disk**: select an [installed Windows disk](docs/install.md#import-an-installed-windows-disk),
   choose **Create**, then **Start**. Have the recovery key ready if the disk uses
   BitLocker. If offered **Install Guest Tools**, follow the prompts, then run
