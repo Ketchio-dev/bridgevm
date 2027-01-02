@@ -13,6 +13,13 @@ administrator rights.
 
 ### What's new
 
+- **Suspend warns before interrupting a Finder copy.** Wait for the files to
+  arrive or repeat Suspend to continue without finishing the copy. Open on Mac
+  requests queued during Pause continue in order on Resume.
+- **Windows recovery is clearer.** Reopening an interrupted setup explains when
+  it must start over. If the VM window was hidden when Windows first drew on
+  the second display, bringing it back also shows that display. CLI recovery
+  commands keep the selected VM library.
 - **Install Windows from just the ISO.** Choose your Windows 11 Arm edition
   and click **Create**. BridgeVM downloads and checks the signed drivers the
   first time, then starts installation. Choose **Start** when it finishes.

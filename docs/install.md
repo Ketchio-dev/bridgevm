@@ -378,9 +378,10 @@ Send Text…** in the Mac menu bar. Type or paste a draft. Press Return for a
 new line, then **⌘Return** or **Send** to send it to the active Windows
 field. This can replace the Windows clipboard even if sharing is off.
 Wait for the text to appear before switching windows. In current source
-builds, switching windows in App Windows cancels a pending clipboard paste
-and any keys waiting behind it. Check the result in Windows before sending
-an unconfirmed draft again.
+builds, App Windows checks the foreground window again before sending a
+delayed clipboard paste. If Windows has brought another app forward, the
+paste and keys waiting behind it are canceled. Unconfirmed text still underlined
+in the previous app is discarded. Check Windows before sending a draft again.
 
 **Close** keeps unsent text in memory for that VM. You can also edit the
 same draft under **Advanced Controls › Windows keyboard** in the library.
@@ -609,6 +610,12 @@ to the front.
 **Virtual Machine** menu saves the session to disk and frees that memory. Choose
 **Resume** to continue. Keep attached images in place. Suspend needs 3D off and
 the Guest Tools drive detached.
+
+In current source builds, if a Finder copy is still pending, BridgeVM warns
+you before suspending. Wait for the copy to finish, or choose **Suspend**
+again to stop it. A folder in Windows may then contain only some of its files.
+Check what arrived before copying again. **Suspend and Quit** checks all
+running VMs for pending copies before it starts saving any of them.
 
 The display and library show how much of the VM’s memory has been saved.
 **Finishing the save…** means BridgeVM is still writing to disk. Keep the
