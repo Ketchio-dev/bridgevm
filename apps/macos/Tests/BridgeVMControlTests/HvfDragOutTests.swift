@@ -177,6 +177,35 @@ final class HvfDragOutTests: XCTestCase {
         }
     }
 
+    func testADriveWithoutExclusiveRenameAcceptsOneCopyAndKeepsTheWinner() throws {
+        let files = FileManager.default, root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: root) }
+        let staged = root.appendingPathComponent("staged"), output = root.appendingPathComponent("report.txt")
+        let unsupported = { (_: URL, _: URL) throws -> Void in throw POSIXError(.ENOTSUP) }
+        try Data("first".utf8).write(to: staged)
+        try HvfDragOutOffer.place(staged, at: output, rename: unsupported)
+        XCTAssertFalse(files.fileExists(atPath: staged.path))
+        try Data("second".utf8).write(to: staged)
+        XCTAssertThrowsError(try HvfDragOutOffer.place(staged, at: output, rename: unsupported))
+        XCTAssertEqual(try Data(contentsOf: output), Data("first".utf8))
+        XCTAssertEqual(try Data(contentsOf: staged), Data("second".utf8))
+
+        // The same rule applies to a dropped folder: never merge it with an existing one.
+        try files.removeItem(at: staged)
+        try files.removeItem(at: output)
+        try files.createDirectory(at: staged, withIntermediateDirectories: false)
+        try Data([1]).write(to: staged.appendingPathComponent("file"))
+        try files.createDirectory(at: output, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try HvfDragOutOffer.place(staged, at: output, rename: unsupported))
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: output.path), [])
+        try files.removeItem(at: output)
+        let folderID = try XCTUnwrap(NativeRuntimeFileIdentity(directoryAt: staged.path))
+        try HvfDragOutOffer.place(staged, at: output, rename: unsupported)
+        XCTAssertEqual(NativeRuntimeFileIdentity(directoryAt: output.path), folderID, "move the complete tree, not its files one by one")
+        XCTAssertEqual(try Data(contentsOf: output.appendingPathComponent("file")), Data([1]))
+    }
+
     func testPromisedFileKeepsQuarantineOnTheDestinationDrive() throws {
         let files = FileManager.default
         let volume = ProcessInfo.processInfo.environment["BRIDGEVM_TEST_SECOND_VOLUME"]

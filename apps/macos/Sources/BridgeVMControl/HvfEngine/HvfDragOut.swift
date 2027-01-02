@@ -115,32 +115,63 @@ final class HvfDragOutOffer {
         if let result { move(result) } else { waiting.append(move) }
     }
 
-    /// Never under its final name before it is whole, and never over another file.
+    /// Publish a whole item by exclusive rename where supported. Else create a new copy, never replace.
     nonisolated static func place(_ staged: URL, at destination: URL,
                                   rename: (URL, URL) throws -> Void = HvfDragOutOffer.rename,
                                   copy: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }) throws {
-        do { try rename(staged, destination) } catch let error as POSIXError where error.code == .EXDEV {
-            // Another volume: copied where the user doesn't look, on the destination's volume, then renamed.
-            let files = FileManager.default
-            let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                       appropriateFor: destination.deletingLastPathComponent(), create: true)
-            defer { try? files.removeItem(at: folder) }
-            let whole = folder.appendingPathComponent(destination.lastPathComponent)
-            try copy(staged, whole)
-            try rename(whole, destination)
+        let files = FileManager.default
+        let parent = destination.deletingLastPathComponent()
+        // A check followed by plain rename can overwrite a competing save on exFAT. For a
+        // directory keep the complete tree together: moveItem refuses occupied folders and
+        // rename cannot replace a file or a nonempty directory with a directory.
+        func publish(_ item: URL) throws {
+            do { try rename(item, destination) }
+            catch let error as POSIXError where error.code == .ENOTSUP {
+                if NativeRuntimeFileIdentity(directoryAt: item.path) != nil {
+                    try files.moveItem(at: item, to: destination)
+                } else {
+                    try copyToNewFile(item, destination)
+                    try? files.removeItem(at: item)
+                }
+            }
+        }
+        do { try publish(staged) } catch let error as POSIXError where error.code == .EXDEV {
+            // Don't stage a second full file on a drive where we can't rename it safely.
+            let key = URLResourceKey.volumeSupportsExclusiveRenamingKey
+            if NativeRuntimeFileIdentity(directoryAt: staged.path) == nil,
+               (try? parent.resourceValues(forKeys: [key]).allValues[key] as? Bool) == false {
+                try copyToNewFile(staged, destination)
+            } else {
+                let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                           appropriateFor: parent, create: true)
+                defer { try? files.removeItem(at: folder) }
+                let whole = folder.appendingPathComponent(destination.lastPathComponent)
+                try copy(staged, whole)
+                try publish(whole)
+            }
             try? files.removeItem(at: staged)
         }
     }
 
     nonisolated static func rename(_ from: URL, _ to: URL) throws {
         if renamex_np(from.path, to.path, UInt32(RENAME_EXCL)) == 0 { return }
-        var info = stat()
-        // exFAT and some network drives can't refuse to replace by themselves.
-        if errno == ENOTSUP {
-            guard lstat(to.path, &info) != 0 else { throw POSIXError(.EEXIST) }
-            if Darwin.rename(from.path, to.path) == 0 { return }
-        }
         throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
+
+    /// As in vmctl get-file: copy quarantine too, and check the open file again before reporting
+    /// success or removing a partial copy. exFAT assigns the final inode only after a write.
+    nonisolated private static func copyToNewFile(_ source: URL, _ destination: URL) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let output = try PrivateStateFileDescriptor.create(at: destination)
+        defer { close(output) }
+        let result = fcopyfile(input.fileDescriptor, output, nil, copyfile_flags_t(COPYFILE_ALL))
+        let code = errno
+        guard HvfFramebufferFileIdentity.length(output, matching: destination.path) != nil else { throw POSIXError(.EEXIST) }
+        if result != 0 {
+            unlink(destination.path)
+            throw POSIXError(.init(rawValue: code) ?? .EIO)
+        }
     }
 
     func discard() { try? FileManager.default.removeItem(at: folder) }
