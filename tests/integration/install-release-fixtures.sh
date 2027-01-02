@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared fixture builders for the fail-closed release installer smoke.
-make_bundle() { # $1: dir to create BridgeVM.app in, $2: bundle id
-  local app="$1/BridgeVM.app"
+make_bundle() { # $1: dir to create BridgeVM.app in, $2: bundle id, $3: minimum macOS (empty omits it)
+  local app="$1/BridgeVM.app" minimum="${3-15.0}"
   mkdir -p "$app/Contents/MacOS"
   cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -10,6 +10,7 @@ make_bundle() { # $1: dir to create BridgeVM.app in, $2: bundle id
   <key>CFBundleIdentifier</key><string>$2</string>
   <key>CFBundleExecutable</key><string>bridgevm</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  ${minimum:+<key>LSMinimumSystemVersion</key><string>$minimum</string>}
 </dict></plist>
 EOF
   cp /bin/ls "$app/Contents/MacOS/bridgevm"

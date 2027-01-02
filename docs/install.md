@@ -23,8 +23,10 @@ first. The installer refuses to replace an app that is running.
 
 The bootstrap verifies the installer against a pinned SHA-256. The installer
 checks the General Preview release description, archive checksums and paths,
-app identity and ad-hoc signature before replacing the app. It verifies the
-new app in place and restores the previous copy if that fails.
+app identity, ad-hoc signature and minimum macOS version before replacing the
+app. If the release needs a newer macOS than yours, the installer stops and
+leaves your current app in place. Otherwise it verifies the new app in place
+and restores the previous copy if that fails.
 
 Install and update replace only the app bundle. Your VMs (disks, UEFI
 variables and vTPM state, by default under
@@ -36,7 +38,8 @@ Useful options (forwarded through the one-liner with `bash -s --`):
 ```text
 --version <tag>   install an exact release carrying the required contract
 --latest          latest verified General Preview (default)
---dry-run         verify the download without checking or replacing an installed app
+--dry-run         verify the download and your macOS version without checking or
+                  replacing an installed app
 --dest <dir>      install in an existing writable folder (default: /Applications)
 --keep-backup     keep the previous app as a .backup bundle
 --launch          open the app after installing

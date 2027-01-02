@@ -199,6 +199,48 @@ SCRIPT_EXE_ASSETS="$WORK/script-exe-assets"; make_assets "$SCRIPT_EXE_ASSETS" "$
 check "non-native bundle executable refuses" fail run_installer "$SCRIPT_EXE_ASSETS" "$DEST"
 said "bundle executable is not Apple Silicon native"
 
+# --- minimum macOS -----------------------------------------------------------
+# Minimums are relative to this Mac, so the real sw_vers is compared.
+HOST_MACOS=$(/usr/bin/sw_vers -productVersion)
+IFS=. read -r host_major host_minor host_patch <<<"$HOST_MACOS"
+NEXT_PATCH="$host_major.${host_minor:-0}.$((${host_patch:-0} + 1))"
+macos_assets() { # $1: minimum macOS; sets MACOS_ASSETS
+  local content="$WORK/macos-content-$1"
+  MACOS_ASSETS="$WORK/macos-assets-$1"
+  mkdir "$content"
+  make_bundle "$content" "dev.bridgevm.control" "$1"
+  make_assets "$MACOS_ASSETS" "$content"
+}
+OLD_MAC="$WORK/old-mac-dest"; mkdir "$OLD_MAC"
+check "install before the macOS version tests" ok run_installer "$GOOD_ASSETS" "$OLD_MAC"
+old_inode=$(stat -f %i "$OLD_MAC/BridgeVM.app")
+old_listing=$(ls -A "$OLD_MAC")
+macos_assets "$NEXT_PATCH"
+for option in --keep-backup --dry-run; do
+  check "app needing the next macOS patch refuses ($option)" fail \
+    run_installer "$MACOS_ASSETS" "$OLD_MAC" "$option"
+  said "needs macOS $NEXT_PATCH or later, but this Mac has macOS $HOST_MACOS. Nothing was installed or replaced."
+  [[ $(stat -f %i "$OLD_MAC/BridgeVM.app") == "$old_inode" && $(ls -A "$OLD_MAC") == "$old_listing" ]] ||
+    { fail=$((fail+1)); echo "FAIL: the macOS refusal changed the installed app ($option)" >&2; }
+done
+codesign --verify --deep --strict "$OLD_MAC/BridgeVM.app"
+# As text, 100.0 sorts before and 9.99.99 after any current macOS version.
+macos_assets 100.0
+check "minimum macOS compares as numbers, newer" fail run_installer "$MACOS_ASSETS" "$OLD_MAC" --dry-run
+said "needs macOS 100.0 or later"
+for minimum in 9.99.99 "$host_major" ""; do
+  macos_assets "$minimum"
+  check "minimum macOS '$minimum' is accepted" ok run_installer "$MACOS_ASSETS" "$OLD_MAC" --dry-run
+done
+macos_assets 15.x
+check "unreadable minimum macOS refuses" fail run_installer "$MACOS_ASSETS" "$OLD_MAC" --dry-run
+said "declares an unreadable minimum macOS version: 15.x"
+macos_assets "$HOST_MACOS"
+check "app needing exactly this macOS updates" ok run_installer "$MACOS_ASSETS" "$OLD_MAC"
+[[ $(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' \
+  "$OLD_MAC/BridgeVM.app/Contents/Info.plist") == "$HOST_MACOS" ]] ||
+  { fail=$((fail+1)); echo "FAIL: the boundary update did not replace the app" >&2; }
+
 # --- archive attacks ---------------------------------------------------------
 TRAV="$WORK/trav-assets"; mkdir -p "$TRAV"
 python3 - "$TRAV/$TARBALL" <<'EOF'

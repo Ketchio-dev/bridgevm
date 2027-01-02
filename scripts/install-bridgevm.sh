@@ -224,9 +224,34 @@ executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' \
 architectures=$(/usr/bin/file -b "$app/Contents/MacOS/$executable") &&
   grep -Eqw 'arm64e?' <<<"$architectures" || fail "bundle executable is not Apple Silicon native"
 log "bundle verified: $bundle_id / $executable"
+# Compare dotted versions number by number; a missing component counts as 0.
+macos_at_least() { # $1: current version, $2: required version
+  local have want i h w
+  IFS=. read -r -a have <<<"$1"
+  IFS=. read -r -a want <<<"$2"
+  for ((i = 0; i < ${#want[@]}; i++)); do
+    h=$((10#${have[i]:-0})) w=$((10#${want[i]:-0}))
+    ((h == w)) || { ((h > w)); return; }
+  done
+}
+# macOS would refuse to open an app that needs a newer system, so stop while
+# the installed one still works. An app that declares no minimum has no limit.
+minimum_macos=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' \
+  "$app/Contents/Info.plist" 2>/dev/null) || minimum_macos=""
+if [[ -n "$minimum_macos" ]]; then
+  # Older macOS can report a compatibility version when this variable is 1.
+  current_macos=$(SYSTEM_VERSION_COMPAT=0 /usr/bin/sw_vers -productVersion) || current_macos=""
+  numeric='^[0-9]+(\.[0-9]+)*$'
+  [[ "$minimum_macos" =~ $numeric ]] ||
+    fail "BridgeVM $VERSION declares an unreadable minimum macOS version: $minimum_macos"
+  [[ "$current_macos" =~ $numeric ]] || fail "could not read this Mac's macOS version"
+  macos_at_least "$current_macos" "$minimum_macos" ||
+    fail "BridgeVM $VERSION needs macOS $minimum_macos or later, but this Mac has macOS $current_macos. Nothing was installed or replaced. Update macOS in System Settings > General > Software Update, or use --version <tag> to choose a release that supports your macOS."
+  log "macOS $current_macos meets the minimum $minimum_macos"
+fi
 if [[ $DRY_RUN -eq 1 ]]; then
   echo "dry run: $TARBALL verified (checksum, archive safety, signature," \
-    "identifier); would install to $final_app"
+    "identifier, macOS version); would install to $final_app"
   exit 0
 fi
 [[ -d "$DEST" ]] || fail "destination does not exist: $DEST"
