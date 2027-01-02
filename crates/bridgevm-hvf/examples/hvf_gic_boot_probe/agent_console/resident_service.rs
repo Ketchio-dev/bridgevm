@@ -241,7 +241,7 @@ impl AgentConsoleHarness {
             self.share.as_ref().and_then(|share| share.big.as_ref()),
             Some(BigTransfer::Put(_))
         );
-        let Some(req) = super::service_queue::pop_next_request(&mut self.queue, |req| {
+        let held = |req: &ServiceReq| {
             (switching_agent && super::agent_update::waits_for_replacement_agent(req))
                 || (hold_images && super::agent_update::is_clip_image_req(req))
                 || (hold_share
@@ -250,27 +250,32 @@ impl AgentConsoleHarness {
                 || (clip_large_put && matches!(req, ServiceReq::ShareBigPut(_)))
                 || (share_large_put
                     && matches!(req, ServiceReq::ClipFilesPush(push) if push.large && push.phase == ClipImagePhase::Beg))
-        }) else {
-            return;
         };
-        if !self.write_service_req_line(&req, now) {
-            // A deletion waits for an unplugged drive, not for a Mac file that is back.
-            let deletes_guest = matches!(
-                &req,
-                ServiceReq::ShareDel {
-                    direction: ShareDelDirection::HostToGuest,
-                    ..
-                }
-            );
-            if deletes_guest && self.share.as_mut().is_some_and(|share| !share.root_matches()) {
+        // A deletion waits for an unplugged drive, not for a Mac file that is back.
+        // Keep the share's ordering, but let independent transfers use the wire.
+        let mut share_unavailable = false;
+        let req = loop {
+            let Some(req) = super::service_queue::pop_next_request(&mut self.queue, |r| {
+                held(r) || (share_unavailable && is_share_req(r))
+            }) else {
+                return;
+            };
+            if self.write_service_req_line(&req, now) {
+                break req;
+            }
+            if matches!(req, ServiceReq::ShareDel { direction: ShareDelDirection::HostToGuest, .. })
+                && self.share.as_mut().is_some_and(|share| !share.root_matches())
+            {
                 self.queue.push_front(req);
-            } else if !self.queue.is_empty() {
-                // Done on the Mac alone (a deletion made in Windows): no reply will wake the service
-                // for the next request, so its next park returns at once.
+                share_unavailable = true;
+                continue;
+            }
+            // Done on the Mac alone: no reply will wake the next request.
+            if !self.queue.is_empty() {
                 std::thread::current().unpark();
             }
             return;
-        }
+        };
         send(self.service_line_scratch.as_bytes());
         self.last_send = Some(now);
         self.in_flight = Some((req, now));

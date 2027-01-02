@@ -100,6 +100,48 @@ fn a_queued_guest_delete_waits_for_the_original_root_to_return() {
 }
 
 #[test]
+fn a_finder_drop_finishes_while_a_delete_waits_for_its_original_folder() {
+    let mut rig = Rig::synced("delete-drop", "a.txt", b"A");
+    std::fs::remove_file(rig.dir.join("a.txt")).unwrap();
+    assert!(rig.h.enqueue_one_share_host_change(rig.now));
+    let holder = OwnedHolder::new("delete-drop");
+    let original = holder.replace_root(&rig);
+    let staging = holder.0.join("staging");
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::write(staging.join("note.txt"), b"hello").unwrap();
+    rig.h.drops.submit(&format!("job-drop {}", base64_encode(staging.to_str().unwrap().as_bytes())));
+    rig.h.enqueue_file_drop(rig.now);
+    assert_eq!(pump(&mut rig), ["DROPCAPS\n"]);
+    rig.h.handle_service_reply("BVDROP_CAPS 1", None, None, rig.now);
+    let until = Instant::now() + Duration::from_secs(5);
+    while rig.h.queue.len() == 1 {
+        rig.h.enqueue_file_drop(rig.now);
+        assert!(Instant::now() < until, "staging scan timed out");
+        std::thread::park_timeout(Duration::from_millis(1));
+    }
+    let name = base64_encode(b"note.txt");
+    assert_eq!(pump(&mut rig), [format!("DROPBEG {name} 5\n")]);
+    for (reply, expected) in [
+        (format!("OK DROPBEG {name}"), "DROPCHUNK 0 8\naGVsbG8=\n"),
+        ("OK DROPCHUNK 0".to_owned(), "DROPEND 1\n"),
+    ] {
+        rig.h.handle_service_reply(&reply, None, None, rig.now);
+        rig.h.enqueue_file_drop(rig.now);
+        assert_eq!(pump(&mut rig), [expected]);
+    }
+    rig.h.handle_service_reply("OK DROPEND 5", None, None, rig.now);
+    rig.h.enqueue_file_drop(rig.now);
+    assert!(!rig.h.drops.is_running());
+    assert!(rig.h.in_flight.is_none());
+    assert!(pump(&mut rig).is_empty());
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"A"[..]));
+    restore_root(&rig, &original);
+    let sent = pump(&mut rig);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].starts_with("DEL "));
+}
+
+#[test]
 fn a_mac_file_restored_while_its_deletion_is_queued_stays_and_the_queue_goes_on() {
     let mut rig = Rig::synced("restored-queued-delete", "a.txt", b"A");
     let holder = OwnedHolder::new("restored-queued");
