@@ -195,6 +195,7 @@ final class LibraryModel: ObservableObject {
         let libraryRoot = self.libraryRoot
         let selectionAtAdmission = selectedID
         actionScheduler {
+            let original = NativeRuntimeFileIdentity(directoryAt: cfg.bundlePath)
             let refusal = HvfImportSpace.refusal(copying: URL(fileURLWithPath: cfg.bundlePath, isDirectory: true),
                                                  into: destinationParent, moving: true, available: available)
             let moved = refusal == nil ? HvfProtectedTransfers.move(cfg,
@@ -207,13 +208,11 @@ final class LibraryModel: ObservableObject {
                     self.modelCache[cfg.slug] = nil
                     self.reload(revealing: moved.slug, ifSelectionIs: selectionAtAdmission)
                 } else {
-                    // A drive pulled after the folder was chosen. A bundle that left but could not be
-                    // committed or put back keeps its unfinished-move record, and the old sentence.
-                    let pending = VMRelocationJournal.isPending(cfg, rootURL: self.libraryRoot)
-                    self.moveError = refusal
-                        ?? (pending ? nil : Self.missingBundleRefusal(cfg))
-                        ?? VMRelocationReferences.failureMessage(for: cfg, rootURL: self.libraryRoot)
-                    self.reload() // It may have committed: replace stale idle handles with the persisted registration.
+                    // A lease can fail to close even after a successful move. Check the registration
+                    // after recovery before saying the original folder is missing or still in use.
+                    self.reload()
+                    self.moveError = refusal ?? VMRelocationReferences.failureMessage(
+                        for: cfg, rootURL: self.libraryRoot, original: original)
                 }
                 self.finishVMPreparation(succeeded: moved != nil)
             }

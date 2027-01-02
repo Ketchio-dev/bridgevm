@@ -34,6 +34,27 @@ final class LibraryMoveSelectionTests: XCTestCase {
         XCTAssertEqual(f.library.selectedModel?.config.bundlePath, f.assets.destination.path)
     }
 
+    func testAnUnwritableDestinationExplainsWhereToRetry() async throws {
+        let f = try LibraryMoveSelectionFixture()
+        let parent = f.assets.destinationParent
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: parent.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path) }
+        try XCTSkipIf(FileManager.default.isWritableFile(atPath: parent.path), "fixture needs an unwritable folder")
+        try f.admit()
+        try await f.finish()
+        try f.assets.assertReadable(f.source)
+        XCTAssertFalse(VMRelocationJournal.isPending(f.source, rootURL: f.assets.libraryRoot))
+        XCTAssertTrue(f.library.vms.contains(f.source))
+        let message = try XCTUnwrap(f.library.moveError)
+        XCTAssertTrue(message.contains("still in its original folder"), message)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+        f.library.moveError = nil
+        try f.admit()
+        try await f.finish()
+        try f.assertMoved()
+    }
+
     /// An occupied folder is refused before anything is scheduled or moved.
     func testOccupiedDestinationIsRefusedUpFrontAndKeepsSelectionAndBothLocations() throws {
         let f = try LibraryMoveSelectionFixture()

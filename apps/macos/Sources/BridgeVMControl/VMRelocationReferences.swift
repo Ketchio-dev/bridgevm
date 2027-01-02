@@ -15,8 +15,13 @@ enum VMRelocationReferences {
         }
     }
 
-    static func failureMessage(for config: VMConfig, rootURL: URL) -> String {
-        refusal(for: config, rootURL: rootURL)
-            ?? "BridgeVM couldn’t confirm that the move finished. Check the VM’s original folder and the folder you chose in Finder."
+    static func failureMessage(for config: VMConfig, rootURL: URL, original: NativeRuntimeFileIdentity? = nil) -> String {
+        if !VMRelocationJournal.isPending(config, rootURL: rootURL), VMLibrary.isCurrentRegistration(config, rootURL: rootURL) {
+            if let message = LibraryModel.missingBundleRefusal(config) ?? refusal(for: config, rootURL: rootURL) { return message }
+            if let original, NativeRuntimeFileIdentity(directoryAt: config.bundlePath) == original {
+                return "The VM is still in its original folder. Check that you can write to the destination, or choose another folder and try again."
+            }
+        }
+        return "BridgeVM couldn’t confirm that the move finished. Check the VM’s original folder and the folder you chose in Finder."
     }
 }

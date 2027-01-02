@@ -78,7 +78,8 @@ final class WindowsVMRelocationUnconfirmedOutcomeTests: XCTestCase {
         let job = try XCTUnwrap(jobs.pending.first)
         try await f.withReleaseFailingLease { await job() }
 
-        XCTAssertNotNil(library.moveError, "an unconfirmed move is still reported")
+        let message = try XCTUnwrap(library.moveError)
+        XCTAssertTrue(message.contains("couldn’t confirm"), message)
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.source.path))
         try f.assertRegistered(at: f.destination)
         let listed = try XCTUnwrap(library.vms.first { $0.slug == original.slug })
