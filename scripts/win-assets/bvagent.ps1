@@ -852,10 +852,14 @@ function Save-WindowsCopy([string]$io, [string[]]$seen, [string]$new) {
         }
         if ($sums[0] -ceq $sums[1]) { return }
     }
-    $stem = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($io), [System.IO.Path]::GetFileNameWithoutExtension($io))
+    $name = [System.IO.Path]::GetFileNameWithoutExtension($io)
+    $ext = $file.Extension
+    # .settings is all extension: an empty stem would name the copy after its folder, outside it.
+    if (-not $name) { $name = $file.Name; $ext = '' }
+    $stem = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($io), $name)
     $n = 1
     do {
-        $copy = $stem + $(if ($n -eq 1) { ' (Windows copy)' } else { " (Windows copy $n)" }) + $file.Extension
+        $copy = $stem + $(if ($n -eq 1) { ' (Windows copy)' } else { " (Windows copy $n)" }) + $ext
         $n++
     } while ([System.IO.File]::Exists($copy) -or [System.IO.Directory]::Exists($copy))
     [System.IO.File]::Move($io, $copy)

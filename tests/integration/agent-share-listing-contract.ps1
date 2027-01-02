@@ -400,6 +400,29 @@ try {
     Assert ($script:sent -ceq ('PUTOK ' + (& $b64 $fresh) + ' 1') -and @([IO.Directory]::GetFiles($root, 'fresh*')).Count -eq 2) 'a file with the same contents was kept as a copy'
     $cases++
 
+    # A leading dot alone is not an extension. Keep the whole fixture under $root even if
+    # the broken agent puts the recovery copy one directory above the simulated share.
+    $dotShare = Join-Path $root 'project'
+    $nested = Join-Path $dotShare 'sub'
+    [void][IO.Directory]::CreateDirectory($nested)
+    $script:BvShareRoot = $dotShare + [IO.Path]::DirectorySeparatorChar
+    foreach ($folder in $dotShare, $nested) {
+        $dot = Join-Path $folder '.settings'
+        [IO.File]::WriteAllText($dot, 'Windows preferences')
+        $first = Join-Path $folder '.settings (Windows copy)'
+        [IO.File]::WriteAllText($first, 'previous save')
+        $arg = (& $b64 $dot) + ' AQ== 1794096312123 0 -'
+        & $verbs['PUT']
+        $leaf = '.settings (Windows copy 2)'
+        Assert ([IO.File]::Exists((Join-Path $folder $leaf))) 'dotfile recovery copy left its folder'
+        Assert ([IO.File]::ReadAllText((Join-Path $folder $leaf)) -ceq 'Windows preferences') 'dotfile save lost'
+        Assert ([IO.File]::ReadAllText($first) -ceq 'previous save') 'previous save overwritten'
+        Assert ($script:sent -ceq ('SHARECOPY ' + (& $b64 $leaf) + "`nPUTOK " + (& $b64 $dot) + ' 1')) 'wrong dotfile recovery name'
+    }
+    Remove-Item -LiteralPath $dotShare -Recurse -Force
+    [void](List)
+    $cases++
+
     # Past 260 characters: Win32 refuses the path unless it starts with \\?\. One such file used to
     # fail every listing of the folder, and its PUT failed.
     if ([IO.Path]::DirectorySeparatorChar -eq '\') {
