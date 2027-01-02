@@ -44,6 +44,7 @@ extension VMLibrary {
                                         repoRoot: URL = HvfEngineSession.defaultRepoRoot(),
                                         persist: Bool = true,
                                         job: VMCloneJob = VMCloneJob(),
+                                        isoProgress: ((Int) -> Void)? = nil,
                                         publish: (VMConfig, URL) -> VMRegistrationCommitOutcome = { VMLibrary.createOutcome($0, rootURL: $1) }) -> HVFCreationOutcome? {
         let fm = FileManager.default
         // The user's own driver folder: say what is wrong with it before the ISO is copied.
@@ -79,9 +80,11 @@ extension VMLibrary {
         if let space = CreateFailure.isoSpace(iso: isoPath, destination: bundle) { return .refused(space) }
         let files = HvfWindowsInstallFiles(bundlePath: b)
         let iso = b + "/" + WindowsHVFProductPolicy.installerISO
-        guard cloneOrCopyFile(from: URL(fileURLWithPath: isoPath).resolvingSymlinksInPath().path, to: iso, job: job) else {
+        isoProgress?(0)
+        guard cloneOrCopyFile(from: URL(fileURLWithPath: isoPath).resolvingSymlinksInPath().path, to: iso, job: job, progress: isoProgress) else {
             return .refused(job.isCancelled ? "" : CreateFailure.isoCopy)
         }
+        isoProgress?(100)
         guard cloneOrCopyFile(from: drivers.payloadDirectory, to: files.drivers.path, job: job),
               cloneOrCopyFile(from: drivers.manifestPath, to: files.driverManifest.path, job: job) else {
             return .refused(job.isCancelled ? "" : CreateFailure.folder(storageBase))

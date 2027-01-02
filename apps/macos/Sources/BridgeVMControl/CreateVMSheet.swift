@@ -10,8 +10,7 @@ struct CreateVMSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showAdvanced = false
     @State private var choosingSnapshot = false
-    /// The driver download's percent while it runs.
-    @State private var downloadPercent: Int?
+    @State private var preparation = "Preparing VM files…"
     @State private var creation: Task<Void, Never>?
     @State private var creationJob: VMCloneJob?
     @State var error = ""
@@ -44,7 +43,7 @@ struct CreateVMSheet: View {
             if !working, creationState.permitsCreation, !importWaits {
                 installerRecovery
             }
-            CreateVMCreationFooter(working: working, downloadPercent: downloadPercent,
+            CreateVMCreationFooter(working: working, progress: preparation,
                 canCancel: !working || creationJob?.canCancel == true, cancelling: working && creationJob?.isCancelled == true,
                 error: error, failureCode: creationFailureCode,
                 canCreate: canCreate, hint: footerHint, cancel: { if working { cancelCreation() } else { dismiss() } }, create: create,
@@ -280,6 +279,7 @@ extension CreateVMSheet {
     private func prepareInstallation(_ name: String) {
         let job = VMCloneJob()
         creationJob = job
+        preparation = "Checking the Windows ISO…"
         library.preparingNewVM = true
         let draft = draft
         let e2eUnattendedPath = library.e2eUnattendedPath
@@ -292,7 +292,7 @@ extension CreateVMSheet {
             }
             let outcome: HVFCreationOutcome?
             do {
-                let drivers = try draft.driverFolder.isEmpty ? await downloadDrivers()
+                let drivers = try draft.driverFolder.isEmpty ? await downloadDrivers(job)
                     : .init(payloadDirectory: draft.driverFolder, manifestPath: draft.driverManifest)
                 try Task.checkCancellation() // checking and unpacking the drivers does not stop for Cancel
                 outcome = VMLibrary.createWindowsHVFInstall(
@@ -304,7 +304,16 @@ extension CreateVMSheet {
                     memMiB: draft.memMiB, cpuCount: draft.cpuCount, networkEnabled: draft.network,
                     shareClipboard: draft.shareClipboard, shareFolder: draft.shareFolder,
                     shareToWindowsOnly: draft.shareToWindowsOnly,
-                    libraryRoot: libraryRoot, job: job)
+                    libraryRoot: libraryRoot, job: job, isoProgress: { percent in
+                        DispatchQueue.main.async {
+                            guard creationJob === job else { return }
+                            switch percent {
+                            case 0: preparation = "Copying the Windows ISO…"
+                            case 100: preparation = "Preparing VM files…"
+                            default: preparation = "Copying the Windows ISO… \(percent)%"
+                            }
+                        }
+                    })
             } catch is CancellationError {
                 outcome = .refused("")
             } catch {
@@ -321,15 +330,18 @@ extension CreateVMSheet {
         library.objectWillChange.send() // the job isn’t observable; the footer reads it again
     }
 
-    private nonisolated func downloadDrivers() async throws -> HvfWindowsDriverPayloadFetch.Prepared {
-        await MainActor.run { downloadPercent = 0 }
-        defer { Task { @MainActor in downloadPercent = nil } }
+    private nonisolated func downloadDrivers(_ job: VMCloneJob) async throws -> HvfWindowsDriverPayloadFetch.Prepared {
+        await MainActor.run { preparation = "Checking Windows drivers…" }
         return try HvfWindowsDriverPayloadFetch.prepare { percent in
-            Task { @MainActor in if downloadPercent != nil { downloadPercent = percent } }
+            DispatchQueue.main.async {
+                guard creationJob === job else { return }
+                preparation = percent == 100 ? "Checking Windows drivers…" : "Downloading Windows drivers… \(percent)%"
+            }
         }
     }
 
     private func completeCreation(_ outcome: HVFCreationOutcome?) {
+        creationJob = nil
         let result = creationState.complete(outcome, adopt: library.add)
         show(result.message, code: result.code)
         if result.dismiss { dismiss() }

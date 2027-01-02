@@ -129,13 +129,35 @@ final class NewVMCreationFlowTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: iso), Data("ISO".utf8))
     }
 
+    func testISOCopyReportsOnlyTheBytesCopiedBeforeCancellation() throws {
+        let iso = root.appendingPathComponent("source.iso")
+        let destination = root.appendingPathComponent("copy.iso")
+        let data = Data(repeating: 0xa5, count: 16 << 20)
+        try data.write(to: iso)
+        let job = VMCloneJob()
+        var updates: [Int] = []
+        XCTAssertFalse(VMLibrary.cloneOrCopyFile(from: iso.path, to: destination.path, clone: false, job: job) { percent in
+            updates.append(percent)
+            job.cancel()
+        })
+        let percent = try XCTUnwrap(updates.first)
+        XCTAssertTrue((1..<100).contains(percent))
+        XCTAssertEqual(updates.count, 1)
+        XCTAssertEqual(try Data(contentsOf: iso), data)
+    }
+
     func testACancelAfterPublicationBeginsReportsTheCreatedVM() throws {
         let iso = try writeISO()
         let library = root.appendingPathComponent("library")
         let job = VMCloneJob()
+        var progress: [Int] = []
         let outcome = VMLibrary.createWindowsHVFInstall(name: "Late", isoPath: iso.path, diskGiB: 64,
             drivers: .synthetic, shareFolder: false, libraryRoot: library, job: job,
+            isoProgress: { progress.append($0) },
             publish: {
+                XCTAssertEqual(progress.first, 0)
+                XCTAssertEqual(progress.last, 100)
+                XCTAssertEqual(progress, progress.sorted(), "driver files must not restart ISO progress")
                 XCTAssertFalse(job.canCancel)
                 job.cancel()
                 return VMLibrary.createOutcome($0, rootURL: $1)
@@ -202,6 +224,7 @@ final class NewVMCreationFlowTests: XCTestCase {
             XCTAssertTrue(try FirstRunOptionalRecoveryFixture.pressReturn(host))
             await FirstRunOptionalRecoveryFixture.settle(host)
             XCTAssertTrue(library.preparingNewVM)
+            XCTAssertEqual(text("bridgevm.create.progress", in: host), "Checking the Windows ISO…")
             _ = try pressEscape(host)
             for _ in 0..<3000 where library.preparingNewVM { try await Task.sleep(nanoseconds: 10_000_000) }
             await FirstRunOptionalRecoveryFixture.settle(host)

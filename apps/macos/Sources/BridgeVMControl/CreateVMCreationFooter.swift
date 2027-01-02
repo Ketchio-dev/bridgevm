@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CreateVMCreationFooter: View {
     let working: Bool
-    var downloadPercent: Int? = nil
+    let progress: String
     /// False once the new VM is being saved, or after Cancel.
     let canCancel: Bool
     let cancelling: Bool
@@ -27,7 +27,8 @@ struct CreateVMCreationFooter: View {
             HStack(spacing: 10) {
                 if working {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text(status).monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                    Text(cancelling ? "Canceling…" : progress).monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("bridgevm.create.progress")
                 } else if let hint {
                     Text(hint).font(.caption)
                         .accessibilityIdentifier("bridgevm.create.hint")
@@ -49,11 +50,6 @@ extension CreateVMCreationFooter {
     /// reads identifiers, so it reads only the message.
     static func errorIdentifier(_ code: String) -> String {
         code.isEmpty ? "bridgevm.create.error" : "bridgevm.create.error.\(code)"
-    }
-
-    private var status: String {
-        if cancelling { return "Canceling…" }
-        return downloadPercent.map { "Downloading Windows drivers… \($0)%" } ?? "Preparing VM files…"
     }
 
     var primaryAction: some View {

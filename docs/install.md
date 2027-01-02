@@ -121,8 +121,10 @@ on Mac** are not in v0.1.2.
 2. Name the VM. Under **Advanced settings**, adjust its location, memory, CPUs,
    disk size and networking. The default disk is 64 GiB. Memory defaults to 6 GiB,
    or 4 GiB on an 8 GiB Mac.
-3. Choose **Create**. BridgeVM downloads the drivers, copies the ISO and starts
-   installation. Keep the Mac awake and its lid open. **Settings › All VMs ›
+3. Choose **Create**. BridgeVM checks the ISO and drivers, downloads missing
+   drivers, copies the ISO and starts installation. The sheet shows download
+   and copy progress separately. An APFS clone can finish without a progress
+   percentage. Keep the Mac awake and its lid open. **Settings › All VMs ›
    Keep Mac awake while a VM is running or installing** prevents idle sleep
    by default, not sleep you request yourself.
 4. When installation finishes, choose **Start**. Complete setup in the VM

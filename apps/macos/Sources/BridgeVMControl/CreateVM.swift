@@ -151,12 +151,13 @@ extension VMLibrary {
     /// sparse disk's holes. FileManager's copy across volumes wrote a 2 GiB file holding 4 MiB of data
     /// as 2 GiB (measured), so duplicating a VM stored on another drive wrote the disk's whole size to
     /// the library volume. `clone: false` forces the copy path, as across volumes.
-    static func cloneOrCopyFile(from source: String, to destination: String, clone: Bool = true, job: VMCloneJob? = nil) -> Bool {
+    static func cloneOrCopyFile(from source: String, to destination: String, clone: Bool = true, job: VMCloneJob? = nil,
+                                progress: ((Int) -> Void)? = nil) -> Bool {
         guard (try? FileManager.default.attributesOfItem(atPath: destination)) == nil else { return false }
         var flags = COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_DATA_SPARSE
         if clone { flags |= COPYFILE_CLONE }
         // Duplicate and Install Windows clean up their own reservations after checking that they still own them.
-        if let job { return job.copy(from: source, to: destination, flags: copyfile_flags_t(flags)) }
+        if let job { return job.copy(from: source, to: destination, flags: copyfile_flags_t(flags), progress: progress) }
         guard copyfile(source, destination, nil, copyfile_flags_t(flags)) == 0 else {
             try? FileManager.default.removeItem(atPath: destination)
             return false
