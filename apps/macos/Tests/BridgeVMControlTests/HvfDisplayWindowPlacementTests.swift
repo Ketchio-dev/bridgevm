@@ -31,6 +31,9 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         defer { forget(vm) }
         let first = controller(vm)
         let window = try XCTUnwrap(first.window)
+        // The normal window must fit even on a 1024×768 runner. Otherwise
+        // AppKit correctly moves it to keep its title bar and edges reachable.
+        let moved = NSRect(x: 60, y: 120, width: 800, height: 500)
         window.setFrame(moved, display: false)
         first.state.enterPictureInPicture()
         XCTAssertEqual(window.level, .floating)

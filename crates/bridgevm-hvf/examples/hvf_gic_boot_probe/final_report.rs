@@ -116,7 +116,10 @@ fn print_gpu_stats(platform: &VirtPlatform) {
     // Counts only legacy 3D resources. Guests using blob scanouts can show every frame and still
     // report zero here; whether frames were published is in the display file's sequence.
     let (create3d, flush) = (stats.resource_create_3d_count, stats.scanout_3d_flushes);
-    let ratio = (flush > 0).then(|| create3d as f64 / flush as f64);
+    let ratio = match flush {
+        0 => None,
+        _ => Some(create3d as f64 / flush as f64),
+    };
     println!(
         "present health create3d={create3d} flush={flush} ratio={} healthy={} threshold=0.10 (blob scanouts not counted)",
         ratio.map_or("n/a".into(), |ratio| format!("{ratio:.4}")),
